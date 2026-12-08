@@ -309,6 +309,21 @@ function clockOffsetRange(
   }
   return low || high ? { low, high, differingOffsets } : undefined;
 }
+/** An event-source-day upper bound is tested before the existing elapsed event
+ * offset. This actual search fence includes that offset's positive overhang;
+ * the clock owners still test every unshifted source instant against the cap.
+ * It never relaxes a separately represented actual opening or end. */
+function eventSourceDayHorizon(
+  timing: CanonicalTiming | undefined, end: Date | null, config: NextDueDoseConfig
+): Date | null {
+  if (!end || timing?.recurrence?.courseLengthReference !== "event-source-day" ||
+      timing.explicitEvents?.length) return end;
+  const repeat = executionRecurrence(timing, config)!;
+  const entries = resolveExplicitClockEntries(repeat, config, Boolean(repeat.dayOfWeek?.length));
+  const overhang = clockOffsetRange(entries)?.high ?? 0;
+  return overhang ? new Date(end.getTime() + overhang) : end;
+}
+
 function doseUnitSupportsPerTargetMultiplication(
   doseUnit: string | undefined,
   context: MedicationContext | undefined
@@ -588,7 +603,11 @@ function resolveRepeatDurationCapEnd(
   const durationEnd = advance(repeat?.courseLength ?? retained?.quantity);
   if (durationEnd) return durationEnd;
   const range = repeat?.courseLengthRange ?? retained?.range;
-  return advance(range?.high);
+  const end = advance(range?.high);
+  if (!end && repeat?.courseLengthReference === "event-source-day")
+    throw new MedicationQuantityCalculationError("course-duration-unresolved",
+      "An event-source-day course length needs a usable upper duration; retain or resolve that duration before execution.");
+  return end;
 }
 function validateRepeatBoundsPeriod(
   repeat: CanonicalRecurrence | undefined,
@@ -3135,6 +3154,8 @@ interface ResolvedAdministrationWindow {
   recurrenceOrigin: Date;
   /** Event source-day cadence retained when its first occurrence owns the duration. */
   clockOrigin?: Date;
+  /** Upper bound before event offsets, independent of all actual eligibility fences. */
+  eventSourceDayEnd?: Date;
   eligibleFrom: Date;
   endExclusive: Date | null;
   completionPoint?: Date;
@@ -3276,11 +3297,16 @@ function resolveAdministrationWindow(
     (index > 0 || ownPredecessor || countOrigin > anchor) && countOrigin >= coerceDate(options.from, "from")
     ? 0 : options?.priorCount;
   const countOptions = priorCount === options?.priorCount ? options : { ...options!, priorCount };
+  const durationEnd = resolveRepeatDurationCapEnd(administration, cadence.origin, timeZone,
+    delay ? getTimeParts(cadence.origin, timeZone)
+      : cadence.capClock && recurrence?.calendarWindow && absoluteStart ? getTimeParts(absoluteStart, timeZone)
+      : cadence.capClock, displacement);
+  const eventSourceDayEnd = recurrence?.courseLengthReference === "event-source-day" && durationEnd
+    ? displacement ? new Date(durationEnd.getTime() - displacement) : durationEnd : undefined;
   let endExclusive = earlierDate(
-    resolveRepeatDurationCapEnd(administration, cadence.origin, timeZone,
-      delay ? getTimeParts(cadence.origin, timeZone)
-        : cadence.capClock && recurrence?.calendarWindow && absoluteStart ? getTimeParts(absoluteStart, timeZone)
-        : cadence.capClock, displacement),
+    eventSourceDayEnd
+      ? eventSourceDayHorizon(administration.schedule, durationEnd, resolveExecutionConfig(options ?? {}, timeZone))
+      : durationEnd,
     absoluteEnd
   );
   if (administration.phaseEnd)
@@ -3324,6 +3350,7 @@ function resolveAdministrationWindow(
       {
         recurrenceOrigin: cadence.origin,
         clockOrigin: implicitWindow.clockOrigin,
+        eventSourceDayEnd,
         eligibleFrom: countOrigin,
         endExclusive: earlierDate(endExclusive, absoluteEventCycleBoundary(administration, cycleEnd) ?? null),
         countEligibilityStart,
@@ -3359,6 +3386,7 @@ function resolveAdministrationWindow(
     endExclusive,
     completionPoint,
   };
+  if (eventSourceDayEnd) window.eventSourceDayEnd = eventSourceDayEnd;
   if (finiteCandidates !== undefined) window.finiteCandidates = finiteCandidates;
   window.countEligibilityStart = countEligibilityStart;
   window.allowanceStart = allowanceStart;
@@ -4096,6 +4124,7 @@ function definitelyNonOverlappingCycle(course: CanonicalCourse, cycle?: Canonica
         repeat?.occurrenceDuration !== undefined || repeat?.occurrenceDurationRange !== undefined ||
         repeat?.startOffset || repeat?.endOffset ||
         member.schedule?.explicitEvents?.length) return false;
+    if (repeat?.courseLengthReference === "event-source-day") return false;
     if (repeat?.courseLength && !durationFitsEveryCycle(repeat.courseLength, cycle)) return false;
     if (repeat?.courseLengthRange && (!repeat.courseLengthRange.high ||
         !durationFitsEveryCycle(repeat.courseLengthRange.high, cycle))) return false;
@@ -4401,6 +4430,7 @@ function scheduleTreatmentRelativeCourse(
         localOptions.from = effectiveFrom;
         localOptions.orderedAt = member.recurrenceOrigin;
         localOptions.clockOrigin = member.clockOrigin;
+        localOptions.eventSourceDayEnd = member.eventSourceDayEnd;
         localOptions.priorCount = member.priorCount;
         localOptions.eligibleFrom = member.allowanceStart;
         if (!collect && !rollingUsage && effectiveEnd && originalRepeat)
@@ -5811,6 +5841,8 @@ type PhaseCountOptions = NextDueDoseOptions & {
   advanceInitialStageCompletion?: (initial: AcceptedStageCompletion, anchor: Date) => AcceptedStageCompletion;
   /** Resolved event source-day cadence, separate from the finite duration origin. */
   clockOrigin?: Date;
+  /** Upper bound before event offsets; resolved from the marked course duration. */
+  eventSourceDayEnd?: Date;
   /** Actual structural opening, independent of the nominal cadence anchor. */
   eligibleFrom?: Date;
   /** Already-resolved exclusive actual end of the enclosing phase. */
@@ -6464,7 +6496,7 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
   enforceDayFilter: boolean,
   calendarDays: CalendarDaySelection | undefined,
   calendarOptions?: Pick<PhaseCountOptions, "eligibleFrom" | "clockOrigin" | "calendarEligibility" |
-    "deferredCalendarAllowances" | "countedActualTimes">,
+    "deferredCalendarAllowances" | "countedActualTimes" | "eventSourceDayEnd">,
   inferPast = true,
   emit?: FrequencyOccurrence<T>
 ): T[] | undefined {
@@ -6536,11 +6568,11 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
               "This calendar frequency needs explicit intraday clocks within its authored window.");
           return opensWindow(at) && (!calendarOptions?.eligibleFrom || at >= calendarOptions.eligibleFrom) &&
             (!calendarEligibility || calendarEligibility(at));
-        }, emit
+        }, emit, calendarOptions?.eventSourceDayEnd
       );
     }
     visitClockOccurrences(repeat, openingClock, calendarAnchor,
-      from, orderedAt, courseEnd, timeZone, limit, dayFilter, enforceDayFilter, calendarDays, at => {
+      from, orderedAt, courseEnd, timeZone, limit, dayFilter, enforceDayFilter, calendarDays, calendarOptions?.eventSourceDayEnd, at => {
         // The visitor can omit quota state when every opportunity fits. Both
         // admission paths still require the exact closing endpoint to exist.
         if (!opensWindow(at)) return false;
@@ -6868,10 +6900,16 @@ function nextDueDosesSingle(
   const needsDerivedPriorCount = priorCountInput === undefined && !dosage.asNeeded && recordedPriorCount === undefined;
   const baseCandidate = effectiveOrderedAt ?? boundsStart ?? from;
   const baseTime = boundsStart && boundsStart > baseCandidate ? boundsStart : baseCandidate;
+  const durationEnd = repeat?.courseLengthReference === "event-source-day" &&
+      (options as PhaseCountOptions).eventSourceDayEnd
+    ? (options as PhaseCountOptions).eventSourceDayEnd!
+    : timing && repeat ? resolveRepeatDurationCapEnd(dosage, baseTime, timeZone) : null;
+  const eventSourceDayEnd = repeat?.courseLengthReference === "event-source-day"
+    ? durationEnd ?? undefined : undefined;
+  if (eventSourceDayEnd && !(options as PhaseCountOptions).eventSourceDayEnd)
+    options = Object.assign({}, options, { eventSourceDayEnd });
   const courseEnd = earlierDate(
-    timing && repeat
-      ? earlierDate(resolveRepeatDurationCapEnd(dosage, baseTime, timeZone), boundsPeriod.end)
-      : null,
+    timing && repeat ? earlierDate(eventSourceDayHorizon(timing, durationEnd, config), boundsPeriod.end) : null,
     (options as PhaseCountOptions).eligibleUntil ?? null
   );
   if (timing) {
@@ -6920,7 +6958,8 @@ function nextDueDosesSingle(
       from,
       timeZone,
       clockOrigin,
-      calendarEligibility
+      calendarEligibility,
+      eventSourceDayEnd
     );
   }
   if (!timing || !repeat) {
@@ -7034,7 +7073,8 @@ function nextDueDosesSingle(
               false,
               enforceDayFilter ? dayFilter : undefined,
               undefined,
-              detail && ((iso, entry) => withOccurrenceOrigin(iso, typeof entry === "object" ? entry.origins : undefined))
+              detail && ((iso, entry) => withOccurrenceOrigin(iso, typeof entry === "object" ? entry.origins : undefined)),
+              eventSourceDayEnd
             )
           )
           .slice(0, effectiveLimit);
@@ -7042,7 +7082,7 @@ function nextDueDosesSingle(
       // IMMEDIATE owns an order-time opportunity outside this clock visitor.
       const admission = includesImmediate ? undefined : clockAdmission;
       visitClockOccurrences(repeat, expanded, cadenceAnchor, from, effectiveOrderedAt, courseEnd,
-        timeZone, effectiveLimit, dayFilter, enforceDayFilter, calendarDays, (zoned, origins) =>
+        timeZone, effectiveLimit, dayFilter, enforceDayFilter, calendarDays, eventSourceDayEnd, (zoned, origins) =>
           collectClockCandidate(zoned, timeZone, seen, results, effectiveLimit, admission, origins),
         structuralOpening, clockOrigin, calendarEligibility,
         (options as PhaseCountOptions).deferredCalendarAllowances,
@@ -7080,6 +7120,7 @@ function nextDueDosesSingle(
       to: courseEnd ?? undefined,
       orderedAt: effectiveOrderedAt,
       eligibleFrom: structuralOpening,
+      eventSourceDayEnd,
       calendarEligibility,
       deferredCalendarAllowances: (options as PhaseCountOptions).deferredCalendarAllowances,
       countedActualTimes: (options as PhaseCountOptions).countedActualTimes,
@@ -7112,7 +7153,8 @@ function nextDueDosesSingle(
         configured,
         enforceDayFilter ? dayFilter : undefined,
         undefined,
-        emit
+        emit,
+        eventSourceDayEnd
       );
     }
     if (clocks.length === 0) return [];
@@ -7185,7 +7227,8 @@ function derivePriorCountFromHistory(
   from: Date,
   timeZone: string,
   clockOrigin?: Date,
-  calendarEligibility?: (date: Date) => boolean
+  calendarEligibility?: (date: Date) => boolean,
+  eventSourceDayEnd?: Date
 ): number {
   if (from <= orderedAt) {
     return 0;
@@ -7219,7 +7262,7 @@ function derivePriorCountFromHistory(
   };
   const waking = generateWakingHoursIntervalSeries(timing, repeat, config, orderedAt,
     orderedAt, from, timeZone, normalizedCount ?? 100000, dayFilter,
-    enforceDayFilter, calendarDays, { clockOrigin, calendarEligibility });
+    enforceDayFilter, calendarDays, { clockOrigin, calendarEligibility, eventSourceDayEnd });
   if (waking) return waking.length;
   // The caller has already selected the later order/bounds origin, exactly
   // as future interval enumeration does. Earlier bounds cannot spend slots
@@ -7267,12 +7310,13 @@ function derivePriorCountFromHistory(
             expanded,
             calendarDays,
             false,
-            enforceDayFilter ? dayFilter : undefined
+            enforceDayFilter ? dayFilter : undefined,
+            undefined, undefined, eventSourceDayEnd
           ).length
         );
       }
       visitClockOccurrences(repeat, expanded, cadenceAnchor, orderedAt, orderedAt, from,
-        timeZone, normalizedCount ?? 1, dayFilter, enforceDayFilter, calendarDays, at => {
+        timeZone, normalizedCount ?? 1, dayFilter, enforceDayFilter, calendarDays, eventSourceDayEnd, at => {
           recordCandidate(at);
           return normalizedCount !== undefined && seen.size >= normalizedCount;
         }, undefined, clockOrigin, calendarEligibility);
@@ -7315,6 +7359,7 @@ function derivePriorCountFromHistory(
       to: from,
       orderedAt,
       calendarEligibility,
+      eventSourceDayEnd,
       limit: normalizedCount ?? 31 * 365,
       defaultClock: inferredLocalClock(orderedAt, timeZone),
       calendarDays,
@@ -7335,7 +7380,8 @@ function derivePriorCountFromHistory(
           clocks,
           calendarDays,
           configured,
-          enforceDayFilter ? dayFilter : undefined
+          enforceDayFilter ? dayFilter : undefined,
+          undefined, undefined, eventSourceDayEnd
         );
       if (count === 0) return generated.length;
       for (const candidate of generated) recordCandidate(candidate);
@@ -7537,7 +7583,8 @@ function generateFrequencyPerPeriodSeries<T extends Occurrence = string>(
   configuredClock = false,
   dayFilter?: Set<string>,
   calendarEligibility?: (at: Date, periodDays: number) => boolean,
-  emit?: FrequencyOccurrence<T>
+  emit?: FrequencyOccurrence<T>,
+  eventSourceDayEnd?: Date
 ): T[] {
   const frequency = positiveInteger(repeat.frequency);
   const period = positiveNumber(repeat.period);
@@ -7629,6 +7676,7 @@ function generateFrequencyPerPeriodSeries<T extends Occurrence = string>(
   while (
     results.length < effectiveLimit &&
     guard < maxCycles &&
+    (!eventSourceDayEnd || startOfLocalDay(cycleStart, timeZone) < eventSourceDayEnd) &&
     (!upperBound ||
       (earliestDayShift ? addLocalDays(cycleStart, earliestDayShift, timeZone) : cycleStart) < upperBound ||
       elapsedRange && cycleStart.getTime() + elapsedRange.low < upperBound.getTime())
@@ -7725,6 +7773,8 @@ function generateFrequencyPerPeriodSeries<T extends Occurrence = string>(
         (!shiftedClock && !elapsedEvent && (candidate < cycleStart || candidate >= cycleEnd)) ||
         (orderedAt && candidate < orderedAt) ||
         (upperBound && candidate >= upperBound) ||
+        (eventSourceDayEnd && candidate.getTime() -
+          (typeof origin === "object" ? origin.elapsedOffsetMinutes ?? 0 : 0) * 60000 >= eventSourceDayEnd.getTime()) ||
         (dayFilter && !dayFilter.has(getLocalWeekday(candidate, timeZone))) ||
         !matchesCalendarDaySelection(candidate, calendarDays, timeZone) ||
         (calendarEligibility && !calendarEligibility(candidate, spanDays))
@@ -7861,6 +7911,7 @@ type DayFilteredPeriodSeriesOptions = {
   limit: number;
   defaultClock?: string;
   calendarDays?: CalendarDaySelection;
+  eventSourceDayEnd?: Date;
 };
 /**
  * Expands weekly/monthly/yearly day-filtered schedules into concrete dose timestamps.
@@ -7880,13 +7931,13 @@ type DayFilteredPeriodSeriesOptions = {
 function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions): string[] {
   const { recurrence: repeat, timeZone, dayFilter, anchorDay, from, to,
     orderedAt, eligibleFrom, calendarEligibility, deferredCalendarAllowances, countedActualTimes,
-    inferPast, defaultFrequency, limit, defaultClock, calendarDays, clockAdmission } = options;
+    inferPast, defaultFrequency, limit, defaultClock, calendarDays, clockAdmission, eventSourceDayEnd } = options;
   if (limit <= 0) return [];
   const results: string[] = [];
   const seen = new Set<string>();
   visitClockOccurrences(repeat, [{ time: defaultClock ?? "08:00:00", dayShift: 0 }],
     anchorDay, from, orderedAt ?? null, to, timeZone, limit, dayFilter,
-    dayFilter.size > 0, calendarDays, at =>
+    dayFilter.size > 0, calendarDays, eventSourceDayEnd, at =>
       collectClockCandidate(at, timeZone, seen, results, limit, clockAdmission),
     eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes, inferPast, defaultFrequency, clockAdmission);
   return results;
@@ -7939,7 +7990,7 @@ function visitClockOccurrences(
   repeat: CanonicalRecurrence, expanded: readonly ClockEntry[], cadenceAnchor: Date,
   from: Date, orderedAt: Date | null, courseEnd: Date | null | undefined,
   timeZone: string, effectiveLimit: number, dayFilter: Set<string>, enforceDayFilter: boolean,
-  calendarDays: CalendarDaySelection | undefined, emit: (at: Date, origins?: DueDoseOrigin[]) => boolean,
+  calendarDays: CalendarDaySelection | undefined, eventSourceDayEnd: Date | undefined, emit: (at: Date, origins?: DueDoseOrigin[]) => boolean,
   eligibleFrom?: Date, clockOrigin?: Date, calendarEligibility?: (date: Date) => boolean,
   deferredCalendarAllowances?: CalendarFrequencyAllowances,
   countedActualTimes?: ReadonlySet<number>, inferPast = true,
@@ -8093,11 +8144,13 @@ function visitClockOccurrences(
   } : undefined;
   let serial = 0;
   let iterations = 0;
-  const scanEnd = courseEnd && elapsedRange
-    ? new Date(courseEnd.getTime() - elapsedRange.low) : courseEnd;
+  const scanEnd = earlierDate(
+    courseEnd && elapsedRange ? new Date(courseEnd.getTime() - elapsedRange.low) : courseEnd ?? null,
+    eventSourceDayEnd ?? null);
   const maxIterations = calendarScanLimit(currentDay, scanEnd, effectiveLimit, repeat) + Math.max(0, -firstShift);
   while (
     iterations < maxIterations &&
+    (!eventSourceDayEnd || currentDay < eventSourceDayEnd) &&
     (endTime === undefined || (elapsedRange ? Math.min(
       (firstShift < 0 ? addLocalDays(currentDay, firstShift, timeZone) : currentDay).getTime(),
       currentDay.getTime() + elapsedRange.low
@@ -8136,7 +8189,8 @@ function visitClockOccurrences(
         resolved = [];
         for (const entry of expanded) {
           const date = resolveExpandedTime(currentDay, entry, timeZone);
-          if (date) {
+          if (date && (!eventSourceDayEnd ||
+              date.getTime() - (entry.elapsedOffsetMinutes ?? 0) * 60000 < eventSourceDayEnd.getTime())) {
             resolved.push(date);
             if (entry.origins) selectedOrigins?.set(date, entry.origins);
           }
@@ -8145,7 +8199,8 @@ function visitClockOccurrences(
       }
       for (let index = 0; index < (resolved?.length ?? expanded.length); index++) {
         const zoned = resolved ? resolved[index] : resolveExpandedTime(currentDay, expanded[index], timeZone);
-        if (!zoned) continue;
+        if (!zoned || !resolved && eventSourceDayEnd &&
+            zoned.getTime() - (expanded[index].elapsedOffsetMinutes ?? 0) * 60000 >= eventSourceDayEnd.getTime()) continue;
         const at = zoned.getTime();
         if (endTime !== undefined && at >= endTime) {
           // This branch already emits in order; only a queue may retain earlier events.
@@ -8212,7 +8267,8 @@ function countScheduleEvents(
   derivePriorCount = true,
   eligibleFrom?: Date,
   clockOrigin?: Date,
-  countedActualTimes?: ReadonlySet<number>
+  countedActualTimes?: ReadonlySet<number>,
+  eventSourceDayEnd?: Date
 ): number {
   const timing = dosage.schedule;
   const repeat = executionRecurrence(timing, config);
@@ -8232,7 +8288,7 @@ function countScheduleEvents(
   const calendarDays = resolveCalendarDaySelection(repeat, clockOrigin ?? baseTime, timeZone);
   const priorCount =
     derivePriorCount && normalizedCount !== undefined && orderedAt && from > orderedAt
-      ? derivePriorCountFromHistory(dosage, timing, repeat, config, orderedAt, from, timeZone, clockOrigin)
+      ? derivePriorCountFromHistory(dosage, timing, repeat, config, orderedAt, from, timeZone, clockOrigin, undefined, eventSourceDayEnd)
       : explicitPriorCount;
   const countLimit =
     normalizedCount === undefined
@@ -8307,13 +8363,14 @@ function countScheduleEvents(
             expanded,
             calendarDays,
             false,
-            enforceDayFilter ? dayFilter : undefined
+            enforceDayFilter ? dayFilter : undefined,
+            undefined, undefined, eventSourceDayEnd
           ).length
         );
       }
       if (count >= countLimit) return count;
       visitClockOccurrences(repeat, expanded, cadenceAnchor, from, orderedAt, to,
-        timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, at => {
+        timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, eventSourceDayEnd, at => {
           recordCandidate(at);
           return count >= countLimit;
         }, eligibleFrom, clockOrigin, undefined, undefined, countedActualTimes, !dosage.asNeeded);
@@ -8360,6 +8417,7 @@ function countScheduleEvents(
       to,
       orderedAt,
       eligibleFrom,
+      eventSourceDayEnd,
       countedActualTimes,
       inferPast: !dosage.asNeeded,
       limit: hardLimit,
@@ -8384,7 +8442,8 @@ function countScheduleEvents(
         clocks,
         calendarDays,
         configured,
-        enforceDayFilter ? dayFilter : undefined
+        enforceDayFilter ? dayFilter : undefined,
+        undefined, undefined, eventSourceDayEnd
       );
       if (count === 0) return generated.length;
       for (const at of generated) recordCandidate(new Date(at));
@@ -9443,7 +9502,17 @@ function calculateTotalUnitsSingle(
   const baseCandidate = effectiveOrderedAt ?? nominalBoundsStart ??
     (admissionDisplacement ? new Date(countFrom.getTime() - admissionDisplacement) : countFrom);
   const baseTime = nominalBoundsStart && nominalBoundsStart > baseCandidate ? nominalBoundsStart : baseCandidate;
-  endDay = minDate(endDay, resolveRepeatDurationCapEnd(dosage, baseTime, timeZone, undefined, admissionDisplacement));
+  const eventSourceDayEnd = repeat?.courseLengthReference === "event-source-day"
+    ? (options as PhaseCountOptions).eventSourceDayEnd ??
+      resolveRepeatDurationCapEnd(dosage, baseTime, timeZone) ?? undefined
+    : undefined;
+  if (eventSourceDayEnd && !(options as PhaseCountOptions).eventSourceDayEnd)
+    options = Object.assign({}, options, { eventSourceDayEnd });
+  const durationHorizon = eventSourceDayEnd
+    ? eventSourceDayHorizon(dosage.schedule, eventSourceDayEnd, config)
+    : resolveRepeatDurationCapEnd(dosage, baseTime, timeZone);
+  endDay = minDate(endDay, durationHorizon && admissionDisplacement
+    ? new Date(durationHorizon.getTime() + admissionDisplacement) : durationHorizon);
   endDay = minDate(endDay, boundsPeriod.end);
   const needsFilteredEnumeration =
     dosage.conditionAllocationUnresolved ||
@@ -9588,7 +9657,8 @@ function calculateTotalUnitsSingle(
             (options as PhaseCountOptions).clockOrigin,
             (options as PhaseCountOptions).countedActualTimes ??
               (dosage.asNeeded && options.priorDoseTimes?.length ? new Set(options.priorDoseTimes.map(
-                value => coerceDate(value, "priorDoseTimes").getTime())) : undefined)
+                value => coerceDate(value, "priorDoseTimes").getTime())) : undefined),
+            eventSourceDayEnd
           );
   }
   if (countOnlyRange) {
@@ -10121,6 +10191,7 @@ function requireResolvedSuccessorSupplyWindow(
         ...options, from: member.eligibleFrom, orderedAt: member.recurrenceOrigin,
         priorCount: member.priorCount, countEligibilityStart: member.countEligibilityStart,
         eligibleFrom: member.allowanceStart, clockOrigin: member.clockOrigin,
+        eventSourceDayEnd: member.eventSourceDayEnd,
         candidateOnly: true, limit: 1
       };
       const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
@@ -10348,7 +10419,7 @@ function calculateCourseTotalUnits(
         schedule: { ...source.schedule, recurrence: { ...source.schedule?.recurrence,
           // Each collected window retains its original finite quota.
           count: undefined, countMax: undefined,
-          courseLength: undefined, courseLengthRange: undefined, calendarWindow: undefined } } };
+          courseLength: undefined, courseLengthRange: undefined, courseLengthReference: undefined, calendarWindow: undefined } } };
       const from = coerceDate(options.from, "from").getTime();
       const past: SupplyCapacityWindow[] = [], future: SupplyCapacityWindow[] = [];
       for (const window of plan.windows) {
@@ -10639,6 +10710,7 @@ function calculateCourseTotalUnits(
       memberOptions.from = begin > queryStart ? begin : queryStart;
       memberOptions.orderedAt = member.recurrenceOrigin;
       memberOptions.clockOrigin = member.clockOrigin;
+      memberOptions.eventSourceDayEnd = member.eventSourceDayEnd;
       memberOptions.eligibleFrom = member.allowanceStart;
       memberOptions.priorCount = member.priorCount;
       memberOptions.roundToMultiple = undefined;
@@ -10982,7 +11054,7 @@ function successorIntervalStart(
         const from = new Date(nominalPredecessor.getTime() + 1);
         let first: Date | undefined;
         visitClockOccurrences(repeat, expanded, cadenceAnchor, from, nominalPredecessor, nominalCalendarEnd,
-          zone, 1, dayFilter, enforceDayFilter, resolveCalendarDaySelection(repeat, cadenceAnchor, zone), at => {
+          zone, 1, dayFilter, enforceDayFilter, resolveCalendarDaySelection(repeat, cadenceAnchor, zone), undefined, at => {
             first = at;
             return true;
           }, from, clockOrigin);
@@ -10997,6 +11069,7 @@ function successorIntervalStart(
     const candidateRepeat = { ...repeat };
     candidateRepeat.courseLength = undefined;
     candidateRepeat.courseLengthRange = undefined;
+    candidateRepeat.courseLengthReference = undefined;
     candidateRepeat.count = undefined;
     candidateRepeat.countMax = undefined;
     candidateRepeat.sharedCount = undefined;
@@ -11094,7 +11167,7 @@ interface FiniteAdministrationResult {
 }
 function finiteAdministrationCompletion(
   dosage: CanonicalAdministration,
-  window: Pick<ResolvedAdministrationWindow, "recurrenceOrigin" | "eligibleFrom" | "endExclusive" | "countEligibilityStart" | "clockOrigin">,
+  window: Pick<ResolvedAdministrationWindow, "recurrenceOrigin" | "eligibleFrom" | "endExclusive" | "countEligibilityStart" | "clockOrigin" | "eventSourceDayEnd">,
   options: NextDueDoseOptions,
   zone: string,
   purpose: "exact" | "earliest" | "latest" = "exact",
@@ -11106,7 +11179,7 @@ function finiteAdministrationCompletion(
   if (count === undefined) return undefined;
   const durationRange = purpose !== "exact" ? readOccurrenceDurationRange(repeat) : undefined;
   if (purpose !== "exact" && !durationRange) return undefined;
-  const { recurrenceOrigin: start, clockOrigin, eligibleFrom, endExclusive, countEligibilityStart } = window;
+  const { recurrenceOrigin: start, clockOrigin, eventSourceDayEnd, eligibleFrom, endExclusive, countEligibilityStart } = window;
   // The enclosing course has already supplied the predecessor/cycle context
   // and resolved this component's cadence origin. Count only this local
   // execution copy, rather than reopening it as an isolated persisted row.
@@ -11155,6 +11228,7 @@ function finiteAdministrationCompletion(
     eligibleFrom,
     orderedAt: start,
     clockOrigin,
+    eventSourceDayEnd,
     priorCount: undefined,
     limit: remaining,
     // The resolved window owns this gate. A positive delay alone is not a

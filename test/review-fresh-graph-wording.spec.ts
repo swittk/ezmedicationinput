@@ -1825,3 +1825,818 @@ describe("FULL622223 qualified temporal Coding wording", () => {
     expect({ r5, r6 }).toStrictEqual(originals);
   });
 });
+
+
+describe("FULL622901 registered condition hook fallbacks", () => {
+  const cases: Array<{
+    id: string; locale: string; worseningHook: boolean; measurementHook: boolean;
+    expected: string; graph: CanonicalInstructionGraph; clauseLocalization?: boolean;
+  }> = [
+  {
+    "id": "worsening-leaf",
+    "locale": "qca",
+    "worseningHook": false,
+    "measurementHook": false,
+    "expected": "if dizziness worsens",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qca",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qca": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qca": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "role": AdviceArgumentRole.Condition,
+            "text": "dizziness worsens",
+            "normalized": "dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "i18n": {
+              "en": "dizziness",
+              "th": "เวียนศีรษะ",
+              "qca": "dizziness"
+            },
+            "aspect": "worsens"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "worsening-boolean",
+    "locale": "qcb",
+    "worseningHook": false,
+    "measurementHook": false,
+    "expected": "if dizziness worsens or rash worsens",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qcb",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qcb": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qcb": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "operator": "any",
+            "operands": [
+              {
+                "role": AdviceArgumentRole.Condition,
+                "text": "dizziness worsens",
+                "normalized": "dizziness",
+                "coding": {
+                  "system": "http://snomed.info/sct",
+                  "code": "404640003",
+                  "display": "Dizziness"
+                },
+                "i18n": {
+                  "en": "dizziness",
+                  "th": "เวียนศีรษะ",
+                  "qcb": "dizziness"
+                },
+                "aspect": "worsens"
+              },
+              {
+                "role": AdviceArgumentRole.Condition,
+                "text": "rash worsens",
+                "normalized": "rash",
+                "coding": {
+                  "system": "http://snomed.info/sct",
+                  "code": "271807003",
+                  "display": "Eruption of skin"
+                },
+                "i18n": {
+                  "en": "rash",
+                  "th": "ผื่น",
+                  "qcb": "rash"
+                },
+                "aspect": "worsens"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "worsening-authored-relation",
+    "locale": "qcc",
+    "worseningHook": false,
+    "measurementHook": false,
+    "expected": "if dizziness worsens while standing",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qcc",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qcc": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qcc": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "role": AdviceArgumentRole.Condition,
+            "text": "dizziness",
+            "normalized": "dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "i18n": {
+              "en": "dizziness",
+              "th": "เวียนศีรษะ",
+              "qcc": "dizziness"
+            },
+            "aspect": "worsens"
+          },
+          "text": "If dizziness worsens while standing"
+        }
+      ]
+    }
+  },
+  {
+    "id": "worsening-hook",
+    "locale": "qcd",
+    "worseningHook": true,
+    "measurementHook": false,
+    "expected": "if dizziness worsens",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qcd",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qcd": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qcd": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "role": AdviceArgumentRole.Condition,
+            "text": "dizziness",
+            "normalized": "dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "i18n": {
+              "en": "dizziness",
+              "th": "เวียนศีรษะ",
+              "qcd": "dizziness"
+            },
+            "aspect": "worsens"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "measurement-missing-hook",
+    "clauseLocalization": true,
+    "locale": "qce",
+    "worseningHook": false,
+    "measurementHook": false,
+    "expected": "if sbp below 90 mmhg",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qce",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qce": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qce": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "role": AdviceArgumentRole.Condition,
+            "text": "Low blood pressure",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP below 90 mmHg"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "measurement-hook",
+    "clauseLocalization": true,
+    "locale": "qcf",
+    "worseningHook": false,
+    "measurementHook": true,
+    "expected": "",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qcf",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qcf": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qcf": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "role": AdviceArgumentRole.Condition,
+            "text": "Low blood pressure",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP below 90 mmHg"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "measurement-selected-translation",
+    "clauseLocalization": true,
+    "locale": "qcg",
+    "worseningHook": false,
+    "measurementHook": false,
+    "expected": "if clinic threshold: sbp below 90 mmhg",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qcg",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qcg": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qcg": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "role": AdviceArgumentRole.Condition,
+            "text": "Low blood pressure",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP below 90 mmHg"
+            },
+            "i18n": {
+              "qcg": "Clinic threshold: SBP below 90 mmHg"
+            }
+          }
+        }
+      ]
+    }
+  }
+];
+  it.each(cases)("preserves the selected condition with $id", fixture => {
+    const english = getInstructionActionLocaleAdapter("en");
+    const provider = { ...english, locale: fixture.locale };
+    if (!fixture.worseningHook) delete provider.renderConditionWorsening;
+    if (!fixture.measurementHook) delete provider.renderConditionMeasurement;
+    registerInstructionActionLocaleAdapter(provider);
+    if (fixture.clauseLocalization) {
+      reviewRegisterClauseLocale622901({ locale: fixture.locale });
+      expect(reviewResolveClauseLocale622901(fixture.locale)?.locale).toBe(fixture.locale);
+    }
+    const input = [doseRow(fixture.graph)], original = structuredClone(input);
+    for (const { value } of independentViews(input)) {
+      const before = structuredClone(value);
+      const graph = importCanonicalCourse(value).stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.relations).toHaveLength(1);
+      expect(graph.relations![0].kind).toBe(AdviceRelation.If);
+      expect(graph.relations![0].condition).toMatchObject(fixture.graph.relations![0].condition!);
+      const text = formatSig(value, "long", { locale: fixture.locale, realizationMode: "normalized" });
+      expect(text.toLowerCase()).toContain("contact the clinic");
+      if (fixture.id === "measurement-hook")
+        expect(text).toMatch(/\bif\s+SBP\s*<\s*(?<![\d.])90(?!\d|\.\d)\s*mmHg\b/iu);
+      else expect(text.toLowerCase()).toContain(fixture.expected);
+      expect(nextDueDoses(value, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      expect(value).toStrictEqual(before);
+    }
+    expect(input).toStrictEqual(original);
+  });
+});
+
+
+// FULL622901 companions: the clause locale and action adapter are independently registered.
+import {
+  registerSigLocalization as reviewRegisterClauseLocale622901,
+  resolveSigLocalization as reviewResolveClauseLocale622901
+} from "../src/index";
+
+describe("FULL622901 registered clause locale worsening companions", () => {
+  const cases: Array<{
+    id: string; locale: string; worseningHook: boolean; measurementHook: boolean;
+    expected: string; graph: CanonicalInstructionGraph; clauseLocalization: boolean;
+  }> = [
+  {
+    "id": "registered-worsening-leaf",
+    "locale": "qra",
+    "worseningHook": false,
+    "measurementHook": false,
+    "expected": "if dizziness worsens",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qra",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qra": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qra": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "role": AdviceArgumentRole.Condition,
+            "text": "dizziness worsens",
+            "normalized": "dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "i18n": {
+              "en": "dizziness",
+              "th": "เวียนศีรษะ",
+              "qra": "dizziness"
+            },
+            "aspect": "worsens"
+          }
+        }
+      ]
+    },
+    "clauseLocalization": true
+  },
+  {
+    "id": "registered-worsening-boolean",
+    "locale": "qrb",
+    "worseningHook": false,
+    "measurementHook": false,
+    "expected": "if dizziness worsens or rash worsens",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qrb",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qrb": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qrb": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "operator": "any",
+            "operands": [
+              {
+                "role": AdviceArgumentRole.Condition,
+                "text": "dizziness worsens",
+                "normalized": "dizziness",
+                "coding": {
+                  "system": "http://snomed.info/sct",
+                  "code": "404640003",
+                  "display": "Dizziness"
+                },
+                "i18n": {
+                  "en": "dizziness",
+                  "th": "เวียนศีรษะ",
+                  "qrb": "dizziness"
+                },
+                "aspect": "worsens"
+              },
+              {
+                "role": AdviceArgumentRole.Condition,
+                "text": "rash worsens",
+                "normalized": "rash",
+                "coding": {
+                  "system": "http://snomed.info/sct",
+                  "code": "271807003",
+                  "display": "Eruption of skin"
+                },
+                "i18n": {
+                  "en": "rash",
+                  "th": "ผื่น",
+                  "qrb": "rash"
+                },
+                "aspect": "worsens"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "clauseLocalization": true
+  },
+  {
+    "id": "registered-worsening-authored-relation",
+    "locale": "qrc",
+    "worseningHook": false,
+    "measurementHook": false,
+    "expected": "if dizziness worsens while standing",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qrc",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qrc": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qrc": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "role": AdviceArgumentRole.Condition,
+            "text": "dizziness",
+            "normalized": "dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "i18n": {
+              "en": "dizziness",
+              "th": "เวียนศีรษะ",
+              "qrc": "dizziness"
+            },
+            "aspect": "worsens"
+          },
+          "text": "If dizziness worsens while standing"
+        }
+      ]
+    },
+    "clauseLocalization": true
+  },
+  {
+    "id": "registered-worsening-hook",
+    "locale": "qrd",
+    "worseningHook": true,
+    "measurementHook": false,
+    "expected": "if dizziness worsens",
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "qrd",
+      "actions": [
+        {
+          "force": AdviceForce.Instruction,
+          "predicate": {
+            "lemma": "contact",
+            "semanticClass": "communication",
+            "display": "Contact",
+            "realizer": "object-duration",
+            "i18n": {
+              "th": "ติดต่อ",
+              "qrd": "Contact"
+            }
+          },
+          "args": [
+            {
+              "role": AdviceArgumentRole.Object,
+              "text": "the clinic",
+              "i18n": {
+                "th": "คลินิก",
+                "qrd": "the clinic"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 18
+          },
+          "sourceText": "Contact the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": AdviceRelation.If,
+          "toActionIndex": 0,
+          "condition": {
+            "role": AdviceArgumentRole.Condition,
+            "text": "dizziness",
+            "normalized": "dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "i18n": {
+              "en": "dizziness",
+              "th": "เวียนศีรษะ",
+              "qrd": "dizziness"
+            },
+            "aspect": "worsens"
+          }
+        }
+      ]
+    },
+    "clauseLocalization": true
+  }
+];
+  for (const fixture of cases) it("retains the trigger through " + fixture.id, () => {
+    const english = getInstructionActionLocaleAdapter("en");
+    const provider = { ...english, locale: fixture.locale };
+    if (!fixture.worseningHook) delete provider.renderConditionWorsening;
+    if (!fixture.measurementHook) delete provider.renderConditionMeasurement;
+    registerInstructionActionLocaleAdapter(provider);
+    reviewRegisterClauseLocale622901({ locale: fixture.locale });
+    expect(reviewResolveClauseLocale622901(fixture.locale)?.locale).toBe(fixture.locale);
+    expect(typeof getInstructionActionLocaleAdapter(fixture.locale).renderConditionWorsening === "function")
+      .toBe(fixture.worseningHook);
+    const input = [doseRow(fixture.graph)], original = structuredClone(input);
+    for (const { value } of independentViews(input)) {
+      const before = structuredClone(value);
+      const graph = importCanonicalCourse(value).stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.relations).toHaveLength(1);
+      expect(graph.relations![0].kind).toBe(AdviceRelation.If);
+      expect(graph.relations![0].condition).toMatchObject(fixture.graph.relations![0].condition!);
+      const text = formatSig(value, "long", { locale: fixture.locale, realizationMode: "normalized" });
+      expect(text.toLowerCase()).toContain("contact the clinic");
+      expect(text.toLowerCase()).toContain(fixture.expected);
+      expect(nextDueDoses(value, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      expect(value).toStrictEqual(before);
+    }
+    expect(input).toStrictEqual(original);
+  });
+});

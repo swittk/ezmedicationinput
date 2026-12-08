@@ -490,3 +490,120 @@ describe("FULL622223 normalized shared persistence observation keys", () => {
   });
 });
 
+
+
+import { compareDosages, type ParseOptions } from "../src";
+
+describe("FULL622901 selected persistence finding identity", () => {
+  const sourceCases = [
+  {
+    "id": "shared-or",
+    "source": "Take 1 tablet daily only when rash or itching persists",
+    "operator": "any"
+  },
+  {
+    "id": "explicit-or",
+    "source": "Take 1 tablet daily only when rash persists or itching persists",
+    "operator": "any"
+  },
+  {
+    "id": "shared-and",
+    "source": "Take 1 tablet daily only when rash and itching persists",
+    "operator": "all"
+  },
+  {
+    "id": "explicit-and",
+    "source": "Take 1 tablet daily only when rash persists and itching persists",
+    "operator": "all"
+  },
+  {
+    "id": "exact-coded-override",
+    "source": "Take 1 tablet daily only when rash persists or itching persists",
+    "operator": "any",
+    "options": {
+      "prnReasonMap": {
+        "rash persists": {
+          "text": "rash persists",
+          "coding": {
+            "system": "urn:clinic:findings",
+            "code": "persistent-rash",
+            "display": "Clinic persistent rash"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "exact-uncoded-override",
+    "source": "Take 1 tablet daily only when rash persists or itching persists",
+    "operator": "any",
+    "options": {
+      "prnReasonMap": {
+        "rash persists": {
+          "text": "rash persists"
+        }
+      }
+    }
+  }
+];
+  const sourceViews = (source: string, options?: ParseOptions) => {
+    const parsed = parseSig(source, options);
+    return { parsed, inputs: [parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)] };
+  };
+  it.each(["or", "and"] as const)("keeps explicit and shared %s persistence clinically equivalent", connector => {
+    const shared = sourceCases.find(item => item.id === "shared-" + connector)!;
+    const explicit = sourceCases.find(item => item.id === "explicit-" + connector)!;
+    const left = sourceViews(shared.source), right = sourceViews(explicit.source);
+    const originals = structuredClone([left, right]);
+    for (let index = 0; index < left.inputs.length; index++) {
+      for (const input of [left.inputs[index], right.inputs[index]]) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.predicate).toMatchObject({ kind: connector === "or" ? "any" : "all", conditions: [
+          { kind: "state", name: "rash persists", expected: true,
+            finding: { system: "http://snomed.info/sct", code: "271807003" } },
+          { kind: "state", name: "itching persists", expected: true,
+            finding: { system: "http://snomed.info/sct", code: "418363000" } }
+        ] });
+        for (const first of [false, true]) for (const second of [false, true]) {
+          expect(evaluateMedicationCondition(member.predicate!, { "rash persists": first, "itching persists": second }))
+            .toBe(connector === "or" ? first || second : first && second);
+        }
+      }
+      const comparison = compareDosages(left.inputs[index], right.inputs[index], { mode: "clinical" });
+      if (index === 2) {
+        expect(comparison).toMatchObject({ status: "indeterminate", differences: [{
+          path: "stages[0].administrations[0].condition[0].extension", reason: "unknown-content"
+        }] });
+        expect(comparison.differences).toHaveLength(1);
+        expect(comparison.differences[0].primary)
+          .toEqual(left.parsed.fhirNext.step?.[0].component?.[0].condition?.[0].extension);
+        expect(comparison.differences[0].other)
+          .toEqual(right.parsed.fhirNext.step?.[0].component?.[0].condition?.[0].extension);
+      } else {
+        expect(comparison).toEqual({ status: "equivalent", differences: [] });
+      }
+      const a = importCanonicalCourse(left.inputs[index]).stages[0].administrations[0].predicate!;
+      const b = importCanonicalCourse(right.inputs[index]).stages[0].administrations[0].predicate!;
+      if (!("conditions" in a) || !("conditions" in b)) throw new Error("Expected selected Boolean persistence guard");
+      expect(a.conditions[0]).toMatchObject({ text: "rash" });
+      expect(b.conditions[0]).toMatchObject({ text: "rash persists" });
+    }
+    expect([left, right]).toStrictEqual(originals);
+  });
+  it.each(["exact-coded-override", "exact-uncoded-override"])("keeps %s ahead of selected morphology", id => {
+    const fixture = sourceCases.find(item => item.id === id)!;
+    const observed = sourceViews(fixture.source, fixture.options), original = structuredClone(observed);
+    for (const input of observed.inputs) {
+      const predicate = importCanonicalCourse(input).stages[0].administrations[0].predicate!;
+      if (!("conditions" in predicate)) throw new Error("Expected selected Boolean persistence guard");
+      const first = predicate.conditions[0];
+      expect(first).toMatchObject({ kind: "state", name: "rash persists", expected: true, text: "rash persists" });
+      if (first.kind !== "state") throw new Error("Expected selected rash state");
+      if (id === "exact-coded-override")
+        expect(first.finding).toEqual({ system: "urn:clinic:findings", code: "persistent-rash", display: "Clinic persistent rash" });
+      else expect(first.finding).toBeUndefined();
+    }
+    expect(observed).toStrictEqual(original);
+  });
+});

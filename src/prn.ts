@@ -93,7 +93,7 @@ export function resolveWholePrnSymptom(text: string | undefined): SymptomDefinit
 /** A Coding label describes its focus, not an independently authored
  * complete reason. Only the same complete display/stock label can provide
  * fallback wording or translation. */
-function prnReasonCodingCoversText(reason: CanonicalPrnReasonExpr): boolean {
+export function prnReasonCodingCoversText(reason: CanonicalPrnReasonExpr): boolean {
   const coding = reason.coding;
   if (!coding) return false;
   const text = reason.text?.trim();

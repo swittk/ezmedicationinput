@@ -24,7 +24,7 @@ import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstr
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
-import { composeBodySiteNominalModifiers, resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
+import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteTextWithInheritedLaterality, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
@@ -877,7 +877,7 @@ function formatSite(
       const translatedSite = resolveBodySitePhrase(text, undefined, { allowTerminalModifierInheritance: true });
       if (translatedSite?.resolutionCanonical === sourceSite.resolutionCanonical) {
         const remaining = sourceSite.nominalModifiers.filter(modifier => (translatedSite.nominalModifiers?.indexOf(modifier) ?? -1) < 0);
-        if (remaining.length) text = composeBodySiteNominalModifiers(text, remaining) ?? authored;
+        if (remaining.length) text = getInstructionActionLocaleAdapter(locale).bodySiteNominalModifiers?.(text, remaining) ?? authored;
       }
     }
   }

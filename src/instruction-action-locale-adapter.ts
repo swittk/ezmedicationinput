@@ -197,17 +197,17 @@ export function localizedTemporalInstruction(
   const concept = getMedicationInstructionConcept(coding.code, coding.system);
   if (concept?.role !== AdviceArgumentRole.Time) return undefined;
   const selectedWording = localizedValue(instruction.i18n, locale);
+  const suppliedText = instruction.text ?? coding.display;
   // A concept identifies the time head, not every authored qualification.
   // Keep complete supplied wording when exact registered wording does not cover it.
   if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) {
     // An already governed head is complete wording only when the source has
     // no further qualification; keep its governor without realizing it twice.
     const selectedHead = isRegisteredTemporalInstructionText(selectedWording, concept);
-    if (instruction.text && selectedHead && !isRegisteredTemporalInstructionText(instruction.text, concept))
-      return { text: instruction.text, placement: "independent" };
+    if (suppliedText && selectedHead && !isRegisteredTemporalInstructionText(suppliedText, concept))
+      return { text: suppliedText, placement: "independent" };
     return { text: selectedWording, placement: selectedHead ? "inline" : "independent" };
   }
-  const suppliedText = instruction.text ?? (selectedWording ? undefined : coding.display);
   if (suppliedText && !isRegisteredTemporalInstructionText(suppliedText, concept))
     return { text: suppliedText, placement: "independent" };
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
@@ -520,7 +520,7 @@ export function instructionDirectivePrefixCoversSource(
  * belongs to a complete equivalent clock, not to the selected relative offset.
  * Other supplied Time wording remains authoritative. */
 function suppliedTimeAnchor(
-  label: string, normalized: string, locale: string, quantity?: AdviceArgument["quantity"]
+  label: string, normalized: string, locale: string, quantity?: AdviceArgument["quantity"], relation?: AdviceRelation
 ): string | undefined {
   const context = suppliedTimeContext(label, locale);
   const { tokens, limit } = context;
@@ -541,14 +541,27 @@ function suppliedTimeAnchor(
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
       ? label : undefined;
   }
-  const start = tokens[0] && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[0])) ? 1 : 0;
-  const clock = parseClockAt(tokens, start);
-  if (!clock || start + clock.tokens.length !== limit) return undefined;
+  // A registered relative governor may adjoin its clock. Segment that clock
+  // from its own source boundary: locale word segmentation can otherwise
+  // attach the hour to the governor and split the clock at its colon.
+  const governor = relation === AdviceRelation.Before || relation === AdviceRelation.After
+    ? localizeAdviceRelation(relation, locale, "temporal") : undefined;
+  const trimmedLabel = label.replace(/^\s+/, "");
+  const clockLabel = governor && trimmedLabel.toLowerCase().startsWith(governor.toLowerCase())
+    ? trimmedLabel.slice(governor.length).replace(/^\s+/, "") : label;
+  const clockContext = clockLabel === label ? context : suppliedTimeContext(clockLabel, locale);
+  const clockTokens = clockContext.tokens;
+  const lead = clockTokens[0] && normalizeTokenLower(clockTokens[0]);
+  const start = clockLabel === label && lead && (CLOCK_LEAD_TOKENS.has(lead) ||
+    (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      resolveActionRelationSurface(lead) === relation) ? 1 : 0;
+  const clock = parseClockAt(clockTokens, start, clockContext.limit);
+  if (!clock || start + clock.tokens.length !== clockContext.limit) return undefined;
   // Equivalent clock precision does not turn an anchor into complete Time wording.
   const expected = normalized.split(":");
   const same = clock.value === normalized || clock.value === normalized + ":00" ||
     clock.value.split(":").every((part, index) => Number(part) === Number(expected[index] ?? 0));
-  if (same) return start ? label.slice(tokens[start].sourceStart) : label;
+  if (same) return start ? clockLabel.slice(clockTokens[start].sourceStart) : clockLabel;
   // A lower-precision label does not discard nonzero seconds of its selected
   // clock. Distinct complete clock labels keep their existing source authority.
   const actual = clock.value.split(":");
@@ -664,7 +677,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       const supplied = requested ?? retained;
       const suppliedLocale = retained !== undefined ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
       const suppliedAnchor = supplied === anchor ? supplied
-        : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale, selected.quantity) : undefined;
+        : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale, selected.quantity, relation) : undefined;
       const rendered = supplied && supplied !== anchor && suppliedAnchor === undefined
         ? supplied : supplied !== undefined && requested === undefined ? undefined
           : getInstructionActionLocaleAdapter(c.locale).directTime?.(c.time, selected, relation, c.locale);
@@ -909,7 +922,7 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const supplied = localizedValue(selected.i18n, locale);
     const anchor = (supplied && supplied !== selected.normalized
-      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity) : undefined) ??
+      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation) : undefined) ??
       supplied ?? localizedTimeArgument(selected.normalized, locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) return ENGLISH_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
@@ -1118,7 +1131,7 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const supplied = localizedValue(selected.i18n, locale);
     const anchor = (supplied && supplied !== selected.normalized
-      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity) : undefined) ??
+      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation) : undefined) ??
       supplied ?? localizedTimeArgument(selected.normalized, locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) return THAI_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);

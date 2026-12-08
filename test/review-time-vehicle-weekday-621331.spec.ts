@@ -161,3 +161,37 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
     }
   });
 });
+
+
+describe("FULL622901 weekly clock observation", () => {
+  it("B11 retains the weekly weekday clock without an authored frequency", () => {
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { period: 1, periodUnit: FhirPeriodUnit.Week,
+        dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday, FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday],
+        timeOfDay: ["08:00:00"] } },
+      extension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+        extension: [{ url: "day", valueCode: "sat" }, { url: "day", valueCode: "sun" }] }]
+    };
+    for (const input of wireViews(row)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence).toMatchObject({
+        period: 1, periodUnit: "wk", clocks: ["08:00:00"], dayOfWeek: ["mon", "tue", "wed", "thu", "fri"]
+      });
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.excludedWeekdays).toEqual(["sat", "sun"]);
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(en).toMatch(style === "short" ? /08:00/u : /8:00 am/u);
+        expect(th).toContain("08:00");
+        for (const day of style === "short" ? ["Mon", "Tue", "Wed", "Thu", "Fri"]
+          : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) expect(en).toContain(day);
+        for (const day of ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์"]) expect(th).toContain(day);
+        expect(en).toContain("except Saturday and Sunday");
+        expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u);
+      }
+      expect(input).toStrictEqual(before);
+    }
+  });
+});

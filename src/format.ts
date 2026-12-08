@@ -1,3 +1,4 @@
+import { getPrimitiveTranslation } from "./fhir-translations";
 import { WORD_FREQUENCIES } from "./maps";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 
@@ -755,8 +756,9 @@ export function selectedCycleDayOneWording(
 ): { text?: string; sourceText?: string; retainedText?: string } {
   const event = cycle.dayOneEvent;
   const definition = event?.code && getMedicationInstructionConcept(event.code, event.system);
-  const translated = definition ? localizedValue(definition.i18n, locale) : undefined;
-  const label = definition ? translated ?? definition.display : event?.display?.trim();
+  const translated = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale) ??
+    (definition ? localizedValue(definition.i18n, locale) : undefined);
+  const label = translated ?? (definition ? definition.display : event?.display?.trim());
   const sourceText = cycle.dayOneSourceText?.trim();
   const definitionText = label && words.cycleDayOneDefinition?.(label);
   return { text: definitionText || sourceText, sourceText,

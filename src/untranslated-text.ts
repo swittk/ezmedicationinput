@@ -17,9 +17,9 @@ import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey,
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
-import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import { findSymptomDefinitionByCoding } from "./symptom-terminology";
-import { getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording } from "./prn";
+import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
@@ -34,7 +34,7 @@ import type {
 } from "./types";
 
 type Wording = CanonicalConcept & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
-type Kind = "advice" | "prn" | "method" | "site" | "route" | "concept";
+type Kind = "advice" | "prn" | "method" | "site" | "route" | "concept" | "activity";
 
 function compatibleLocale(source: string | undefined, target: string): boolean {
   const normalized = normalizeLocaleTag(source);
@@ -91,6 +91,9 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const codedText = !text && coding?.code ? getBodySiteText(coding) : undefined;
     definition = registered ?? (codedText ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(codedText)] : undefined);
     complete = Boolean(definition);
+  } else if (kind === "activity") {
+    definition = instructionConceptDefinitionForWording(text, coding);
+    complete = Boolean(definition);
   } else {
     const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
     const coded = coding?.code ? getMedicationInstructionConcept(coding.code, coding.system) : undefined;
@@ -103,7 +106,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     }
   }
   if (complete && (registeredTranslation(locale, definition?.i18n) ||
-      suppliedTranslation(locale, coding?._display, coding?.i18n))) return false;
+      suppliedTranslation(locale, coding?._display, coding?.i18n) &&
+        (kind !== "prn" || prnReasonCodingCoversText({ text, coding })))) return false;
   // A display translation belongs to the complete display, never to an added qualifier.
   if ((!text || text === coding?.display) &&
       suppliedTranslation(locale, coding?._display, coding?.i18n) &&
@@ -467,7 +471,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   for (const placement of a.schedule?.recurrence?.activityTiming ?? []) {
     const activity = placement.activity;
     if (untranslatedWording({ text: activity.text, coding: activity.coding ? [activity.coding] : undefined },
-        locale, "concept", activity.i18n, sourceLocale)) return true;
+        locale, "activity", activity.i18n, sourceLocale)) return true;
   }
   if (a.cycleDays) {
     const wording = selectedCycleDayOneWording(a.cycleDays, locale, resolveCourseLanguage(locale));

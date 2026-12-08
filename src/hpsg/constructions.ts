@@ -714,7 +714,7 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
           if (name !== predicate.name)
             definition = resolveSymptomDefinition(name, options?.prnReasonMap, options?.symptomMap);
         }
-        const coding = definition?.coding;
+        const coding = definition ? definition.coding : wording?.coding;
         if (coding?.system && coding.code) {
           const { system, code, version, display } = coding;
           // Finding lookup may normalize the nominal, but the observation key remains authored.

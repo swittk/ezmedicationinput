@@ -1121,9 +1121,9 @@ export function expandRegimenAdjustmentPhases(
             const oldEvents = schedule.when ?? [];
             if (oldEvents.indexOf(replacedEvent) >= 0) {
               const remaining = oldEvents.filter(event => event !== replacedEvent);
-              if (!remaining.length && !schedule.timeOfDay?.length) continue;
+              if (!remaining.length && !schedule.timeOfDay?.length && !schedule.eventAlternatives?.length) continue;
               schedule.when = remaining;
-              if (schedule.frequency === oldEvents.length && schedule.period === 1 &&
+              if (!schedule.eventAlternatives?.length && schedule.frequency === oldEvents.length && schedule.period === 1 &&
                   schedule.periodUnit === 'd') {
                 schedule.frequency = remaining.length;
                 // The surviving partition has its own cadence; the donor's
@@ -1143,6 +1143,7 @@ export function expandRegimenAdjustmentPhases(
               durationComparator: target.schedule?.durationComparator,
               durationMaxComparator: target.schedule?.durationMaxComparator,
               durationIsRange: target.schedule?.durationIsRange,
+              courseLengthReference: target.schedule?.courseLengthReference,
             });
             delete schedule.boundsStart; delete schedule.boundsEnd; delete schedule.calendarEvents;
             // Cloned continuation daughters take the explicit onset of THIS

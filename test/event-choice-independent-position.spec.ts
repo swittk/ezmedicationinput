@@ -1169,3 +1169,179 @@ describe("FULL621260 selected bound and option ownership", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+import { FhirPeriodUnit as q622901PeriodUnit } from "../src";
+
+describe("FULL622901 NEXT and authored option obligations", () => {
+  it("I01 retains the next-day dinner occurrence after its offset crosses midnight", () => {
+    const source = "Take 1 tablet the next day 30 minutes before or 1 hour after breakfast and dinner";
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    const native = parsed.meta.canonical.course!, projected = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors))
+        .toEqual([["ACM", "ACV"], ["PCM", "PCV"]]);
+      expect(members.map(member => member.schedule?.recurrence?.count)).toEqual([2, 2]);
+      const choice = members[1].choice!;
+      expect(choice).toBeDefined();
+      const options = {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 6, eventClock: { CM: "08:00", CV: "23:30" },
+        alternativeChoices: { [choice.groupId]: choice.branchId }
+      };
+      const expected = ["2027-01-02T09:00:00+00:00", "2027-01-03T00:30:00+00:00"];
+      expect(nextDueDosesDetailed(input, options).map(item => item.time)).toEqual(expected);
+      expect(nextDueDosesDetailed(input, { ...options, from: "2027-01-03T00:00:00Z" })
+        .map(item => item.time)).toEqual(expected.slice(1));
+      expect(nextDueDosesDetailed(input, { ...options, from: "2027-01-04T00:00:00Z" })).toEqual([]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4,
+        durationUnit: q622901PeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+
+  for (const [words, frequency] of [["daily", 1], ["twice daily", 2]] as const) {
+    it("B12 retains both predecessor options before applying " + words, () => {
+      const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast for 7 days, then take 2 tablets " + words + " at the same times";
+      const parsed = parseSig(source), original = structuredClone(parsed);
+      const native = parsed.meta.canonical.course!, projected = projectCanonicalCourse(native);
+      for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(2);
+        const first = course.stages[0].administrations, second = course.stages[1].administrations;
+        expect(first).toHaveLength(2);
+        expect(first.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["PCM"]]);
+        expect(first.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+        expect(first.map(member => member.amounts[0].quantity?.value)).toEqual([1, 1]);
+        expect(first[0].choice).toBeDefined(); expect(first[1].choice).toBeDefined();
+        expect(first[0].choice!.groupId).toBe(first[1].choice!.groupId);
+        expect(first[0].choice!.branchId).not.toBe(first[1].choice!.branchId);
+        expect(second).toHaveLength(frequency === 1 ? 2 : 1);
+        expect(second.every(member => member.schedule?.recurrence?.frequency === frequency &&
+          member.amounts[0].quantity?.value === 2)).toBe(true);
+        for (const [index, member] of first.entries()) {
+          const choice = member.choice!;
+          if (frequency === 1) expect(second[index].choice).toEqual(choice);
+          else {
+            expect(second[0].choice).toBeUndefined();
+            expect(second[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+          }
+          const options = {
+            orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-08T00:00:00Z",
+            timeZone: "UTC", eventClock: { CM: "08:00" }, limit: frequency,
+            alternativeChoices: { [choice.groupId]: choice.branchId },
+            config: { frequencyDefaults: { byCode: { BID: ["09:00", "17:00"] } } }
+          };
+          expect(nextDueDosesDetailed(input, options).map(item => item.time))
+            .toEqual((frequency === 1 ? [index ? "09:00" : "07:30"] : ["09:00", "17:00"])
+              .map(clock => "2027-01-08T" + clock + ":00+00:00"));
+        }
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(original);
+    });
+  }
+
+  for (const hours of [["08", "20"], ["08", "14", "20"]]) {
+    it("B13 spells the OR connector between every clock option " + hours.join("-"), () => {
+      const source = "รับประทาน 1 เม็ด เวลา " + hours.map(hour => Number(hour) + " นาฬิกา").join(" หรือ ");
+      const parsed = parseSig(source), original = structuredClone(parsed);
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(hours.length);
+        expect(new Set(members.map(member => member.choice?.groupId)).size).toBe(1);
+        expect(new Set(members.map(member => member.choice?.branchId)).size).toBe(hours.length);
+        for (const locale of ["en", "th"] as const) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          const prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
+          expect(text.split(prefix)).toHaveLength(2);
+          const body = text.split(prefix)[1];
+          const alternatives = body.split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+          expect(alternatives).toHaveLength(hours.length);
+          expect(body).not.toMatch(locale === "en" ? /\band\b/iu : /และ/u);
+          const english = { "08": "8:00 am", "14": "2:00 pm", "20": "8:00 pm" };
+          for (const [index, hour] of hours.entries())
+            expect(alternatives[index]).toContain(locale === "en" ? english[hour as keyof typeof english] : hour + ":00");
+        }
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(original);
+    });
+  }
+});
+
+
+import { EventTiming as q622901TimingEvent } from "../src";
+import type {
+  FhirDosage as Q622901R5Dosage,
+  FhirR6DosageInstruction as Q622901R6Instruction,
+} from "../src/types";
+
+describe("FULL622901 explicit source-day wire contract", () => {
+  it("I01 distinguishes marked source-day length from unmarked actual-time length on independent wire", () => {
+    const url = "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference";
+    const options = {
+      orderedAt: "2027-01-02T00:00:00Z", from: "2027-01-02T00:00:00Z",
+      timeZone: "UTC", limit: 6, eventClock: { CM: "08:00", CV: "23:30" },
+    };
+    const expected = ["2027-01-02T09:00:00+00:00", "2027-01-03T00:30:00+00:00"];
+    for (const mode of ["marked", "unmarked", "unknown", "missing-duration"] as const) {
+      const marker = mode === "unmarked" ? undefined : {
+        url, id: "independent-source-day-owner",
+        valueCode: mode === "unknown" ? "future-source-reference" : "event-source-day",
+      };
+      const timing = { repeat: {
+        count: 2, when: [q622901TimingEvent["After Breakfast"], q622901TimingEvent["After Dinner"]],
+        offset: 60,
+        ...(mode === "missing-duration" ? {} : {
+          boundsDuration: { value: 1, unit: "d", code: "d", system: "http://unitsofmeasure.org" },
+        }),
+        ...(marker ? { extension: [marker] } : {}),
+      } };
+      const doseAndRate = [{ doseQuantity: { value: 1, unit: "tab" } }];
+      const r5: Q622901R5Dosage[] = [{ timing, doseAndRate }];
+      const r6: Q622901R6Instruction = { step: [{ component: [{ timing, doseAndRate }] }] };
+      for (const wire of [r5, r6]) {
+        const originalWire = structuredClone(wire);
+        const native = importCanonicalCourse(wire), projected = projectCanonicalCourse(native);
+        if (marker) {
+          expect(projected.fhir[0].timing?.repeat?.extension).toContainEqual(marker);
+          expect(projected.fhirNext.step?.[0].component?.[0].timing?.repeat?.extension).toContainEqual(marker);
+        }
+        for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+          const original = structuredClone(input);
+          const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+          expect(recurrence?.anchors).toEqual(["PCM", "PCV"]);
+          expect(recurrence?.offset).toBe(60);
+          expect(recurrence?.count).toBe(2);
+          expect(recurrence?.courseLengthReference)
+            .toBe(mode === "marked" || mode === "missing-duration" ? "event-source-day" : undefined);
+          const supply = () => calculateTotalUnits({ dosage: input, ...options, durationValue: 4,
+            durationUnit: q622901PeriodUnit.Day });
+          if (mode === "missing-duration") {
+            for (const query of [() => nextDueDosesDetailed(input, options), supply]) {
+              let failure: unknown;
+              try { query(); } catch (error) { failure = error; }
+              expect(failure).toMatchObject({ code: "course-duration-unresolved" });
+            }
+          } else {
+            const due = mode === "marked" ? expected : expected.slice(0, 1);
+            expect(nextDueDosesDetailed(input, options).map(item => item.time)).toEqual(due);
+            expect(nextDueDosesDetailed(input, { ...options, from: "2027-01-03T00:00:00Z" })
+              .map(item => item.time)).toEqual(mode === "marked" ? expected.slice(1) : []);
+            expect(nextDueDosesDetailed(input, { ...options, from: "2027-01-04T00:00:00Z" })).toEqual([]);
+            expect(supply()).toMatchObject({ totalUnits: due.length, unit: "tab" });
+          }
+          expect(input).toStrictEqual(original);
+        }
+        expect(wire).toStrictEqual(originalWire);
+      }
+    }
+  });
+});

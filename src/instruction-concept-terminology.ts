@@ -322,6 +322,15 @@ export function medicationInstructionConceptCodings(
   }];
 }
 
+/** The selected Coding owns concept identity; a text match cannot replace an independent code. */
+export function instructionConceptDefinitionForWording(
+  text: string | undefined, coding: FhirCoding | undefined
+): MedicationInstructionConceptDefinition | undefined {
+  const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
+  const definition = coding?.code ? getMedicationInstructionConcept(coding.code, coding.system) : authored;
+  return text && authored?.code !== definition?.code ? undefined : definition;
+}
+
 /** Keep a selected qualifier while translating only registered whole-concept labels. */
 export function localizedInstructionConceptText(
   value: { text?: string; coding?: FhirCoding; i18n?: Record<string, string> },
@@ -336,9 +345,6 @@ export function localizedInstructionConceptText(
       getPrimitiveTranslation(value.coding?._display, locale);
     if (codingTranslation !== undefined) return codingTranslation;
   }
-  const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
-  const definition = value.coding?.code
-    ? getMedicationInstructionConcept(value.coding.code, value.coding.system) : authored;
-  if (text && authored?.code !== definition?.code) return text;
+  const definition = instructionConceptDefinitionForWording(text, value.coding);
   return localizedValue(definition?.i18n, locale) ?? definition?.display ?? text;
 }

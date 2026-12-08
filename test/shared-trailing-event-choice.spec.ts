@@ -667,3 +667,171 @@ describe("FULL621954 complete event choices and selective successor clocks", () 
     expect(parsed).toStrictEqual(saved);
   });
 });
+
+
+import { quantityFirstEventOffsetRule as q622901QuantityFirst } from "../src/hpsg/rules/timing-rules";
+import { ParserState as Q622901ParserState } from "../src/parser-state";
+import { tokenize as q622901Tokenize } from "../src/parser";
+import type { HpsgClauseContext as Q622901Context } from "../src/hpsg/rule-context";
+
+function q622901Views(parsed: ReturnType<typeof parseSig>) {
+  return [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
+}
+function q622901Alternatives(text: string, locale: "en" | "th") {
+  const prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
+  expect(text.split(prefix)).toHaveLength(2);
+  return text.split(prefix)[1].split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+}
+
+describe("FULL622901 complete timing and successor owners", () => {
+  it("B02 keeps the second shared quantity off the independently governed dinner", () => {
+    const source = "Take 1 tablet 30 minutes or 1 hour before breakfast, and after dinner";
+    const tokens = q622901Tokenize(source);
+    const context = { state: new Q622901ParserState(source, tokens), tokens, limit: tokens.length,
+      dateSpans: [], clinicalCache: {}, deps: {} } as Q622901Context;
+    const signs = tokens.flatMap((_, index) => q622901QuantityFirst().match(context, index));
+    const shared = signs.find(sign => sign.synsem.head.schedule?.eventAlternatives?.length === 2);
+    expect(shared).toBeDefined();
+    expect(shared!.synsem.head.schedule!.eventAlternatives).toEqual([
+      { when: ["ACM"], offset: 30 }, { when: ["ACM"], offset: 60 }
+    ]);
+    expect(signs.some(sign => sign.synsem.head.schedule?.offset === 60 &&
+      sign.synsem.head.schedule?.when?.some(event => event === "PCV"))).toBe(false);
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    for (const input of q622901Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const alternatives = members.filter(member => member.choice), independent = members.filter(member => !member.choice);
+      expect(alternatives).toHaveLength(2); expect(independent).toHaveLength(1);
+      expect(alternatives.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["ACM"]]);
+      expect(alternatives.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      expect(independent[0].schedule?.recurrence?.anchors).toEqual(["PCV"]);
+      expect(independent[0].schedule?.recurrence?.offset).toBeUndefined();
+      for (const [index, clock] of ["07:30", "07:00"].entries()) {
+        const choice = alternatives[index].choice!;
+        const options = { ...query, limit: 4, eventClock: { CM: "08:00", CV: "18:00" },
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(input, options).map(item => item.time)).toEqual([1, 2].flatMap(day => [
+          "2027-01-0" + day + "T" + clock + ":00+00:00", "2027-01-0" + day + "T18:00:00+00:00"
+        ]));
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 8, unit: "tab" });
+      }
+      expect(course.instruction).toBe(source); expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+    const standalone = parseSig("Take 1 tablet 1 hour before breakfast"), standaloneBefore = structuredClone(standalone);
+    for (const input of q622901Views(standalone)) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offset: 60 });
+      expect(members[0].choice).toBeUndefined();
+      expect(nextDueDosesDetailed(input, query).map(item => item.time))
+        .toEqual(["2027-01-01T07:00:00+00:00", "2027-01-02T07:00:00+00:00"]);
+      expect(input).toStrictEqual(before);
+    }
+    expect(standalone).toStrictEqual(standaloneBefore);
+  });
+
+  it("B03 retains the complete unmeasured alternative when event extents differ", () => {
+    const source = "Take 1 tablet before or after breakfast and bedtime";
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    for (const input of q622901Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].choice).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
+      expect(members[0].schedule?.recurrence?.clocks ?? []).toEqual([]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain("before or after breakfast and bedtime");
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(/frequency|timing|schedule/iu);
+      expect(course.instruction).toBe(source); expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+
+  it("B18 retains With and Before wording in the corresponding complete meal options", () => {
+    const source = "Take 1 tablet with or 30 minutes before breakfast and dinner";
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    for (const input of q622901Views(parsed)) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["CM", "CV"], ["ACM", "ACV"]]);
+      expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([undefined, 30]);
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const alternatives = q622901Alternatives(text, locale);
+        expect(alternatives).toHaveLength(2);
+        for (const option of alternatives) {
+          expect(option).toContain(locale === "en" ? "breakfast" : "อาหารเช้า");
+          expect(option).toContain(locale === "en" ? "dinner" : "อาหารเย็น");
+        }
+        expect(alternatives[0]).toMatch(locale === "en" ? /\bwith\b/iu : /พร้อม|ระหว่าง/u);
+        expect(alternatives[0]).not.toMatch(locale === "en" ? /\b(?:before|after)\b/iu : /ก่อน|หลัง/u);
+        expect(alternatives[1]).toMatch(locale === "en" ? /30\s+minutes\s+before\s+(?:breakfast|dinner)/iu : /ก่อนอาหาร(?:เช้า|เย็น)/u);
+        expect(alternatives[1]).toContain(locale === "en" ? "30 minutes" : "30 นาที");
+        expect(alternatives[1]).not.toMatch(locale === "en" ? /\b(?:after|with)\s+(?:breakfast|dinner)\b/iu : /หลังอาหาร(?:เช้า|เย็น)/u);
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+
+  it("B21 retains the right-eye exception inside each complete timing option", () => {
+    const source = "Instill 1 drop in both eyes 30 minutes before or 60 minutes after breakfast; if eye pain, omit the right eye.";
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    for (const input of q622901Views(parsed)) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(4);
+      expect(members.map(member => Boolean(member.predicate))).toEqual([false, false, true, true]);
+      expect(members.map(member => member.target?.coding?.[0].code))
+        .toEqual(["1290031003", "1290031003", "1290032005", "1290032005"]);
+      for (const locale of ["en", "th"] as const) {
+        const alternatives = q622901Alternatives(formatSig(input, "long", { locale, realizationMode: "normalized" }), locale);
+        expect(alternatives).toHaveLength(2);
+        for (const option of alternatives) {
+          expect(option).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
+          expect(option).toMatch(locale === "en"
+            ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu
+            : /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา/u);
+        }
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+
+  it("O02 preserves the breakfast options while replacing only the bedtime dose", () => {
+    const source = "1 tablet 30 minutes before or 1 hour after breakfast at bedtime for 7 days, then increase only the bedtime dose to 2 tablets for 7 days";
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    for (const input of q622901Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const first = course.stages[0].administrations.filter(member => member.choice);
+      const next = course.stages[1].administrations.filter(member => member.choice);
+      expect(first).toHaveLength(2); expect(next).toHaveLength(2);
+      expect(next.map(member => member.choice)).toEqual(first.map(member => member.choice));
+      expect(next.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["PCM"]]);
+      expect(next.map(member => member.amounts[0].quantity?.value)).toEqual([1, 1]);
+      for (const [index, member] of first.entries()) {
+        const choice = member.choice!;
+        const options = { ...query, limit: 6, eventClock: { CM: "08:00", HS: "22:00" },
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        for (const [day, bedtimeAmount] of [[1, 1], [8, 2]] as const) {
+          const due = nextDueDosesDetailed(input, { ...options, from: "2027-01-0" + day + "T00:00:00Z" })
+            .filter(item => item.time.startsWith("2027-01-0" + day + "T"));
+          expect(due.map(item => ({ clock: item.time.slice(11, 16), amount: item.administration.amounts[0].quantity?.value })))
+            .toEqual([{ clock: index ? "09:00" : "07:30", amount: 1 }, { clock: "22:00", amount: bedtimeAmount }]);
+        }
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 35, unit: "tab" });
+      }
+      expect(course.instruction).toBe(source); expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+});

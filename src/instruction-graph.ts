@@ -3113,13 +3113,14 @@ export function codedInstructionConditionDefinition(condition: AdviceArgument) {
   return definition && codingEquivalent(definition.coding, condition.coding) ? definition : undefined;
 }
 
-export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage): string | undefined {
+export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage,
+  retainSourceWording = false): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);
   if ("operator" in condition) {
     if (!words && !adapter.joinConditionOperands) return undefined;
     const parts: string[] = [];
     for (const operand of condition.operands) {
-      const text = realizeCodedCondition(operand, locale, words);
+      const text = realizeCodedCondition(operand, locale, words, retainSourceWording);
       if (!text) return undefined;
       parts.push("operator" in operand && operand.operator !== condition.operator ? "(" + text + ")" : text);
     }
@@ -3129,7 +3130,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   }
   if (condition.measurement) return localizedValue(condition.i18n, locale) ??
     (adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized)?.trim() ||
-      condition.text?.trim() || condition.normalized?.trim() || condition.measurement.text?.trim());
+      condition.measurement.text?.trim() || condition.text?.trim() || condition.normalized?.trim());
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;
   const selectedForm = localizedValue(condition.i18n, locale);
@@ -3143,7 +3144,9 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
     : translatedArgumentConcept(condition, locale);
   const text = adapter.renderConditionBody(base,
     condition.aspect === "worsens" ? undefined : selectedForm ?? registeredForm, condition.aspect === "persists");
-  return condition.aspect === "worsens" ? adapter.renderConditionWorsening?.(text) : text;
+  return condition.aspect === "worsens"
+    ? adapter.renderConditionWorsening?.(text) || (retainSourceWording ? condition.text.trim() : undefined)
+    : text;
 }
 
 
@@ -3212,7 +3215,8 @@ function localizeConditionRelationText(
     return separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
   if (text && instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))
     return separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
-  const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale);
+  const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale, undefined,
+    sourceLanguage === targetLanguage);
   if (predicate) {
     const body = separateTiming ? joinLocalizedTokens(targetLocale, [predicate, separateTiming])
       : timing ? joinLocalizedTokens(targetLocale, [predicate, realizeConditionTiming(timing, targetLocale)]) : predicate;

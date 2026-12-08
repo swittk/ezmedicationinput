@@ -765,3 +765,37 @@ describe("FULL622223 seconds-bearing phase adjustment targets", () => {
 });
 
 // End of the relocated FULL622223 seconds-bearing phase adjustment regressions.
+
+
+describe("FULL622901 complete Until clock wording", () => {
+  for (const fixture of [
+    { id: "clock", endpoint: "8 am", weekday: false, followed: false },
+    { id: "clock-weekday", endpoint: "8 am on Monday", weekday: true, followed: false },
+    { id: "clock-weekday-then-call", endpoint: "8 am on Monday", weekday: true, followed: true }
+  ]) {
+    it("B17 retains the clock in its Until clause " + fixture.id, () => {
+      const source = "Take 1 tablet until " + fixture.endpoint + (fixture.followed ? "; then call your doctor." : "");
+      const parsed = parseSig(source), original = structuredClone(parsed);
+      for (const input of views(parsed)) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const actions = course.stages.flatMap(stage => stage.administrations)
+          .flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+        const take = actions.find(action => action.predicate.lemma === "take")!;
+        expect(take).toBeDefined();
+        const endpoints = take.args.filter(argument => argument.relation === AdviceRelation.Until);
+        expect(endpoints).toHaveLength(1); expect(endpoints[0].text).toBe(fixture.endpoint);
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const until = text.match(/\buntil\b([^.;]*)/iu);
+        expect(until).not.toBeNull();
+        expect(until![1]).toMatch(/\b(?:08:00(?::00)?|8(?::00)?\s*am)\b/iu);
+        if (fixture.weekday) expect(until![1]).toMatch(/\bmonday\b/iu);
+        if (fixture.followed) {
+          expect(until![1]).not.toMatch(/\bcall\b/iu);
+          expect(text).toMatch(/\bcall\b[^.;]*doctor/iu);
+        }
+        expect(course.instruction).toBe(source); expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(original);
+    });
+  }
+});

@@ -1678,9 +1678,9 @@ function qualifiedEventAdviceForwardAt(
             evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
               spans: [{ ...span, text: context.state.input.slice(span.start, span.end) }] }]
           } };
-        // On a complete unqualified nominal, the same two selected relations
-        // supply ordinary event alternatives when no registered advice owns it.
-        if (!registered && shared)
+        // Preserve the complete authored alternative when relation extents
+        // differ; only shared unqualified daughters supply executable choices.
+        if (!registered)
           return { start: index, end: completeEnd, alternative: true,
             ...(executable ? { eventAlternatives: [{ when: left.timings }, { when: right.timings }] } : {}) };
       }
@@ -2655,7 +2655,13 @@ function measuredEventOffsetSign(
     const end = qualifiedMealStateNominalEnd(context.tokens, start, context.options, context.state.input);
     return end !== undefined && tokensAvailable(context, start, end - start) ? end : undefined;
   };
-  const events = relatedEventSpanAt(context, relationIndex + 1, relation, true, 1, undefined, qualifiedEndAt, Boolean(sharedQuantity));
+  const precedingConnective = context.tokens[start - 1];
+  const followsQuantityChoice = !sharedQuantity && precedingConnective &&
+    !context.state.consumed.has(precedingConnective.index) &&
+    coordinationConnectorKind(normalizeTokenLower(precedingConnective)) === "disjunction" &&
+    eventOffsetQuantityStartsEndingAt(context, start - 1).length > 0;
+  const events = relatedEventSpanAt(context, relationIndex + 1, relation, true, 1, undefined, qualifiedEndAt,
+    Boolean(sharedQuantity || followsQuantityChoice));
   if (!events) return undefined;
   if (events.hasQualifiedNominal) return authoredEventOffset(context, context.tokens.slice(start, events.next),
     "hpsg.lex.instruction.eventOffset.qualifiedNominal");

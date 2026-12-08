@@ -133,3 +133,24 @@ describe("FULL621954 complete clinical preview oracles", () => {
     expect(input).toStrictEqual(saved);
   });
 });
+
+
+describe("FULL622901 complete affirmative SBP call guards", () => {
+  it.each(forms)("binds the positive over-100 guard to every Call in %s", form => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast. If systolic BP is over 100, hold the before-breakfast dose and call the clinic. Swallow whole.";
+    const input = formOf(parseSig(source), form), saved = structuredClone(input);
+    const guard = /(?:if|when)\s+(?:your\s+)?(?:systolic\s+(?:BP|blood pressure)|SBP)\s+(?:is\s+)?(?:over|above|greater\s+than|>)\s*(?<![\d.])100(?!\d|\.\d)/iu.source;
+    const positive = new RegExp(guard, "iu");
+    expect("If SBP is over 100, call the clinic.").toMatch(positive);
+    expect("If SBP is not over 100, call the clinic.").not.toMatch(positive);
+    expect("If SBP is over 1000, call the clinic.").not.toMatch(positive);
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    for (const member of members) {
+      const text = formatSig({ kind: "course", stages: [{ administrations: [member] }] }, "long",
+        { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(new RegExp("(?:" + guard + "[^.;]*\\bcall the clinic\\b|\\bcall the clinic\\b[^.;]*" + guard + ")", "iu"));
+    }
+    expect(input).toStrictEqual(saved);
+  });
+});
