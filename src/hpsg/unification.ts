@@ -8,7 +8,7 @@ import { composeInstructionRelations, prepareInstructionRelationView, mergeInstr
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
-import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
+import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
@@ -549,9 +549,9 @@ function mergeInstructions(
   return result.length ? result : undefined;
 }
 
-/** A reference bond or a closed nonfinite complement belongs to the two
- * selected daughters. Compose its registered instruction witness here;
- * a later graph consumer only annotates that already selected group. */
+/** A reference bond, closed nonfinite complement or actual connector belongs
+ * to the two selected daughters. Compose its registered instruction witness
+ * here; a later graph consumer only annotates that already selected group. */
 function composeMaterialReferenceInstructions(
   left: HpsgSynsem, right: HpsgSynsem, actions: AdviceFrame[] | undefined,
   instructions: HpsgInstructionFeature[] | undefined, locale?: string
@@ -586,7 +586,13 @@ function composeMaterialReferenceInstructions(
     directive.complementSource.end === directive.frame.span.end;
   const leftComplement = left.valence.instructionDirectives?.find(closedComplement);
   const complement = leftComplement ?? right.valence.instructionDirectives?.find(closedComplement);
-  if (!bindings?.length && !complement) return undefined;
+  const hasJoint = left.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then) ||
+    right.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then) ||
+    left.cont.clinicalAdjunct?.programBoundary?.kind === AdviceRelation.Then ||
+    right.cont.clinicalAdjunct?.programBoundary?.kind === AdviceRelation.Then ||
+    left.valence.instructionCoordinations?.some(link => link.coordination === "conjunction") ||
+    right.valence.instructionCoordinations?.some(link => link.coordination === "conjunction");
+  if (!bindings?.length && !complement && !hasJoint) return undefined;
   let rows = bindings?.length ? instructions?.map(row => {
     let changed = false;
     const frames = row.frames?.map(frame => {
@@ -617,8 +623,34 @@ function composeMaterialReferenceInstructions(
       selectedActionOrigin(frame) === selectedActionOrigin(complement.frame)) && witness.some(frame =>
       (leftComplement ? rightActions : leftActions).some(value =>
         selectedActionOrigin(value) === selectedActionOrigin(frame)));
-    if (!referenced && !complemented) continue;
+    const owns = (values: readonly AdviceFrame[], frame: AdviceFrame) =>
+      values.some(value => selectedActionOrigin(value) === selectedActionOrigin(frame));
+    let joined = false;
+    if (hasJoint) for (const daughter of [left, right]) {
+      if (daughter.valence.instructionCoordinations?.some(link => link.coordination === "conjunction" &&
+          owns(witness, link.left) && owns(witness, link.right) &&
+          owns(leftActions, link.left) && owns(rightActions, link.right))) joined = true;
+      const boundary = (marker: NonNullable<HpsgSynsem["cont"]["instructionRelationMarkers"]>[number]) =>
+        marker.kind === AdviceRelation.Then &&
+        witness.some(frame => owns(leftActions, frame) && frame.span.end <= marker.sourceRange.start) &&
+        witness.some(frame => owns(rightActions, frame) && marker.sourceRange.end <= frame.span.start);
+      if (daughter.cont.instructionRelationMarkers?.some(boundary) ||
+          daughter.cont.clinicalAdjunct?.programBoundary && boundary(daughter.cont.clinicalAdjunct.programBoundary)) joined = true;
+    }
+    if (!referenced && !complemented && !joined) continue;
     const frames = witness.map(frame => selected[actions.indexOf(frame)]);
+    // A row can also own an independent coordinated prohibition. Carry its
+    // complete actual frame group; the existing coding consumer keeps every
+    // uncovered sibling rather than treating the code as the whole program.
+    if (joined) for (const row of rows ?? []) {
+      if (row.coding || row.i18n || row.unresolvedMaximum ||
+          !row.frames?.some(frame => owns(witness, frame))) continue;
+      const current = row.frames.map(frame => selected.find(value =>
+        selectedActionOrigin(value) === selectedActionOrigin(frame) && instructionFrameRefines(value, frame)));
+      if (current.some(frame => !frame)) continue;
+      for (const frame of current) if (frame && frames.indexOf(frame) < 0) frames.push(frame);
+    }
+    frames.sort((a, b) => a.span.start - b.span.start);
     const candidate: HpsgInstructionFeature = { text: definition.text, frames };
     const covered = rows?.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum &&
       instructionRefines(candidate, row));
@@ -626,10 +658,27 @@ function composeMaterialReferenceInstructions(
         row.frames?.some(value => selectedActionOrigin(value) === selectedActionOrigin(frame))))) continue;
     candidate.attachment = covered.some(row => row.attachment === "independent") ? "independent" : "administration";
     for (const row of covered) candidate.evidence = appendUniqueStructured(candidate.evidence, row.evidence);
+    const replacements: HpsgInstructionFeature[] = [];
+    if (frames.length > witness.length) {
+      // As in lexical partial-code composition, the registered witness owns
+      // only its frames. Keep every other actual row frame separately, in
+      // authored order, without changing its coordination or polarity.
+      candidate.frames = frames.filter(frame => owns(witness, frame));
+      let coded = false;
+      for (const frame of frames) {
+        if (owns(witness, frame)) {
+          if (!coded) { replacements.push(candidate); coded = true; }
+        } else {
+          const row = covered.find(row => row.frames?.some(value =>
+            selectedActionOrigin(value) === selectedActionOrigin(frame)))!;
+          replacements.push({ ...row, frames: [frame], text: realizeAdviceFramesText([frame]) ?? row.text });
+        }
+      }
+    } else replacements.push(candidate);
     let emitted = false;
     rows = rows!.reduce<HpsgInstructionFeature[]>((result, row) => {
       if (covered.indexOf(row) < 0) result.push(row);
-      else if (!emitted) { result.push(candidate); emitted = true; }
+      else if (!emitted) { result.push(...replacements); emitted = true; }
       return result;
     }, []);
   }

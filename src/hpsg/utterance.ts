@@ -285,7 +285,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
   // preceding phrase selects the scope; generic clause unification cannot.
   const type = calendar || course || instruction ? "head-marker-phrase" : "utterance-adjunct-phrase";
-  const markers = anatomical && left.synsem.cont.instructionRelationMarkers;
+  const markers = (anatomical || negative) && left.synsem.cont.instructionRelationMarkers;
   const boundary = markers && markers.length === 1 ? markers[0] : undefined;
   return { type, programBoundary: boundary, rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct" : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
@@ -302,7 +302,9 @@ function markedClauseAdjunct(
   if (!selected) return undefined;
   const { type, programBoundary } = selected;
   const synsem = programBoundary ? { ...right.synsem, cont: { ...right.synsem.cont,
-    clinicalAdjunct: { ...right.synsem.cont.clinicalAdjunct!, programBoundary } } } : right.synsem;
+    clinicalAdjunct: { ...right.synsem.cont.clinicalAdjunct,
+      localRanges: right.synsem.cont.clinicalAdjunct?.localRanges ?? [],
+      evidence: right.synsem.cont.clinicalAdjunct?.evidence ?? [], programBoundary } } } : right.synsem;
   const consumed = new Set(left.consumedTokenIndices);
   for (const index of right.consumedTokenIndices) consumed.add(index);
   const score = left.score + right.score + 1;
