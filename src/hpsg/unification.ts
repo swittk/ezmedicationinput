@@ -4258,6 +4258,15 @@ interface PreparedCombineDaughters {
   actionAdjunctTokens: readonly number[] | undefined;
 }
 
+/** Required typed operand classes of the existing schedule refinement constructors. */
+function hasScheduleRefinementOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  const leftSchedule = left.head.schedule, rightSchedule = right.head.schedule;
+  return Boolean(leftSchedule?.timeOfDay?.length || rightSchedule?.timeOfDay?.length ||
+    leftSchedule?.when?.length === 1 && rightSchedule?.when?.length === 1 ||
+    left.valence.temporal?.dailyFrequencyDefault || right.valence.temporal?.dailyFrequencyDefault ||
+    left.valence.temporal?.weeklySelectorFrequency || right.valence.temporal?.weeklySelectorFrequency);
+}
+
 function prepareComplexCombineDaughters(
   left: HpsgSign,
   right: HpsgSign,
@@ -4271,7 +4280,7 @@ function prepareComplexCombineDaughters(
       left.synsem.valence.instructionActions?.length || right.synsem.valence.instructionActions?.length
     ? opaqueInstructionDaughters(left, right, context.sourceText) : undefined;
   const refinement = opaque ? Object.assign({}, opaque, { refined: false as const, qualifiedDaypartTokens: undefined })
-    : (left.synsem.head.schedule?.timeOfDay?.length || right.synsem.head.schedule?.timeOfDay?.length)
+    : hasScheduleRefinementOperands(left.synsem, right.synsem)
       ? scheduleRefinementSynsems(left, right, context)
       : { left: left.synsem, right: right.synsem, refined: false as const, qualifiedDaypartTokens: undefined };
   const directives = left.synsem.valence.instructionDirectives?.length || right.synsem.valence.instructionDirectives?.length ||
@@ -4367,7 +4376,7 @@ function prepareCombineDaughters(
   const operation = selectedConstruction.construction.operation;
   if (requiresPreparationUse || operation !== "unify" ||
       ls.valence.opaqueInstruction || rs.valence.opaqueInstruction ||
-      ls.head.schedule?.timeOfDay?.length || rs.head.schedule?.timeOfDay?.length ||
+      hasScheduleRefinementOperands(ls, rs) ||
       ls.valence.site?.treatmentLocus || ls.head.dose?.actionBinding?.preparation ||
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||
