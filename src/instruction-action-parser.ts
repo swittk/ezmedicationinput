@@ -5431,8 +5431,19 @@ export function instructionActionLexicalCandidates(
         break;
       }
       const nextHead = heads[index];
+      // A temporal valence can select a coordinated nominal whose member also
+      // has an imperative spelling. Only complete typed daughters grant it.
+      const nominalMembers = nextHead && definition.argumentParser === "duration-activity" &&
+          activityRelationStart !== undefined &&
+          relationHasGrammarFeature(actionArgumentRelation(key(parts[activityRelationStart])), "timeComplement")
+        ? argumentCoordinationMembers(parts, activityRelationStart + 1, end) : undefined;
+      const governedList = nominalMembers?.some(member =>
+          member.start === index && member.end === nextHead!.argumentStart)
+        ? coordinatedTypedArgumentFromParts(parts, activityRelationStart! + 1, end,
+            sourceText, options, nominalMembers) : undefined;
       // A governed nominal keeps its extent; independent heads remain in the chart.
       if (nextHead && nextHead.actionStart > actionStart &&
+          governedList?.role !== AdviceArgumentRole.Substance &&
           !actionCandidateIsNominalComplement(parts, index, definition, options, argumentStart)) {
         // The same head may select a complete governed MIX nominal containing
         // this bare word. Keep that actual argument alternative as well as the
