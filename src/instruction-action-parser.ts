@@ -383,10 +383,14 @@ export function actionMatchAt(
             DOSE_UNIT_CONNECTORS.has(key(previous)) && CONNECTORS.has(key(previous)) ||
             instructionQuantityUnitAt(parts, index - 1, index, options) &&
               hasPrecedingMedicationAmount({ tokens: parts, options }, index) ||
-            medicationAmountAt({ tokens: parts, options }, index - 1)?.end === index);
+            medicationAmountAt({ tokens: parts, options }, index - 1)?.end === index ||
+            internalArgument(key(previous), previous.sourceText ?? previous.original, options)?.role === AdviceArgumentRole.Amount);
           // A verb with mixing valence selects the following material as its
           // argument. It modifies that material only as a registered nominal.
-          const materialNominal = nominalQuantity &&
+          // A declared qualitative Amount or accompaniment likewise selects
+          // the following Substance nominal; neither contributes a command.
+          const materialNominal = (nominalQuantity ||
+            relationHasSemanticClass(governingRelation, "accompaniment")) &&
             (nominal?.role === AdviceArgumentRole.Substance || definition.argumentParser !== "mix-substance") &&
             (internalArgument(key(next), next.original, options) ??
               resolveAdviceNominalArgument(key(next), next.original))?.role === AdviceArgumentRole.Substance;
