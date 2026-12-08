@@ -5620,7 +5620,18 @@ export function instructionActionLexicalCandidates(
     let governedNominal: ReturnType<typeof buildActionFrame>;
     let completedTime: ReturnType<typeof buildActionFrame>;
     let activityRelationStart: number | undefined;
+    const withholdingAlternative = !wholeNominal && definition.argumentParserConfig?.medicationConditionEffect === "withhold"
+      ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
+      : undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
+      // A registered alternative cue is a separate condition-marker daughter,
+      // outside this withholding target. The chart supplies its antecedent.
+      const alternative = withholdingAlternative?.exec(" " + sourceText.slice(parts[index].sourceStart));
+      if (alternative && alternative.index <= 1 &&
+          parts[index].sourceStart + alternative.index + alternative[0].length - 1 >= parts[index].sourceEnd) {
+        end = index;
+        break;
+      }
       // A registered phase operator after a coordinator closes the withholding
       // head. Its Amount and timing remain independent chart daughters.
       if (index > argumentStart &&
