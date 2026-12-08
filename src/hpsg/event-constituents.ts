@@ -27,7 +27,7 @@ import { quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentSpan, getProceduralFrames } from "./procedural-context";
 import {
   EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
-  coordinationConnectorKind, normalizeTokenLower, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
+  coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
   eventExpressionPartsAt, eventOffsetQuantityAt, isEventOffsetBoundLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation,
@@ -954,6 +954,12 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       const inner = right.synsem, temporal = inner.valence.temporal;
       const amount = temporal?.doseRanges?.length === 1 ? temporal.doseRanges[0] : undefined;
       const range = sourceRange(context, right.span.start, right.span.end);
+      // A complete registered Clock owns its numeric and meridiem/unit daughters.
+      // Their unitless numeric prefix cannot also close an administration endpoint.
+      const clock = !inner.head.dose!.unit &&
+        parseClockAt(context.tokens, right.span.start, right.span.end, context.state.consumed);
+      if (clock && clock.tokens.length === right.tokens.length &&
+          clock.tokens.every((token, index) => token === right.tokens[index])) return undefined;
       const ranges = [...(temporal?.doseRanges ?? []), ...(temporal?.recurrenceRanges ?? []),
         ...(temporal?.clocks?.map(clock => clock.sourceRange) ?? []),
         ...(inner.head.schedule?.sourceRanges ?? []),
