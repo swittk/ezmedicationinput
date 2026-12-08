@@ -145,6 +145,14 @@ function prnSequenceFragment(sign: HpsgSign): boolean {
   return condition ? closed({ ...sign, synsem: { ...s,
     valence: { ...s.valence, instructionCondition: undefined } } }) : closed(sign);
 }
+/** An explicit ADD with an authored Time can leave its Amount open. The
+ * complete predecessor phase, not the last partial daughter, owns that ellipsis. */
+function additionSequenceFragment(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  return !s.cont.utterance && s.cont.regimenAdjustment === "add" &&
+    !s.head.method && !s.head.dose && hasAnchors(s.head.schedule) && closed(sign);
+}
+
 /** Only an agreed actual Amount is inherited. Distinct parallel Amount owners
  * leave this successor's quantity open rather than selecting the last dose. */
 function selectPrnSequenceAmount(
@@ -198,6 +206,46 @@ function closePrnSequenceAmounts(value: HpsgUtterance): HpsgUtterance {
   }
   return members === value.members ? value : { ...value, members };
 }
+/** Close an omitted ADD Amount only at the complete native source mother.
+ * Retained administrations are copied from the entire actual predecessor phase. */
+function closeAdditionSequenceAmounts(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending || !value.members.some(member => member.synsem.cont.regimenAdjustment === "add" &&
+      !member.synsem.head.dose)) return value;
+  let members = value.members, links = value.links;
+  for (let index = 0; index < links.length; index++) {
+    const link = links[index], target = members[link.to], predecessor = members[link.from];
+    if (link.kind !== "sequence" || target.synsem.cont.regimenAdjustment !== "add" ||
+        target.synsem.head.dose || !hasAnchors(target.synsem.head.schedule)) continue;
+    const antecedents = members.filter((member, before) => before < link.to &&
+      member.phase === predecessor.phase && compatibleSequenceBranch(target, member));
+    const first = antecedents[0], amount = first?.synsem.head.dose;
+    const exactAmount = amount && typeof amount.value === "number" && amount.unit &&
+      !amount.range && !amount.comparator && !amount.clinicalQuantity && amount.divisionCount === undefined &&
+      antecedents.every(member => {
+        const dose = member.synsem.head.dose;
+        return administrationHeadCompatible(target.synsem, member.synsem) && dose &&
+          dose.value === amount.value && dose.unit === amount.unit && !dose.range &&
+          !dose.comparator && !dose.clinicalQuantity && dose.divisionCount === undefined;
+      });
+    let selected = selectPrnSequenceAmount(target, exactAmount ? [first] : [], predecessor);
+    selected = changedMember(selected, { ...selected.synsem,
+      cont: { ...selected.synsem.cont, regimenAdjustment: undefined } });
+    const retained = antecedents.map(prior => retainedAntecedent(prior, selected, "add", target.phase, context))
+      .filter((member): member is HpsgUtteranceMember => member !== undefined);
+    const offset = link.to, added = retained.length;
+    members = [...members.slice(0, offset), ...retained, selected, ...members.slice(offset + 1)];
+    links = links.map(edge => {
+      const from = edge.from >= offset ? edge.from + added : edge.from;
+      const to = edge.to >= offset ? edge.to + added : edge.to;
+      if (from === edge.from && to === edge.to) return edge;
+      const next = { ...edge, from, to }, proof = connectiveSigns.get(edge);
+      if (proof) connectiveSigns.set(next, proof);
+      return next;
+    });
+  }
+  return members === value.members ? value : { ...value, members, links };
+}
+
 /** A temporal alternative inherits its head from an actual Time-bearing daughter. */
 function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
   const synsem = member.synsem;
@@ -2940,6 +2988,7 @@ function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
   if (completeSource) {
+    value = closeAdditionSequenceAmounts(value, context);
     value = closePrnSequenceAmounts(value);
     value = closeRecipientDomainTimes(value, context);
     const selected = closeCoordinationCadence(value, context);
@@ -4037,6 +4086,7 @@ function join(
     recipientDomain = lateralResult.recipientDomain;
   }
   const prnEllipsis = connective.kind === "sequence" && prnSequenceFragment(memberSigns.get(successor)!);
+  const additionEllipsis = connective.kind === "sequence" && additionSequenceFragment(memberSigns.get(successor)!);
   const eventEllipsis = !successor.synsem.head.dose && !successor.synsem.head.method;
   const sequential = connective.kind === "sequence";
   const latestSuccessorSign = memberSigns.get(successor)!;
@@ -4053,7 +4103,7 @@ function join(
   }
   const recipientEllipsis = sequential && recipientFragment(latestSuccessorSign) &&
     Boolean(selectedRecipientDelay(predecessor, connective));
-  if (eventEllipsis && !prnEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
+  if (eventEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
   const separate = pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
@@ -4067,7 +4117,9 @@ function join(
   // Amount and Time remain the right daughter's values.
   for (let index = 0; index < rightMembers.length; index++) {
     const antecedent = index ? rightMembers[index - 1] : predecessor;
-    rightMembers[index] = prnEllipsis && index === 0
+    rightMembers[index] = additionEllipsis && index === 0
+      ? selectPrnSequenceAmount(rightMembers[index], [], predecessor)
+      : prnEllipsis && index === 0
       ? selectPrnSequenceAmount(rightMembers[index], a.members.filter(item => item.phase === predecessor.phase), predecessor)
       : inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
     if (eventEllipsis && index === 0 && connective.kind === "alternative")
@@ -4128,7 +4180,7 @@ function join(
     }
     if (allowance) rightMembers[0] = selectAllowance(rightMembers[0], donor, allowance);
   }
-  const operation = sequential ? successor.synsem.cont.regimenAdjustment : undefined;
+  const operation = sequential && !additionEllipsis ? successor.synsem.cont.regimenAdjustment : undefined;
   if (operation) {
     rightMembers = applyJoinRegimenAdjustment(a, predecessor, leftMembers, rightMembers, operation, phaseOffset, context);
   }
@@ -5284,7 +5336,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
         (lateralSiteFragment(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
-        (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) ? 4 : 0),
+        (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || additionSequenceFragment(sign) ? 4 : 0),
       adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || generalEventOperandClosed(sign)),
       terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
@@ -5415,7 +5467,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (connective && (administration(right) || eventFragment(right) ||
         connective.kind === "coordination" && lateralSiteFragment(right) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
-        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right)) ||
+        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || additionSequenceFragment(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
       // An independent or sequential daughter lies outside this consequent.
