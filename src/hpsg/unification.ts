@@ -1331,58 +1331,104 @@ function mergeSchedule(
   ) {
     return undefined;
   }
-  return {
-    attachmentClass: mergedClass,
-    eventAlternatives: left.eventAlternatives ?? right.eventAlternatives,
-    cycleDayConstraint: cycleConstraint,
-    sourceRanges: appendSourceRanges(left.sourceRanges, right.sourceRanges),
-    timingCode: mergeOptionalScalar(left.timingCode, right.timingCode),
-    timingReference: mergeOptionalScalar(left.timingReference, right.timingReference),
-    treatmentStartOffsetDays: mergeOptionalScalar(left.treatmentStartOffsetDays, right.treatmentStartOffsetDays),
-    phaseStartReference: mergeOptionalScalar(left.phaseStartReference, right.phaseStartReference),
-    count: mergeOptionalScalar(left.count, right.count),
-    countMax: mergeOptionalScalar(left.countMax, right.countMax),
-    duration: mergeOptionalScalar(left.duration, right.duration),
-    durationMax: mergeOptionalScalar(left.durationMax, right.durationMax),
-    durationUnit: mergeOptionalScalar(left.durationUnit, right.durationUnit),
-    durationComparator: mergeOptionalScalar(left.durationComparator, right.durationComparator),
-    durationMaxUnit: mergeOptionalScalar(left.durationMaxUnit, right.durationMaxUnit),
-    administrationDuration: mergeOptionalScalar(left.administrationDuration, right.administrationDuration),
-    administrationDurationMax: mergeOptionalScalar(left.administrationDurationMax, right.administrationDurationMax),
-    administrationDurationComparator: mergeOptionalScalar(left.administrationDurationComparator, right.administrationDurationComparator),
-    administrationDurationUnit: mergeOptionalScalar(left.administrationDurationUnit, right.administrationDurationUnit),
-    administrationDurationRange: left.administrationDurationRange ?? right.administrationDurationRange,
-    administrationOffsetMinutes: mergeOptionalScalar(
+  const result: HpsgScheduleFeature = { attachmentClass: mergedClass };
+  const eventAlternatives = left.eventAlternatives ?? right.eventAlternatives;
+  if (eventAlternatives !== undefined) result.eventAlternatives = eventAlternatives;
+  const cycleDayConstraint = cycleConstraint;
+  if (cycleDayConstraint !== undefined) result.cycleDayConstraint = cycleDayConstraint;
+  const sourceRanges = appendSourceRanges(left.sourceRanges, right.sourceRanges);
+  if (sourceRanges !== undefined) result.sourceRanges = sourceRanges;
+  const timingCode = mergeOptionalScalar(left.timingCode, right.timingCode);
+  if (timingCode !== undefined) result.timingCode = timingCode;
+  const timingReference = mergeOptionalScalar(left.timingReference, right.timingReference);
+  if (timingReference !== undefined) result.timingReference = timingReference;
+  const treatmentStartOffsetDays = mergeOptionalScalar(left.treatmentStartOffsetDays, right.treatmentStartOffsetDays);
+  if (treatmentStartOffsetDays !== undefined) result.treatmentStartOffsetDays = treatmentStartOffsetDays;
+  const phaseStartReference = mergeOptionalScalar(left.phaseStartReference, right.phaseStartReference);
+  if (phaseStartReference !== undefined) result.phaseStartReference = phaseStartReference;
+  const count = mergeOptionalScalar(left.count, right.count);
+  if (count !== undefined) result.count = count;
+  const countMax = mergeOptionalScalar(left.countMax, right.countMax);
+  if (countMax !== undefined) result.countMax = countMax;
+  const duration = mergeOptionalScalar(left.duration, right.duration);
+  if (duration !== undefined) result.duration = duration;
+  const durationMax = mergeOptionalScalar(left.durationMax, right.durationMax);
+  if (durationMax !== undefined) result.durationMax = durationMax;
+  const durationUnit = mergeOptionalScalar(left.durationUnit, right.durationUnit);
+  if (durationUnit !== undefined) result.durationUnit = durationUnit;
+  const durationComparator = mergeOptionalScalar(left.durationComparator, right.durationComparator);
+  if (durationComparator !== undefined) result.durationComparator = durationComparator;
+  const durationMaxUnit = mergeOptionalScalar(left.durationMaxUnit, right.durationMaxUnit);
+  if (durationMaxUnit !== undefined) result.durationMaxUnit = durationMaxUnit;
+  const administrationDuration = mergeOptionalScalar(left.administrationDuration, right.administrationDuration);
+  if (administrationDuration !== undefined) result.administrationDuration = administrationDuration;
+  const administrationDurationMax = mergeOptionalScalar(left.administrationDurationMax, right.administrationDurationMax);
+  if (administrationDurationMax !== undefined) result.administrationDurationMax = administrationDurationMax;
+  const administrationDurationComparator = mergeOptionalScalar(left.administrationDurationComparator, right.administrationDurationComparator);
+  if (administrationDurationComparator !== undefined) result.administrationDurationComparator = administrationDurationComparator;
+  const administrationDurationUnit = mergeOptionalScalar(left.administrationDurationUnit, right.administrationDurationUnit);
+  if (administrationDurationUnit !== undefined) result.administrationDurationUnit = administrationDurationUnit;
+  const administrationDurationRange = left.administrationDurationRange ?? right.administrationDurationRange;
+  if (administrationDurationRange !== undefined) result.administrationDurationRange = administrationDurationRange;
+  const administrationOffsetMinutes = mergeOptionalScalar(
       left.administrationOffsetMinutes, right.administrationOffsetMinutes
-    ),
-    relativeAdministrationInterval: left.relativeAdministrationInterval ?? right.relativeAdministrationInterval,
-    boundsStart: mergeOptionalScalar(left.boundsStart, right.boundsStart),
-    openEndedStart: left.openEndedStart ?? right.openEndedStart,
-    boundsEnd: mergeOptionalScalar(left.boundsEnd, right.boundsEnd),
-    frequency: mergeOptionalScalar(left.frequency, right.frequency),
-    frequencyWithinDay: left.frequencyWithinDay ?? right.frequencyWithinDay,
-    frequencyMax: mergeOptionalScalar(left.frequencyMax, right.frequencyMax),
-    period: mergeOptionalScalar(left.period, right.period),
-    periodMax: mergeOptionalScalar(left.periodMax, right.periodMax),
-    periodUnit: mergeOptionalScalar(left.periodUnit, right.periodUnit),
-    clockWindow: left.clockWindow ?? right.clockWindow,
-    weekdayOrdinal: mergeOptionalScalar(left.weekdayOrdinal, right.weekdayOrdinal),
-    offset: mergeOptionalScalar(left.offset, right.offset),
-    offsetMin: mergeOptionalScalar(left.offsetMin, right.offsetMin),
-    offsetMax: mergeOptionalScalar(left.offsetMax, right.offsetMax),
-    repeatCycle: left.repeatCycle ?? right.repeatCycle,
-    repeatCount: mergeOptionalScalar(left.repeatCount, right.repeatCount),
-    when: appendUnique(left.when, right.when),
-    dayOfWeek: appendUnique(left.dayOfWeek, right.dayOfWeek),
-    dayOfMonth: appendUnique(left.dayOfMonth, right.dayOfMonth),
-    timeOfDay: appendUnique(left.timeOfDay, right.timeOfDay),
-    calendarEvents: appendUniqueStructured(left.calendarEvents, right.calendarEvents),
-    activityTiming: appendUniqueStructured(left.activityTiming, right.activityTiming),
-    eventWindow: left.eventWindow ?? right.eventWindow,
-    occurrenceCap: left.occurrenceCap ?? right.occurrenceCap,
-    maxDosePerPeriod: appendUniqueStructured(left.maxDosePerPeriod, right.maxDosePerPeriod),
-    maxDosePerAdministration: appendUniqueStructured(left.maxDosePerAdministration, right.maxDosePerAdministration)
-  };
+    );
+  if (administrationOffsetMinutes !== undefined) result.administrationOffsetMinutes = administrationOffsetMinutes;
+  const relativeAdministrationInterval = left.relativeAdministrationInterval ?? right.relativeAdministrationInterval;
+  if (relativeAdministrationInterval !== undefined) result.relativeAdministrationInterval = relativeAdministrationInterval;
+  const boundsStart = mergeOptionalScalar(left.boundsStart, right.boundsStart);
+  if (boundsStart !== undefined) result.boundsStart = boundsStart;
+  const openEndedStart = left.openEndedStart ?? right.openEndedStart;
+  if (openEndedStart !== undefined) result.openEndedStart = openEndedStart;
+  const boundsEnd = mergeOptionalScalar(left.boundsEnd, right.boundsEnd);
+  if (boundsEnd !== undefined) result.boundsEnd = boundsEnd;
+  const frequency = mergeOptionalScalar(left.frequency, right.frequency);
+  if (frequency !== undefined) result.frequency = frequency;
+  const frequencyWithinDay = left.frequencyWithinDay ?? right.frequencyWithinDay;
+  if (frequencyWithinDay !== undefined) result.frequencyWithinDay = frequencyWithinDay;
+  const frequencyMax = mergeOptionalScalar(left.frequencyMax, right.frequencyMax);
+  if (frequencyMax !== undefined) result.frequencyMax = frequencyMax;
+  const period = mergeOptionalScalar(left.period, right.period);
+  if (period !== undefined) result.period = period;
+  const periodMax = mergeOptionalScalar(left.periodMax, right.periodMax);
+  if (periodMax !== undefined) result.periodMax = periodMax;
+  const periodUnit = mergeOptionalScalar(left.periodUnit, right.periodUnit);
+  if (periodUnit !== undefined) result.periodUnit = periodUnit;
+  const clockWindow = left.clockWindow ?? right.clockWindow;
+  if (clockWindow !== undefined) result.clockWindow = clockWindow;
+  const weekdayOrdinal = mergeOptionalScalar(left.weekdayOrdinal, right.weekdayOrdinal);
+  if (weekdayOrdinal !== undefined) result.weekdayOrdinal = weekdayOrdinal;
+  const offset = mergeOptionalScalar(left.offset, right.offset);
+  if (offset !== undefined) result.offset = offset;
+  const offsetMin = mergeOptionalScalar(left.offsetMin, right.offsetMin);
+  if (offsetMin !== undefined) result.offsetMin = offsetMin;
+  const offsetMax = mergeOptionalScalar(left.offsetMax, right.offsetMax);
+  if (offsetMax !== undefined) result.offsetMax = offsetMax;
+  const repeatCycle = left.repeatCycle ?? right.repeatCycle;
+  if (repeatCycle !== undefined) result.repeatCycle = repeatCycle;
+  const repeatCount = mergeOptionalScalar(left.repeatCount, right.repeatCount);
+  if (repeatCount !== undefined) result.repeatCount = repeatCount;
+  const when = appendUnique(left.when, right.when);
+  if (when !== undefined) result.when = when;
+  const dayOfWeek = appendUnique(left.dayOfWeek, right.dayOfWeek);
+  if (dayOfWeek !== undefined) result.dayOfWeek = dayOfWeek;
+  const dayOfMonth = appendUnique(left.dayOfMonth, right.dayOfMonth);
+  if (dayOfMonth !== undefined) result.dayOfMonth = dayOfMonth;
+  const timeOfDay = appendUnique(left.timeOfDay, right.timeOfDay);
+  if (timeOfDay !== undefined) result.timeOfDay = timeOfDay;
+  const calendarEvents = appendUniqueStructured(left.calendarEvents, right.calendarEvents);
+  if (calendarEvents !== undefined) result.calendarEvents = calendarEvents;
+  const activityTiming = appendUniqueStructured(left.activityTiming, right.activityTiming);
+  if (activityTiming !== undefined) result.activityTiming = activityTiming;
+  const eventWindow = left.eventWindow ?? right.eventWindow;
+  if (eventWindow !== undefined) result.eventWindow = eventWindow;
+  const occurrenceCap = left.occurrenceCap ?? right.occurrenceCap;
+  if (occurrenceCap !== undefined) result.occurrenceCap = occurrenceCap;
+  const maxDosePerPeriod = appendUniqueStructured(left.maxDosePerPeriod, right.maxDosePerPeriod);
+  if (maxDosePerPeriod !== undefined) result.maxDosePerPeriod = maxDosePerPeriod;
+  const maxDosePerAdministration = appendUniqueStructured(left.maxDosePerAdministration, right.maxDosePerAdministration);
+  if (maxDosePerAdministration !== undefined) result.maxDosePerAdministration = maxDosePerAdministration;
+  return result;
 }
 
 function sameCondition(left: HpsgConditionFeature | undefined, right: HpsgConditionFeature | undefined): boolean {
