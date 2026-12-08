@@ -12,6 +12,7 @@ import { LexKind, SurfaceTokenKind } from "./lexer/token-types";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import {
   getAdviceRelationDefinition,
+  getRelationSplitPrefixes,
   getBodySiteRelationRealization,
   getUniqueAdviceRelationByGrammarFeature,
   localizeAdviceRelation,
@@ -440,7 +441,7 @@ function suppliedTimeContext(label: string, locale: string) {
 }
 
 function suppliedTimeAnchor(
-  label: string, normalized: string, locale: string, quantity?: AdviceArgument["quantity"]
+  label: string, normalized: string, locale: string, quantity?: AdviceArgument["quantity"], relation?: AdviceRelation
 ): string | undefined {
   const context = suppliedTimeContext(label, locale);
   const { tokens, limit } = context;
@@ -461,8 +462,21 @@ function suppliedTimeAnchor(
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
       ? label : undefined;
   }
-  const start = tokens[0] && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[0])) ? 1 : 0;
+  const lead = tokens[0] && normalizeTokenLower(tokens[0]);
+  const start = lead && (CLOCK_LEAD_TOKENS.has(lead) ||
+    (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      resolveActionRelationSurface(lead) === relation) ? 1 : 0;
   const clock = parseClockAt(tokens, start);
+  if (!clock && !start && lead &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
+    // Only a registered compact governor matching the selected relation may
+    // expose its anchor. The same reader must consume the complete remainder.
+    for (const prefix of getRelationSplitPrefixes(locale)) {
+      if (lead.length > prefix.length && lead.startsWith(prefix) &&
+          resolveActionRelationSurface(prefix) === relation)
+        return suppliedTimeAnchor(label.slice(tokens[0].sourceStart + prefix.length), normalized, locale);
+    }
+  }
   if (!clock || start + clock.tokens.length !== limit) return undefined;
   // Equivalent clock precision does not turn an anchor into complete Time wording.
   const expected = normalized.split(":");
@@ -591,7 +605,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       const supplied = requested ?? retained;
       const suppliedLocale = retained !== undefined ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
       const suppliedAnchor = supplied === anchor ? supplied
-        : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale, selected.quantity) : undefined;
+        : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale, selected.quantity, relation) : undefined;
       const rendered = supplied && supplied !== anchor && suppliedAnchor === undefined
         ? supplied : supplied !== undefined && requested === undefined ? undefined
           : getInstructionActionLocaleAdapter(c.locale).directTime?.(c.time, selected, relation, c.locale);
@@ -834,7 +848,7 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const supplied = localizedValue(selected.i18n, locale);
     const anchor = (supplied && supplied !== selected.normalized
-      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity) : undefined) ??
+      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation) : undefined) ??
       supplied ?? localizedTimeArgument(selected.normalized, locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) return ENGLISH_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
@@ -1043,7 +1057,7 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const supplied = localizedValue(selected.i18n, locale);
     const anchor = (supplied && supplied !== selected.normalized
-      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity) : undefined) ??
+      ? suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation) : undefined) ??
       supplied ?? localizedTimeArgument(selected.normalized, locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) return THAI_COURSE.relativeEvent(time, anchor, relation === AdviceRelation.Before);
