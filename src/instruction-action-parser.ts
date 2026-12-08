@@ -4881,23 +4881,14 @@ function actionTailIsRegimenModifier(
        DOSE_TARGET_MERIDIEM_CLOCK_RANGES.has(token) ||
        (EVENT_TIMING_TOKENS[token] &&
         isMedicationDoseSlotNominal(parts.slice(argumentStart, index + 1).map(key), options)))) return false;
-  // A quantified ocular target belongs to its withholding nominal only
-  // beside an already explicit ocular dose and independent cadence. Retain
-  // the complete source for the Site grammar; standalone OD stays ambiguous.
+  // The registered ocular Site completes this head's own quantified target.
+  // Its clinical effect still requires the selected condition and antecedent;
+  // a prior lexical segment does not license the nominal's source extent.
   const targetSite = definition?.argumentParserConfig?.medicationConditionEffect
     ? getPrimarySiteMeaningCandidate(parts[index]) : undefined;
   if (targetSite?.route && OCULAR_ROUTE_CODES.has(targetSite.route)) {
     const target = medicationAmountAt({ tokens: parts, options, limit: index }, argumentStart);
-    if (target?.unit && target.end === index && !NON_OCULAR_DOSE_UNITS.has(target.unit)) {
-      const priorContext = { tokens: parts, options, limit: actionStart };
-      for (let start = 0; start < actionStart; start++) {
-        const prior = medicationAmountAt(priorContext, start);
-        if (!prior?.unit || prior.unit !== target.unit) continue;
-        const site = getPrimarySiteMeaningCandidate(parts[prior.end]);
-        if (site?.route && OCULAR_ROUTE_CODES.has(site.route) &&
-            cadenceNominalEnd(priorContext, prior.end + 1) !== undefined) return false;
-      }
-    }
+    if (target?.unit && target.end === index && !NON_OCULAR_DOSE_UNITS.has(target.unit)) return false;
   }
   // A procedural action's declared Time daughter has local scope; it cannot
   // become a second global medication administration event.

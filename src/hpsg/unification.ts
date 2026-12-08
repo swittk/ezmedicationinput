@@ -2568,6 +2568,19 @@ function unifyPreChecksAndConditions(
   const instructionWithholding = left.valence.instructionWithholding?.length && right.valence.instructionWithholding?.length
     ? [...left.valence.instructionWithholding, ...right.valence.instructionWithholding]
     : left.valence.instructionWithholding ?? right.valence.instructionWithholding;
+  // A selected withholding nominal owns its measured source as a target.
+  // The same occurrence cannot also publish an unbound administration Amount.
+  if (instructionWithholding?.length) for (const daughter of [left, right]) {
+    const dose = daughter.head.dose, sources = daughter.valence.temporal?.doseRanges;
+    if (!dose || dose.actionBinding || !sources?.length) continue;
+    if (instructionWithholding.some(member => !member.requiresNegation && member.target.dose &&
+        [left, right].some(owner => owner.valence.instructionActions?.some(action =>
+          selectedActionOrigin(action) === selectedActionOrigin(member.frame) &&
+          action.args.some(argument => argument.span &&
+            (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+            sources.every(source => argument.span!.start <= source.start && source.end <= argument.span!.end))))))
+      return undefined;
+  }
   return { left, right, instructionCondition, instructionConditionAntecedents, instructionWithholding, instructionReferences };
 }
 
