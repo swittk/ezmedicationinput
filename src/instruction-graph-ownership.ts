@@ -44,7 +44,7 @@ import {
 } from "./types";
 import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
 import { resolveBodySitePhrase } from "./body-site-grammar";
-import { localizedInstructionConceptText } from "./instruction-concept-terminology";
+import { argumentFromConceptDefinition, getMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
   frame: AdviceFrame,
@@ -771,6 +771,30 @@ export function timeArgumentCoversSingleScheduledEvent(
     timeArgumentCoveredBySchedule(frame, arg, clause, expression.timing));
 }
 
+/** The selected PRN occurrence already realizes its registered Needed condition.
+ * Other argument facts and independently authored conditions keep their wording. */
+function conditionCoveredBySelectedPrn(
+  argument: AdviceArgument, sourceFrame: AdviceFrame, clause: CanonicalSigClause
+): boolean {
+  const span = argument.span;
+  if (argument.role !== AdviceArgumentRole.Condition || argument.conceptId !== "needed" ||
+      !span || !clause.prn?.enabled || sourceFrame.args.indexOf(argument) < 0 ||
+      sourceFrame.polarity === AdvicePolarity.Negate || sourceFrame.modality !== undefined ||
+      sourceFrame.relation !== undefined ||
+      sourceFrame.force !== AdviceForce.Instruction && sourceFrame.force !== AdviceForce.Sequence) return false;
+  const graph = clause.instructionGraph;
+  const primary = graph?.primaryOwnership?.administrationActionIndex;
+  const head = graph?.primaryAdministrationSpan;
+  if (primary === undefined || graph!.actions[primary] !== sourceFrame || !head ||
+      sourceFrame.span.start > head.start || head.end > sourceFrame.span.end ||
+      sourceFrame.span.start > span.start || span.end > sourceFrame.span.end) return false;
+  // Independent wire inputs retain this primary relationship and current PRN
+  // fact without parser evidence. The complete registered argument owns coverage.
+  const definition = getMedicationInstructionConcept(argument.conceptId);
+  return Boolean(definition && preservesAdviceArgumentFacts(argument,
+    argumentFromConceptDefinition(definition, argument.text)));
+}
+
 export function primaryActionCoveredByCanonicalClause(
   frame: AdviceFrame,
   clause: CanonicalSigClause,
@@ -794,6 +818,7 @@ export function primaryActionCoveredByCanonicalClause(
     timeArgumentCoveredBySchedule(frame, arg, clause) ||
     (selectedClockArguments?.indexOf(arg) ?? -1) >= 0 ||
     mannerCoveredBySelectedInstruction(arg, sourceFrame, clause) ||
+    conditionCoveredBySelectedPrn(arg, sourceFrame, clause) ||
     argumentCoveredByCanonicalText(arg, clause) ||
     freeArgumentCoveredByCanonicalAdministration(arg, frame, clause, sourceFrame)
   );
