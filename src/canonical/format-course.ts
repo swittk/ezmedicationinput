@@ -21,6 +21,7 @@ import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compil
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics } from "../ir";
 import { equalStructuredValues } from "../stable-structure";
+import { authoredWarningOccurrence } from "../instruction-occurrence";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
@@ -1076,9 +1077,16 @@ function formatCanonicalBaseNative(
     a.siteReference ||
     a.excludedDates?.length ||
     a.excludedWeekdays?.length;
+  // Complete current syntax that owns the primary directions also owns the
+  // shared warning display. Its renderer records the actual occurrence before
+  // later members; incomplete or opaque primary text keeps the source fallback.
   if (source.provenance?.format !== "r6" && clause.sourceProjectionVerified !== false &&
       options?.realizationMode !== "normalized" && !a.predicate && !a.safety?.ifExceeded &&
-      a.text?.trim() && (maxima || rich)) {
+      a.text?.trim() && (maxima || rich) &&
+      !(displayedWarnings && source.syntax?.instructionGraph === clause.instructionGraph &&
+        clause.instructionGraph?.coverage?.complete && !clause.leftovers.length &&
+        administrationOwnsSourceDirections(source, clause.instructionGraph, a.text) &&
+        clause.instructionGraph.actions.some(action => authoredWarningOccurrence(action) !== undefined))) {
     if (authored && authored.text === a.text) authored.rendered = true;
     return a.text;
   }
@@ -1516,7 +1524,10 @@ export function formatCanonicalCourse(
   }
   // Each standalone/default callback view stays complete. The ordinary course
   // display shares only the same selected warning occurrence across its members.
-  const displayedWarnings = style === "long" && !customFormatter && oneOrCourse.instruction &&
+  // A parser display view can omit its source header for normalized wording;
+  // its syntax provenance still scopes the selected occurrence identities.
+  const displayedWarnings = style === "long" && !customFormatter &&
+    (oneOrCourse.instruction || oneOrCourse.provenance?.format === "syntax") &&
     (oneOrCourse.stages.length > 1 || oneOrCourse.stages.some(stage => stage.administrations.length > 1)) &&
     !oneOrCourse.stages.some(stage => stage.administrations.some(member => member.choice))
     ? new Set<string>() : undefined;
