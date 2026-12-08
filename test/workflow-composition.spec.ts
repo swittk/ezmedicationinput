@@ -566,8 +566,9 @@ describe("planner reuse of selected oral procedure evidence", () => {
     const source = "Gargle 10 mL BID for 30 seconds as needed for sore throat";
     const options = { locale: "en" };
     const plan = createBoundaryPlan(source, options);
-    expect(plan.metrics).toMatchObject({ actionScans: 1, clauseProbes: 0 });
     const state = takeBoundaryParsedState(plan, 0, source.length, source)!;
+    expect(plan.selectedHpsgSign).toBeDefined();
+    expect(state.selectedHpsgSign).toBe(plan.selectedHpsgSign);
     const program = getInstructionActionCandidates({ state, options });
     const [frame] = program.frames;
     expect(frame.sourceText).toBe("Gargle 10 mL BID for 30 seconds");
@@ -592,7 +593,7 @@ describe("planner reuse of selected oral procedure evidence", () => {
     const source = lead + consequent;
     const options = { locale: "en" };
     const raw = parseInstructionActionProgram(source, 0, options);
-    const state = parseClauseState(source, options, undefined, raw);
+    const state = parseClauseState(source, options);
     const scoped = getInstructionActionCandidates({ state, options });
     const span = { start: 0, end: source.length, text: source };
     expect(scoped.opaqueSpans).toEqual([span]);
@@ -603,11 +604,12 @@ describe("planner reuse of selected oral procedure evidence", () => {
   it.each([undefined, { locale: "" }])("takes full-source Thai tokens with locale options %o", options => {
     const source = "หยอดตาขวาครั้งละ 1 หยด ทุก 6 ชั่วโมง";
     const plan = createBoundaryPlan(source, options);
-    expect(plan.metrics.clauseProbes).toBe(0);
     const rewritten = source.replace("6", "8");
     expect(takeBoundaryParsedState(plan, 0, source.length, rewritten)).toBeUndefined();
 
     const state = takeBoundaryParsedState(plan, 0, source.length, source);
+    expect(plan.selectedHpsgSign).toBeDefined();
+    expect(state?.selectedHpsgSign).toBe(plan.selectedHpsgSign);
     expect(state?.primaryClause).toMatchObject({
       dose: { value: 1, unit: "drop" },
       route: { code: "54485002" },
