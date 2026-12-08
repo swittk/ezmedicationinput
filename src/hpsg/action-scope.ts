@@ -291,16 +291,35 @@ export function scopeScheduleConstraints(
  * Its actual argument remains the same across different binary associations. */
 export function bindSelectedRelativeClockDaughters(
   clocks: HpsgClockDaughter[] | undefined, actions: AdviceFrame[] | undefined,
-  method: HpsgMethodFeature | undefined, sourceText?: (start: number, end: number) => string
+  method: HpsgMethodFeature | undefined, sourceText?: (start: number, end: number) => string,
+  left?: HpsgSynsem["cont"], right?: HpsgSynsem["cont"]
 ): AdviceFrame[] | undefined {
   if (!clocks?.some(clock => clock.relation === "before" || clock.relation === "after") ||
-      !method?.sourceRange || actions?.length !== 1) return actions;
-  const owner = actions[0];
-  if (!selectedActionOwnsMethod(owner, method)) return actions;
-  let args = owner.args, end = owner.span.end;
+      !actions?.length || method && actions.length !== 1) return actions;
+  const boundaries = [...(left?.instructionRelationMarkers ?? []), ...(right?.instructionRelationMarkers ?? []),
+    ...(left?.instructionRelations ?? []), ...(right?.instructionRelations ?? [])];
+  const separates = (from: number, to: number) => boundaries.some(boundary =>
+    boundary.kind === AdviceRelation.Then && !boundary.implicit &&
+    from <= boundary.sourceRange.start && boundary.sourceRange.end <= to);
+  let selected = actions;
   for (const clock of clocks) {
-    if (clock.owner || clock.sourceRange.start < method.sourceRange.end ||
-        clock.relation !== "before" && clock.relation !== "after") continue;
+    if (clock.owner || clock.relation !== "before" && clock.relation !== "after") continue;
+    // A registered Action supplies its own head when there is no Method carrier.
+    const heads = selected.map(action => method
+      ? selectedActionOwnsMethod(action, method) ? method.sourceRange : undefined
+      : intrinsicActionDirective(action)?.head);
+    const candidates: number[] = [];
+    heads.forEach((head, index) => {
+      if (head && head.end <= clock.sourceRange.start &&
+          (method || !separates(head.end, clock.sourceRange.start))) candidates.push(index);
+    });
+    if (candidates.length !== 1) continue;
+    const index = candidates[0], owner = selected[index];
+    // A later explicit sequence may be composed before this Time complement.
+    // Its selected boundary must keep every other actual head beyond the Clock.
+    if (selected.length > 1 && !heads.every((head, other) => other === index || head &&
+        clock.sourceRange.end <= head.start && separates(clock.sourceRange.end, head.start))) continue;
+    let args = owner.args, end = owner.span.end;
     for (const argument of clock.arguments ?? []) {
       const span = argument.span;
       if (argument.role !== AdviceArgumentRole.Time || argument.relation !== clock.relation ||
@@ -310,12 +329,14 @@ export function bindSelectedRelativeClockDaughters(
       args.push(argument);
       end = Math.max(end, clock.sourceRange.end);
     }
+    if (args === owner.args) continue;
+    const span = { start: owner.span.start, end };
+    if (selected === actions) selected = actions.slice();
+    selected[index] = preserveSelectedActionOrigin(owner, {
+      ...owner, args, span, sourceText: sourceText?.(span.start, span.end) ?? owner.sourceText
+    });
   }
-  if (args === owner.args) return actions;
-  const span = { start: owner.span.start, end };
-  return [preserveSelectedActionOrigin(owner, {
-    ...owner, args, span, sourceText: sourceText?.(span.start, span.end) ?? owner.sourceText
-  })];
+  return selected;
 }
 
 /** Scope is selected from actual daughters, never from other lexical candidates. */

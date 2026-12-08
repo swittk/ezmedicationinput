@@ -6,7 +6,7 @@ import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionD
 import { selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScope, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { publishSelectedAdministrationAction, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -2252,8 +2252,10 @@ export function unifySynsem(
       : source.head.schedule;
   // The method's typed valence selects an occurrence duration before schedule
   // slots unify. Thus a later independent course bound retains its own slot.
+  const priorClockActions = instructionActions;
   if (!instructionCondition) instructionActions = bindSelectedRelativeClockDaughters(
-    temporalContext?.clocks, instructionActions, method, context.sourceText);
+    temporalContext?.clocks, instructionActions, method, context.sourceText, left.cont, right.cont);
+  const selectedClockActions = instructionActions !== priorClockActions ? instructionActions : undefined;
   let constraints = selectScheduleConstraintDaughters(temporalContext?.constraints, instructionActions, dose, method);
   const clocks = selectClockDaughters(temporalContext?.clocks, instructionActions, dose, method);
   let eventAnchors = selectDirectEventAnchors(temporalContext?.eventAnchors, eventSelections,
@@ -2633,7 +2635,7 @@ export function unifySynsem(
         marker.sourceRange.end === closedTemporalDelimiter.end));
     content.instructionRelationMarkers = remaining?.length ? remaining : undefined;
   }
-  const result: HpsgSynsem = {
+  let result: HpsgSynsem = {
     head: {
       method,
       route,
@@ -2657,6 +2659,12 @@ export function unifySynsem(
   if (siteRelativeMarker) result.cont.siteRelativeMarker = siteRelativeMarker;
   if (sitePredicate) result.cont.sitePredicate = sitePredicate;
   if (siteRestriction) result.cont.siteRestriction = siteRestriction;
+  // The selected Clock refines its current Action, including an Action-only head.
+  // Publish that same object through the existing Amount/directive carriers.
+  for (const frame of selectedClockActions ?? []) {
+    if (priorClockActions?.indexOf(frame) !== -1 || instructionActions?.indexOf(frame) === -1) continue;
+    result = publishSelectedAdministrationAction(result, method, frame, instructionActions!);
+  }
   return result;
 }
 
