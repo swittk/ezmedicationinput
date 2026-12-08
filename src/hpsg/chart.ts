@@ -629,18 +629,13 @@ function selectStagedBest<TContext extends HpsgChartContext>(
       if (bestOwned < upper.ownedSource) return false;
     } else {
       if (sourceUpper === undefined) {
-        const sourceEnvelope: Array<{ start: number; end: number }> = [];
-        for (const sign of signs) {
-          sourceEnvelope.push(...ownedClinicalSourceRanges(sign));
-          // The elementary family can share existing lexical Schedule evidence.
-          for (const evidence of sign.evidence) if (evidence.scheduleFields?.length) {
-            let first = Infinity, last = -1;
-            for (const index of evidence.tokenIndices) { first = Math.min(first, index); last = Math.max(last, index); }
-            if (context.tokens[first] && context.tokens[last]) sourceEnvelope.push({
-              start: context.tokens[first].sourceStart, end: context.tokens[last].sourceEnd });
-          }
-        }
-        sourceUpper = sourceLength(sourceEnvelope, context.tokens);
+        // A later native condition can own the hull of several selected daughters.
+        // Unknown primitive ownership is bounded by the actual context tokens,
+        // independently of which ranges are already owned before construction.
+        const first = context.tokens[0], last = context.tokens[limit - 1];
+        sourceUpper = first && last ? sourceLength([
+          { start: first.sourceStart, end: last.sourceEnd }
+        ], context.tokens) : 0;
       }
       if (bestOwned !== sourceUpper) return false;
     }
