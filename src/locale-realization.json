@@ -30,6 +30,21 @@
     "EVE": { "en": "the evening dose", "th": "มื้อเย็น" },
     "HS": { "en": "the bedtime dose", "th": "ยามื้อก่อนนอน" }
   },
+  "cadenceArguments": {
+    "QD": {"en": "once daily", "th": "วันละครั้ง"},
+    "BID": {"en": "twice daily", "th": "วันละ 2 ครั้ง"},
+    "TID": {"en": "three times daily", "th": "วันละ 3 ครั้ง"},
+    "QID": {"en": "four times daily", "th": "วันละ 4 ครั้ง"},
+    "QOD": {"en": "every other day", "th": "วันเว้นวัน"},
+    "Q1H": {"en": "every hour", "th": "ทุก 1 ชั่วโมง"},
+    "Q2H": {"en": "every 2 hours", "th": "ทุก 2 ชั่วโมง"},
+    "Q3H": {"en": "every 3 hours", "th": "ทุก 3 ชั่วโมง"},
+    "Q4H": {"en": "every 4 hours", "th": "ทุก 4 ชั่วโมง"},
+    "Q6H": {"en": "every 6 hours", "th": "ทุก 6 ชั่วโมง"},
+    "Q8H": {"en": "every 8 hours", "th": "ทุก 8 ชั่วโมง"},
+    "WK": {"en": "once weekly", "th": "สัปดาห์ละครั้ง"},
+    "MO": {"en": "once monthly", "th": "เดือนละครั้ง"}
+  },
   "timeArguments": {
     "CM": {
       "en": "breakfast",
