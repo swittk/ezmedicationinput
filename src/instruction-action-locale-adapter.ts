@@ -530,16 +530,20 @@ function suppliedTimeAnchor(
       return localizedTimeArgument(normalized, locale) ?? (CLOCK_ARGUMENT.test(normalized) ? normalized : undefined);
   }
   if (!CLOCK_ARGUMENT.test(normalized)) {
-    const event = eventTimingExpressionAt(tokens, 0);
+    const start = (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      resolveActionRelationSurface(normalizeTokenLower(tokens[0])) === relation ? 1 : 0;
+    const event = eventTimingExpressionAt(tokens, start);
     if (!event || event.timing !== normalized) return undefined;
-    if (event.length === limit) return label;
-    if (eventRelativeTimeAt({ tokens, limit }, 0)?.timing === normalized) return undefined;
+    const end = start + event.length;
+    const anchorLabel = start ? label.slice(tokens[start].sourceStart) : label;
+    if (end === limit) return anchorLabel;
+    if (eventRelativeTimeAt({ tokens, limit }, start)?.timing === normalized) return undefined;
     // A nominal's registered locative or accompaniment remains part of its
     // anchor. Other supplied wording can already express the complete Time.
-    const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[event.length]));
-    return event.length + 1 < limit &&
+    const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[end]));
+    return end + 1 < limit &&
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
-      ? label : undefined;
+      ? anchorLabel : undefined;
   }
   // A registered relative governor may adjoin its clock. Segment that clock
   // from its own source boundary: locale word segmentation can otherwise
@@ -638,8 +642,16 @@ export function retainedTimeArgumentWording(
 /** Consume the selected typed Time once; locale adapters own direct wording. */
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
-    if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
-    return c.selectedTime.text;
+    const context = suppliedTimeContext(c.selectedTime.text,
+      inferMedicationLocale(c.selectedTime.text) ?? c.locale);
+    const duration = clinicalDurationAt(context, 0, true);
+    // A duration daughter does not itself express the selected After relation.
+    // Complete authored Time wording retains its existing source authority.
+    if (!duration || duration.end !== context.limit || !c.selectedTime.quantity ||
+        !suppliedTimeDurationMatches(duration, c.selectedTime.quantity)) {
+      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      return c.selectedTime.text;
+    }
   }
   if (!c.time) return undefined;
   const relation = c.timeRelation;

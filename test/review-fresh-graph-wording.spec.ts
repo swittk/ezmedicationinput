@@ -2640,3 +2640,2567 @@ describe("FULL622901 registered clause locale worsening companions", () => {
     expect(input).toStrictEqual(original);
   });
 });
+
+
+import { parseSig as review623425Parse } from "../src/index";
+import { parseConditionExtension as review623425ParseCondition, buildConditionExtension as review623425BuildCondition } from "../src/instruction-graph-fhir";
+
+describe("FULL623425 complete Time and compound condition source", () => {
+  const fixtures: any[] = [
+    {"id":"before-relation-event","finding":"I03","kind":"time","title":"preserves measured event meaning before-relation-event","expectedEn":"15 minutes before the evening meal","expectedThai":"15 นาทีก่อนอาหารเย็น","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"before","r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"421718005","display":"Before - dosing instruction fragment"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"before the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"ก่อนอาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"421718005","display":"Before - dosing instruction fragment"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"before the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"ก่อนอาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"after-relation-event","finding":"I03","kind":"time","title":"preserves measured event meaning after-relation-event","expectedEn":"15 minutes after the evening meal","expectedThai":"15 นาทีหลังอาหารเย็น","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"after the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"หลังอาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"after the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"หลังอาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"before-complete-wording","finding":"I03","kind":"time","title":"preserves measured event meaning before-complete-wording","expectedEn":"15 minutes before the evening meal","expectedThai":"15 นาทีก่อนอาหารเย็น","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"before","r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"421718005","display":"Before - dosing instruction fragment"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"15 minutes before the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"15 นาทีก่อนอาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"421718005","display":"Before - dosing instruction fragment"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"15 minutes before the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"15 นาทีก่อนอาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"before-event-only","finding":"I03","kind":"time","title":"preserves measured event meaning before-event-only","expectedEn":"15 minutes before the evening meal","expectedThai":"15 นาทีก่อนอาหารเย็น","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"before","r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"421718005","display":"Before - dosing instruction fragment"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"อาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"421718005","display":"Before - dosing instruction fragment"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"อาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"negated-duration-only","finding":"I04","kind":"time","title":"preserves negated measured Time negated-duration-only","expectedEn":"after 15 minutes","expectedThai":"หลัง15 นาที","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","negative":true,"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"negated-complete-after","finding":"I04","kind":"time","title":"preserves negated measured Time negated-complete-after","expectedEn":"after 15 minutes","expectedThai":null,"expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","negative":true,"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"after 15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"after 15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"negated-complete-first-dose","finding":"I04","kind":"time","title":"preserves negated measured Time negated-complete-first-dose","expectedEn":"15 minutes after the first dose","expectedThai":null,"expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","negative":true,"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes after the first dose"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes after the first dose"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"compound-all","finding":"B02","kind":"compound","title":"retains compound condition Element ids all","wireCondition":{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-all"},"expectedIds":{"operator":"all","present":true,"value":"hold-criteria-all","children":[{"operator":"not","present":true,"value":"nested-not","children":[null]},null]},"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-all"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-all"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"compound-any","finding":"B02","kind":"compound","title":"retains compound condition Element ids any","wireCondition":{"url":"condition","extension":[{"url":"operator","valueCode":"any"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-not"},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-any"},"expectedIds":{"operator":"any","present":true,"value":"hold-criteria-any","children":[null,{"operator":"not","present":true,"value":"nested-not","children":[null]}]},"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","extension":[{"url":"operator","valueCode":"any"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-not"},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-any"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","extension":[{"url":"operator","valueCode":"any"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-not"},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-any"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"compound-not","finding":"B02","kind":"compound","title":"retains compound condition Element ids not","wireCondition":{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-all"},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-not"},"expectedIds":{"operator":"not","present":true,"value":"hold-criteria-not","children":[{"operator":"all","present":true,"value":"nested-all","children":[null,null]}]},"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-all"},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-not"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-all"},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-not"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"compound-idless","finding":"B02","kind":"compound","title":"retains compound condition Element ids idless","wireCondition":{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}]},"expectedIds":{"operator":"all","present":false,"value":null,"children":[null,null]},"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}]}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}]}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"until-clock","finding":"B13","kind":"until","title":"checks the complete Until morning clock clock","source":"Take 1 tablet until 8 am","endpoint":"8 am","weekday":false,"followed":false},
+    {"id":"until-clock-weekday","finding":"B13","kind":"until","title":"checks the complete Until morning clock clock-weekday","source":"Take 1 tablet until 8 am on Monday","endpoint":"8 am on Monday","weekday":true,"followed":false},
+    {"id":"until-clock-weekday-then-call","finding":"B13","kind":"until","title":"checks the complete Until morning clock clock-weekday-then-call","source":"Take 1 tablet until 8 am on Monday; then call your doctor.","endpoint":"8 am on Monday","weekday":true,"followed":true}
+  ];
+  const ids = (node: any): any => node && "operator" in node ? {
+    operator: node.operator, present: Object.prototype.hasOwnProperty.call(node, "sourceId"),
+    value: node.sourceId ?? null, children: node.operands.map(ids)
+  } : null;
+  for (const fixture of fixtures) it(fixture.title, () => {
+    const fixtureBefore = structuredClone(fixture);
+    const parsed = fixture.kind === "until" ? review623425Parse(fixture.source) : undefined;
+    const inputs = parsed ? [parsed.meta.canonical.course!, copy(parsed.fhir), copy(parsed.fhirNext)]
+      : [importCanonicalCourse(copy(fixture.r5)), copy(fixture.r5), copy(fixture.r6)];
+    if (fixture.kind === "compound") {
+      const condition = review623425ParseCondition(copy(fixture.wireCondition))!;
+      expect(ids(condition)).toStrictEqual(fixture.expectedIds);
+      expect(review623425BuildCondition(condition)).toStrictEqual(fixture.wireCondition);
+    }
+    for (const input of inputs) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.kind === "time") {
+        const frame = graph!.actions.find(action => action.predicate.lemma === "call")!;
+        const time = frame.args.find(argument => argument.role === AdviceArgumentRole.Time)!;
+        expect(time.relation).toBe(fixture.expectedRelation);
+        expect(time.quantity).toMatchObject(fixture.expectedQuantity);
+        expect(en.toLowerCase()).toContain(fixture.expectedEn);
+        expect(en.toLowerCase().match(/15 minutes/gu)).toHaveLength(1);
+        if (fixture.negative) expect(en.toLowerCase()).toContain("do not call the clinic");
+        if (fixture.expectedThai) expect(th).toContain(fixture.expectedThai);
+      } else if (fixture.kind === "compound") {
+        expect(ids(graph!.relations![0].condition)).toStrictEqual(fixture.expectedIds);
+        expect(graph!.relations![0].condition).toMatchObject({ sourceExtensions: [
+          { url: "urn:clinic:condition-note", valueString: "retain compound note" }
+        ] });
+      } else {
+        const take = graph!.actions.find(action => action.predicate.lemma === "take")!;
+        const endpoints = take.args.filter(argument => argument.relation === AdviceRelation.Until);
+        expect(endpoints).toHaveLength(1); expect(endpoints[0].text).toBe(fixture.endpoint);
+        const until = en.match(/\buntil\b([^.;]*)/iu);
+        expect(until).not.toBeNull();
+        const clock = fixture.weekday
+          ? /^\s*(?:08:00(?::00)?|8(?::00)?\s*am)\s+(?:on\s+)?monday(?:\s+orally)?\s*$/iu
+          : /^\s*(?:08:00(?::00)?|8(?::00)?\s*am)(?:\s+orally)?\s*$/iu;
+        expect(until![1]).toMatch(clock);
+        if (fixture.followed) expect(en).toMatch(/\bcall\b[^.;]*doctor/iu);
+      }
+      if (fixture.kind !== "until") {
+        expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(fixture).toStrictEqual(fixtureBefore);
+  });
+});
+
+
+import * as B10CodecAPI from "../src/index";
+describe("FULL623425 modeled R6 condition logic and retained source", () => {
+  const fixtures = [
+  {
+    "id": "known-state-wording",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "finding",
+                              "valueCoding": {
+                                "system": "http://snomed.info/sct",
+                                "code": "271807003",
+                                "display": "Eruption of skin"
+                              }
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": true,
+    "exact": "equivalent",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": false
+  },
+  {
+    "id": "known-measurement",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "measurement"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "SBP"
+                            },
+                            {
+                              "url": "operation",
+                              "valueCode": "lt"
+                            },
+                            {
+                              "url": "value",
+                              "valueDecimal": 90
+                            },
+                            {
+                              "url": "unit",
+                              "valueString": "mmHg"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "SBP below 90 mmHg"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "measurement"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "SBP"
+                            },
+                            {
+                              "url": "operation",
+                              "valueCode": "lt"
+                            },
+                            {
+                              "url": "value",
+                              "valueDecimal": 90
+                            },
+                            {
+                              "url": "unit",
+                              "valueString": "mmHg"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "SBP below 90 mmHg"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": true,
+    "exact": "equivalent",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": false
+  },
+  {
+    "id": "nested-unknown",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                },
+                                {
+                                  "url": "urn:clinic:note",
+                                  "valueString": "A"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                },
+                                {
+                                  "url": "urn:clinic:note",
+                                  "valueString": "B"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": false,
+    "exact": "different",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": false
+  },
+  {
+    "id": "primitive-annotation",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists",
+                                  "_valueString": {
+                                    "extension": [
+                                      {
+                                        "url": "urn:clinic:note",
+                                        "valueString": "A"
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists",
+                                  "_valueString": {
+                                    "extension": [
+                                      {
+                                        "url": "urn:clinic:note",
+                                        "valueString": "B"
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": false,
+    "exact": "different",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": false
+  },
+  {
+    "id": "coding-annotation",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin",
+                                    "extension": [
+                                      {
+                                        "url": "urn:clinic:note",
+                                        "valueString": "A"
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin",
+                                    "extension": [
+                                      {
+                                        "url": "urn:clinic:note",
+                                        "valueString": "B"
+                                      }
+                                    ]
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": false,
+    "exact": "different",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": false
+  },
+  {
+    "id": "quantity-annotation",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                },
+                                {
+                                  "url": "quantity",
+                                  "extension": [
+                                    {
+                                      "url": "value",
+                                      "valueDecimal": 2,
+                                      "id": "A"
+                                    },
+                                    {
+                                      "url": "unit",
+                                      "valueString": "dose"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                },
+                                {
+                                  "url": "quantity",
+                                  "extension": [
+                                    {
+                                      "url": "value",
+                                      "valueDecimal": 2,
+                                      "id": "B"
+                                    },
+                                    {
+                                      "url": "unit",
+                                      "valueString": "dose"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": false,
+    "exact": "different",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": false
+  },
+  {
+    "id": "duplicate-predicate-field",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            },
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            },
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": false,
+    "exact": "equivalent",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": false
+  },
+  {
+    "id": "second-logic-occurrence",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            },
+                            {
+                              "url": "urn:clinic:future",
+                              "valueString": "A"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            },
+                            {
+                              "url": "urn:clinic:future",
+                              "valueString": "B"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": false,
+    "exact": "different",
+    "unknownIndices": [
+      1
+    ],
+    "ownUndefined": false
+  },
+  {
+    "id": "malformed-missing-expected",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": false,
+    "exact": "equivalent",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": false
+  },
+  {
+    "id": "own-undefined-annotation",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin"
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": false,
+    "exact": "equivalent",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": true
+  },
+  {
+    "id": "known-translated-wording",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "finding",
+                              "valueCoding": {
+                                "system": "http://snomed.info/sct",
+                                "code": "271807003",
+                                "display": "Eruption of skin"
+                              }
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin",
+                                    "_display": {
+                                      "extension": [
+                                        {
+                                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                                          "extension": [
+                                            {
+                                              "url": "lang",
+                                              "valueCode": "th"
+                                            },
+                                            {
+                                              "url": "content",
+                                              "valueString": "มีผื่น"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin",
+                                    "_display": {
+                                      "extension": [
+                                        {
+                                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                                          "extension": [
+                                            {
+                                              "url": "lang",
+                                              "valueCode": "th"
+                                            },
+                                            {
+                                              "url": "content",
+                                              "valueString": "มีผื่น"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": true,
+    "exact": "equivalent",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": false
+  },
+  {
+    "id": "translated-unknown-sibling",
+    "left": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "finding",
+                              "valueCoding": {
+                                "system": "http://snomed.info/sct",
+                                "code": "271807003",
+                                "display": "Eruption of skin"
+                              }
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin",
+                                    "_display": {
+                                      "extension": [
+                                        {
+                                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                                          "extension": [
+                                            {
+                                              "url": "lang",
+                                              "valueCode": "th"
+                                            },
+                                            {
+                                              "url": "content",
+                                              "valueString": "มีผื่น"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "url": "urn:clinic:translation-note",
+                                          "valueString": "A"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "right": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tablet",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ],
+              "condition": [
+                {
+                  "text": "rash persists",
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+                      "extension": [
+                        {
+                          "url": "predicate",
+                          "extension": [
+                            {
+                              "url": "kind",
+                              "valueCode": "state"
+                            },
+                            {
+                              "url": "name",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "text",
+                              "valueString": "rash persists"
+                            },
+                            {
+                              "url": "expected",
+                              "valueBoolean": true
+                            },
+                            {
+                              "url": "wording",
+                              "extension": [
+                                {
+                                  "url": "role",
+                                  "valueCode": "condition"
+                                },
+                                {
+                                  "url": "text",
+                                  "valueString": "rash persists"
+                                },
+                                {
+                                  "url": "coding",
+                                  "valueCoding": {
+                                    "system": "http://snomed.info/sct",
+                                    "code": "271807003",
+                                    "display": "Eruption of skin",
+                                    "_display": {
+                                      "extension": [
+                                        {
+                                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                                          "extension": [
+                                            {
+                                              "url": "lang",
+                                              "valueCode": "th"
+                                            },
+                                            {
+                                              "url": "content",
+                                              "valueString": "มีผื่น"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "url": "urn:clinic:translation-note",
+                                          "valueString": "B"
+                                        }
+                                      ]
+                                    }
+                                  }
+                                },
+                                {
+                                  "url": "aspect",
+                                  "valueCode": "persists"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "known": false,
+    "exact": "different",
+    "unknownIndices": [
+      0
+    ],
+    "ownUndefined": false
+  }
+];
+  for (const fixture of fixtures) it("preserves the complete condition policy: " + fixture.id, () => {
+    const left = structuredClone(fixture.left) as B10CodecAPI.FhirR6DosageInstruction;
+    const right = structuredClone(fixture.right) as B10CodecAPI.FhirR6DosageInstruction;
+    if (fixture.ownUndefined) for (const input of [left, right])
+      input.step![0].component![0].condition![0].extension![0].id = undefined;
+    const before = structuredClone([left, right]);
+    const clinical = B10CodecAPI.compareDosages(left, right, { mode: "clinical" });
+    if (fixture.known) expect(clinical).toStrictEqual({ status: "equivalent", differences: [] });
+    else {
+      expect(clinical.status).toBe("indeterminate");
+      const opaque = clinical.differences.find(value => value.path === "stages[0].administrations[0].condition[0].extension");
+      expect(opaque?.reason).toBe("unknown-content");
+      expect(opaque?.primary).toStrictEqual(fixture.unknownIndices.map(index => left.step![0].component![0].condition![0].extension![index]));
+      expect(opaque?.other).toStrictEqual(fixture.unknownIndices.map(index => right.step![0].component![0].condition![0].extension![index]));
+    }
+    expect(B10CodecAPI.compareDosages(left, right, { mode: "custom", policy: { unknownContent: "exact" } }).status).toBe(fixture.exact);
+    expect(B10CodecAPI.compareDosages(left, right, { mode: "custom", policy: { unknownContent: "ignore" } })).toStrictEqual({ status: "equivalent", differences: [] });
+    expect(B10CodecAPI.compareDosages(left, structuredClone(left), { mode: "structural" })).toStrictEqual({ status: "equivalent", differences: [] });
+    expect([left, right]).toStrictEqual(before);
+  });
+});

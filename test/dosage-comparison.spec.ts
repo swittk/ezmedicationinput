@@ -471,8 +471,8 @@ describe("FULL621331 independent dosage agreement", () => {
     expectResult(persists, worsens, "different");
     expect(combineMultilingualDosages({ en: persists, th: worsens }).ok).toBe(false);
     const sameAspect = asInput(conditional("persists"), form);
-    // R6 retains its condition extension as unmodeled content under the default policy.
-    expectResult(persists, sameAspect, form === "r6" ? "indeterminate" : "equivalent");
+    // The complete decoded predicate is known; unknown residuals keep their policy.
+    expectResult(persists, sameAspect, "equivalent");
     expect(compareDosages(persists, sameAspect, { policy: { unknownContent: "exact" } }).status)
       .toBe("equivalent");
   });

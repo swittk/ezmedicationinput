@@ -14,11 +14,14 @@ import {
   CanonicalInstructionRelation,
   CanonicalSourceSpan,
   FhirCoding,
+  FhirR6Coding,
+  FhirR6PrimitiveElement,
   FhirExtension,
   FhirR6Extension
 } from "./types";
 import {
   getPrimitiveTranslations,
+  buildTranslationPrimitiveElement,
   mergeTranslationPrimitiveElement
 } from "./fhir-translations";
 import relationTerms from "./relation-terminology.json";
@@ -522,20 +525,38 @@ function parseTranslationNode(extension: FhirExtension): { locale?: string; text
   }
   return { locale: locale?.valueCode, text: text?.valueString, source };
 }
-function hasFieldMetadata(field: FhirExtension, valueKey: string): boolean {
+function hasFieldMetadata(field: FhirExtension | FhirR6Extension, valueKey: string): boolean {
   for (const key in field) if (key !== "url" && key !== valueKey) return true;
   return false;
 }
 
-function hasCodingMetadata(coding: FhirCoding | undefined): boolean {
+export function hasCodingMetadata(coding: FhirCoding | FhirR6Coding | undefined, modeledDisplay = false): boolean {
   if (!coding) return false;
   for (const key in coding) {
     switch (key) {
       case "system": case "version": case "code": case "display": case "userSelected": case "i18n": break;
+      case "_display": if (modeledDisplay && isModeledDisplayTranslation(coding._display)) break;
       default: return true;
     }
   }
   return false;
+}
+
+
+/** The established translation codec must account for the complete companion.
+ * A recognized translation never licenses unrelated annotation siblings. */
+function isModeledDisplayTranslation(element: FhirR6PrimitiveElement | undefined): boolean {
+  if (!element || Object.keys(element).some(key => key !== "extension")) return false;
+  const rebuilt = buildTranslationPrimitiveElement(getPrimitiveTranslations(element));
+  if (!rebuilt || !equalStructuredValues(element, rebuilt)) return false;
+  for (const entry of element.extension ?? []) {
+    if (hasFieldMetadata(entry, "extension")) return false;
+    for (const field of entry.extension ?? []) {
+      const valueKey = Object.keys(field).find(key => key.startsWith("value"));
+      if (!valueKey || hasFieldMetadata(field, valueKey)) return false;
+    }
+  }
+  return true;
 }
 
 /** Keep only recognized-field metadata; the typed quantity owns its value. */
@@ -964,7 +985,7 @@ export function buildConditionExtension(condition: CanonicalInstructionCondition
     }
     for (const operand of condition.operands) fields.push(buildConditionExtension(operand));
     addFieldSources(fields, condition.sourceExtensions);
-    return {url: "condition", extension: fields};
+    return {url: "condition", ...(condition.sourceId !== undefined ? {id: condition.sourceId} : {}), extension: fields};
   }
   const leaf = buildArgumentExtension(condition);
   const nested = leaf.extension ?? [];
@@ -1025,7 +1046,8 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
       if (!child) return undefined;
       operands.push(child);
     }
-    const source = { ...(text !== undefined ? {text} : {}),
+    const source = { ...(extension.id !== undefined ? {sourceId: extension.id} : {}),
+      ...(text !== undefined ? {text} : {}),
       ...(start !== undefined && end !== undefined ? {span: {start, end}} : {}),
       ...(sourceExtensions ? {sourceExtensions} : {}) };
     if (operator === "not") return operands.length === 1 ? {...source, operator, operands: [operands[0]]} : undefined;
@@ -1070,6 +1092,40 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
     }
   }
   return condition;
+}
+
+
+/** Only codec-reconstructed condition fields may leave the opaque source lane.
+ * Unknown children and annotations remain source, even when decoding succeeds. */
+export function isModeledConditionExtension(extension: FhirExtension): boolean {
+  const annotated = (field: FhirExtension): boolean => {
+    const valueKey = field.extension !== undefined ? "extension"
+      : Object.keys(field).find(key => key.startsWith("value"));
+    if (!valueKey || hasFieldMetadata(field, valueKey)) return true;
+    if (field.extension !== undefined)
+      return !Array.isArray(field.extension) || field.extension.some(annotated);
+    return hasCodingMetadata(field.valueCoding, true);
+  };
+  if (annotated(extension)) return false;
+  const condition = parseConditionExtension(extension);
+  if (!condition) return false;
+  const modeledCoding = (field: FhirExtension): boolean =>
+    field.valueCoding !== undefined && !hasFieldMetadata(field, "valueCoding") &&
+    !hasCodingMetadata(field.valueCoding, true);
+  const retained = (value: CanonicalInstructionCondition): boolean => {
+    if ("operator" in value)
+      return Boolean(value.sourceExtensions?.length || value.operands.some(retained));
+    if (value.sourceExtensions?.some(field =>
+        field.url !== "coding" && field.url !== "argumentCoding" || !modeledCoding(field))) return true;
+    return Boolean(value.components?.some(part => part.sourceExtensions?.some(field =>
+        field.url !== "coding" || !modeledCoding(field))) ||
+      value.quantity?.fieldMetadata || value.quantity?.comparatorElement ||
+      value.quantity?.comparatorExtensions?.length);
+  };
+  // Reconstruction also refuses incomplete/duplicate fields. The original
+  // occurrence remains opaque when its supplied field order is not reproduced.
+  return !retained(condition) &&
+    equalStructuredValues(extension.extension, buildConditionExtension(condition).extension);
 }
 
 function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelation|undefined {

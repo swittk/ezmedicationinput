@@ -1,5 +1,5 @@
 import type { CanonicalChoice, CanonicalTrackCycle } from "./canonical/course";
-import { buildConditionExtension, parseConditionExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { buildConditionExtension, parseConditionExtension, isModeledConditionExtension, hasCodingMetadata, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { appendClinicalConditionText, resolveCourseLanguage } from "./i18n";
 import { inferMedicationLocale } from "./locale-detection";
 import {courseFromR5} from "./adapters/r5-course";
@@ -2947,6 +2947,36 @@ function encodeConditionPredicate(condition: MedicationCondition): FhirExtension
  */
 function decodeConditionPredicate(node: FhirR6Extension): unknown {
   return node.extension && node.valueString === undefined ? decodeFields(node.extension, PREDICATE) : undefined;
+}
+
+
+/** The R6 condition owner selects one predicate; every unconsumed field,
+ * duplicate or annotation keeps the entire occurrence under unknown policy. */
+export function isModeledR6ConditionLogic(extension: FhirR6Extension): boolean {
+  if (extension.url !== DOSAGE_CONDITION_R6_LOGIC_URL ||
+      hasOtherOwnField(extension, "extension") || extension.extension?.length !== 1) return false;
+  const predicate = extension.extension[0];
+  if (predicate.url !== "predicate") return false;
+  const modeled = (node: FhirR6Extension): boolean => {
+    if (hasOtherOwnField(node, "extension") || !node.extension) return false;
+    for (let index = 0; index < node.extension.length; index++) {
+      const child = node.extension[index];
+      // The existing decoder below owns declaration membership.
+      const field = PREDICATE[child.url];
+      if (!field) return false;
+      if (!field.repeated) for (let prior = 0; prior < index; prior++)
+        if (node.extension[prior].url === child.url) return false;
+      if (field.fields) {
+        if (!modeled(child)) return false;
+      } else if (field.instructionCondition) {
+        if (!isModeledConditionExtension(child as FhirExtension)) return false;
+      } else if (!field.value || child[field.value] === undefined ||
+          Object.keys(child).some(key => key !== "url" && key !== field.value) ||
+          field.value === "valueCoding" && hasCodingMetadata(child.valueCoding, true)) return false;
+    }
+    return true;
+  };
+  return modeled(predicate) && isMedicationCondition(decodeConditionPredicate(predicate));
 }
 
 /** Preserve unmatched step metadata as structured source, not JSON text.

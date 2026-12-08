@@ -584,18 +584,7 @@ describe("FULL622901 selected persistence finding identity", () => {
         }
       }
       const comparison = compareDosages(left.inputs[index], right.inputs[index], { mode: "clinical" });
-      if (index === 2) {
-        expect(comparison).toMatchObject({ status: "indeterminate", differences: [{
-          path: "stages[0].administrations[0].condition[0].extension", reason: "unknown-content"
-        }] });
-        expect(comparison.differences).toHaveLength(1);
-        expect(comparison.differences[0].primary)
-          .toEqual(left.parsed.fhirNext.step?.[0].component?.[0].condition?.[0].extension);
-        expect(comparison.differences[0].other)
-          .toEqual(right.parsed.fhirNext.step?.[0].component?.[0].condition?.[0].extension);
-      } else {
-        expect(comparison).toEqual({ status: "equivalent", differences: [] });
-      }
+      expect(comparison).toEqual({ status: "equivalent", differences: [] });
       const a = importCanonicalCourse(left.inputs[index]).stages[0].administrations[0].predicate!;
       const b = importCanonicalCourse(right.inputs[index]).stages[0].administrations[0].predicate!;
       if (!("conditions" in a) || !("conditions" in b)) throw new Error("Expected selected Boolean persistence guard");
