@@ -35,7 +35,7 @@ import {
 } from "./event-lexicon";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
 import {
-  lexicalSign, type HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign,
+  lexicalSign, type HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgMotherAcceptance,
   type HpsgSynsem, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
@@ -727,7 +727,8 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
   return { head: {}, valence: { instructions: [selection.instruction] }, cont };
 }
 
-function eventMother(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
+function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAcceptance | undefined,
+  left: HpsgSign, right: HpsgSign,
   type: HpsgType, syntax: HpsgEventSyntax, headSide: "left" | "right" = "left"): HpsgSign | undefined {
   // Activity schedule alternatives are separate regimen daughters. The
   // event-offset choice construction represents exact EventTiming anchors;
@@ -752,6 +753,9 @@ function eventMother(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   const requirements = [...(left.synsem.nonlocal?.scopeRequirements ?? []),
     ...(right.synsem.nonlocal?.scopeRequirements ?? [])];
   if (requirements.length) synsem.nonlocal = { scopeRequirements: [...new Set(requirements)] };
+  if (acceptMother && !acceptMother(type, left.span.start, right.span.end, synsem,
+      left.tokens.length + right.tokens.length, left.score + right.score + 8,
+      left.evidence.length + right.evidence.length + 1)) return undefined;
   const fs = combineSignFeatureStructures(left.fs, right.fs, type, headSide, synsem);
   if (!fs) return undefined;
   const tokens = left.tokens.concat(right.tokens), consumedTokenIndices = tokens.map(token => token.index);
@@ -844,7 +848,7 @@ function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEvent
 export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.event.constituents",
   daughterKeys: [{ left: sign => Boolean(sign.synsem.cont.eventSyntax) }],
-  combine(context, left, right) {
+  combine(context, left, right, acceptMother) {
     const l = left.synsem.cont.eventSyntax, r = right.synsem.cont.eventSyntax;
     // A selected procedural location completes its activity nominal. Anatomical
     // administration sites retain their independent site valence.
@@ -902,9 +906,9 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           coding: site.coding, span: site.range
         }), locations: [...(selectedNominal.locations ?? []), { site, source: site.range }] };
         if (l.kind === "nominal")
-          return eventMother(context, left, right, "event-nominal-phrase", { kind: "nominal", nominal });
+          return eventMother(context, acceptMother, left, right, "event-nominal-phrase", { kind: "nominal", nominal });
         if (l.kind === "phrase")
-          return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
+          return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
             selection: selection(context, left.span.start, right.span.end,
               [{ ...l.selection.daughters[0], end: right.span.end, nominal }], l.selection.kind, l.selection.coordination) });
       }
@@ -1038,11 +1042,11 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]),
           argument, ...(temporalActivity ? { temporalActivity } : {}),
           ...(measured || targeted ? { action: completed } : {}), actionSynsem, specificity: 1 };
-        if (l.kind === "connector") return eventMother(context, left, right, "event-coordination-tail", {
+        if (l.kind === "connector") return eventMother(context, acceptMother, left, right, "event-coordination-tail", {
           kind: "tail", connector: l.connector, coordination: l.coordination,
           daughter: { kind: "nominal", nominal }
         });
-        return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
+        return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
           selection: selection(context, left.span.start, right.span.end,
             [{ ...l.heads[0], end: right.span.end, nominal, connector: "" }], "complement") });
       }
@@ -1095,7 +1099,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         r.kind === "nominal" && r.nominal.argument &&
         (r.nominal.argument.role === AdviceArgumentRole.Object || r.nominal.argument.role === AdviceArgumentRole.Theme)) {
       const nominal = completedActivityNominal(context, l.nominal, right.span.end, r.nominal.argument);
-      return eventMother(context, left, right, "event-nominal-phrase", { kind: "nominal", nominal });
+      return eventMother(context, acceptMother, left, right, "event-nominal-phrase", { kind: "nominal", nominal });
     }
     // A selected activity keeps its own material complement. The temporal
     // governor selects this complete daughter, so its internal WITH cannot
@@ -1108,7 +1112,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
             daughter.nominal.argument?.role === AdviceArgumentRole.Material || daughter.nominal.kind === "opaque"))) {
       const nominal: HpsgEventNominal = { ...l.nominal, end: right.span.end, temporalActivity: undefined,
         adjuncts: [...(l.nominal.adjuncts ?? []), ...r.selection.daughters] };
-      return eventMother(context, left, right, "event-nominal-phrase", { kind: "nominal", nominal });
+      return eventMother(context, acceptMother, left, right, "event-nominal-phrase", { kind: "nominal", nominal });
     }
     // Successive negative-meal and positive-material adjuncts share one
     // selected action while retaining each argument's own explicit relation.
@@ -1118,7 +1122,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         r.selection.daughters.every(daughter => daughter.relation === "with" && !daughter.quantity &&
           (daughter.nominal.argument?.role === AdviceArgumentRole.Substance ||
             daughter.nominal.argument?.role === AdviceArgumentRole.Material))) {
-      return eventMother(context, left, right, "event-coordination-phrase", { kind: "phrase",
+      return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase",
         selection: selection(context, left.span.start, right.span.end,
           [...l.selection.daughters, ...r.selection.daughters], "coordination", "conjunction") });
     }
@@ -1145,26 +1149,26 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         : { start: left.span.start, end: right.span.end, lead: normalizeTokenLower(left.tokens[0]),
           kind: r.nominal.kind === "substance" || r.nominal.kind === "material"
             ? r.nominal.kind : "qualified-meal", specificity: 2 };
-      return eventMother(context, left, right, "event-nominal-phrase", { kind: "nominal", nominal }, "right");
+      return eventMother(context, acceptMother, left, right, "event-nominal-phrase", { kind: "nominal", nominal }, "right");
     }
     if (l.kind === "connector" && (r.kind === "nominal" || r.kind === "phrase" || r.kind === "head"))
-      return eventMother(context, left, right, "event-coordination-tail", {
+      return eventMother(context, acceptMother, left, right, "event-coordination-tail", {
         kind: "tail", connector: l.connector, coordination: l.coordination, daughter: r
       });
     // A comma followed by an overt coordinator is one list marker.
     if (l.kind === "connector" && r.kind === "connector" &&
         LIST_SEPARATORS.has(l.connector))
-      return eventMother(context, left, right, "event-coordination-tail", r, "right");
+      return eventMother(context, acceptMother, left, right, "event-coordination-tail", r, "right");
     if (l.kind === "head" && r.kind === "head" &&
         l.heads.every(head => Boolean(head.relation)) &&
         r.heads.every(head => head.recurring && !head.relation && !head.quantity)) {
       const heads = l.heads.map(head => ({ ...head, end: right.span.end, recurring: true as const }));
-      return eventMother(context, left, right, "event-head-phrase", { ...l, heads });
+      return eventMother(context, acceptMother, left, right, "event-head-phrase", { ...l, heads });
     }
     if (l.kind === "measure" && r.kind === "head") {
       const heads = r.heads.map((head, index) => index === 0
         ? { ...head, start: left.span.start, quantity: l.quantity } : head);
-      return eventMother(context, left, right, "event-head-phrase", { ...r, heads }, "right");
+      return eventMother(context, acceptMother, left, right, "event-head-phrase", { ...r, heads }, "right");
     }
     // The actual final directional head can govern two complete measures.
     // Each selected quantity remains its own alternative under that head.
@@ -1172,14 +1176,14 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         r.daughter.kind === "head" && r.daughter.heads.length === 1) {
       const shared = r.daughter.heads[0];
       if (shared.quantity && (shared.relation === "before" || shared.relation === "after"))
-        return eventMother(context, left, right, "event-head-phrase", {
+        return eventMother(context, acceptMother, left, right, "event-head-phrase", {
           kind: "head", coordination: "disjunction", heads: [
             { ...shared, start: left.span.start, end: left.span.end, quantity: l.quantity }, shared
           ]
         }, "right");
     }
     if (l.kind === "head" && r.kind === "tail" && r.daughter.kind === "head")
-      return eventMother(context, left, right, "event-head-phrase", {
+      return eventMother(context, acceptMother, left, right, "event-head-phrase", {
         kind: "head", heads: [...l.heads, ...r.daughter.heads], coordination: r.coordination
       });
     if (l.kind === "head" && l.coordination === "disjunction" && l.heads.length > 1 &&
@@ -1199,7 +1203,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       const selected = selection(context, left.span.start, right.span.end, daughters,
         "relation-coordination", "disjunction");
       selected.alternativeDaughters = groups;
-      return eventMother(context, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
+      return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
     }
     // A neutral temporal governor selects an already headed Event phrase.
     // Its own Before/After daughters keep their relations and source identity.
@@ -1210,7 +1214,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         r.kind === "phrase" && r.selection.representation === "schedule" &&
         r.selection.start === right.span.start && r.selection.end === right.span.end &&
         r.selection.daughters.every(daughter => daughter.nominal.event && !daughter.unresolved)) {
-      return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
+      return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
         selection: { ...r.selection, start: left.span.start,
           source: sourceRange(context, left.span.start, right.span.end) } }, "right");
     }
@@ -1229,7 +1233,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       }));
       const selected = selection(context, left.span.start, right.span.end, daughters,
         l.heads.length > 1 ? "relation-coordination" : "complement", l.coordination);
-      return eventMother(context, left, right, l.heads.length > 1
+      return eventMother(context, acceptMother, left, right, l.heads.length > 1
         ? "event-coordination-phrase" : "event-complement-phrase", { kind: "phrase", selection: selected });
     }
     // A bounded measure beside an event nominal with no licensed directional
@@ -1237,7 +1241,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     // an executable event independently.
     if (l.kind === "measure" && r.kind === "nominal" && l.quantity.bound &&
         (r.nominal.event || r.nominal.kind === "qualified-meal")) {
-      return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
+      return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
         selection: selection(context, left.span.start, right.span.end, [{
           start: left.span.start, end: right.span.end, quantity: l.quantity,
           unresolved: true, nominal: r.nominal, connector: ""
@@ -1248,7 +1252,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       const daughters = r.selection.daughters.map((daughter, index) =>
         !daughter.quantity && (index === 0 || daughter.relation === "before" || daughter.relation === "after")
           ? { ...daughter, ...(index === 0 ? { start: left.span.start } : {}), quantity: l.quantity } : daughter);
-      return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
+      return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
         selection: selection(context, left.span.start, right.span.end, daughters,
           r.selection.kind, r.selection.coordination) }, "right");
     }
@@ -1259,7 +1263,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           !Number.isInteger(r.quantity.value) || r.quantity.value < 1)) {
       const daughters = l.selection.daughters.map((daughter, index) => ({ ...daughter,
         ...(index === l.selection.daughters.length - 1 ? { end: right.span.end } : {}), quantity: r.quantity }));
-      return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
+      return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
         selection: selection(context, left.span.start, right.span.end, daughters,
           l.selection.kind, l.selection.coordination) });
     }
@@ -1273,7 +1277,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           (daughter.relation === "before" || daughter.relation === "after"))) {
       const quantity: EventOffsetQuantity = { value: 0, unit: FhirPeriodUnit.Minute,
         bound: undefined, minutes: 0, next: right.span.end };
-      return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
+      return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
         selection: selection(context, left.span.start, right.span.end,
           immediatePhrase.selection.daughters.map((daughter, index) =>
             immediate === r && index < immediatePhrase.selection.daughters.length - 1 ? daughter : {
@@ -1296,7 +1300,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           mealTimingForRelation(relation, inheritedNominal ?? r.nominal.event.timing)) {
         const nominal = inheritedNominal ? { ...r.nominal,
           event: { ...r.nominal.event, nominalEllipsis } } : r.nominal;
-        return eventMother(context, left, right, "event-coordination-phrase", { kind: "phrase",
+        return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase",
           selection: selection(context, left.span.start, right.span.end,
             [...l.selection.daughters, { start: r.nominal.start, end: r.nominal.end,
               nominal, relation, quantity: governing.quantity, connector: "",
@@ -1308,14 +1312,14 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     if (dayparts?.length && dayparts.every(daughter => !daughter.relation &&
         daughter.nominal.event && mealAnchorForDaypart(daughter.nominal.event.timing))) {
       if (r.kind === "nominal" && r.nominal.event && mealAnchorForDaypart(r.nominal.event.timing))
-        return eventMother(context, left, right, "event-coordination-phrase", { kind: "phrase",
+        return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase",
           selection: selection(context, left.span.start, right.span.end,
             [...dayparts, { start: r.nominal.start, end: r.nominal.end, nominal: r.nominal, connector: "" }],
             "coordination", "conjunction") });
       if (r.kind === "phrase" && r.selection.daughters.length === 1) {
         const shared = r.selection.daughters[0], relation = shared.relation;
         if (shared.nominal.event?.timing === EventTiming.Meal && relation && relation !== "without")
-          return eventMother(context, left, right, "event-complement-phrase", { kind: "phrase",
+          return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
             selection: selection(context, left.span.start, right.span.end, dayparts.map(daughter => ({
               ...daughter, relation, end: right.span.end,
               timing: mealTimingForRelation(relation, mealAnchorForDaypart(daughter.nominal.event!.timing)!)
@@ -1374,7 +1378,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     if (daughters.some(daughter => !daughter.timing && !acceptsNominal(daughter, daughter.nominal))) return undefined;
     const selected = selection(context, left.span.start, right.span.end, daughters,
       "coordination", r.coordination);
-    return eventMother(context, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
+    return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
   }
 };
 
