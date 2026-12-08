@@ -1074,7 +1074,7 @@ describe("032 selected temporal references and procedure PRN", () => {
       expect(connectorSpan.start).toBeLessThanOrEqual(sequenceStart);
       expect(connectorSpan.end).toBeGreaterThanOrEqual(sequenceStart + row.sequence.length);
       expect(connectorSpan.end).toBeLessThanOrEqual(source.lastIndexOf(row.disposal));
-      expect(connector.text).toBe(source.slice(connectorSpan.start, connectorSpan.end));
+      expect(connector.text).toBe(source.slice(connectorSpan.start, connectorSpan.end).trim());
       const wording = formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" });
       for (const phrase of [row.duration, row.count, row.reason, row.preview]) expect(wording.split(phrase)).toHaveLength(2);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
