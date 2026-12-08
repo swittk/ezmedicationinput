@@ -4669,8 +4669,11 @@ function generalFeatureCount(mask: number): number {
 }
 function featureMaskBound(active: HpsgActiveConstraint): number {
   const state = active as UtteranceConstraint;
-  if (state.envelope?.unbounded) return Infinity;
-  return state.envelope?.total ?? state.members * 5;
+  // General heads and selected adjuncts can distribute through later joins.
+  // Their finite boundary masks do not bound every recipient's features.
+  if (state.envelope?.general || state.envelope?.unbounded) return Infinity;
+  // The elementary family admits only Dose, Route, Schedule, Site and clause kind.
+  return state.members * 5;
 }
 function constraintOwnedSourceBound(active: HpsgActiveConstraint): number | undefined {
   const state = active as UtteranceConstraint;
