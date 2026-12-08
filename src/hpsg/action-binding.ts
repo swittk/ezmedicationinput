@@ -923,6 +923,18 @@ export function selectCoordinatedAdministrationComplements(
       : ownAmount && rightSite && argument.span.start <= ownAmount.start && rightSite.end <= argument.span.end &&
         ownAmount.end <= link.start && link.end <= rightSite.start &&
         covered(argument.span, [ownSite!, ownAmount, link, rightSite, coordinatedAmount!])));
+  // A closed selected relation choice retains each governor in its actual
+  // Event daughters; its one authored Time has no single summary relation.
+  const coordinatedRelationChoice = (argument: AdviceArgument): boolean => Boolean(
+    argument.role === AdviceArgumentRole.Time && argument.relation && argument.span &&
+    connective.synsem.cont.coordinationMarker!.coordination === "disjunction" &&
+    events.some(event => event.kind === "relation-coordination" && event.coordination === "disjunction" &&
+      event.timing!.schedule.eventAlternatives?.length &&
+      event.source.start <= argument.span!.start && argument.span!.start < event.source.end &&
+      event.timing!.arguments.some(time => time.authoredPhrase &&
+        time.span?.start === event.source.start && time.span.end === event.source.end) &&
+      event.daughters.some(daughter => daughter.nominal.kind === "event" && daughter.nominal.event &&
+        daughter.relation === argument.relation)));
   const discharged = owner.args.filter(argument => {
     const span = argument.span;
     const disjunctiveTime = argument.role === AdviceArgumentRole.Time &&
@@ -938,7 +950,7 @@ export function selectCoordinatedAdministrationComplements(
         event.daughters[0].relation === argument.relation && event.timing!.arguments.some(time =>
           time.span?.start === span.start && time.span.end <= link.start && time.relation === argument.relation));
     const nominal = argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme;
-    if (!span || (!nominal && !disjunctiveTime && !coordinatedActivity) ||
+    if (!span || (!nominal && !disjunctiveTime && !coordinatedActivity && !coordinatedRelationChoice(argument)) ||
         argument.conceptId || argument.coding || argument.codings?.length || argument.components?.length ||
         argument.quantity || argument.i18n || argument.medicationReferenceI18n || argument.authoredPhrase ||
         argument.sourceRelationCoding || argument.relationAlternatives?.length || argument.administrationSiteReference ||
@@ -952,8 +964,8 @@ export function selectCoordinatedAdministrationComplements(
     if (nominal && !argument.relation && ownSite && ownAmount &&
         span.start <= ownSite.start && ownSite.end <= span.end &&
         span.start <= ownAmount.start && ownAmount.end <= span.end && covered(span, [ownSite, ownAmount])) return true;
-    return actualTime.some(time => time.span && overlaps(time.span, span) &&
-      (!argument.relation || time.relation === argument.relation)) && covered(span, ranges);
+    return (coordinatedRelationChoice(argument) || actualTime.some(time => time.span && overlaps(time.span, span) &&
+      (!argument.relation || time.relation === argument.relation))) && covered(span, ranges);
   });
   if (!discharged.length && owner === originalOwner) return undefined;
   const selectedSite = discharged.some(coordinatedSiteNominal) ? ownSite : undefined;
@@ -967,7 +979,11 @@ export function selectCoordinatedAdministrationComplements(
     let end = selectedSite ? Math.max(method.sourceRange.end, selectedSite.end) : method.sourceRange.end;
     for (const argument of args) end = Math.max(end, argument.span?.end ?? end);
     const span = { start: owner.span.start, end };
+    const relation = refined.relation && discharged.some(argument => coordinatedRelationChoice(argument) &&
+      argument.relation === refined.relation) && !args.some(argument => argument.relation === refined.relation)
+      ? undefined : refined.relation;
     frame = preserveSelectedActionOrigin(refined, { ...refined, args, span,
+      ...(relation !== refined.relation ? { relation } : {}),
       ...(sourceText ? { sourceText: sourceText(span.start, span.end) } : {}) });
   }
   const selected = actions.slice();
