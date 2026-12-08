@@ -52,6 +52,14 @@ describe("provider O02 selected anatomical condition", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(beforeParsed);
+    const rightItems = parsed.items.filter(item => item.meta.canonical.clauses.some(clause =>
+      clause.site?.coding?.code === "1290032005"));
+    expect(rightItems.length).toBeGreaterThan(0);
+    for (const item of rightItems) {
+      expect(item.shortText).toContain("unless eye pain");
+      expect(item.shortText).toContain("right eye");
+      expect(item.meta.canonical.clauses.every(clause => clause.sourceProjectionVerified === false)).toBe(true);
+    }
   });
 
   it("retains the authored bilateral target when no side is selected", () => {

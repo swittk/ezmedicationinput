@@ -624,6 +624,17 @@ function* iterateCoordinatedSegmentStates(
     const state = projectSelectedClauseSign(input, whole.tokens, selected[index], options,
       { start: segment.start, end: segment.end }, sourceTokens[index]);
     const member = members[index];
+    const selectedSite = member.synsem.valence.site, selectedDose = member.synsem.head.dose;
+    // Distinct recipients of one actual bound Amount retain the same authored
+    // Site range. Its complete source cannot stand for either individual row.
+    if (selectedDose?.actionBinding && selectedSite?.coding?.code && selectedSite.range &&
+        members.some(other => other !== member && other.synsem.head.dose === selectedDose &&
+          other.synsem.valence.site?.range?.start === selectedSite.range!.start &&
+          other.synsem.valence.site?.range?.end === selectedSite.range!.end &&
+          other.synsem.valence.site?.coding?.system === selectedSite.coding!.system &&
+          other.synsem.valence.site?.coding?.code &&
+          other.synsem.valence.site.coding.code !== selectedSite.coding!.code))
+      for (const clause of state.clauses) clause.sourceProjectionVerified = false;
     if (member.allowance) for (const clause of state.clauses) {
       (clause.schedule ??= {}).sharedCount = member.allowance;
       // One selected view of a shared Clock daughter cannot replay the
