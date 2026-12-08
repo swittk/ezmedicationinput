@@ -56,6 +56,23 @@ describe("main-chart event candidate selection", () => {
     expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
   });
 
+  it("binds both authored Method heads and each material to its own coordinated action", () => {
+    const source = "Rinse with warm water and then rinse with clean water";
+    const sign = parseClauseSign(source)!;
+    const method = sign.synsem.head.method!;
+    const actions = sign.synsem.valence.instructionActions!;
+    expect(method.sourceRanges).toEqual([{ start: 0, end: 5 }, { start: 31, end: 36 }]);
+    expect(actions.map(action => action.sourceText)).toEqual(["Rinse with warm water", "rinse with clean water"]);
+    const events = sign.synsem.cont.eventSelections!;
+    expect(events).toHaveLength(2);
+    for (const [i, text] of ["warm water", "clean water"].entries()) {
+      const event = events[i], action = actions[i];
+      expect(event.owner).toBe(action);
+      expect(event.arguments?.[0].text).toBe(text);
+      expect(action.args).toContain(event.arguments![0]);
+    }
+  });
+
   it("packs a registered Substance reached through lexical and modifier daughters", () => {
     const source = "with clean water";
     const chart = eventChart(lexInput(source), undefined, undefined, source);

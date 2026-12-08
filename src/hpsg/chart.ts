@@ -225,6 +225,49 @@ function completesCompetingActivity(sign: HpsgSign, other: HpsgSign): boolean {
     competing(event.source, event.daughters[0].relation, event.owner, event.daughters[0])));
 }
 
+/** A binary procedural conjunction can realize the same verb at both heads.
+ * Prefer the reading that binds both actual Method and WITH daughters when
+ * its rival has those same lexical occurrences and leaves a binding open. */
+function groundsCoordinatedDaughters(sign: HpsgSign, other: HpsgSign): boolean {
+  const a = sign.synsem, b = other.synsem;
+  const method = a.head.method, rivalMethod = b.head.method;
+  if (method?.headClass !== "procedure" || method.sourceRanges?.length !== 2 ||
+      rivalMethod && (rivalMethod.verb !== method.verb || rivalMethod.headClass !== method.headClass) ||
+      a.head.dose !== b.head.dose || a.head.route !== b.head.route || a.head.schedule !== b.head.schedule ||
+      a.valence.site !== b.valence.site || a.valence.prn !== b.valence.prn ||
+      a.cont.condition !== b.cont.condition || a.cont.clinicalAdjunct !== b.cont.clinicalAdjunct) return false;
+
+  const frames = a.valence.instructionActions, rivals = b.valence.instructionActions;
+  const links = a.valence.instructionCoordinations, otherLinks = b.valence.instructionCoordinations;
+  const events = a.cont.eventSelections, otherEvents = b.cont.eventSelections;
+  if (frames?.length !== 2 || rivals?.length !== 2 || links?.length !== 1 || otherLinks?.length !== 1 ||
+      events?.length !== 2 || otherEvents?.length !== 2) return false;
+  const link = links[0], rivalLink = otherLinks[0];
+  if (link.coordination !== "conjunction" || rivalLink.coordination !== link.coordination ||
+      link.implicit !== rivalLink.implicit || link.sourceRange.start !== rivalLink.sourceRange.start ||
+      link.sourceRange.end !== rivalLink.sourceRange.end) return false;
+
+  let improves = false;
+  for (let i = 0; i < frames.length; i++) {
+    const origin = selectedActionOrigin(frames[i]), head = intrinsicActionDirective(origin)?.head;
+    const range = method.sourceRanges[i], side = i === 0 ? "left" : "right";
+    if (!head || range.start !== head.start || range.end !== head.end ||
+        origin !== selectedActionOrigin(rivals[i]) || origin !== selectedActionOrigin(link[side]) ||
+        origin !== selectedActionOrigin(rivalLink[side])) return false;
+    const event = events[i], rival = otherEvents[i], daughter = event.daughters[0];
+    if (event.owner !== frames[i] || event.daughters.length !== 1 || rival.daughters.length !== 1 ||
+        daughter !== rival.daughters[0] || daughter.relation !== "with" ||
+        (daughter.nominal.kind !== "substance" && daughter.nominal.kind !== "material" &&
+         daughter.nominal.kind !== "opaque") ||
+        event.representation !== "instruction" || rival.representation !== event.representation ||
+        event.arguments?.length !== 1 || rival.arguments?.length !== 1 ||
+        event.arguments[0] !== rival.arguments[0] || frames[i].args.indexOf(event.arguments[0]) < 0 ||
+        rival.owner && selectedActionOrigin(rival.owner) !== origin) return false;
+    if (!rival.owner || !rivalMethod || !selectedActionOwnsMethod(rivals[i], rivalMethod)) improves = true;
+  }
+  return improves;
+}
+
 function openSelection(sign: HpsgSign): boolean {
   return Boolean(sign.synsem.cont.coordinationMarker || sign.synsem.cont.utterance?.pending || hasOpenInstructionDirective(sign.synsem) || hasOpenInstructionRelation(sign.synsem) || sign.synsem.valence.opaqueInstruction || sign.synsem.valence.instructionCondition || sign.synsem.valence.instructionSiteEllipsis || sign.synsem.valence.site?.lateralComplementRequired ||
     sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
@@ -297,6 +340,11 @@ function isBetterSign(
   const candidateBoundDose = Boolean(candidate.synsem.head.dose?.actionBinding);
   const bestBoundDose = Boolean(best.synsem.head.dose?.actionBinding);
   if (candidateBoundDose !== bestBoundDose) return candidateBoundDose;
+  if (candidate.synsem.head.method?.sourceRanges || best.synsem.head.method?.sourceRanges) {
+    const closes = groundsCoordinatedDaughters(candidate, best);
+    const otherCloses = groundsCoordinatedDaughters(best, candidate);
+    if (closes !== otherCloses) return closes;
+  }
   if (candidate.score !== best.score) {
     return candidate.score > best.score;
   }
