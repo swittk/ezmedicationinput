@@ -679,11 +679,17 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
       changed = true;
       continue;
     }
-    if (arg.role === AdviceArgumentRole.Site && site) {
+    // A matching Destination supplies the current primary Site wording too.
+    // Its lexical text/code stay owned by the saved graph; only live locale
+    // translations are overlaid for this display.
+    const currentDestination = arg.role === AdviceArgumentRole.Destination && site?.text &&
+      !canonicalSiteOwnsPrimaryPhrase(clause) &&
+      normalizeActionSurface(arg.normalized ?? arg.text) === normalizeActionSurface(site.text);
+    if ((arg.role === AdviceArgumentRole.Site || currentDestination) && site) {
       const text = site.text ?? site.coding?.display ?? site.coding?.code ?? "";
       const currentTranslations = site.i18n ?? site.coding?.i18n;
-      if (arg.text !== site.text || arg.coding?.code !== site.coding?.code ||
-          arg.coding?.system !== site.coding?.system) {
+      if (arg.role === AdviceArgumentRole.Site && (arg.text !== site.text ||
+          arg.coding?.code !== site.coding?.code || arg.coding?.system !== site.coding?.system)) {
         changed = true;
         args.push({ ...arg, text, normalized: text, conceptId: undefined,
           coding: site.coding, codings: site.coding ? [site.coding] : undefined,
