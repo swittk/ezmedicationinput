@@ -22,6 +22,7 @@ const DEFAULT_PROFILE: LocaleRealizationProfile = {
 
 const PROFILES = source.locales as Record<string, Partial<LocaleRealizationProfile>>;
 const TIME_ARGUMENTS = source.timeArguments as Record<string, Record<string, string>>;
+const CADENCE_ARGUMENTS = source.cadenceArguments as Record<string, Record<string, string>>;
 const MEDICATION_DOSE_SLOT_NOMINALS = source.medicationDoseSlotNominals as Record<string, Record<string, string>>;
 
 export function localeRealizationProfile(locale: string | undefined): LocaleRealizationProfile {
@@ -37,6 +38,11 @@ export function joinLocalizedTokens(locale: string | undefined, parts: Array<str
 /** Labels for an already selected complete medication dose-slot nominal. */
 export function medicationDoseSlotNominalLabels(event: string): Readonly<Record<string, string>> | undefined {
   return MEDICATION_DOSE_SLOT_NOMINALS[event];
+}
+
+/** Wording for a complete cadence whose standard coding the caller has selected. */
+export function localizedCadenceArgument(value: string, locale: string | undefined): string | undefined {
+  return localizedValue(CADENCE_ARGUMENTS[value], locale) ?? localizedValue(CADENCE_ARGUMENTS[value], "en");
 }
 
 export function localizedTimeArgument(value: string, locale: string | undefined): string | undefined {

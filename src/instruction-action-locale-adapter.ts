@@ -9,7 +9,7 @@ import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
 import { LexKind, SurfaceTokenKind } from "./lexer/token-types";
-import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
+import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TIMING_ABBREVIATIONS } from "./maps";
 import {
   getAdviceRelationDefinition,
   getRelationSplitPrefixes,
@@ -23,7 +23,8 @@ import {
 import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { inferMedicationLocale } from "./locale-detection";
-import { joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile } from "./locale-realization";
+import { isStandardTimingCoding } from "./timing-coding";
+import { joinLocalizedTokens, localizedTimeArgument, localizedCadenceArgument, localeRealizationProfile } from "./locale-realization";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
 import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
@@ -855,7 +856,21 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
     !selected && resolveMedicationInstructionConcept(value)?.role === AdviceArgumentRole.Time;
 }
 
+/** A selected complete standard cadence is an adverb, not a point-time anchor. */
+function directCadenceTime(
+  time: string, selected: AdviceArgument | undefined, relation: AdviceRelation | undefined, locale: string
+): string | undefined {
+  if (relation || selected?.authoredPhrase || selected?.quantity || !selected?.normalized ||
+      selected.coding?.code !== selected.normalized ||
+      !isStandardTimingCoding(selected.coding)) return undefined;
+  const cadence = TIMING_ABBREVIATIONS[selected.normalized.toLowerCase()];
+  return cadence?.period && cadence.periodUnit && !cadence.when?.length
+    ? localizedValue(selected.i18n, locale) ?? localizedCadenceArgument(selected.normalized, locale) ?? time : undefined;
+}
+
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
+  const cadence = directCadenceTime(time, selected, relation, locale);
+  if (cadence !== undefined) return cadence;
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const supplied = localizedValue(selected.i18n, locale);
@@ -1065,6 +1080,8 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
 }
 
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
+  const cadence = directCadenceTime(time, selected, relation, locale);
+  if (cadence !== undefined) return cadence;
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const supplied = localizedValue(selected.i18n, locale);
