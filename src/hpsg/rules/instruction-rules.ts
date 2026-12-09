@@ -44,6 +44,7 @@ import {
   DOSE_NUMBER_WORDS,
   EVENT_ARTICLE_TOKENS,
   EVENT_PREPOSITIONS,
+  EVERY_INTERVAL_TOKENS_DATA,
   FREE_TEXT_DIRECTIVE_STARTS,
   CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   PRODUCT_METHOD_REALIZATIONS,
@@ -457,7 +458,10 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (structurallyHeadedProcedure) return [];
     const qualifiedChoice = qualifiedEventAdviceAt(context, cursor);
     if (qualifiedChoice?.alternative && qualifiedChoice.start !== cursor) return [];
-    if (!WORKFLOW_START_WORDS.has(firstLower) && !qualifiedChoice?.alternative) {
+    const qualifiedBody = qualifiedChoice && (qualifiedChoice.alternative ||
+      qualifiedChoice.start === cursor && EVERY_INTERVAL_TOKENS_DATA.has(firstLower))
+      ? qualifiedChoice : undefined;
+    if (!WORKFLOW_START_WORDS.has(firstLower) && !qualifiedBody) {
       return [];
     }
     const second = context.tokens[cursor + 1];
@@ -466,21 +470,21 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         !WORKFLOW_CONTINUATION_LICENSES.has(`${firstLower} ${secondLower}`)) {
       return [];
     }
-    if (isScheduleLead(context, cursor) && !qualifiedChoice?.alternative) {
+    if (isScheduleLead(context, cursor) && !qualifiedBody) {
       return [];
     }
 
     const bodyStart = cursor;
-    const bodyLimit = qualifiedChoice?.alternative ? qualifiedChoice.end : context.limit;
+    const bodyLimit = qualifiedBody ? qualifiedBody.end : context.limit;
     const bodyTokens: Token[] = [];
     for (; cursor < bodyLimit; cursor += 1) {
       const token = context.tokens[cursor];
       if (!token || context.state.consumed.has(token.index)) {
         break;
       }
-      // The selected unresolved alternative is one complete authored adjunct.
-      // Its internal OR/event cannot terminate the nominal as a new schedule.
-      if (qualifiedChoice?.alternative) { bodyTokens.push(token); continue; }
+      // The selected qualified adjunct owns its whole nominal and governor.
+      // Internal event or accompaniment words cannot split that selected body.
+      if (qualifiedBody) { bodyTokens.push(token); continue; }
       const lower = normalizeTokenLower(token);
       const previousLower = bodyTokens.length ? normalizeTokenLower(bodyTokens[bodyTokens.length - 1]) : "";
       const nextLower = context.tokens[cursor + 1] ? normalizeTokenLower(context.tokens[cursor + 1]) : "";
@@ -557,8 +561,8 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         head: {},
         // Retain the selected primary occurrence, including its exact nominal,
         // instead of reconstructing an independent default Take instruction.
-        valence: qualifiedChoice?.alternative
-          ? { instructions: [qualifiedChoice.registeredInstruction ?? { text }] } : selectedNominal ? { instructions: [{
+        valence: qualifiedBody
+          ? { instructions: [qualifiedBody.registeredInstruction ?? { text }] } : selectedNominal ? { instructions: [{
           text: realizeInstructionAction(selectedNominal, "en") || selectedNominal.sourceText,
           frames: [selectedNominal],
           evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",

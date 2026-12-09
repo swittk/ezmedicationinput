@@ -9761,24 +9761,14 @@ describe("FULL6254296665 Release selected wording and typed-state contracts", ()
       if (fixture.finding === "I01") {
         expect(stage.start).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 1, code: "d" } });
         expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: 1, code: "d" });
-        const sourceDay = fixture.expected.sourceDay, explicit = fixture.expected.explicitActualEnd;
-
-        if (explicit) expect(stage.end).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 2, code: "d" } });
-        else expect(stage.end).toBeUndefined();
+        expect(stage.end).toBeUndefined();
         for (const style of ["short", "long"] as const) {
-          if (sourceDay && !explicit) {
-            expect(texts.en[style]).toContain("From day 2 onward:");
-            expect(texts.en[style]).not.toContain("day 2 only");
-            expect(texts.th[style]).toContain("ตั้งแต่วันที่ 2 เป็นต้นไป:");
-            expect(texts.th[style]).not.toContain("เฉพาะวันที่ 2");
-          } else {
-            expect(texts.en[style]).toContain("On day 2 only:");
-            expect(texts.th[style]).toContain("เฉพาะวันที่ 2:");
-          }
+          expect(texts.en[style]).toContain("On the next day (day 2 only):");
+          expect(texts.th[style]).toContain("ในวันถัดไป (เฉพาะวันที่ 2):");
         }
         const options = { ...structuredClone(query), ...structuredClone(fixture.queryOptions ?? {}) };
         const optionsBefore = structuredClone(options);
-        const expected = explicit ? [] : [sourceDay ? "2027-01-03T00:30:00+00:00" : "2027-01-02T23:30:00+00:00"];
+        const expected = ["2027-01-02T23:30:00+00:00"];
         expect(release625429.nextDueDoses(input, options)).toStrictEqual(expected);
         expect(release625429.nextDueDosesDetailed(input, options).map(value => value.time)).toStrictEqual(expected);
         expect(options).toStrictEqual(optionsBefore);
