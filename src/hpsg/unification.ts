@@ -660,7 +660,10 @@ function composeMaterialReferenceInstructions(
       instructionRefines(candidate, row));
     const codedSupport = codingFrames !== actions ? rows?.filter(row => row.coding && row.frames?.length &&
       row.frames.every(frame => frames.indexOf(frame) >= 0) &&
-      composedCodedAdviceActions(codingFrames, row.coding, locale).length > 0) : undefined;
+      // The component's registered exclusion belongs to that selected row,
+      // not to the other complete instructions now joining it.
+      composedCodedAdviceActions(row.frames.map(frame => codingFrames[actions.indexOf(frame)]),
+        row.coding, locale).length > 0) : undefined;
     if (!covered?.length || covered.length + (codedSupport?.length ?? 0) < 2 ||
         !frames.every(frame => covered.some(row => row.frames?.indexOf(frame)! >= 0) ||
           codedSupport?.some(row => row.frames?.indexOf(frame)! >= 0))) continue;
