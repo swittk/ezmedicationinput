@@ -4680,7 +4680,8 @@ function extend(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext
 ): HpsgUtterance | undefined {
   let value = phrase.synsem.cont.utterance ??
-    (adjunct.type === "utterance-adjunct-phrase" && administration(phrase) ? utterance(phrase) : undefined);
+    ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem)) &&
+      administration(phrase) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
   const closure = selectedDirectiveClosure(adjunct), method = adjunct.synsem.head.method;
   // A preceding administration head can select the compound as its actual
@@ -5484,7 +5485,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || additionSequenceFragment(sign) ? 4 : 0),
       adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
-        (sign.type === "utterance-adjunct-phrase" || generalEventOperandClosed(sign)),
+        (sign.type === "utterance-adjunct-phrase" || pendingConditionalTarget(sign.synsem) || generalEventOperandClosed(sign)),
       terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
         sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)),
       features, adjMask, adjInstActions, hasAdminRoute, anatomicalCalendar: anatomical, canDistribute, frontedPendingRight
@@ -5566,7 +5567,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (!ac || ac.independentlyTimedAmount) && (!bc || bc.independentlyTimedAmount) &&
         (a && b ? juxtaposed(a, b) : true))
       return make(undefined, undefined, left.members + right.members, joinFeatureEnvelope(left, right));
-    const adjunct = !a && b ? b : a && !b ? a : b?.type === "utterance-adjunct-phrase" && leftAdministration ? b : undefined;
+    const adjunct = !a && b ? b : a && !b ? a : b && leftAdministration &&
+      (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem)) ? b : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;
     if (!adjunct || !adjunctConstraints?.adjunct) return undefined;
     if (a && !b && right.pending && !adjunctConstraints.frontedPendingRight) return undefined;
@@ -5591,7 +5593,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     { left: administrationDaughter, right: administrationDaughter },
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: terminalInstruction, right: sign => sign.type === "connector-sign" },
-    { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" }
+    { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) }
   ],
   restricted: restrictedUtteranceProduction,
   combine(context, left, right, acceptMother) {
@@ -5637,7 +5639,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         left.span.start === 0 && right.span.end === context.limit);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
-    const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase"
+    const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" || pendingConditionalTarget(right.synsem)
       ? extend(left, right, "left", context)
       : right.synsem.cont.utterance ? extend(right, left, "right", context) : undefined;
     const selected = value && composeUtteranceDaughters(value, context,
