@@ -2358,6 +2358,14 @@ function selectedActionCalendarDaughters(
     return {
       target: { ...target, valence: { ...target.valence,
         instructionActions: target.valence.instructionActions!.map(replace),
+        instructionDirectives: target.valence.instructionDirectives?.map(value => {
+          if (occurrences.current(value.frame) !== action) return value;
+          // The actual Day daughter has filled this directive's Time valence.
+          // Publish its current frame and owned complement together, preserving
+          // a separately selected complement already carried by the directive.
+          return { ...value, frame, ...(!member && activityDay && !value.complementSource
+            ? { complementSource: activityDay.localRanges[0] } : {}) };
+        }),
         instructionWithholding: target.valence.instructionWithholding?.map(value =>
           selectedActionOrigin(value.frame) === selectedActionOrigin(frame) ? { ...value, frame } : value),
         instructions: target.valence.instructions?.map(value => value.frames
