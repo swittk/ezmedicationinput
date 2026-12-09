@@ -672,8 +672,10 @@ function buildAdviceFrameTemplateArgument(
     text: source.text,
     normalized: normalizeAdditionalInstructionKey(source.text),
     conceptId: source.conceptId,
-    relation: role === AdviceArgumentRole.Free || role === AdviceArgumentRole.Condition ? relation : undefined,
+    relation: role === AdviceArgumentRole.Free || role === AdviceArgumentRole.Condition ||
+      role === AdviceArgumentRole.Substance && relationHasSemanticClass(relation, "accompaniment") ? relation : undefined,
     coding: codings?.[0], codings,
+    components: concept?.components,
     i18n: concept ? { en: concept.display, ...concept.i18n } : undefined
   };
 }
