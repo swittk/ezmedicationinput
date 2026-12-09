@@ -583,31 +583,61 @@ type PreparedUseEventAnchor = NonNullable<NonNullable<HpsgSynsem["valence"]["tem
 export function selectPreparedUseTimeDaughters(
   dose: HpsgDoseFeature | undefined, anchors: PreparedUseEventAnchor[] | undefined,
   actions: AdviceFrame[] | undefined,
-  asNeeded: boolean, left?: HpsgScheduleFeature, right?: HpsgScheduleFeature
+  asNeeded: boolean, left?: HpsgScheduleFeature, right?: HpsgScheduleFeature,
+  method?: HpsgMethodFeature, sourceText?: (start: number, end: number) => string
 ): { anchors: PreparedUseEventAnchor[] | undefined; actions: AdviceFrame[] | undefined } | undefined {
   const binding = dose?.actionBinding, use = binding?.administration;
-  if (!binding?.preparation || !use || !anchors?.length ||
+  if (!binding?.preparation || !use || !anchors?.length || !actions?.length ||
       !asNeeded && !hasPreparedUseTrigger(left) && !hasPreparedUseTrigger(right)) return undefined;
-  const origin = selectedActionOrigin(use);
-  let changed = false;
+  const occurrences = selectedActionOccurrences(actions), selectedUse = occurrences.current(use);
+  if (!selectedUse) return undefined;
+  const useIndex = actions.indexOf(selectedUse);
+  let changed = false, consumer = selectedUse;
   let selectedActions = actions;
   const selected = anchors.map(anchor => {
-    if (anchor.event !== EventTiming.Immediate || !anchor.owner ||
-        selectedActionOrigin(anchor.owner) !== origin) return anchor;
-    const argument = selectedPreparedUseImmediateArgument(dose, anchor.owner, anchor.sourceRange,
+    if (anchor.event !== EventTiming.Immediate ||
+        anchor.owner && occurrences.current(anchor.owner) !== selectedUse) return anchor;
+    let owner = consumer;
+    let argument = selectedPreparedUseImmediateArgument(dose, owner, anchor.sourceRange,
       asNeeded, left, right);
-    if (!argument) return anchor;
-    let owner = anchor.owner;
+    if (!argument) {
+      const lexical = anchor.lexicalArgument, source = lexical?.span;
+      if (anchor.owner || anchor.relation || !sourceText || !method ||
+          !selectedActionOwnsMethod(owner, method) || owner.polarity === AdvicePolarity.Negate || owner.modality ||
+          lexical?.role !== AdviceArgumentRole.Time || lexical.relation ||
+          lexical.conceptId !== "immediacy" && argumentEventTiming(lexical) !== EventTiming.Immediate ||
+          !source || source.start !== anchor.sourceRange.start || source.end !== anchor.sourceRange.end ||
+          owner.span.end > source.start || owner.args.some(value => value.span && overlaps(value.span, source)) ||
+          actions.some(value => {
+            const head = intrinsicActionDirective(value)?.head;
+            return value !== selectedUse && head && owner.span.end <= head.start && head.end <= source.end;
+          })) return anchor;
+      // Only selected schedule daughters may intervene between this actual
+      // consuming head and its lexical Time. Unknown source or another head
+      // cannot supply the missing complement; the argument itself is retained.
+      const ranges = [...(left?.sourceRanges ?? []), ...(right?.sourceRanges ?? [])]
+        .filter(range => range.end > owner.span.end && range.start < source.start)
+        .sort((a, b) => a.start - b.start);
+      let covered = owner.span.end;
+      for (const range of ranges) {
+        if (range.start > covered && sourceText(covered, range.start).trim()) return anchor;
+        covered = Math.max(covered, Math.min(range.end, source.start));
+      }
+      if (covered < source.start && sourceText(covered, source.start).trim()) return anchor;
+      const span = { start: owner.span.start, end: source.end };
+      owner = preserveSelectedActionOrigin(owner, { ...owner, args: owner.args.concat(lexical),
+        span, sourceText: sourceText(span.start, span.end) });
+      if (selectedActions === actions) selectedActions = actions.slice();
+      selectedActions[useIndex] = consumer = owner;
+      argument = lexical;
+    }
     // The actual direct Immediate daughter has no temporal governor even when
     // the lexical frame inherited a relation from its preceding governed meal.
-    if (!anchor.relation && argument.relation && selectedActions) {
-      const index = selectedActions.findIndex(action => selectedActionOrigin(action) === origin);
-      if (index >= 0) {
-        owner = selectActionArgument(selectedActions[index], { ...argument, relation: undefined });
-        if (owner !== selectedActions[index]) {
-          selectedActions = selectedActions.slice();
-          selectedActions[index] = owner;
-        }
+    if (!anchor.relation && argument.relation) {
+      owner = selectActionArgument(owner, { ...argument, relation: undefined });
+      if (owner !== consumer) {
+        if (selectedActions === actions) selectedActions = actions.slice();
+        selectedActions[useIndex] = consumer = owner;
       }
     }
     if (anchor.selectedScope === "procedure" && owner === anchor.owner) return anchor;

@@ -2689,7 +2689,8 @@ function unifySelectedScheduleAndRelative(
   // occurrence slots unify with the opposing selected trigger daughter.
   const preparedTime = dose?.actionBinding?.preparation && eventAnchors?.length
     ? selectPreparedUseTimeDaughters(dose, eventAnchors, instructionActions,
-        Boolean(left.valence.prn?.enabled || right.valence.prn?.enabled), leftSchedule, rightSchedule)
+        Boolean(left.valence.prn?.enabled || right.valence.prn?.enabled), leftSchedule, rightSchedule,
+        method, context.sourceText)
     : undefined;
   if (preparedTime) {
     instructionActions = preparedTime.actions;

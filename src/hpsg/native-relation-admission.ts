@@ -168,7 +168,7 @@ type HpsgEventAnchor = NonNullable<HpsgTemporalValence["eventAnchors"]>[number];
 type CompleteEventAnchorFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventAnchor,
     "event" | "sourceRange" | "owner" | "selectedScope" | "phraseRange" | "onset" | "bare" |
-    "relation" | "nominalEvent" | "nominalEllipsis" | "administration">
+    "relation" | "nominalEvent" | "nominalEllipsis" | "administration" | "lexicalArgument">
 >;
 type CompleteMethodFeatureFields = AssertNoMissingFields<
   Exclude<keyof HpsgMethodFeature,
@@ -360,6 +360,7 @@ const K_TREATMENT_ORIGIN = hashKey("treatmentOrigin"), K_FOLLOWS_COURSE = hashKe
 const K_VALUES = hashKey("values"), K_ARGUMENT = hashKey("argument");
 const K_EVENT = hashKey("event"), K_PHRASE_RANGE = hashKey("phraseRange"), K_ONSET = hashKey("onset"), K_BARE = hashKey("bare");
 const K_NOMINAL_EVENT = hashKey("nominalEvent"), K_NOMINAL_ELLIPSIS = hashKey("nominalEllipsis");
+const K_LEXICAL_ARGUMENT = hashKey("lexicalArgument");
 const K_REFINES = hashKey("refines");
 const K_DEFAULT_ROUTE = hashKey("defaultRoute"), K_USES_SITE_ROUTE = hashKey("usesSiteRoute"), K_VERB = hashKey("verb");
 const K_PROD_FORM_KEY = hashKey("productFormKey"), K_LEX_HEAD_LEN = hashKey("lexicalHeadLength");
@@ -771,7 +772,7 @@ function equalEventAnchor(a: HpsgEventAnchor, b: HpsgEventAnchor): boolean {
         !equalRange(a.administration.head, b.administration.head) ||
         !equalRange(a.administration.refines, b.administration.refines)) return false;
   }
-  if (!equalAdviceFrame(a.owner, b.owner)) return false;
+  if (!equalAdviceFrame(a.owner, b.owner) || !equalAdviceArgument(a.lexicalArgument, b.lexicalArgument)) return false;
   return a.nominalEllipsis === b.nominalEllipsis || equalStructuredValues(a.nominalEllipsis, b.nominalEllipsis);
 }
 
@@ -1711,6 +1712,7 @@ export class NativeRelationAdmissionHash {
         Math.imul(K_SOURCE_RANGE ^ hashRange(a.sourceRange), 0x01000193)) >>> 0;
       let cnt = 2;
       if (a.owner !== undefined) { ah = (ah + Math.imul(K_OWNER ^ this.hashAdviceFrame(a.owner), 0x01000193)) >>> 0; cnt++; }
+      if (a.lexicalArgument !== undefined) { ah = (ah + Math.imul(K_LEXICAL_ARGUMENT ^ this.hashAdviceArgument(a.lexicalArgument), 0x01000193)) >>> 0; cnt++; }
       if (a.selectedScope !== undefined) { ah = (ah + Math.imul(K_SELECTED_SCOPE ^ hashStr(a.selectedScope), 0x01000193)) >>> 0; cnt++; }
       if (a.phraseRange !== undefined) { ah = (ah + Math.imul(K_PHRASE_RANGE ^ hashRange(a.phraseRange), 0x01000193)) >>> 0; cnt++; }
       if (a.onset !== undefined) { ah = (ah + Math.imul(K_ONSET ^ hashBool(a.onset), 0x01000193)) >>> 0; cnt++; }

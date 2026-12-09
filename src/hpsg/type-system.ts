@@ -582,6 +582,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "temporal-source-feature", parents: ["top"], features: {
     SOURCE_START: { valueType: "number", required: true }, SOURCE_END: { valueType: "number", required: true },
     VALUE: { valueType: "json", required: true }, OWNER: { valueType: "selected-action-feature" },
+    LEXICAL_ARGUMENT: { valueType: "action-argument-feature" },
     SCOPE: { valueType: "string" }
   } },
   { name: "clock-daughter-list", parents: ["top"] },

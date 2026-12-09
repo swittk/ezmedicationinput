@@ -1370,6 +1370,15 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const when = EVENT_TIMING_TOKENS[lower];
     if (when) {
       if (isEndBoundDaypartAt(context.tokens, start)) return [];
+      // A direct Immediate has a registered Time nominal as well as its
+      // executable event value. Retain that actual lexical argument so a
+      // prepared-use mother can select it after an intervening cadence.
+      const nominal = when === EventTiming.Immediate
+        ? resolveMedicationInstructionConcept(token.original, context.options) ??
+          resolveMedicationInstructionConcept(lower, context.options) : undefined;
+      const lexicalArgument = nominal?.role === AdviceArgumentRole.Time
+        ? { ...argumentFromConceptDefinition(nominal, token.original),
+          span: { start: token.sourceStart, end: token.sourceEnd } } : undefined;
       return [
         lexicalSign({
           type: "schedule-sign",
@@ -1378,7 +1387,8 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           synsem: {
             head: { schedule: { when: [when] } },
             valence: { temporal: { eventAnchors: [{ event: when, ...eventTimingNominalFacts(when),
-              sourceRange: { start: token.sourceStart, end: token.sourceEnd } }] } },
+              sourceRange: { start: token.sourceStart, end: token.sourceEnd },
+              ...(lexicalArgument ? { lexicalArgument } : {}) }] } },
             cont: { clauseKind: "administration" }
           },
           score: 6

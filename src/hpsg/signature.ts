@@ -196,6 +196,8 @@ export interface HpsgTemporalValence {
   eventAnchors?: Array<{
     event: EventTiming;
     sourceRange: TextRange;
+    /** Actual registered Time argument retained by this lexical anchor. */
+    lexicalArgument?: AdviceArgument;
     owner?: AdviceFrame;
     selectedScope?: "administration" | "procedure";
     phraseRange?: TextRange;

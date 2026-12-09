@@ -5862,6 +5862,18 @@ export function instructionActionLexicalCandidates(
           relationHasGrammarFeature(argumentRelation, "accompanimentComplement"))
         accompanimentRelationStart = index;
       if (argumentRelation) quantifiedActivity = quantifiedWorkflowActivityAt(parts, index, end, options);
+      // A complete registered Time has closed this affirmative head's nominal.
+      // The following PRN is an independent selected condition daughter, not
+      // part of an opaque Object spanning the Time and its reason.
+      if (!prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          definitionCanRepresentPrimaryAdministration(definition) &&
+          index > argumentStart && isExplicitPrnClauseLead(parts, index)) {
+        const time = argumentFromParts(parts, argumentStart, index, sourceText, undefined, options);
+        if (time?.role === AdviceArgumentRole.Time && (time.conceptId || time.coding?.code)) {
+          end = index;
+          break;
+        }
+      }
       // The complete measured nominal has closed this head's Object slot.
       // A registered PRN or marked count remains its own lexical daughter.
       if (primaryAmount?.unit && primaryAmount.end === index &&
