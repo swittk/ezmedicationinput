@@ -201,6 +201,9 @@ export function refineSingleDayDefault(
 ): { schedule: HpsgScheduleFeature; temporal: HpsgTemporalValence } | undefined {
   const kind = temporal.singleDayDefault;
   if (!kind || !schedule || !explicit || explicitTemporal?.singleDayDefault) return undefined;
+  // Alternative Events have their own selected option allowances. This scalar
+  // refinement leaves that separate constructor's option/Time identity intact.
+  if (schedule.eventAlternatives?.length) return undefined;
   const recurrence = explicitTemporal?.independentCadence &&
     (explicitTemporal.independentFrequency || explicitTemporal.recurrenceRanges?.length) &&
     explicit.period !== undefined && explicit.periodUnit !== undefined;
@@ -211,9 +214,6 @@ export function refineSingleDayDefault(
   const selected = { ...schedule };
   if (kind === "count") {
     delete selected.count;
-    if (selected.eventAlternatives?.length) selected.eventAlternatives = selected.eventAlternatives.map(option => {
-      const value = { ...option }; delete value.count; return value;
-    });
   } else {
     delete selected.duration;
     delete selected.durationUnit;

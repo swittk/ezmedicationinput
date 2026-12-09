@@ -2806,15 +2806,6 @@ function unifyPreChecksAndConditions(
   right: HpsgSynsem,
   context: HpsgUnificationContext
 ): UnifiedPreChecks | undefined {
-  // An adjustment selector following a complete Pause and its selected Then
-  // belongs to the successor Amount. Generic unification must not attach that
-  // still-unmeasured selector backward to the paused action.
-  for (const [prior, adjustment] of [[left, right], [right, left]]) {
-    const pause = prior.cont.clinicalAdjunct?.treatmentPause;
-    if (pause && !prior.head.dose && !adjustment.head.dose && adjustment.cont.regimenAdjustment &&
-        prior.cont.instructionRelationMarkers?.some(marker => marker.kind === "then" &&
-          pause.range.end <= marker.sourceRange.start)) return undefined;
-  }
   const leftDay = selectedWithholdingActivityDay(right, left);
   const rightDay = selectedWithholdingActivityDay(left, right);
   left = leftDay ?? left;
@@ -3124,6 +3115,15 @@ function unifyClinicalAdjunctsAndCoordination(
   const prn = mergePrn(left.valence.prn, right.valence.prn);
   if (prn === undefined && left.valence.prn && right.valence.prn) {
     return undefined;
+  }
+  // An adjustment selector following a complete Pause and its selected Then
+  // belongs to the successor Amount. Generic unification must not attach that
+  // still-unmeasured selector backward to the paused action.
+  for (const [prior, adjustment] of [[left, right], [right, left]]) {
+    const pause = prior.cont.clinicalAdjunct?.treatmentPause;
+    if (pause && !prior.head.dose && !adjustment.head.dose && adjustment.cont.regimenAdjustment &&
+        prior.cont.instructionRelationMarkers?.some(marker => marker.kind === "then" &&
+          pause.range.end <= marker.sourceRange.start)) return undefined;
   }
   if (!sameOptionalScalar(left.cont.regimenAdjustment, right.cont.regimenAdjustment)) return undefined;
   const regimenAdjustment = mergeOptionalScalar(left.cont.regimenAdjustment, right.cont.regimenAdjustment);
