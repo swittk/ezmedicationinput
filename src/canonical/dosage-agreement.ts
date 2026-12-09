@@ -360,9 +360,17 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         const first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : undefined);
         const second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : undefined);
         if (!a.finding && !b.finding && (!first || !second)) return true;
-        return first || second
+        const findingsAgree = first || second
           ? equivalent(first, second, (leftCode, rightCode) => codedIdentity(leftCode) === codedIdentity(rightCode))
           : a.name === b.name;
+        if (!findingsAgree) return false;
+        // The same finding does not prove an unmatched onset or other modifier.
+        // Preserve conservative uncertainty after all known clinical differences.
+        if (state?.policy.unknownContent === "indeterminate" && a.name !== b.name &&
+            (!resolveCompletePrnWording({ text: a.name, coding: a.finding }) ||
+             !resolveCompletePrnWording({ text: b.name, coding: b.finding })))
+          return uncertain(state, path, a, b, "uncompared-modifier");
+        return true;
       }
       case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, comparisonPath(state, path, "not"));
       case "all":

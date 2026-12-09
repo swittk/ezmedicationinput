@@ -864,3 +864,94 @@ describe("FULL622223 dotted-dose event recurrence bridge", () => {
     });
 });
 
+
+
+const q626717Views = (parsed: ReturnType<typeof parseSig>) => [
+  parsed.meta.canonical.course!,
+  structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+  structuredClone(parsed.fhirNext)
+];
+const q626717Query = {
+  from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+  timeZone: "UTC", limit: 4
+};
+
+describe("FULL6267172150 complete numeric course ownership", () => {
+  it("I08 retains the complete mixed prospective course without moving an observation duration", () => {
+    const sources = [
+      "Give 5 mL every 6 hours if temperature is over 38 C for the next 1 and a half days",
+      "Give 5 mL every 6 hours if temperature is over 38 C for the next 1.5 days",
+      "Give 5 mL every 6 hours if temperature is over 38 C for another week"
+    ];
+    for (const [sourceIndex, source] of sources.entries()) {
+      const parsed = parseSig(source), original = structuredClone(parsed);
+      for (const [formIndex, input] of q626717Views(parsed).entries()) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        const member = members[0], recurrence = member.schedule?.recurrence;
+        expect(member.amounts[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(recurrence).toMatchObject({ period: 6, periodUnit: FhirPeriodUnit.Hour });
+        expect(recurrence?.courseLength).toMatchObject({
+          value: sourceIndex === 2 ? 1 : 1.5,
+          unit: sourceIndex === 2 ? (formIndex === 0 ? "wk" : "week") : (formIndex === 0 ? "d" : "days")
+        });
+        expect(member.predicate).toBeDefined();
+        expect(evaluateMedicationCondition(member.predicate!, { temperature: 39 })).toBe(true);
+        expect(evaluateMedicationCondition(member.predicate!, { temperature: 37 })).toBe(false);
+        const options = { ...q626717Query,
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { temperature: 39 }) };
+        expect(nextDueDoses(input, options)).toEqual([
+          "2027-01-01T00:00:00+00:00", "2027-01-01T06:00:00+00:00",
+          "2027-01-01T12:00:00+00:00", "2027-01-01T18:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: sourceIndex === 2 ? 40 : 30, unit: "mL" });
+        for (const locale of ["en", "th"] as const) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text).toContain("38");
+          expect(text).toContain(sourceIndex === 2 ? "1" : "1.5");
+        }
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(original);
+    }
+    const parsed = parseSig("Give 5 mL every 6 hours if temperature is over 38 C for 1 and a half days");
+    const original = structuredClone(parsed);
+    for (const input of q626717Views(parsed)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(member.predicate).toBeDefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("1 and a half days");
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+
+  it("B01 preserves the infusion amount and authored compact mixed runtime endpoints", () => {
+    for (const [source, maximum] of [
+      ["Infuse 500 mL over 1–2 and a half hours", 2.5],
+      ["Infuse 500 mL over 1 to 2 and a half hours", 2.5],
+      ["Infuse 500 mL over 1–2 hours", 2]
+    ] as const) {
+      const parsed = parseSig(source), original = structuredClone(parsed);
+      for (const input of q626717Views(parsed)) {
+        const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts[0].quantity).toMatchObject({ value: 500, unit: "mL" });
+        const runtime = members[0].schedule?.recurrence?.occurrenceDurationRange;
+        expect(runtime).toMatchObject({ low: { value: 1, unit: "h" }, high: { value: maximum, unit: "h" } });
+        expect(nextDueDoses(input, q626717Query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...q626717Query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 500, unit: "mL" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain("over 1 hour to " + maximum + " hours");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("1 ชั่วโมง ถึง " + maximum + " ชั่วโมง");
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(original);
+    }
+  });
+});

@@ -635,3 +635,96 @@ describe("FULL6258152420 typed temporal qualifier ownership", () => {
     expect(getInstructionActionLocaleAdapter("en")).toStrictEqual(stock);
   });
 });
+
+import * as Release626717 from "../src/index";
+
+type Release626717Input = Parameters<typeof Release626717.formatSig>[0];
+type Release626717Fixture = {
+  id: string;
+  finding: string;
+  r5?: Release626717.FhirDosage[];
+  r6?: Release626717.FhirR6DosageInstruction;
+  source?: string;
+  parseOptions?: Parameters<typeof Release626717.parseSig>[1];
+  formatOptions?: Release626717.FormatOptions;
+  callbackDefaults?: boolean;
+  callbackOptions?: Release626717.FormatOptions;
+  queryOptions?: Parameters<typeof Release626717.nextDueDoses>[1];
+  prnPair?: {
+    r5: Release626717.FhirDosage[];
+    r6: Release626717.FhirR6DosageInstruction;
+    options?: Parameters<typeof Release626717.compareDosages>[2];
+  };
+  expected: Record<string, unknown>;
+};
+function release626717Views(fixture: Release626717Fixture): Array<{
+  kind: "native" | "R5" | "R6"; input: Release626717Input;
+}> {
+  if (fixture.r5) return [
+    { kind: "native", input: Release626717.importCanonicalCourse(structuredClone(fixture.r5)) },
+    { kind: "R5", input: structuredClone(fixture.r5) },
+    { kind: "R6", input: structuredClone(fixture.r6!) }
+  ];
+  return [
+    { kind: "native", input: Release626717.importCanonicalCourse(structuredClone(fixture.r6!)) },
+    { kind: "R5", input: Release626717.toFhirR5Dosages(structuredClone(fixture.r6!)) },
+    { kind: "R6", input: structuredClone(fixture.r6!) }
+  ];
+}
+const release626717Cases: Release626717Fixture[] = JSON.parse("[{\"id\":\"I09-ema-less-than-maximum\",\"finding\":\"I09\",\"r5\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"maxDosePerAdministration\":{\"value\":4,\"unit\":\"tab\",\"extension\":[{\"url\":\"http://ema.europa.eu/fhir/extension/comparator\",\"valueCoding\":{\"system\":\"http://spor.ema.europa.eu/v1/lists/100000000008\",\"code\":\"100000000050\"}},{\"url\":\"urn:clinic:maximum-note\",\"valueString\":\"Keep original maximum annotation\"}]}}],\"r6\":{\"step\":[{\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"safety\":{\"doseLimit\":[{\"scope\":\"administration\",\"valueQuantity\":{\"value\":4,\"unit\":\"tab\",\"extension\":[{\"url\":\"http://ema.europa.eu/fhir/extension/comparator\",\"valueCoding\":{\"system\":\"http://spor.ema.europa.eu/v1/lists/100000000008\",\"code\":\"100000000050\"}},{\"url\":\"urn:clinic:maximum-note\",\"valueString\":\"Keep original maximum annotation\"}]}}]}}]}]},\"formatOptions\":{\"locale\":\"en\",\"realizationMode\":\"roundtrip\"},\"importPreview\":true,\"importCallbacks\":true,\"callbackOptions\":{\"realizationMode\":\"roundtrip\"},\"expected\":{\"kind\":\"maximum-qualifier\",\"amount\":{\"value\":4,\"unit\":\"tab\",\"extension\":[{\"url\":\"http://ema.europa.eu/fhir/extension/comparator\",\"valueCoding\":{\"system\":\"http://spor.ema.europa.eu/v1/lists/100000000008\",\"code\":\"100000000050\"}},{\"url\":\"urn:clinic:maximum-note\",\"valueString\":\"Keep original maximum annotation\"}]},\"qualifier\":\"<\",\"sourceLessRoundtrip\":true,\"noProductionChangeUnlessActualMissing\":true}},{\"id\":\"I09-native-less-than-control\",\"finding\":\"I09\",\"r5\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"maxDosePerAdministration\":{\"value\":4,\"unit\":\"tab\",\"comparator\":\"<\"}}],\"r6\":{\"step\":[{\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"safety\":{\"doseLimit\":[{\"scope\":\"administration\",\"valueQuantity\":{\"value\":4,\"unit\":\"tab\",\"comparator\":\"<\"}}]}}]}]},\"formatOptions\":{\"locale\":\"en\",\"realizationMode\":\"roundtrip\"},\"importPreview\":true,\"importCallbacks\":true,\"callbackOptions\":{\"realizationMode\":\"roundtrip\"},\"expected\":{\"kind\":\"maximum-qualifier\",\"amount\":{\"value\":4,\"unit\":\"tab\",\"comparator\":\"<\"},\"qualifier\":\"<\",\"sourceLessRoundtrip\":true,\"noProductionChangeUnlessActualMissing\":true}},{\"id\":\"I09-unqualified-maximum-control\",\"finding\":\"I09\",\"r5\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"maxDosePerAdministration\":{\"value\":4,\"unit\":\"tab\"}}],\"r6\":{\"step\":[{\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"safety\":{\"doseLimit\":[{\"scope\":\"administration\",\"valueQuantity\":{\"value\":4,\"unit\":\"tab\"}}]}}]}]},\"formatOptions\":{\"locale\":\"en\",\"realizationMode\":\"roundtrip\"},\"importPreview\":true,\"importCallbacks\":true,\"callbackOptions\":{\"realizationMode\":\"roundtrip\"},\"expected\":{\"kind\":\"maximum-qualifier\",\"amount\":{\"value\":4,\"unit\":\"tab\"},\"qualifier\":null,\"sourceLessRoundtrip\":true,\"noProductionChangeUnlessActualMissing\":true}}]");
+const release626717Query: NonNullable<Parameters<typeof Release626717.nextDueDoses>[1]> = JSON.parse("{\"orderedAt\":\"2027-01-01T00:00:00Z\",\"from\":\"2027-01-01T00:00:00Z\",\"timeZone\":\"UTC\",\"limit\":6,\"eventClock\":{\"CM\":\"08:00\",\"CV\":\"18:00\",\"HS\":\"22:00\",\"MORN\":\"08:00\"},\"frequencyDefaults\":{\"byFrequency\":{\"freq:1/d\":[\"08:00\"],\"freq:2/d\":[\"08:00\",\"20:00\"]}}}");
+
+describe("FULL626717 independent maximum qualifier previews", () => {
+  for (const fixture of release626717Cases) it(fixture.id, () => {
+    const savedFixture = structuredClone(fixture);
+    const qualified = fixture.id !== "I09-unqualified-maximum-control";
+    const expected = {
+      short: "1 tab 1x/d 08:00; maximum per administration: " + (qualified ? "<4 tab" : "4 tab"),
+      long: "Take 1 tablet once daily at 8:00 am; maximum per administration: " +
+        (qualified ? "less than 4 tablets" : "4 tablets")
+    };
+    for (const { input } of release626717Views(fixture)) {
+      const before = structuredClone(input), course = Release626717.importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].limits?.[0]).toMatchObject({
+        scope: "administration", amount: { value: 4, unit: "tab" }
+      });
+      expect(course.stages[0].administrations[0].limits?.[0].amount?.comparator)
+        .toBe(qualified ? "<" : undefined);
+      for (const realizationMode of ["normalized", "roundtrip"] as const)
+        for (const style of ["short", "long"] as const)
+          expect(Release626717.formatSig(input, style, { locale: "en", realizationMode }))
+            .toBe(expected[style]);
+      expect(input).toStrictEqual(before);
+    }
+    const row = structuredClone(fixture.r5![0]), before = structuredClone(row);
+    const imported = Release626717.fromFhirDosage(row, { locale: "en", realizationMode: "roundtrip" });
+    expect({ short: imported.shortText, long: imported.longText }).toEqual(expected);
+    expect(imported.fhir).toStrictEqual(row);
+    for (const style of ["short", "long"] as const)
+      for (const returned of ["", "Clinic-selected complete instruction."]) {
+        let calls = 0;
+        const callback: NonNullable<NonNullable<Release626717.FormatOptions["i18n"]>["formatLong"]> = context => {
+          calls++;
+          const clause = context.clause, saved = structuredClone(clause);
+          expect(context.defaultText).toBe(expected[style]);
+          expect(context.formatDefault("short")).toBe(expected.short);
+          expect(context.formatDefault("long")).toBe(expected.long);
+          expect(context.clause).toBe(clause);
+          expect(clause).toStrictEqual(saved);
+          return returned;
+        };
+        const options: Release626717.FormatOptions = {
+          locale: "en", realizationMode: "roundtrip",
+          i18n: style === "short" ? { formatShort: callback } : { formatLong: callback }
+        };
+        const savedOptions = { ...options, i18n: { ...options.i18n } };
+        const custom = Release626717.fromFhirDosage(row, options);
+        expect(style === "short" ? custom.shortText : custom.longText).toBe(returned);
+        expect(custom.fhir).toStrictEqual(row);
+        expect(calls).toBe(1);
+        expect(options).toStrictEqual(savedOptions);
+      }
+    expect(row).toStrictEqual(before);
+    expect(fixture).toStrictEqual(savedFixture);
+  });
+});

@@ -580,7 +580,10 @@ function suppliedTimeAnchor(
     if (eventRelativeTimeAt({ tokens, limit }, start, true)?.timing === normalized) return undefined;
     // A nominal's registered locative or accompaniment remains part of its
     // anchor. Other supplied wording can already express the complete Time.
-    const qualifierStart = tokens[end]?.lower === "," ? end + 1 : end;
+    let qualifierStart = tokens[end]?.lower === "," ? end + 1 : end;
+    // The selected event qualifier uses the same parentheses as a clock qualifier.
+    // Keep its entire wording; inspect only the registered relation inside them.
+    if (tokens[qualifierStart]?.lower === "(" && tokens[limit]?.lower === ")") qualifierStart++;
     const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
     return qualifierStart + 1 < limit &&
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))

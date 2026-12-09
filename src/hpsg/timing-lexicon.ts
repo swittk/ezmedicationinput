@@ -8,6 +8,7 @@ import {
   CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS,
   COURSE_CONTINUATION_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES,
   OCCURRENCE_COUNT_MODIFIERS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower, doseRangeNumberAt,
+  clinicalDurationAt, type ClinicalDurationMatch,
   COUNT_MARKER_TOKENS_DATA,
   EVERY_INTERVAL_TOKENS_DATA,
   FREQUENCY_ADVERB_UNITS_DATA,
@@ -220,7 +221,7 @@ export function courseDurationUnit(surface: string): FhirPeriodUnit | undefined 
  */
 export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], start: number):
   { valueIndex: number; tokenEnd: number; implicitSingle?: boolean; prospective?: true;
-    range?: { low: number; high: number } } | undefined {
+    range?: { low: number; high: number }; duration?: ClinicalDurationMatch } | undefined {
   const lead = tokens[start];
   if (!lead || !DURATION_LEAD_TOKENS.has(normalizeTokenLower(lead))) return undefined;
   let cursor = start + 1;
@@ -244,6 +245,16 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   }
   if (!value || !(value.kind === LexKind.Number || value.kind === LexKind.NumberRange ||
       FREQUENCY_NUMBER_WORDS[normalizeTokenLower(value)] !== undefined)) return undefined;
+  if (prospectiveCourse) {
+    // The registered prospective head selects the complete existing duration
+    // daughter; its consumer keeps the same authored values and units.
+    const duration = clinicalDurationAt({ tokens }, valueIndex, true, courseDurationUnit);
+    if (duration && Number.isFinite(duration.value) && duration.value > 0 && !duration.comparator)
+      return { valueIndex, tokenEnd: duration.end, prospective: true, duration,
+        ...(duration.range ? { range: {
+          low: duration.range.low.value, high: duration.range.high.value
+        } } : {}) };
+  }
   const range = doseRangeNumberAt(tokens, valueIndex, tokens.length, false,
     token => FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)]);
   let unitIndex = (range?.numericIndex ?? valueIndex) + 1;

@@ -12036,6 +12036,32 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
             if (expected.wholeConcept) expect(th).not.toContain("ทางปากด้วยกระบอกที่ให้มา");
           }
           expect(release626347.hasUntranslatedText(input, "th")).toBe(false);
+          // The chosen whole route also owns every default exposed to a custom formatter.
+          for (const style of ["short", "long"] as const) {
+            let calls = 0;
+            const callback = (context: any) => {
+              calls++;
+              const clause = context.clause, clauseBefore = structuredClone(clause);
+              const defaultText = context.defaultText, formatDefault = context.formatDefault;
+              for (const value of [defaultText, context.formatDefault("short"), context.formatDefault("long")]) {
+                expect(value.split(expected.thai)).toHaveLength(2);
+                expect(value).toContain("1 เม็ด");
+                if (expected.wholeConcept) expect(value).not.toContain("ทางปากด้วยกระบอกที่ให้มา");
+              }
+              expect(context.formatDefault(style)).toBe(defaultText);
+              expect(context.clause).toBe(clause);
+              expect(context.clause).toStrictEqual(clauseBefore);
+              expect(context.defaultText).toBe(defaultText);
+              expect(context.formatDefault).toBe(formatDefault);
+              return "Clinic-selected complete route instruction.";
+            };
+            const options = { locale: "th", realizationMode: "normalized" as const,
+              i18n: style === "short" ? { formatShort: callback } : { formatLong: callback } };
+            const optionsBefore = { ...options, i18n: { ...options.i18n } };
+            expect(release626347.formatSig(input, style, options)).toBe("Clinic-selected complete route instruction.");
+            expect(calls).toBe(1);
+            expect(options).toStrictEqual(optionsBefore);
+          }
         }
         if (expected.kind !== "expression") {
           const time = expected.position === "HS" ? "22:00:00" : "08:00:00";
@@ -12070,4 +12096,55 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
     expect(fixture).toStrictEqual(fixtureBefore);
   });
 
+});
+
+
+describe("FULL626717 whole selected site wording", () => {
+  const fixtures: any[] = [
+    {"id":"B03-punctuated-selected-site","finding":"B03","kind":"inline-condition","expectedClinical":"Instill one drop into the left eye daily. Preserve exact selected punctuation/case; add the proven left side once only when absent.","source":"Instill 1 drop into the left eye daily","sourceR5Projection":"parsed-fhir-with-course","options":{"siteCodeSelections":{"canonical":"left eye","resolution":{"coding":{"system":"http://snomed.info/sct","code":"81745001"},"i18n":{"en":"Eye (ocular site)"}}}},"expected":{"siteCoding":"81745001","amount":{"value":1,"unit":"drop"},"englishWholeSite":"left Eye (ocular site)","selectedLabel":"Eye (ocular site)"}},
+    {"id":"B03-complete-lateral-label-control","finding":"B03","kind":"inline-condition","expectedClinical":"Instill one drop into the left eye daily. Preserve exact selected punctuation/case; add the proven left side once only when absent.","source":"Instill 1 drop into the left eye daily","sourceR5Projection":"parsed-fhir-with-course","options":{"siteCodeSelections":{"canonical":"left eye","resolution":{"coding":{"system":"http://snomed.info/sct","code":"81745001"},"i18n":{"en":"left Eye (ocular site)"}}}},"expected":{"siteCoding":"81745001","amount":{"value":1,"unit":"drop"},"englishWholeSite":"left Eye (ocular site)","selectedLabel":"left Eye (ocular site)"}},
+    {"id":"B06-selected-partial-site-translation","finding":"B06","kind":"inline-condition","expectedClinical":"Apply to the left knee only. Whole-site FHIR text translations retain Only, Coding identity/display remains distinct, and complete supplied site wording stays whole.","source":"Apply to left knee only","sourceR5Projection":"parsed-fhir-with-course","options":{"siteCodeSelections":{"canonical":"left knee","resolution":{"text":"left knee","coding":{"system":"http://snomed.info/sct","code":"82169009"},"i18n":{"en":"left knee","th":"เข่าซ้าย"}}}},"expected":{"siteCoding":"82169009","englishWholeSite":"left knee only","thaiWholeSite":"เข่าซ้ายเท่านั้น","selectedI18n":{"en":"left knee","th":"เข่าซ้าย"},"restriction":"only"}},
+    {"id":"B06-complete-site-translation-control","finding":"B06","kind":"inline-condition","expectedClinical":"Apply to the left knee only. Whole-site FHIR text translations retain Only, Coding identity/display remains distinct, and complete supplied site wording stays whole.","source":"Apply to left knee only","sourceR5Projection":"parsed-fhir-with-course","options":{"siteCodeSelections":{"canonical":"left knee","resolution":{"text":"left knee","coding":{"system":"http://snomed.info/sct","code":"82169009"},"i18n":{"en":"left knee only","th":"เข่าซ้ายเท่านั้น"}}}},"expected":{"siteCoding":"82169009","englishWholeSite":"left knee only","thaiWholeSite":"เข่าซ้ายเท่านั้น","selectedI18n":{"en":"left knee only","th":"เข่าซ้ายเท่านั้น"},"restriction":"only"}}
+  ];
+
+  it.each(fixtures)("$id", fixture => {
+    const original = structuredClone(fixture), options = structuredClone(fixture.options);
+    const optionsBefore = structuredClone(options), parsed = parseSig(fixture.source, options);
+    const parsedBefore = structuredClone(parsed);
+    const forms = [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))];
+    for (const input of forms) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), courseBefore = structuredClone(course);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], site = member.syntax!.site!;
+      expect(site.coding?.code).toBe(fixture.expected.siteCoding);
+      expect(site.i18n?.en).toBe(fixture.expected.englishWholeSite);
+      if (fixture.finding === "B03") expect(member.amounts?.[0].quantity).toMatchObject(fixture.expected.amount);
+      else expect(site.i18n?.th).toBe(fixture.expected.thaiWholeSite);
+      const projected = projectCanonicalCourse(course);
+      const r5Site = projected.fhir[0].site!;
+      const r6Site = projected.fhirNext.step[0].component[0].site!.concept!;
+      for (const primitive of [r5Site._text, r6Site._text]) {
+        expect(getPrimitiveTranslation(primitive, "en")).toBe(fixture.expected.englishWholeSite);
+        if (fixture.finding === "B06") expect(getPrimitiveTranslation(primitive, "th")).toBe(fixture.expected.thaiWholeSite);
+      }
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        expect(en.split(fixture.expected.englishWholeSite)).toHaveLength(2);
+        if (fixture.finding === "B03") {
+          expect(en).toContain("1 drop");
+          expect(en).not.toContain("left left");
+        } else {
+          const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+          expect(th.split(fixture.expected.thaiWholeSite)).toHaveLength(2);
+        }
+      }
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(courseBefore);
+    }
+    expect(parsed).toStrictEqual(parsedBefore);
+    expect(options).toStrictEqual(optionsBefore);
+    expect(fixture).toStrictEqual(original);
+  });
 });

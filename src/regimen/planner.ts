@@ -1702,12 +1702,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               ? evidence.probe(right.sourceStart, end) : undefined;
             const full = suffix && !suffix.clause.dose && !suffix.method && !suffix.prn
               ? evidence.probe(start, end) : undefined;
-            if (full?.complete && full.clause.clinicalQuantity?.representation === "rate-quantity" &&
-                full.clause.dose?.value === prefix.clause.dose?.value &&
-                full.clause.dose?.range?.low === prefix.clause.dose?.range?.low &&
-                full.clause.dose?.range?.high === prefix.clause.dose?.range?.high &&
-                full.clause.dose?.unit === prefix.clause.dose?.unit) {
-              proposals.push(keep('regimen.comma-dose-rate', 500, 'whole.typed-dose-and-rate', true));
+            const sameDose = full?.complete &&
+              full.clause.dose?.value === prefix.clause.dose?.value &&
+              full.clause.dose?.range?.low === prefix.clause.dose?.range?.low &&
+              full.clause.dose?.range?.high === prefix.clause.dose?.range?.high &&
+              full.clause.dose?.unit === prefix.clause.dose?.unit;
+            const rate = sameDose && full.clause.clinicalQuantity?.representation === "rate-quantity";
+            const event = sameDose && suffix?.complete &&
+              hasEventScheduleAnchor(suffix.clause.schedule) && hasEventScheduleAnchor(full.clause.schedule);
+            if (rate || event) {
+              proposals.push(keep(rate ? 'regimen.comma-dose-rate' : 'regimen.comma-event-complement',
+                500, rate ? 'whole.typed-dose-and-rate' : 'whole.typed-dose-and-event', true));
             } else proposals.push({ action: 'split', rule: 'regimen.comma-numeric-head', priority: 300, relation: 'independent',
               evidence: [{ feature: 'right.lexicalType', value: right.kind }] });
           }

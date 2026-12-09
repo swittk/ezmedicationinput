@@ -1676,7 +1676,12 @@ function qualifiedEventAdviceForwardAt(
           ? resolveRegisteredAdditionalInstruction(
               context.state.input.slice(span.start, span.end), span, action, eventAlternative) : undefined;
         if (registered?.frames.length === 0)
-          return { start: index, end: completeEnd, alternative: true, registeredInstruction: {
+          return { start: index, end: completeEnd, alternative: true,
+            // A separate advice sentence retains its neutral registered
+            // meaning; an integrated event daughter also owns its choices.
+            ...(executable && index > 0 && !/^[.!?;]$/u.test(context.tokens[index - 1].original)
+              ? { eventAlternatives: [{ when: left.timings }, { when: right.timings }] } : {}),
+            registeredInstruction: {
             ...registered,
             evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
               spans: [{ ...span, text: context.state.input.slice(span.start, span.end) }] }]
@@ -2641,14 +2646,16 @@ function eventOffsetSchedule(quantity: EventOffsetQuantity, when: EventTiming[])
 
 function eventOffsetAlternativeSign(
   context: HpsgClauseContext, start: number, end: number,
-  eventAlternatives: NonNullable<HpsgScheduleFeature["eventAlternatives"]>
+  eventAlternatives: NonNullable<HpsgScheduleFeature["eventAlternatives"]>,
+  registeredInstruction?: CanonicalAdditionalInstructionExpr
 ): HpsgSign {
   const tokens = context.tokens.slice(start, end);
   return lexicalSign({
     type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.alternative",
     tokens, synsem: { head: { schedule: { eventAlternatives,
       sourceRanges: [{ start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd }] } },
-      valence: {}, cont: { clauseKind: "administration" } }, score: 52 + tokens.length
+      valence: registeredInstruction ? { instructions: [registeredInstruction] } : {},
+      cont: { clauseKind: "administration" } }, score: 52 + tokens.length
   });
 }
 
@@ -2822,7 +2829,9 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
         (alternative && right ? [{ when: alternative.left }, right] : undefined) : undefined;
       return choices && sourceRangeAttachmentClass(
         context, first.sourceStart, context.tokens[qualified.end - 1].sourceEnd
-      ) !== "procedure" ? [eventOffsetAlternativeSign(context, start, qualified.end, choices)] : [];
+      ) !== "procedure" ? [eventOffsetAlternativeSign(
+        context, start, qualified.end, choices, qualified.registeredInstruction
+      )] : [];
     }
     const offsetRelation = mealRelationFromToken(firstLower);
     // An opaque ranged offset still owns its complete event constituent.
@@ -3550,6 +3559,12 @@ export function durationNominalAt(
     return make(following.tokenEnd, 1,
       unit && courseDurationUnit(normalizeTokenLower(unit)),
       "hpsg.lex.schedule.duration.followingImplicitOne", 21);
+  }
+  if (following?.duration) {
+    const duration = following.duration;
+    return make(duration.end, duration.value, duration.unit,
+      "hpsg.lex.schedule.duration.quantityModified", 18 + duration.end - start,
+      duration.maximum, duration.range?.high);
   }
   if (following) cursor = following.valueIndex;
   const valueToken = tokens[cursor];

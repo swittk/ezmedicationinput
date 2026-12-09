@@ -350,10 +350,11 @@ function treatmentBoundaryRangeText(
 }
 
 /** Select the actual display label before falling back to a code identifier. */
-export function boundaryContextCoding(boundary: CanonicalBoundary | undefined): FhirCoding | undefined {
+export function boundaryContextCoding(boundary: CanonicalBoundary | undefined, locale?: string): FhirCoding | undefined {
   let fallback: FhirCoding | undefined;
   for (const coding of boundary?.contextCode?.coding ?? []) {
-    if (coding.display?.trim()) return coding;
+    if (coding.display?.trim() || getPrimitiveTranslation(coding._display, locale) ||
+        localizedValue(coding.i18n, locale)) return coding;
     if (!fallback && coding.code?.trim()) fallback = coding;
   }
   return fallback;
@@ -374,7 +375,7 @@ function boundaryEventText(
   if (!boundary || boundary.anchor === "treatment-start" &&
       (boundary.displacement || boundary.displacementRange) &&
       !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
-  const selectedCoding = boundaryContextCoding(boundary);
+  const selectedCoding = boundaryContextCoding(boundary, locale);
   let context = localizedInstructionConceptText({
     text: boundary.contextCode?.text || selectedCoding?.display, coding: selectedCoding, i18n: boundary.contextCode?.i18n
   }, locale)?.trim();
@@ -858,9 +859,8 @@ export function formatDoseLimits(
 }
 /** Explicit primitive wording belongs to the retained safety action. */
 function safetyActionText(safety: CanonicalSafety | undefined, raw: unknown, locale?: string): string | undefined {
-  if (safety?.ifExceeded === undefined) return undefined;
   const source = raw as { _ifExceeded?: FhirR6PrimitiveElement } | undefined;
-  return getPrimitiveTranslation(source?._ifExceeded, locale) ?? safety.ifExceeded;
+  return getPrimitiveTranslation(source?._ifExceeded, locale) ?? safety?.ifExceeded;
 }
 
 function appendDoseLimits(
@@ -910,8 +910,8 @@ function administrationHasClinicalFacts(a: CanonicalAdministration, includeMembe
     !!r.startOffset || !!r.endOffset);
 }
 /** Retained directions are displayed as source only when structured facts do not replace them. */
-export function sourceOnlyAdministrationText(a: CanonicalAdministration): string | undefined {
-  return a.text?.trim() && !administrationHasClinicalFacts(a, false, false, false) ? a.text : undefined;
+export function sourceOnlyAdministrationText(a: CanonicalAdministration, text = a.text): string | undefined {
+  return text?.trim() && !administrationHasClinicalFacts(a, false, false, false) ? text : undefined;
 }
 
 /** A selected primary and separate, fully retained opaque advice can own
@@ -1096,22 +1096,23 @@ function formatCanonicalBaseNative(
 ): string {
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
-  const headerOwnsDirections = authored?.headerRendered && authored.text === a.text;
-  const authoredDirectionsOnly = !headerOwnsDirections && a.text?.trim() && sourceOnlyAdministrationText(source);
-  if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
   const env = environment ?? courseEnvironment(options),
     words = env.words;
-  const authoredText = authoredDirectionsOnly
-    ? getPrimitiveTranslation(a.provenance?.data._text as FhirR6PrimitiveElement | undefined, env.locale) ?? a.text!
-    : undefined;
-  if (authoredDirectionsOnly && !a.limits?.length && !a.safety?.ifExceeded &&
+  const selectedText = getPrimitiveTranslation(
+    a.provenance?.data._text as FhirR6PrimitiveElement | undefined, env.locale) ?? a.text;
+  const headerOwnsDirections = authored?.headerRendered && authored.text === a.text;
+  const authoredDirectionsOnly = !headerOwnsDirections && sourceOnlyAdministrationText(source, selectedText);
+  if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
+  const authoredText = authoredDirectionsOnly ? selectedText : undefined;
+  const ifExceeded = safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale);
+  if (authoredDirectionsOnly && !a.limits?.length && !ifExceeded &&
       !a.additionalInstructions?.length && !a.patientInstruction) return authoredText!;
   // This one compiled view carries native and imported source-agreement proof.
   const clause = compiled ?? clauseForAdministration(a, options);
   if (authoredDirectionsOnly) {
     const advice = a.additionalInstructions?.length || a.patientInstruction
       ? formatNativeCanonicalClause(clause, style, env.localization, options) : "";
-    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, undefined, safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale));
+    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, undefined, ifExceeded);
   }
   const primary = a.amounts?.[0];
   const maxima = Boolean(a.limits?.length);
@@ -1128,7 +1129,7 @@ function formatCanonicalBaseNative(
     a.excludedDates?.length ||
     a.excludedWeekdays?.length;
   if (source.provenance?.format !== "r6" && clause.sourceProjectionVerified !== false &&
-      options?.realizationMode !== "normalized" && !a.predicate && !a.safety?.ifExceeded &&
+      options?.realizationMode !== "normalized" && !a.predicate && !ifExceeded &&
       a.text?.trim() && (maxima || rich)) {
     if (authored && authored.text === a.text) authored.rendered = true;
     return a.text;
@@ -1266,8 +1267,8 @@ function formatCanonicalBaseNative(
     for (const event of events) if (!represented.has(event)) remaining.push(event);
     if (remaining.length) rendered = joinGeneratedClauses([rendered, words.calendarEvents(remaining)]);
   }
-  if (a.limits?.length || a.safety?.ifExceeded)
-    rendered = appendDoseLimits(rendered, a.limits, style, env, undefined, safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale));
+  if (a.limits?.length || ifExceeded)
+    rendered = appendDoseLimits(rendered, a.limits, style, env, undefined, ifExceeded);
   // Partial method, route, timing or guard facts cannot replace source-only
   // dose directions. A typed amount or graph retains its established owner;
   // do not infer missing semantics by comparing localized renderings.
@@ -1289,8 +1290,9 @@ export function formatCanonicalAdministration(
   // A component's authored source is distinct from a course-wide instruction.
   if (
     a.provenance?.format !== "r6" && a.provenance?.sourceTextVerified !== false &&
-    options?.realizationMode !== "normalized" && !a.predicate && !a.safety?.ifExceeded && !stageSafety &&
-    a.text?.trim() &&
+    options?.realizationMode !== "normalized" && !a.predicate && !stageSafety &&
+    !safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety,
+      resolveSigWordingLocale(options?.locale, options?.i18n)) && a.text?.trim() &&
     (a.schedule?.recurrence?.startOffset ||
       a.schedule?.recurrence?.endOffset ||
       a.amounts?.some(
@@ -1464,13 +1466,15 @@ export function formatCanonicalCourse(
   authored?: AuthoredDirectionsState
 ): string {
   const headerInstruction = authored?.displayText ?? oneOrCourse.instruction;
+  const courseAction = safetyActionText(oneOrCourse.safety, oneOrCourse.provenance?.data.safety,
+    resolveSigWordingLocale(options?.locale, options?.i18n));
   // R6 imports preserve original text for interchange. Without an agreement
   // proof it cannot override independently editable structured dose/timing.
   // Parser-owned native courses and reconciled R5 imports retain source mode.
   const sourceReplayAllowed = oneOrCourse.provenance?.format !== "r6" &&
     oneOrCourse.provenance?.sourceTextVerified !== false;
   if (!sourceReplayAllowed && oneOrCourse.instruction && oneOrCourse.stages.length === 0 &&
-      !courseHasClinicalFacts(oneOrCourse)) {
+      !courseHasClinicalFacts(oneOrCourse) && !courseAction) {
     if (authored && authored.text === oneOrCourse.instruction) authored.rendered = true;
     return headerInstruction!;
   }
@@ -1478,14 +1482,14 @@ export function formatCanonicalCourse(
     sourceReplayAllowed && oneOrCourse.instruction &&
     (options === undefined ||
       options.realizationMode === "roundtrip" ||
-      (oneOrCourse.stages.length === 0 && !courseHasClinicalFacts(oneOrCourse)) ||
+      (oneOrCourse.stages.length === 0 && !courseHasClinicalFacts(oneOrCourse) && !courseAction) ||
       (options.realizationMode !== "normalized" && prefersSourceInstruction(oneOrCourse)))
   ) {
     if (authored && authored.text === oneOrCourse.instruction) authored.rendered = true;
     return headerInstruction!;
   }
   if (oneOrCourse.stages.length === 0 && !oneOrCourse.safety?.limits?.length &&
-      !oneOrCourse.safety?.ifExceeded && !oneOrCourse.cycleInterval &&
+      !courseAction && !oneOrCourse.cycleInterval &&
       oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved) return headerInstruction ?? "";
   const environment = courseEnvironment(options);
   const customFormatter = hasClauseFormatOverride(environment.localization, style);
@@ -1508,7 +1512,7 @@ export function formatCanonicalCourse(
     const trackText = tracks.map(track => formatCanonicalCourse(track, style, options, compiled)).join(options?.separator ?? words.allSeparator);
     const repetition = formatCourseRepetition(oneOrCourse, words);
     const rendered = [trackText, ...policies, repetition].filter(Boolean).join(" ");
-    const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, style, environment, "course", safetyActionText(oneOrCourse.safety, oneOrCourse.provenance?.data.safety, environment.locale), customFormatter);
+    const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, style, environment, "course", courseAction, customFormatter);
     const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction)
       ? headerInstruction : undefined;
     if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
@@ -1520,7 +1524,7 @@ export function formatCanonicalCourse(
     // With no administrations, source may be the only dose/manner directions,
     // but can also contain an older cap. Label it beside current structured
     // facts using the same source/current distinction as timing-only members.
-    const rendered = appendDoseLimits(repetition, oneOrCourse.safety?.limits, style, environment, "course", safetyActionText(oneOrCourse.safety, oneOrCourse.provenance?.data.safety, environment.locale));
+    const rendered = appendDoseLimits(repetition, oneOrCourse.safety?.limits, style, environment, "course", courseAction);
     if (oneOrCourse.instruction && authored && authored.text === oneOrCourse.instruction) authored.rendered = true;
     return headerInstruction ? words.withAuthoredDirections(rendered, headerInstruction) : rendered;
   }
@@ -1564,7 +1568,7 @@ export function formatCanonicalCourse(
       if (only.safety)
         rendered = appendDoseLimits(rendered, only.safety.limits, style, environment, "stage", safetyActionText(only.safety, only.provenance?.safety, environment.locale), customFormatter);
       if (oneOrCourse.safety)
-        rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", safetyActionText(oneOrCourse.safety, oneOrCourse.provenance?.data.safety, environment.locale), customFormatter);
+        rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", courseAction, customFormatter);
       if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
       return headerDirections ? words.withAuthoredDirections(rendered, headerDirections) : rendered;
     }
@@ -1966,7 +1970,7 @@ export function formatCanonicalCourse(
     (hasTimedStages || oneOrCourse.cycleInterval || oneOrCourse.cycleCount !== undefined || oneOrCourse.cycleCountUnresolved
       ? " " : words.stageSeparator))].join(" ");
   const current = oneOrCourse.safety
-    ? appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", safetyActionText(oneOrCourse.safety, oneOrCourse.provenance?.data.safety, environment.locale), customFormatter)
+    ? appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", courseAction, customFormatter)
     : rendered;
   if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
   return headerDirections ? words.withAuthoredDirections(current, headerDirections) : current;

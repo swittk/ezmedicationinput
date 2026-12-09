@@ -531,3 +531,109 @@ describe("FULL621954 complete Time and provider displacement ownership", () => {
     }
   });
 });
+
+import * as Release626717 from "../src/index";
+
+type Release626717Input = Parameters<typeof Release626717.formatSig>[0];
+type Release626717Fixture = {
+  id: string;
+  finding: string;
+  r5?: Release626717.FhirDosage[];
+  r6?: Release626717.FhirR6DosageInstruction;
+  source?: string;
+  parseOptions?: Parameters<typeof Release626717.parseSig>[1];
+  formatOptions?: Release626717.FormatOptions;
+  callbackDefaults?: boolean;
+  callbackOptions?: Release626717.FormatOptions;
+  queryOptions?: Parameters<typeof Release626717.nextDueDoses>[1];
+  prnPair?: {
+    r5: Release626717.FhirDosage[];
+    r6: Release626717.FhirR6DosageInstruction;
+    options?: Parameters<typeof Release626717.compareDosages>[2];
+  };
+  expected: Record<string, unknown>;
+};
+function release626717Views(fixture: Release626717Fixture): Array<{
+  kind: "native" | "R5" | "R6"; input: Release626717Input;
+}> {
+  if (fixture.r5) return [
+    { kind: "native", input: Release626717.importCanonicalCourse(structuredClone(fixture.r5)) },
+    { kind: "R5", input: structuredClone(fixture.r5) },
+    { kind: "R6", input: structuredClone(fixture.r6!) }
+  ];
+  return [
+    { kind: "native", input: Release626717.importCanonicalCourse(structuredClone(fixture.r6!)) },
+    { kind: "R5", input: Release626717.toFhirR5Dosages(structuredClone(fixture.r6!)) },
+    { kind: "R6", input: structuredClone(fixture.r6!) }
+  ];
+}
+const release626717Cases: Release626717Fixture[] = JSON.parse("[{\"id\":\"B12-date-exclusion-per-option\",\"finding\":\"B12\",\"source\":\"Take 1 tablet 30 minutes before or 60 minutes after breakfast except on January 9, 2026.\",\"queryOptions\":{\"from\":\"2026-01-09T00:00:00Z\",\"orderedAt\":\"2026-01-09T00:00:00Z\",\"limit\":2},\"choiceQueries\":[{\"id\":\"each-independent-option\",\"supplyOptions\":{\"durationValue\":3,\"durationUnit\":\"d\"}}],\"expected\":{\"kind\":\"per-option-date-exclusion\",\"excludedDates\":[\"2026-01-09\"],\"dose\":{\"value\":1,\"unit\":\"tab\"},\"choice\":true,\"expectedDueDates\":[\"2026-01-10\",\"2026-01-11\"],\"expectedSupplyForThreeDays\":2,\"clinicalMeaning\":\"Every selected complete timing option excludes the authored calendar date; options remain alternatives, not simultaneous administrations.\"}},{\"id\":\"B12-source-replay-date-control\",\"finding\":\"B12\",\"source\":\"Take 1 tablet daily at 08:00 except on January 9, 2026.\",\"queryOptions\":{\"from\":\"2026-01-09T00:00:00Z\",\"orderedAt\":\"2026-01-09T00:00:00Z\",\"limit\":2},\"followupQueries\":[{\"id\":\"source-replay-calendar-control\",\"supplyOptions\":{\"durationValue\":3,\"durationUnit\":\"d\"}}],\"expected\":{\"kind\":\"per-option-date-exclusion\",\"excludedDates\":[\"2026-01-09\"],\"dose\":{\"value\":1,\"unit\":\"tab\"},\"choice\":false,\"expectedDueDates\":[\"2026-01-10\",\"2026-01-11\"],\"expectedSupplyForThreeDays\":2,\"clinicalMeaning\":\"Every selected complete timing option excludes the authored calendar date; options remain alternatives, not simultaneous administrations.\"}}]");
+const release626717Query: NonNullable<Parameters<typeof Release626717.nextDueDoses>[1]> = JSON.parse("{\"orderedAt\":\"2027-01-01T00:00:00Z\",\"from\":\"2027-01-01T00:00:00Z\",\"timeZone\":\"UTC\",\"limit\":6,\"eventClock\":{\"CM\":\"08:00\",\"CV\":\"18:00\",\"HS\":\"22:00\",\"MORN\":\"08:00\"},\"frequencyDefaults\":{\"byFrequency\":{\"freq:1/d\":[\"08:00\"],\"freq:2/d\":[\"08:00\",\"20:00\"]}}}");
+
+describe("FULL626717 per-option authored date exclusions", () => {
+  for (const fixture of release626717Cases) it(fixture.id, () => {
+    const savedFixture = structuredClone(fixture);
+    const parsed = Release626717.parseSig(fixture.source!, fixture.parseOptions);
+    const beforeParsed = structuredClone(parsed);
+    const isChoice = fixture.id === "B12-date-exclusion-per-option";
+    if (isChoice) {
+      expect(parsed.items?.map(item => item.shortText)).toEqual([
+        "1 tab PO 30 minutes before breakfast except 2026-01-09",
+        "1 tab PO 1 hour after breakfast except 2026-01-09"
+      ]);
+      expect(parsed.items?.map(item => item.longText)).toEqual([
+        "Take 1 tablet orally 30 minutes before breakfast except 2026-01-09.",
+        "Take 1 tablet orally 1 hour after breakfast except 2026-01-09."
+      ]);
+    } else {
+      expect(parsed.items?.map(item => ({ short: item.shortText, long: item.longText }))).toEqual([
+        { short: fixture.source, long: fixture.source }
+      ]);
+    }
+    const inputs: Release626717Input[] = [
+      parsed.meta.canonical.course!,
+      Release626717.toFhirR5Dosages(parsed.fhir, parsed.course),
+      structuredClone(parsed.fhirNext)
+    ];
+    const query = { ...release626717Query, ...fixture.queryOptions };
+    for (const input of inputs) {
+      const before = structuredClone(input), course = Release626717.importCanonicalCourse(input);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(isChoice ? 2 : 1);
+      for (const member of members) {
+        expect(member.excludedDates).toEqual(["2026-01-09"]);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      }
+      if (isChoice) {
+        expect(() => Release626717.nextDueDoses(input, query))
+          .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+        for (const [index, member] of members.entries()) {
+          const choice = member.choice!;
+          const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+          const clock = index === 0 ? "07:30:00" : "09:00:00";
+          const due = ["2026-01-10T" + clock + "+00:00", "2026-01-11T" + clock + "+00:00"];
+          expect(Release626717.nextDueDoses(input, selected)).toEqual(due);
+          expect(Release626717.nextDueDosesDetailed(input, selected).map(item => item.time)).toEqual(due);
+          expect(Release626717.calculateTotalUnits({
+            dosage: input, ...selected, durationValue: 3, durationUnit: "d"
+          })).toMatchObject({ totalUnits: 2, unit: "tab" });
+        }
+        expect(Release626717.formatSig(input, "short", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Choose one: 1 tab PO 30 minutes before breakfast except 2026-01-09 or " +
+            "1 tab PO 1 hour after breakfast except 2026-01-09.");
+      } else {
+        expect(Release626717.nextDueDoses(input, query)).toEqual([
+          "2026-01-10T08:00:00+00:00", "2026-01-11T08:00:00+00:00"
+        ]);
+        expect(Release626717.calculateTotalUnits({
+          dosage: input, ...query, durationValue: 3, durationUnit: "d"
+        })).toMatchObject({ totalUnits: 2, unit: "tab" });
+        expect(Release626717.formatSig(input, "short", { locale: "en", realizationMode: "normalized" }))
+          .toBe("1 tab PO 1x/d 08:00 except 2026-01-09.");
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(beforeParsed);
+    expect(fixture).toStrictEqual(savedFixture);
+  });
+});

@@ -1934,6 +1934,13 @@ describe("FULL626347 complete continuation and fractional reference", () => {
           choice: dose.administration.choice
         }))).toStrictEqual(expected.map((time, index) => ({ time, amount: 2, choice: index % 2 ? next[0].choice : choice })));
         for (const dizzy of [false, true]) {
+          const phaseTwo = { ...options,
+            evaluateCondition: (condition: Parameters<typeof q589Evaluate>[0]) => q589Evaluate(condition, { dizzy }) };
+          expect(nextDueDoses(input, phaseTwo)).toStrictEqual(expected);
+          expect(nextDueDosesDetailed(input, phaseTwo).map(dose => ({
+            time: dose.time, amount: dose.administration.amounts?.[0].quantity?.value,
+            choice: dose.administration.choice
+          }))).toStrictEqual(expected.map((time, index) => ({ time, amount: 2, choice: index % 2 ? next[0].choice : choice })));
           const phaseOne = { ...options, from: "2027-01-01T00:00:00Z",
             evaluateCondition: (condition: Parameters<typeof q589Evaluate>[0]) => q589Evaluate(condition, { dizzy }) };
           const clocks = !branch && dizzy ? ["22:00"] : [breakfast, "22:00"];

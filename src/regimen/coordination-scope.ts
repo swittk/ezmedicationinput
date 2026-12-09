@@ -17,7 +17,8 @@ import { argumentEventTiming } from '../instruction-graph-ownership';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
 import { hasEventScheduleAnchor, hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit } from '../types';
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, FhirDayOfWeek, FhirPeriodUnit } from '../types';
+import { inferDailyOccurrenceCount, isSpecificMealTimingEvent } from '../timing-summary';
 import { clockHourInRange, MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
 import { EVENT_TIMING_TOKENS } from '../maps';
@@ -153,6 +154,17 @@ export function eventAlternativeScheduleProjections(
     if (independent && alternatives[alternativeIndex].count === undefined)
       sharePartitionedAdministrationAllowance(base, selected, allowanceSourceId, targetIndex);
     projections.push({ schedule: selected, alternativeIndex });
+  }
+  const shares = independent ? partitionCoordinatedDailyMealCadence(
+    schedule, projections.map(projection => projection.schedule), 1
+  ) : undefined;
+  if (shares) for (let index = 0; index < projections.length; index++) {
+    const selected = projections[index].schedule;
+    selected.frequency = shares[index];
+    selected.period = 1;
+    selected.periodUnit = FhirPeriodUnit.Day;
+    // An explicit undefined overrides the source code during clause lowering.
+    selected.timingCode = undefined;
   }
   return projections;
 }
@@ -2430,17 +2442,64 @@ function scopeFrontedMedicationCondition(
   return true;
 }
 
-/** A cadence before a licensed conjunction belongs to its complete meal set.
- * Each timing daughter keeps its own relation and offset, not the mother's BID/TID code. */
+/** One fixed daily cadence is partitioned only by its complete typed positions.
+ * A selected alternative contributes one daughter beside the independent set. */
 function partitionCoordinatedDailyMealCadence(
+  schedule: CanonicalScheduleExpr, daughters: readonly CanonicalScheduleExpr[],
+  alternativeStart?: number
+): number[] | undefined {
+  if (daughters.length < 2 || !Number.isInteger(schedule.frequency) ||
+      (schedule.frequency ?? 0) < 2 || schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
+      schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
+      schedule.frequencyWithinDay !== undefined || schedule.timingText) return undefined;
+  const events = new Set<NonNullable<CanonicalScheduleExpr['when']>[number]>();
+  const shares: number[] = [];
+  let total = 0;
+  for (let index = 0; index < daughters.length; index++) {
+    const local = daughters[index];
+    if (!local.when?.length || local.timeOfDay?.length || local.clockWindow ||
+        local.eventWindow || local.activityTiming?.length || local.eventAlternatives) return undefined;
+    if (alternativeStart === undefined) {
+      if (!sameAnchorScheduleContext(schedule, local)) return undefined;
+      for (const event of local.when) {
+        if (!isSpecificMealTimingEvent(event) || events.has(event)) return undefined;
+        events.add(event);
+      }
+      total += local.when.length;
+    } else if (index < alternativeStart) {
+      // Reuse the existing standard daily-event owner for an independent
+      // position such as bedtime. No default clock or opportunity is invented.
+      if (inferDailyOccurrenceCount({ when: local.when }, { includeTimesPerDaySummary: true }) !== local.when.length)
+        return undefined;
+      for (const event of local.when) {
+        if (events.has(event)) return undefined;
+        events.add(event);
+      }
+      total += local.when.length;
+    } else {
+      const option = schedule.eventAlternatives?.[index - alternativeStart];
+      if (!option || option.count !== undefined) return undefined;
+      for (let position = 0; position < local.when.length; position++) {
+        const event = local.when[position];
+        if (!isSpecificMealTimingEvent(event) || events.has(event) ||
+            local.when.indexOf(event) !== position) return undefined;
+      }
+      // Every option must account for the same remaining authored positions.
+      if (total + local.when.length !== schedule.frequency) return undefined;
+    }
+    shares.push(local.when.length);
+  }
+  if (alternativeStart === undefined && total !== schedule.frequency) return undefined;
+  return shares;
+}
+
+/** Preserve the original licensed-conjunction evidence and local PRN scope. */
+function scopeCoordinatedDailyMealCadence(
   members: readonly CoordinatedClauseState[], rule: string,
   states: readonly CoordinatedClauseState[], applications: CoordinationScopeApplication[]
 ): void {
   const origin = members[0], owner = origin.state.primaryClause, schedule = owner.schedule;
-  if (!schedule || members.length < 2 || !Number.isInteger(schedule.frequency) ||
-      (schedule.frequency ?? 0) < 2 || schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
-      schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
-      schedule.frequencyWithinDay !== undefined || schedule.timingText) return;
+  if (!schedule || members.length < 2) return;
   const anchor = scheduleGroupEvidenceBounds(owner, 'eventAnchor');
   if (!anchor) return;
   const cadenceEvidence = owner.evidence.filter(item =>
@@ -2448,35 +2507,18 @@ function partitionCoordinatedDailyMealCadence(
     item.scheduleFields.indexOf('frequency') >= 0 && item.spans.length > 0 &&
     item.spans.every(span => span.start >= 0 && span.end <= anchor.start));
   if (!cadenceEvidence.length) return;
-  const events = new Set<NonNullable<CanonicalScheduleExpr['when']>[number]>();
-  let total = 0;
+  const daughters: CanonicalScheduleExpr[] = [];
   for (const member of members) {
-    const clause = member.state.primaryClause, local = clause.schedule;
-    if (!local?.when?.length || clause.prn?.enabled || local.timeOfDay?.length ||
-        local.clockWindow || local.eventWindow || local.activityTiming?.length || local.eventAlternatives ||
-        !sameAnchorScheduleContext(schedule, local)) return;
-    for (const event of local.when) {
-      let namedMeal = false;
-      for (const relation of MEAL_TIMING_BY_RELATION.values()) {
-        for (const [anchor, timing] of relation) {
-          if (anchor !== EventTiming.Meal && timing === event) {
-            namedMeal = true;
-            break;
-          }
-        }
-        if (namedMeal) break;
-      }
-      if (!namedMeal || events.has(event)) return;
-      events.add(event);
-      total++;
-    }
+    const clause = member.state.primaryClause;
+    if (!clause.schedule || clause.prn?.enabled) return;
+    daughters.push(clause.schedule);
   }
-  // A partial meal set cannot resolve the remaining authored administrations.
-  if (schedule.frequency !== total) return;
+  const shares = partitionCoordinatedDailyMealCadence(schedule, daughters);
+  if (!shares) return;
   const fields: CanonicalScheduleSemanticField[] = ['frequency', 'period', 'periodUnit', 'timingCode'];
-  for (const member of members) {
-    const clause = member.state.primaryClause, local = clause.schedule!;
-    local.frequency = local.when!.length;
+  for (let index = 0; index < members.length; index++) {
+    const member = members[index], clause = member.state.primaryClause, local = clause.schedule!;
+    local.frequency = shares[index];
     local.period = 1;
     local.periodUnit = FhirPeriodUnit.Day;
     delete local.timingCode;
@@ -2897,7 +2939,7 @@ export function applyCoordinatedCadenceScopes(
     }
   }
   if (eventCadencePartitions) for (const partition of eventCadencePartitions.values()) {
-    partitionCoordinatedDailyMealCadence(partition.members, partition.rule, states, applications);
+    scopeCoordinatedDailyMealCadence(partition.members, partition.rule, states, applications);
   }
   return applications;
 }

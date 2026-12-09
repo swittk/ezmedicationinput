@@ -319,10 +319,23 @@ function applySiteDefinition(
       ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => {
         const adapter = getInstructionActionLocaleAdapter(locale);
         const registered = adapter.locale === (baseLanguageTag(locale) ?? locale.toLowerCase());
-        return [locale, registered && adapter.bodySiteLaterality
+        let wholeText = registered && adapter.bodySiteLaterality
           ? bodySiteTextWithInheritedLaterality(
             text, coding, internal.siteLookupRequest?.canonical, adapter) ?? text
-          : text];
+          : text;
+        if (registered && modifiers?.length && adapter.bodySiteNominalModifiers) {
+          const selected = resolveBodySitePhrase(wholeText, undefined, { allowTerminalModifierInheritance: true });
+          const sourceCoding = internal.siteLookupRequest?.canonical
+            ? DEFAULT_BODY_SITE_SNOMED[internal.siteLookupRequest.canonical]?.coding : undefined;
+          // Only a recognized label for the same anatomy omits these source-owned
+          // modifiers. Complete or opaque provider wording retains its authority.
+          if (selected?.coding?.code && sourceCoding?.code === selected.coding.code &&
+              (sourceCoding.system ?? SNOMED_SYSTEM) === (selected.coding.system ?? SNOMED_SYSTEM)) {
+            const remaining = modifiers.filter(modifier => (selected.nominalModifiers?.indexOf(modifier) ?? -1) < 0);
+            if (remaining.length) wholeText = adapter.bodySiteNominalModifiers(wholeText, remaining) ?? wholeText;
+          }
+        }
+        return [locale, wholeText];
       })) : suppliedI18n;
     internal.siteI18n = wholeI18n ?? (internal.siteCoding ? undefined : selectedI18n);
   }

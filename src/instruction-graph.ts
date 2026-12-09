@@ -3233,6 +3233,14 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
 }
 
 
+/** Only live measurement daughters require the Boolean predicate's comparison output. */
+function instructionConditionHasMeasurement(condition: CanonicalInstructionCondition): boolean {
+  if (!("operator" in condition)) return condition.measurement !== undefined;
+  for (const operand of condition.operands)
+    if (instructionConditionHasMeasurement(operand)) return true;
+  return false;
+}
+
 function conditionHasRequestedWording(condition: CanonicalInstructionCondition, locale: string): boolean {
   if (!("operator" in condition)) return localizedValue(condition.i18n, locale) !== undefined;
   for (const operand of condition.operands) {
@@ -3304,6 +3312,16 @@ function localizeConditionRelationText(
       instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))) {
     const retained = separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
     const condition = relation.condition;
+    if (selectedInlineBody === undefined && condition && "operator" in condition &&
+        instructionConditionHasMeasurement(condition)) {
+      const sourceBody = conditionRelationBody(text, relation.kind);
+      const measured = realizeCodedCondition(condition, targetLocale);
+      // This is the actual typed output, realized once. Literal equality alone
+      // avoids repeating an identical selected sentence; it proves no synonymy.
+      if (measured && measured !== sourceBody) return joinLocalizedTokens(targetLocale, [
+        /[.!?]$/u.test(retained) ? retained : retained + ".", "(" + measured + ")"
+      ]);
+    }
     if (selectedInlineBody === undefined && condition && !("operator" in condition) && condition.measurement) {
       const sourceBody = conditionRelationBody(text, relation.kind);
       if (sourceBody && !measurementConditionWordingCovered(condition, targetLocale, sourceBody)) {
@@ -3322,7 +3340,8 @@ function localizeConditionRelationText(
     sourceLanguage === targetLanguage);
   if (predicate) {
     const body = separateTiming ? joinLocalizedTokens(targetLocale, [predicate, separateTiming])
-      : timing ? joinLocalizedTokens(targetLocale, [predicate, realizeConditionTiming(timing, targetLocale)]) : predicate;
+      : timing && !conditionWordingCoversTime(predicate, timing, targetLocale)
+        ? joinLocalizedTokens(targetLocale, [predicate, realizeConditionTiming(timing, targetLocale)]) : predicate;
     return targetAdapter.joinConditionLead(
       localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
   }
@@ -3573,7 +3592,13 @@ function instructionGraphCondition(
       if (selected) {
         const condition = relation.condition;
         // The selected edge owns a complete measurement, not just its qualitative label.
-        if (condition && !("operator" in condition) && condition.measurement) {
+        if (condition && "operator" in condition && instructionConditionHasMeasurement(condition)) {
+          const measured = realizeCodedCondition(condition, targetLocale);
+          // Keep the complete selected label beside the live Boolean comparisons.
+          // An identical actual output needs no duplicate copy of that label.
+          selectedInlineBody = measured && measured !== selected
+            ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : selected;
+        } else if (condition && !("operator" in condition) && condition.measurement) {
           selectedInlineBody = realizeCodedCondition(condition, targetLocale);
         } else selectedInlineBody = selected;
         if (condition && !("operator" in condition) && condition.aspect && !condition.measurement) {

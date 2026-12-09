@@ -626,7 +626,7 @@ function clockWithFollowingSuffix(
   if (!clock || clock.tokens.length === 1) {
     // Adjacent suffix parts share the provider's source-aware lexical pass.
     // The selected numeric operand keeps its existing canonical representation.
-    const localized = [token, ...applyLocaleLexicon(following, input, locale)];
+    const localized = applyLocaleLexicon([token, ...following], input, locale);
     clock = parseClockAt(localized, 0);
   }
   return clock && clock.tokens.length > 1 ? clock : undefined;

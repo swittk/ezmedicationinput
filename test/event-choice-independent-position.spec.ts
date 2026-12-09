@@ -1298,3 +1298,116 @@ describe("FULL6258152420 continuation allowance ownership", () => {
     }
   });
 });
+
+
+import * as q626717 from "../src";
+const q626717Views = (parsed: ReturnType<typeof parseSig>) => [
+  parsed.meta.canonical.course!,
+  structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+  structuredClone(parsed.fhirNext)
+];
+const q626717Query = {
+  from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+  timeZone: "UTC", limit: 4, eventClock: { CM: "08:00", HS: "22:00" }
+};
+
+describe("FULL6267172150 provider and continuation ownership", () => {
+  it("I13 ends only the predecessor shared allowance when the selected dose changes for seven days", () => {
+    const sources = [
+      "Take 1 tablet 30 minutes before or 1 hour after breakfast at bedtime for 3 doses, then increase only the after-breakfast dose to 2 tablets for 7 days",
+      "Take 1 tablet 30 minutes before or 1 hour after breakfast at bedtime for 7 days, then increase only the after-breakfast dose to 2 tablets for 7 days"
+    ];
+    for (const [sourceIndex, source] of sources.entries()) {
+      const parsed = parseSig(source), original = structuredClone(parsed);
+      for (const [formIndex, input] of q626717Views(parsed).entries()) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(2);
+        const first = course.stages[0].administrations, next = course.stages[1].administrations;
+        expect(first).toHaveLength(3); expect(next).toHaveLength(3);
+        const oldChoices = first.filter(member => member.choice), newChoices = next.filter(member => member.choice);
+        expect(newChoices.map(member => member.choice)).toEqual(oldChoices.map(member => member.choice));
+        if (sourceIndex === 0) {
+          for (const member of first) expect(member.schedule?.recurrence?.sharedCount)
+            .toMatchObject({ count: 3, sameAdministration: true });
+        }
+        for (const [anchor, amount, offset] of [["HS", 1, undefined], ["ACM", 1, 30], ["PCM", 2, 60]] as const) {
+          const member = next.find(item => item.schedule?.recurrence?.anchors?.[0] === anchor)!;
+          expect(member).toBeDefined();
+          expect(member.amounts[0].quantity).toMatchObject({ value: amount, unit: "tab" });
+          expect(member.schedule?.recurrence?.offset).toBe(offset);
+          expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: 7, unit: formIndex === 0 ? "d" : "days" });
+          expect(member.schedule?.recurrence?.count).toBeUndefined();
+          expect(member.schedule?.recurrence?.countMax).toBeUndefined();
+          expect(member.schedule?.recurrence?.sharedCount?.count).toBeUndefined();
+          expect(member.schedule?.recurrence?.sharedCount?.countMax).toBeUndefined();
+          if (sourceIndex === 0 && amount === 1) {
+            expect(member.schedule?.recurrence?.sharedCount?.groupId).toBe(first[0].schedule?.recurrence?.sharedCount?.groupId);
+            expect(member.schedule?.recurrence?.sharedCount?.sameAdministration).toBe(true);
+          }
+        }
+        const day = sourceIndex === 0 ? 6 : 10;
+        for (const [index, clock] of ["07:30", "09:00"].entries()) {
+          const choice = oldChoices[index].choice!, breakfastAmount = index === 0 ? 1 : 2;
+          const date = "2027-01-" + String(day).padStart(2, "0");
+          const options = { ...q626717Query, from: date + "T00:00:00Z",
+            alternativeChoices: { [choice.groupId]: choice.branchId } };
+          expect(nextDueDosesDetailed(input, options).map(dose => ({
+            time: dose.time, amount: dose.administration.amounts[0].quantity?.value
+          }))).toEqual([day, day + 1].flatMap(value => {
+            const date = "2027-01-" + String(value).padStart(2, "0");
+            return [{ time: date + "T" + clock + ":00+00:00", amount: breakfastAmount },
+              { time: date + "T22:00:00+00:00", amount: 1 }];
+          }));
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: q626717.FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: index === 0 ? 4 : 6, unit: "tab" });
+        }
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(original);
+    }
+  });
+
+  it("B02 gives the registered suffix provider the complete numeric head without consuming a dose fraction", () => {
+    const previous = q626717.getMedicationLexerLocalePack("en")!;
+    const observed: Array<{ source: string; hasNumericHead: boolean }> = [];
+    q626717.registerMedicationLexerLocalePack({
+      ...previous, clockSuffixSequences: [...(previous.clockSuffixSequences ?? []), ["hours-local"]],
+      apply(tokens, source) {
+        const before = structuredClone(tokens), base = previous.apply(tokens, source);
+        const output = base.map((token, index) =>
+          token.lower === "hours-local" && base[index - 1]?.kind === "NUMBER"
+            ? { ...token, clockSuffixLength: 1 } : token);
+        expect(tokens).toStrictEqual(before);
+        observed.push({ source, hasNumericHead: base.some((token, index) =>
+          token.lower === "hours-local" && base[index - 1]?.kind === "NUMBER" && base[index - 1].value === 20) });
+        return output;
+      }
+    });
+    try {
+      for (const [source, amount, clocks] of [
+        ["Take 1 tablet at 08:00/20 hours-local", 1, ["08:00:00", "20:00:00"]],
+        ["Take 1 tablet at 08:00 / 20 hours-local", 1, ["08:00:00", "20:00:00"]],
+        ["Take 1/2 tablet at 20 hours-local", 0.5, ["20:00:00"]]
+      ] as const) {
+        const start = observed.length;
+        const parsed = parseSig(source, { locale: "en" }), original = structuredClone(parsed);
+        expect(observed.slice(start).some(row => row.source === source && row.hasNumericHead)).toBe(true);
+        for (const input of q626717Views(parsed)) {
+          const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+          expect(members).toHaveLength(1);
+          expect(members[0].amounts[0].quantity).toMatchObject({ value: amount, unit: "tab" });
+          expect(members[0].schedule?.recurrence?.clocks).toEqual(clocks);
+          const expected = [1, 2, 3, 4].flatMap(day => clocks.map(clock =>
+            "2027-01-0" + day + "T" + clock + "+00:00")).slice(0, 4);
+          expect(nextDueDosesDetailed(input, q626717Query).map(dose => dose.time)).toEqual(expected);
+          expect(calculateTotalUnits({ dosage: input, ...q626717Query, durationValue: 2, durationUnit: q626717.FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: amount * clocks.length * 2, unit: "tab" });
+          expect(input).toStrictEqual(before);
+        }
+        expect(parsed).toStrictEqual(original);
+      }
+    } finally {
+      q626717.registerMedicationLexerLocalePack(previous);
+    }
+  });
+});

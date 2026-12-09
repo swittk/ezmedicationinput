@@ -3328,13 +3328,16 @@ function resolveAdministrationWindow(
     // Absolute events belong to the cycle containing their authored instant.
     // A later cycle's event cannot complete this cycle's predecessor early.
     const completion = explicitAdministrationCompletion(administration, cadence.origin,
-      eligibleFrom, options ?? { from: cadence.origin, timeZone }, timeZone, cycleEnd);
+      eligibleFrom, options ?? { from: cadence.origin, timeZone }, timeZone, cycleEnd, endExclusive);
     if (completion) {
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
       if (captureCompletion || retainedCompletion)
         ownedCompletion = { end: fence, point: completion.point ? completion.end : undefined };
-      if (!endExclusive || fence <= endExclusive) {
-        endExclusive = completionEnd = fence;
+      // The last accepted dated start owns its occupied end, just as an
+      // accepted count does. A start cutoff does not shorten that infusion.
+      endExclusive = earlierDate(endExclusive, fence);
+      if (!completionEnd || fence <= completionEnd) {
+        completionEnd = fence;
         if (completion.point) completionPoint = completion.end;
       }
     }
@@ -3397,7 +3400,7 @@ function resolveAdministrationWindow(
     if (!endExclusive || retained.end <= endExclusive) {
       endExclusive = completionEnd = retained.end;
       completionPoint = retained.point;
-    } else if (hasCountCompletion && (!completionEnd || retained.end <= completionEnd)) {
+    } else if (!completionEnd || retained.end <= completionEnd) {
       completionEnd = retained.end;
       completionPoint = retained.point;
     }
@@ -4379,7 +4382,8 @@ function scheduleTreatmentRelativeCourse(
   collect?: EmitCycleOpportunity,
   capContext?: MedicationContext,
   eventQueryFrom?: Date,
-  eventQueryEnd?: Date
+  eventQueryEnd?: Date,
+  resolveCycleEnd?: () => Date
 ): Occurrence[] {
   const limit = Math.floor(options.limit ?? 10);
   if (!Number.isFinite(limit) || limit <= 0) return [];
@@ -4459,7 +4463,7 @@ function scheduleTreatmentRelativeCourse(
           (member.completionPending || !member.completionEnd) &&
           finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined);
         const effectiveEnd = cycleOwnedAdministrationEnd(window, member, eventCycleEnd) ??
-          (deferred ? undefined : cycleDefaultEnd);
+          (deferred ? undefined : resolveCycleEnd ? resolveCycleEnd() : cycleDefaultEnd);
         if (effectiveEnd && from >= effectiveEnd) return;
         const original = member.administration;
         const memberStart = cycleOwnedAdministrationStart(member, anchor);
@@ -5516,6 +5520,11 @@ function chronologicalRepeatedEvents(
       next = queue.first();
     }
   };
+  // Without dated events, finite members own their complete windows. The
+  // next prelude is needed only for an unbounded fence or another cycle.
+  const deferOpening = !until && !quantityEstimation &&
+    !!(options as PhaseCountOptions).initialStageCompletion &&
+    !course.stages.some(stage => stage.administrations.some(member => member.schedule?.explicitEvents?.length));
   let cycleStart = anchor,
     cycleIndex = 0;
   while (
@@ -5525,9 +5534,19 @@ function chronologicalRepeatedEvents(
     const next = advance?.(cycleStart);
     if (advance && (!next || next <= cycleStart)) break;
     const nextWithinQuery = !next || !until || next.getTime() + cycleLead < until.getTime();
-    const nextOptions = advance && nextWithinQuery
+    const deferNext = deferOpening && !!advance && nextWithinQuery;
+    const openingOptions = options, openingIndex = cycleIndex;
+    let nextOptions = deferNext ? undefined : advance && nextWithinQuery
       ? advanceInitialStageCompletion(options, next!, course, cycleIndex) : options;
-    const executionEnd = next && repeatedCycleExecutionEnd(course, cycleIndex, next, zone, options, nextOptions, nextWithinQuery);
+    let executionEnd = next && repeatedCycleExecutionEnd(course, cycleIndex, next, zone,
+      options, nextOptions ?? options, nextWithinQuery && !deferNext);
+    const resolveNextEnd = deferNext ? () => {
+      if (!nextOptions) {
+        nextOptions = advanceInitialStageCompletion(openingOptions, next!, course, openingIndex);
+        executionEnd = repeatedCycleExecutionEnd(course, openingIndex, next!, zone, openingOptions, nextOptions);
+      }
+      return executionEnd!;
+    } : undefined;
     const sourceClock = repeatedCycleWallClock(calendar, firstClock, cycleStart, zone);
     scheduleTreatmentRelativeCourse(
       singleCycle,
@@ -5546,14 +5565,15 @@ function chronologicalRepeatedEvents(
       emit,
       context,
       from,
-      until
+      until,
+      resolveNextEnd
     );
     drain(next ? next.getTime() + cycleLead : until?.getTime() ?? Number.POSITIVE_INFINITY);
-    if (!next) break;
+    if (!next || results.length >= resultLimit) break;
+    resolveNextEnd?.();
     cycleStart = next;
-    options = nextOptions;
+    options = nextOptions!;
     cycleIndex++;
-    if (results.length >= resultLimit) break;
   }
   if (results.length < resultLimit) drain(until?.getTime() ?? Number.POSITIVE_INFINITY);
   const selected = accept.finish(results, from.getTime());
@@ -5649,11 +5669,25 @@ function scheduleRepeatedCourse(
   // count. One future result cannot cap a two-year course at 366 cycles.
   const maxCycles = Math.min(positiveInteger(course.cycleCount) ?? Infinity,
     Math.max(366, limit * 366, historicalOrdinal + 366));
+  const deferOpening = !!(options as PhaseCountOptions).initialStageCompletion &&
+    !course.stages.some(stage => stage.administrations.some(member => member.schedule?.explicitEvents?.length));
   while (guard < maxCycles) {
     const cycleEnd = advance(cycleStart);
     if (!cycleEnd || cycleEnd <= cycleStart) break;
-    const nextOptions = advanceInitialStageCompletion(options, cycleEnd, course, guard);
-    const executionEnd = repeatedCycleExecutionEnd(course, guard, cycleEnd, timeZone, options, nextOptions);
+    const openingOptions = options, openingIndex = guard;
+    let nextOptions = deferOpening ? undefined : advanceInitialStageCompletion(options, cycleEnd, course, guard);
+    let executionEnd = repeatedCycleExecutionEnd(course, guard, cycleEnd, timeZone,
+      options, nextOptions ?? options, !deferOpening);
+    const resolveNextEnd = deferOpening ? () => {
+      if (!nextOptions) {
+        nextOptions = advanceInitialStageCompletion(openingOptions, cycleEnd, course, openingIndex);
+        executionEnd = repeatedCycleExecutionEnd(course, openingIndex, cycleEnd, timeZone, openingOptions, nextOptions);
+      }
+      return executionEnd;
+    } : undefined;
+    // A late query may need the unbounded current tail beyond the nominal
+    // interval. Resolve its actual fence before using the horizon to skip it.
+    if (from >= cycleEnd) resolveNextEnd?.();
     const sourceClock = repeatedCycleWallClock(calendarCycle, firstClock, cycleStart, timeZone);
     const actualStart = cycleLead ? new Date(cycleStart.getTime() + cycleLead) : cycleStart;
     const horizon = repeatedCourseHorizon(singleCycle, cycleStart, executionEnd, timeZone, sourceClock, options, guard);
@@ -5674,7 +5708,12 @@ function scheduleRepeatedCourse(
         executionEnd,
         guard,
         sourceClock,
-        rollingUsage
+        rollingUsage,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        resolveNextEnd
       );
       if (rollingUsage) {
         for (const at of candidates) if (Date.parse(occurrenceTime(at)) >= from.getTime()) results.push(at);
@@ -5686,11 +5725,12 @@ function scheduleRepeatedCourse(
     }
     if(rollingUsage)trimRollingCycleHistory(singleCycle,rollingUsage,cycleEnd,timeZone);
     cycleStart = cycleEnd;
-    options = nextOptions;
     guard += 1;
     // A future cycle's absolute-event lead can precede its nominal start.
     // Stop only after every cycle that could improve the requested result ran.
     if (results.length === limit && cycleStart.getTime() + cycleLead > Date.parse(occurrenceTime(results[limit - 1]))) break;
+    resolveNextEnd?.();
+    options = nextOptions!;
   }
   return results;
 }
@@ -6527,6 +6567,9 @@ function scheduleDue(
     // count. Keep that identity and anchor its one event at phase eligibility.
     const singleAdministration = repeatForCount && isSingleAdministrationRepeat(repeatForCount, one.schedule?.explicitEvents);
     const firstPointOnly = hasKnownFirstDelayedPoint(one, options);
+    // Consumption belongs to the known first point before the recursive
+    // execution copy removes history. It cannot recreate an already used dose.
+    if (firstPointOnly && Math.floor(used) > 0) return [];
     const uncapped: CanonicalAdministration = singleAdministration ? one : {
       ...one,
       schedule: {
@@ -10877,8 +10920,16 @@ function calculateCourseTotalUnits(
         if (!end) {
           const memberOptions = member.priorCount === options.priorCount
             ? options : { ...options, priorCount: member.priorCount };
-          const completion = finiteAdministrationCompletion(member.administration, member, memberOptions, zone, "earliest")?.completion;
-          const lastCompletion = finiteAdministrationCompletion(member.administration, member, memberOptions, zone, "latest")?.completion;
+          const explicit = member.administration.schedule?.explicitEvents?.length &&
+            finiteCompletionCount(member.administration.schedule?.recurrence) === undefined;
+          const completion = explicit
+            ? explicitAdministrationCompletion(member.administration, member.recurrenceOrigin, member.eligibleFrom,
+                memberOptions, zone, eventCycleEnd, member.endExclusive, "earliest")
+            : finiteAdministrationCompletion(member.administration, member, memberOptions, zone, "earliest")?.completion;
+          const lastCompletion = explicit
+            ? explicitAdministrationCompletion(member.administration, member.recurrenceOrigin, member.eligibleFrom,
+                memberOptions, zone, eventCycleEnd, member.endExclusive, "latest")
+            : finiteAdministrationCompletion(member.administration, member, memberOptions, zone, "latest")?.completion;
           if (!completion || !lastCompletion) {
             earliestCompletion = latestCompletion = undefined;
             break;
@@ -11420,7 +11471,8 @@ function successorIntervalStart(
  * admission ledger, and no rejected fixed event can move to a new date. */
 function explicitAdministrationCompletion(
   dosage: CanonicalAdministration, start: Date, eligibleFrom: Date,
-  options: NextDueDoseOptions, zone: string, cycleEnd?: Date
+  options: NextDueDoseOptions, zone: string, cycleEnd?: Date, admissionEnd?: Date | null,
+  purpose: "exact" | "earliest" | "latest" = "exact"
 ): { end: Date; point: boolean } | undefined {
   const repeat = dosage.schedule?.recurrence;
   const raw = withoutOccurrenceCap({
@@ -11429,7 +11481,7 @@ function explicitAdministrationCompletion(
     schedule: { ...dosage.schedule, recurrence: repeat
       ? { ...repeat, count: undefined, countMax: undefined } : undefined },
   });
-  const ownedEnd = absoluteEventCycleBoundary(dosage, cycleEnd);
+  const ownedEnd = earlierDate(absoluteEventCycleBoundary(dosage, cycleEnd) ?? null, admissionEnd ?? null) ?? undefined;
   const eventStatus: ExplicitEventStatus = { possible: false, end: ownedEnd };
   const due = nextDueDoses(raw, { ...options, from: eligibleFrom, orderedAt: start,
     candidateOnly: true, explicitEventStatus: eventStatus,
@@ -11441,7 +11493,7 @@ function explicitAdministrationCompletion(
   if (ownedEnd) while (ownedCount && new Date(due[ownedCount - 1]) >= ownedEnd) ownedCount--;
   if (eventStatus.possible && (count === undefined || ownedCount < count)) return undefined;
   const last = ownedCount ? new Date(due[ownedCount - 1]) : undefined;
-  return last ? completionAfterAcceptedAdministration(dosage, last, zone) : undefined;
+  return last ? completionAfterAcceptedAdministration(dosage, last, zone, purpose) : undefined;
 }
 interface FiniteAdministrationResult {
   completion?: { end: Date; point: boolean };

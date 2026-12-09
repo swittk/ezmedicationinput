@@ -1356,6 +1356,10 @@ export function expandRegimenAdjustmentPhases(
               // finite count. Shared administration identity remains unchanged.
               delete schedule.count;
               delete schedule.countMax;
+              if (schedule.sharedCount) {
+                delete schedule.sharedCount.count;
+                delete schedule.sharedCount.countMax;
+              }
               // The new phase keeps prior recurrence but owns its complete
               // course window, including open ranges and endpoint qualifiers.
               Object.assign(schedule, {

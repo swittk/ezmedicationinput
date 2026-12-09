@@ -855,3 +855,120 @@ describe("FULL622901 complete timing and successor owners", () => {
     expect(parsed).toStrictEqual(original);
   });
 });
+
+
+const q626717Views = (parsed: ReturnType<typeof parseSig>) => [
+  parsed.meta.canonical.course!,
+  structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+  structuredClone(parsed.fhirNext)
+];
+const q626717Query = {
+  from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+  timeZone: "UTC", limit: 4, eventClock: { C: "08:00", PC: "09:00", CM: "08:00", HS: "22:00" }
+};
+
+describe("FULL6267172150 registered event and cadence ownership", () => {
+  it("I01 retains the integrated registered meal alternatives and independent advice controls", () => {
+    const parsed = parseSig("Take 1 tablet daily with or after meals"), original = structuredClone(parsed);
+    expect(parsed.meta.canonical.clauses[0].additionalInstructions)
+      .toContainEqual(expect.objectContaining({ coding: expect.objectContaining({ code: "311504000" }) }));
+    for (const input of q626717Views(parsed)) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["C"], ["PC"]]);
+      expect(members.map(member => member.amounts[0].quantity)).toMatchObject([{ value: 1, unit: "tab" }, { value: 1, unit: "tab" }]);
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+      for (const [index, clock] of ["08:00", "09:00"].entries()) {
+        const choice = members[index].choice!;
+        const options = { ...q626717Query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(
+          [1, 2, 3, 4].map(day => "2027-01-0" + day + "T" + clock + ":00+00:00"));
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("Choose one:"); expect(en).toMatch(/\sor\s/u);
+      expect(th).toContain("เลือกอย่างใดอย่างหนึ่ง:"); expect(th).toContain("หรือ");
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+
+    const separate = parseSig("Take 1 tablet daily. With or after food"), savedSeparate = structuredClone(separate);
+    for (const input of q626717Views(separate)) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].choice).toBeUndefined();
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily. With or after food.");
+      expect(input).toStrictEqual(before);
+    }
+    expect(separate).toStrictEqual(savedSeparate);
+    const nonOral = parseSig("Take 1 tablet sublingually with or after food"), savedNonOral = structuredClone(nonOral);
+    for (const input of q626717Views(nonOral)) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+      for (const member of members) expect(member.route?.coding?.[0]?.code).toBe("37839007");
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("sublingually");
+      expect(text).toContain("With or after food");
+      expect(text).not.toContain("Take with or after food");
+      expect(input).toStrictEqual(before);
+    }
+    expect(nonOral).toStrictEqual(savedNonOral);
+  });
+
+  it("I12 partitions the complete breakfast choice and bedtime cadence without inventing another meal dose", () => {
+    const sources = [
+      "Take 1 tablet twice daily, 30 minutes before or 1 hour after breakfast, and at bedtime",
+      "Take 1 tablet 30 minutes before or 1 hour after breakfast at bedtime"
+    ];
+    for (const [sourceIndex, source] of sources.entries()) {
+      const parsed = parseSig(source), original = structuredClone(parsed);
+      for (const input of q626717Views(parsed)) {
+        const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+        expect(members).toHaveLength(3);
+        expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["HS"], ["ACM"], ["PCM"]]);
+        expect(members.map(member => member.amounts[0].quantity)).toMatchObject(
+          [{ value: 1, unit: "tab" }, { value: 1, unit: "tab" }, { value: 1, unit: "tab" }]);
+        expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([undefined, 30, 60]);
+        if (sourceIndex === 0) {
+          for (const member of members) expect(member.schedule?.recurrence)
+            .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+        }
+        expect(members[0].choice).toBeUndefined();
+        const choices = members.filter(member => member.choice);
+        expect(choices).toHaveLength(2);
+        expect(choices[0].choice?.groupId).toBe(choices[1].choice?.groupId);
+        expect(choices[0].choice?.branchId).not.toBe(choices[1].choice?.branchId);
+        for (const [index, clock] of ["07:30", "09:00"].entries()) {
+          const choice = choices[index].choice!;
+          const options = { ...q626717Query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+          expect(nextDueDosesDetailed(input, options).map(dose => ({
+            time: dose.time, amount: dose.administration.amounts[0].quantity?.value
+          }))).toEqual([1, 2].flatMap(day => [
+            { time: "2027-01-0" + day + "T" + clock + ":00+00:00", amount: 1 },
+            { time: "2027-01-0" + day + "T22:00:00+00:00", amount: 1 }
+          ]));
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: 4, unit: "tab" });
+        }
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(original);
+    }
+    const unresolved = parseSig("Take 1 tablet twice daily before breakfast"), original = structuredClone(unresolved);
+    for (const input of q626717Views(unresolved)) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, anchors: ["ACM"] });
+      expect(() => nextDueDosesDetailed(input, q626717Query)).toThrow(/available times at the named meal/u);
+      expect(() => calculateTotalUnits({ dosage: input, ...q626717Query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(/available times at the named meal/u);
+      expect(input).toStrictEqual(before);
+    }
+    expect(unresolved).toStrictEqual(original);
+  });
+});

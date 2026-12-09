@@ -612,3 +612,143 @@ describe("FULL621621 supplied clinic PRN wording under resolved locale", () => {
     expect(source).toStrictEqual(savedSource); expect(options).toStrictEqual(savedOptions);
   });
 });
+
+import * as Release626717 from "../src/index";
+
+type Release626717Input = Parameters<typeof Release626717.formatSig>[0];
+type Release626717Fixture = {
+  id: string;
+  finding: string;
+  r5?: Release626717.FhirDosage[];
+  r6?: Release626717.FhirR6DosageInstruction;
+  source?: string;
+  parseOptions?: Parameters<typeof Release626717.parseSig>[1];
+  formatOptions?: Release626717.FormatOptions;
+  callbackDefaults?: boolean;
+  callbackOptions?: Release626717.FormatOptions;
+  queryOptions?: Parameters<typeof Release626717.nextDueDoses>[1];
+  prnPair?: {
+    r5: Release626717.FhirDosage[];
+    r6: Release626717.FhirR6DosageInstruction;
+    options?: Parameters<typeof Release626717.compareDosages>[2];
+  };
+  expected: Record<string, unknown>;
+};
+function release626717Views(fixture: Release626717Fixture): Array<{
+  kind: "native" | "R5" | "R6"; input: Release626717Input;
+}> {
+  if (fixture.r5) return [
+    { kind: "native", input: Release626717.importCanonicalCourse(structuredClone(fixture.r5)) },
+    { kind: "R5", input: structuredClone(fixture.r5) },
+    { kind: "R6", input: structuredClone(fixture.r6!) }
+  ];
+  return [
+    { kind: "native", input: Release626717.importCanonicalCourse(structuredClone(fixture.r6!)) },
+    { kind: "R5", input: Release626717.toFhirR5Dosages(structuredClone(fixture.r6!)) },
+    { kind: "R6", input: structuredClone(fixture.r6!) }
+  ];
+}
+const release626717Cases: Release626717Fixture[] = JSON.parse("[{\"id\":\"I03-member-cap-translation-only\",\"finding\":\"I03\",\"r6\":{\"step\":[{\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"safety\":{\"_ifExceeded\":{\"id\":\"safety-action-primitive\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป\"}]}]},\"doseLimit\":[{\"scope\":\"administration\",\"valueQuantity\":{\"value\":4,\"unit\":\"tab\",\"comparator\":\"<\"}}]}}]}]},\"callbackDefaults\":true,\"callbackLocales\":[\"th\"],\"expected\":{\"kind\":\"safety-action-translation\",\"owner\":\"member\",\"thai\":\"โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป\",\"scalarAbsent\":true,\"dose\":{\"value\":1,\"unit\":\"tab\"},\"maximum\":{\"scope\":\"administration\",\"valueQuantity\":{\"value\":4,\"unit\":\"tab\",\"comparator\":\"<\"}},\"clinicalEffect\":\"Advisory response wording; no extra administration or automatic hold is inferred.\"}},{\"id\":\"I03-member-action-translation-only\",\"finding\":\"I03\",\"r6\":{\"step\":[{\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"safety\":{\"_ifExceeded\":{\"id\":\"safety-action-primitive\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป\"}]}]}}}]}]},\"callbackDefaults\":true,\"callbackLocales\":[\"th\"],\"expected\":{\"kind\":\"safety-action-translation\",\"owner\":\"member\",\"thai\":\"โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป\",\"scalarAbsent\":true,\"dose\":{\"value\":1,\"unit\":\"tab\"},\"maximum\":null,\"clinicalEffect\":\"Advisory response wording; no extra administration or automatic hold is inferred.\"}},{\"id\":\"I03-stage-action-translation-only\",\"finding\":\"I03\",\"r6\":{\"step\":[{\"safety\":{\"_ifExceeded\":{\"id\":\"safety-action-primitive\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป\"}]}]}},\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]}]}]},\"callbackDefaults\":false,\"callbackLocales\":[\"th\"],\"expected\":{\"kind\":\"safety-action-translation\",\"owner\":\"stage\",\"thai\":\"โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป\",\"scalarAbsent\":true,\"dose\":{\"value\":1,\"unit\":\"tab\"},\"maximum\":null,\"clinicalEffect\":\"Advisory response wording; no extra administration or automatic hold is inferred.\"}},{\"id\":\"I03-course-action-translation-only\",\"finding\":\"I03\",\"r6\":{\"safety\":{\"_ifExceeded\":{\"id\":\"safety-action-primitive\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป\"}]}]}},\"step\":[{\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]}]}]},\"callbackDefaults\":false,\"callbackLocales\":[\"th\"],\"expected\":{\"kind\":\"safety-action-translation\",\"owner\":\"course\",\"thai\":\"โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป\",\"scalarAbsent\":true,\"dose\":{\"value\":1,\"unit\":\"tab\"},\"maximum\":null,\"clinicalEffect\":\"Advisory response wording; no extra administration or automatic hold is inferred.\"}},{\"id\":\"I03-empty-translation-scalar-fallback-control\",\"finding\":\"I03\",\"r6\":{\"step\":[{\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"safety\":{\"ifExceeded\":\"Call the clinic before the next dose\",\"_ifExceeded\":{\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"\"}]}]},\"doseLimit\":[{\"scope\":\"administration\",\"valueQuantity\":{\"value\":4,\"unit\":\"tab\",\"comparator\":\"<\"}}]}}]}]},\"expected\":{\"kind\":\"safety-action-fallback\",\"source\":\"Call the clinic before the next dose\",\"blankTranslationDoesNotReplaceSource\":true,\"maximum\":{\"scope\":\"administration\",\"valueQuantity\":{\"value\":4,\"unit\":\"tab\",\"comparator\":\"<\"}}}},{\"id\":\"I04-translation-only-directions\",\"finding\":\"I04\",\"r6\":{\"step\":[{\"component\":[{\"_text\":{\"id\":\"direction-primitive\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"ใช้ขวดสีฟ้า\"}]}]}}]}]},\"callbackDefaults\":true,\"callbackLocales\":[\"th\"],\"expected\":{\"kind\":\"source-only-directions\",\"thai\":\"ใช้ขวดสีฟ้า\",\"textAbsent\":true,\"noInventedDoseOrSchedule\":true}},{\"id\":\"I04-scalar-directions-control\",\"finding\":\"I04\",\"r6\":{\"step\":[{\"component\":[{\"text\":\"Use the blue bottle\",\"_text\":{\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"ใช้ขวดสีฟ้า\"}]}]}}]}]},\"callbackDefaults\":true,\"callbackLocales\":[\"th\"],\"expected\":{\"kind\":\"source-only-directions\",\"thai\":\"ใช้ขวดสีฟ้า\",\"english\":\"Use the blue bottle\",\"noInventedDoseOrSchedule\":true}},{\"id\":\"I04-regional-translation-only\",\"finding\":\"I04\",\"r6\":{\"step\":[{\"component\":[{\"_text\":{\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"en-US\"},{\"url\":\"content\",\"valueString\":\"Use the blue vial\"}]},{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"en-GB\"},{\"url\":\"content\",\"valueString\":\"Use the blue bottle\"}]}]}}]}]},\"formatOptions\":{\"locale\":\"en-GB\"},\"callbackDefaults\":true,\"callbackLocales\":[\"en-GB\"],\"expected\":{\"kind\":\"source-only-directions\",\"selected\":\"Use the blue bottle\",\"locale\":\"en-GB\",\"textAbsent\":true,\"noInventedDoseOrSchedule\":true}},{\"id\":\"I04-structured-component-control\",\"finding\":\"I04\",\"r6\":{\"step\":[{\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"_text\":{\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"ใช้ขวดสีฟ้า\"}]}]}}]}]},\"callbackDefaults\":true,\"callbackLocales\":[\"th\"],\"expected\":{\"kind\":\"structured-directions\",\"dose\":{\"value\":1,\"unit\":\"tab\"},\"daily\":true,\"mustNotReplaceStructuredDoseWithTextOnly\":true}},{\"id\":\"B11-translated-second-boundary\",\"finding\":\"B11\",\"r6\":{\"step\":[{\"start\":{\"contextCode\":{\"coding\":[{\"system\":\"urn:clinic:events\",\"code\":\"catheter-removal\"},{\"system\":\"urn:clinic:procedure-events\",\"code\":\"catheter-removal\",\"_display\":{\"id\":\"event-display\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"การถอดสายสวน\"}]}]}}]}},\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]}]}]},\"expected\":{\"kind\":\"boundary-selected-label\",\"boundary\":{\"contextCode\":{\"coding\":[{\"system\":\"urn:clinic:events\",\"code\":\"catheter-removal\"},{\"system\":\"urn:clinic:procedure-events\",\"code\":\"catheter-removal\",\"_display\":{\"id\":\"event-display\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"การถอดสายสวน\"}]}]}}]}},\"thai\":\"การถอดสายสวน\",\"unresolvedDateUnchanged\":true,\"noInventedEventDate\":true}},{\"id\":\"B11-first-scalar-display-control\",\"finding\":\"B11\",\"r6\":{\"step\":[{\"start\":{\"contextCode\":{\"coding\":[{\"system\":\"urn:clinic:events\",\"code\":\"catheter-removal\",\"display\":\"Catheter removal\"},{\"system\":\"urn:clinic:procedure-events\",\"code\":\"catheter-removal\",\"_display\":{\"id\":\"event-display\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"การถอดสายสวน\"}]}]}}]}},\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]}]}]},\"expected\":{\"kind\":\"boundary-selected-label\",\"boundary\":{\"contextCode\":{\"coding\":[{\"system\":\"urn:clinic:events\",\"code\":\"catheter-removal\",\"display\":\"Catheter removal\"},{\"system\":\"urn:clinic:procedure-events\",\"code\":\"catheter-removal\",\"_display\":{\"id\":\"event-display\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"การถอดสายสวน\"}]}]}}]}},\"thai\":null,\"unresolvedDateUnchanged\":true,\"noInventedEventDate\":true}},{\"id\":\"B11-whole-context-translation-control\",\"finding\":\"B11\",\"r6\":{\"step\":[{\"start\":{\"contextCode\":{\"coding\":[{\"system\":\"urn:clinic:events\",\"code\":\"catheter-removal\"},{\"system\":\"urn:clinic:procedure-events\",\"code\":\"catheter-removal\",\"_display\":{\"id\":\"event-display\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"การถอดสายสวน\"}]}]}}],\"text\":\"Remove the urinary catheter\",\"_text\":{\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"การถอดสายสวนปัสสาวะ\"}]}]}}},\"component\":[{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]}]}]},\"expected\":{\"kind\":\"boundary-selected-label\",\"boundary\":{\"contextCode\":{\"coding\":[{\"system\":\"urn:clinic:events\",\"code\":\"catheter-removal\"},{\"system\":\"urn:clinic:procedure-events\",\"code\":\"catheter-removal\",\"_display\":{\"id\":\"event-display\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"การถอดสายสวน\"}]}]}}],\"text\":\"Remove the urinary catheter\",\"_text\":{\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"การถอดสายสวนปัสสาวะ\"}]}]}}},\"thai\":\"การถอดสายสวนปัสสาวะ\",\"unresolvedDateUnchanged\":true,\"noInventedEventDate\":true}}]");
+const release626717Query: NonNullable<Parameters<typeof Release626717.nextDueDoses>[1]> = JSON.parse("{\"orderedAt\":\"2027-01-01T00:00:00Z\",\"from\":\"2027-01-01T00:00:00Z\",\"timeZone\":\"UTC\",\"limit\":6,\"eventClock\":{\"CM\":\"08:00\",\"CV\":\"18:00\",\"HS\":\"22:00\",\"MORN\":\"08:00\"},\"frequencyDefaults\":{\"byFrequency\":{\"freq:1/d\":[\"08:00\"],\"freq:2/d\":[\"08:00\",\"20:00\"]}}}");
+
+describe("FULL626717 selected primitive wording and boundary labels", () => {
+  for (const fixture of release626717Cases) it(fixture.id, () => {
+    const savedFixture = structuredClone(fixture);
+    for (const { input } of release626717Views(fixture)) {
+      const before = structuredClone(input);
+      const course = Release626717.importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      const locale = fixture.id === "I04-regional-translation-only" ? "en-GB" : "th";
+      const options: Release626717.FormatOptions = { locale, realizationMode: "normalized" };
+      const actual = {
+        short: Release626717.formatSig(input, "short", options),
+        long: Release626717.formatSig(input, "long", options)
+      };
+      if (fixture.finding === "I03") {
+        const action = fixture.id === "I03-empty-translation-scalar-fallback-control"
+          ? "Call the clinic before the next dose" : "โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป";
+        for (const text of [actual.short, actual.long]) {
+          expect(text).toContain(action);
+          expect(text.split(action)).toHaveLength(2);
+          if (fixture.id === "I03-member-cap-translation-only" ||
+              fixture.id === "I03-empty-translation-scalar-fallback-control")
+            expect(text).toContain("สูงสุดต่อครั้ง: น้อยกว่า 4 เม็ด");
+        }
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({
+          frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"]
+        });
+        expect(Release626717.nextDueDoses(input, { ...release626717Query, limit: 2 })).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(Release626717.calculateTotalUnits({
+          dosage: input, ...release626717Query, durationValue: 4, durationUnit: "d"
+        }).totalUnits).toBe(4);
+        expect(Release626717.hasUntranslatedText(input, "th"))
+          .toBe(fixture.id === "I03-empty-translation-scalar-fallback-control");
+      } else if (fixture.finding === "I04") {
+        if (fixture.id === "I04-structured-component-control") {
+          expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(member.schedule?.recurrence).toMatchObject({
+            frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"]
+          });
+          expect(actual.short).toBe("1 เม็ด วันละครั้ง 08:00");
+          expect(actual.long).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00.");
+        } else {
+          const selected = locale === "en-GB" ? "Use the blue bottle" : "ใช้ขวดสีฟ้า";
+          expect(actual).toEqual({ short: selected, long: selected });
+          expect(member.amounts ?? []).toEqual([]);
+          expect(member.schedule).toBeUndefined();
+          expect(Release626717.nextDueDoses(input, release626717Query)).toEqual([]);
+          expect(Release626717.nextDueDosesDetailed(input, release626717Query)).toEqual([]);
+        }
+        const projected = Release626717.projectCanonicalCourse(course).fhirNext;
+        const original = fixture.r6!.step![0].component![0];
+        expect(projected.step![0].component![0]._text).toStrictEqual(original._text);
+        expect(Object.prototype.hasOwnProperty.call(projected.step![0].component![0], "text"))
+          .toBe(Object.prototype.hasOwnProperty.call(original, "text"));
+      } else {
+        const expectedLabel = fixture.id === "B11-first-scalar-display-control" ? "Catheter removal"
+          : fixture.id === "B11-whole-context-translation-control" ? "การถอดสายสวนปัสสาวะ" : "การถอดสายสวน";
+        expect(actual.short).toBe("ต้องตรวจสอบช่วงเวลา: ตั้งแต่" + expectedLabel +
+          "เป็นต้นไป: 1 เม็ด วันละครั้ง 08:00");
+        expect(actual.long).toBe("ต้องตรวจสอบช่วงเวลา: ตั้งแต่" + expectedLabel +
+          "เป็นต้นไป: รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00.");
+        expect(Release626717.hasUntranslatedText(input, "th"))
+          .toBe(fixture.id === "B11-first-scalar-display-control");
+        expect(Release626717.projectCanonicalCourse(course).fhirNext.step![0].start)
+          .toStrictEqual(fixture.r6!.step![0].start);
+        expect(() => Release626717.nextDueDoses(input, release626717Query))
+          .toThrowError("Unsupported R6 step RelativeTime: requires a treatment-start offset");
+        expect(() => Release626717.calculateTotalUnits({
+          dosage: input, ...release626717Query, durationValue: 4, durationUnit: "d"
+        })).toThrowError("Unsupported R6 step RelativeTime: requires a treatment-start offset");
+      }
+      if (fixture.callbackDefaults) for (const style of ["short", "long"] as const)
+        for (const returned of ["", "Clinic-selected complete instruction."]) {
+          let calls = 0;
+          const callback: NonNullable<NonNullable<Release626717.FormatOptions["i18n"]>["formatLong"]> = context => {
+            calls++;
+            const clause = context.clause, savedClause = structuredClone(clause);
+            expect(context.style).toBe(style);
+            expect(context.defaultText).toBe(actual[style]);
+            expect(context.formatDefault("short")).toBe(actual.short);
+            expect(context.formatDefault("long")).toBe(actual.long);
+            expect(context.formatDefault(style)).toBe(actual[style]);
+            expect(context.clause).toBe(clause);
+            expect(clause).toStrictEqual(savedClause);
+            return returned;
+          };
+          const custom: Release626717.FormatOptions = {
+            ...options, i18n: style === "short" ? { formatShort: callback } : { formatLong: callback }
+          };
+          const beforeCustom = { ...custom, i18n: { ...custom.i18n } };
+          expect(Release626717.formatSig(input, style, custom)).toBe(returned);
+          expect(calls).toBe(1);
+          expect(custom).toStrictEqual(beforeCustom);
+        }
+      expect(input).toStrictEqual(before);
+    }
+    expect(fixture).toStrictEqual(savedFixture);
+  });
+});

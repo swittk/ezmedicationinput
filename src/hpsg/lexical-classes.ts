@@ -899,8 +899,9 @@ export function doseRangeNumberAt(
   let lowerHasMultiplier = false;
   if (token.kind === LexKind.NumberRange && token.low !== undefined && token.high !== undefined) {
     low = token.low;
-    high = token.high;
-    numericIndex = start;
+    const upperNumber = additiveDoseContinuationAt(tokens, start + 1, limit, token.high, false);
+    high = upperNumber?.value ?? token.high;
+    numericIndex = upperNumber?.numericIndex ?? start;
   } else {
     const pairedConnector = token.kind === LexKind.Number
       ? undefined : RANGE_HEAD_CONNECTORS.get(token.canonical ?? token.lower);

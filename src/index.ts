@@ -160,7 +160,7 @@ import {
   scopeTrailingSharedDuration,
   scopeTrailingSharedNegativeInstructions, scopeMedicationConditionTargets
 } from "./regimen/coordination-scope";
-import { getQuantityComparator } from "./fhir-quantity-operator";
+import { getQuantityComparator, quantityFromR5 } from "./fhir-quantity-operator";
 import type { BoundaryPlan } from "./hpsg/signature";
 import { createBoundaryPlan, takeBoundaryParsedState } from "./regimen/planner";
 import {
@@ -1601,12 +1601,12 @@ function provisionalFhirDisplay(
   // Keep the provisional display's existing admission policy. The shared
   // native renderer supplies wording without changing the retained wire.
   if (hasValue(dosage.maxDosePerAdministration))
-    limits.push({ scope: "administration", amount: dosage.maxDosePerAdministration });
+    limits.push({ scope: "administration", amount: quantityFromR5(dosage.maxDosePerAdministration) });
   if (hasValue(dosage.maxDosePerLifetime))
-    limits.push({ scope: "lifetime", amount: dosage.maxDosePerLifetime });
+    limits.push({ scope: "lifetime", amount: quantityFromR5(dosage.maxDosePerLifetime) });
   for (const period of dosage.maxDosePerPeriod ?? []) {
     if (hasValue(period.numerator) && hasValue(period.denominator))
-      limits.push({ scope: "period", amount: period.numerator, period: period.denominator });
+      limits.push({ scope: "period", amount: quantityFromR5(period.numerator), period: quantityFromR5(period.denominator) });
   }
   for (const amount of (dosage as EzDosage).doseAndRate ?? []) {
     if (amount.doseExpression)
@@ -1947,8 +1947,9 @@ function buildParseResult(
     if (useOriginalText)
       longText = appendMedicationConditionText(longText, condition, options);
   }
-  // An inherited date exclusion has no local source span in this daughter.
-  if (clause.clinicalAdjuncts && !clause.clinicalAdjuncts.localRanges?.length) {
+  // A local exclusion range owns authorship, but only source replay displays it.
+  // Regenerated option previews still need the complete typed date restriction.
+  if (clause.clinicalAdjuncts && (!useOriginalText || !clause.clinicalAdjuncts.localRanges?.length)) {
     const excludedDates = clause.clinicalAdjuncts.excludedDates ?? [];
     if (excludedDates.length) {
       shortText = appendMedicationExcludedDatesText(shortText, excludedDates, options);

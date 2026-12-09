@@ -794,191 +794,191 @@ function review621511AspectAuditCases() {
   {
     "kind": "any",
     "conditions": [
-      {
-        "kind": "state",
-        "name": "rash",
-        "expected": true,
-        "text": "rash",
-        "finding": {
-          "system": "http://snomed.info/sct",
-          "code": "271807003",
-          "display": "Eruption of skin"
-        },
-        "wording": {
-          "role": "condition",
-          "text": "rash",
-          "normalized": "Rash",
-          "coding": {
-            "system": "http://snomed.info/sct",
-            "code": "271807003",
-            "display": "Eruption of skin"
-          },
-          "codings": [
-            {
-              "system": "http://snomed.info/sct",
-              "code": "271807003",
-              "display": "Eruption of skin"
-            }
-          ],
-          "i18n": {
-            "th": "มีผื่น"
-          },
-          "aspect": "persists",
-          "components": [
-            {
-              "role": "qualifier",
-              "text": "Persistence (finding)",
-              "coding": {
-                "system": "http://snomed.info/sct",
-                "code": "130965009",
-                "display": "Persistence (finding)"
-              }
-            }
-          ]
-        }
-      },
-      {
-        "kind": "state",
-        "name": "itching persists",
-        "expected": true,
-        "text": "itching persists",
-        "wording": {
-          "role": "condition",
-          "text": "itching persists",
-          "normalized": "Itching",
-          "coding": {
-            "system": "http://snomed.info/sct",
-            "code": "418363000",
-            "display": "Itching of skin",
-            "i18n": {
-              "en": "itching",
-              "th": "คัน"
-            }
-          },
-          "codings": [
-            {
-              "system": "http://snomed.info/sct",
-              "code": "418363000",
-              "display": "Itching of skin",
-              "i18n": {
-                "en": "itching",
-                "th": "คัน"
-              }
-            }
-          ],
-          "i18n": {
-            "en": "itching",
-            "th": "คัน"
-          },
-          "aspect": "persists",
-          "components": [
-            {
-              "role": "qualifier",
-              "text": "Persistence (finding)",
-              "coding": {
-                "system": "http://snomed.info/sct",
-                "code": "130965009",
-                "display": "Persistence (finding)"
-              }
-            }
-          ]
-        }
-      }
+    {
+    "kind": "state",
+    "name": "rash",
+    "expected": true,
+    "text": "rash",
+    "finding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    },
+    "wording": {
+    "role": "condition",
+    "text": "rash",
+    "normalized": "Rash",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    },
+    "codings": [
+    {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    ],
+    "i18n": {
+    "th": "มีผื่น"
+    },
+    "aspect": "persists",
+    "components": [
+    {
+    "role": "qualifier",
+    "text": "Persistence (finding)",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "130965009",
+    "display": "Persistence (finding)"
+    }
+    }
+    ]
+    }
+    },
+    {
+    "kind": "state",
+    "name": "itching persists",
+    "expected": true,
+    "text": "itching persists",
+    "wording": {
+    "role": "condition",
+    "text": "itching persists",
+    "normalized": "Itching",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "418363000",
+    "display": "Itching of skin",
+    "i18n": {
+    "en": "itching",
+    "th": "คัน"
+    }
+    },
+    "codings": [
+    {
+    "system": "http://snomed.info/sct",
+    "code": "418363000",
+    "display": "Itching of skin",
+    "i18n": {
+    "en": "itching",
+    "th": "คัน"
+    }
+    }
+    ],
+    "i18n": {
+    "en": "itching",
+    "th": "คัน"
+    },
+    "aspect": "persists",
+    "components": [
+    {
+    "role": "qualifier",
+    "text": "Persistence (finding)",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "130965009",
+    "display": "Persistence (finding)"
+    }
+    }
+    ]
+    }
+    }
     ]
   },
   {
     "kind": "any",
     "conditions": [
-      {
-        "kind": "state",
-        "name": "rash",
-        "expected": true,
-        "text": "rash",
-        "finding": {
-          "system": "http://snomed.info/sct",
-          "code": "271807003",
-          "display": "Eruption of skin"
-        },
-        "wording": {
-          "role": "condition",
-          "text": "rash",
-          "normalized": "Rash",
-          "coding": {
-            "system": "http://snomed.info/sct",
-            "code": "271807003",
-            "display": "Eruption of skin"
-          },
-          "codings": [
-            {
-              "system": "http://snomed.info/sct",
-              "code": "271807003",
-              "display": "Eruption of skin"
-            }
-          ],
-          "i18n": {
-            "th": "มีผื่น"
-          },
-          "aspect": "worsens",
-          "components": [
-            {
-              "role": "qualifier",
-              "text": "Worsening (qualifier value)",
-              "coding": {
-                "system": "http://snomed.info/sct",
-                "code": "230993007",
-                "display": "Worsening (qualifier value)"
-              }
-            }
-          ]
-        }
-      },
-      {
-        "kind": "state",
-        "name": "itching worsens",
-        "expected": true,
-        "text": "itching worsens",
-        "wording": {
-          "role": "condition",
-          "text": "itching worsens",
-          "normalized": "Itching",
-          "coding": {
-            "system": "http://snomed.info/sct",
-            "code": "418363000",
-            "display": "Itching of skin",
-            "i18n": {
-              "en": "itching",
-              "th": "คัน"
-            }
-          },
-          "codings": [
-            {
-              "system": "http://snomed.info/sct",
-              "code": "418363000",
-              "display": "Itching of skin",
-              "i18n": {
-                "en": "itching",
-                "th": "คัน"
-              }
-            }
-          ],
-          "i18n": {
-            "en": "itching",
-            "th": "คัน"
-          },
-          "aspect": "worsens",
-          "components": [
-            {
-              "role": "qualifier",
-              "text": "Worsening (qualifier value)",
-              "coding": {
-                "system": "http://snomed.info/sct",
-                "code": "230993007",
-                "display": "Worsening (qualifier value)"
-              }
-            }
-          ]
-        }
-      }
+    {
+    "kind": "state",
+    "name": "rash",
+    "expected": true,
+    "text": "rash",
+    "finding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    },
+    "wording": {
+    "role": "condition",
+    "text": "rash",
+    "normalized": "Rash",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    },
+    "codings": [
+    {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    ],
+    "i18n": {
+    "th": "มีผื่น"
+    },
+    "aspect": "worsens",
+    "components": [
+    {
+    "role": "qualifier",
+    "text": "Worsening (qualifier value)",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "230993007",
+    "display": "Worsening (qualifier value)"
+    }
+    }
+    ]
+    }
+    },
+    {
+    "kind": "state",
+    "name": "itching worsens",
+    "expected": true,
+    "text": "itching worsens",
+    "wording": {
+    "role": "condition",
+    "text": "itching worsens",
+    "normalized": "Itching",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "418363000",
+    "display": "Itching of skin",
+    "i18n": {
+    "en": "itching",
+    "th": "คัน"
+    }
+    },
+    "codings": [
+    {
+    "system": "http://snomed.info/sct",
+    "code": "418363000",
+    "display": "Itching of skin",
+    "i18n": {
+    "en": "itching",
+    "th": "คัน"
+    }
+    }
+    ],
+    "i18n": {
+    "en": "itching",
+    "th": "คัน"
+    },
+    "aspect": "worsens",
+    "components": [
+    {
+    "role": "qualifier",
+    "text": "Worsening (qualifier value)",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "230993007",
+    "display": "Worsening (qualifier value)"
+    }
+    }
+    ]
+    }
+    }
     ]
   }
 ];
@@ -1781,8 +1781,8 @@ describe("FULL622223 qualified temporal Coding wording", () => {
     "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
     "display": "If you miss a dose, resume at the usual time the next day.",
     "translations": {
-      "en": "If a dose is missed, resume the following day at the clinic's scheduled time.",
-      "th": "หากลืมยาให้กลับมาใช้ตามเวลาปกติในวันถัดไป"
+    "en": "If a dose is missed, resume the following day at the clinic's scheduled time.",
+    "th": "หากลืมยาให้กลับมาใช้ตามเวลาปกติในวันถัดไป"
     },
     "en": "If a dose is missed, resume the following day at the clinic's scheduled time.",
     "th": "หากลืมยาให้กลับมาใช้ตามเวลาปกติในวันถัดไป",
@@ -2725,2460 +2725,2460 @@ describe("FULL623425 modeled R6 condition logic and retained source", () => {
   {
     "id": "known-state-wording",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "finding",
-                              "valueCoding": {
-                                "system": "http://snomed.info/sct",
-                                "code": "271807003",
-                                "display": "Eruption of skin"
-                              }
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "finding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": true,
     "exact": "equivalent",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": false
   },
   {
     "id": "known-measurement",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "measurement"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "SBP"
-                            },
-                            {
-                              "url": "operation",
-                              "valueCode": "lt"
-                            },
-                            {
-                              "url": "value",
-                              "valueDecimal": 90
-                            },
-                            {
-                              "url": "unit",
-                              "valueString": "mmHg"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "SBP below 90 mmHg"
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "measurement"
+    },
+    {
+    "url": "name",
+    "valueString": "SBP"
+    },
+    {
+    "url": "operation",
+    "valueCode": "lt"
+    },
+    {
+    "url": "value",
+    "valueDecimal": 90
+    },
+    {
+    "url": "unit",
+    "valueString": "mmHg"
+    },
+    {
+    "url": "text",
+    "valueString": "SBP below 90 mmHg"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "measurement"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "SBP"
-                            },
-                            {
-                              "url": "operation",
-                              "valueCode": "lt"
-                            },
-                            {
-                              "url": "value",
-                              "valueDecimal": 90
-                            },
-                            {
-                              "url": "unit",
-                              "valueString": "mmHg"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "SBP below 90 mmHg"
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "measurement"
+    },
+    {
+    "url": "name",
+    "valueString": "SBP"
+    },
+    {
+    "url": "operation",
+    "valueCode": "lt"
+    },
+    {
+    "url": "value",
+    "valueDecimal": 90
+    },
+    {
+    "url": "unit",
+    "valueString": "mmHg"
+    },
+    {
+    "url": "text",
+    "valueString": "SBP below 90 mmHg"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": true,
     "exact": "equivalent",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": false
   },
   {
     "id": "nested-unknown",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                },
-                                {
-                                  "url": "urn:clinic:note",
-                                  "valueString": "A"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    },
+    {
+    "url": "urn:clinic:note",
+    "valueString": "A"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                },
-                                {
-                                  "url": "urn:clinic:note",
-                                  "valueString": "B"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    },
+    {
+    "url": "urn:clinic:note",
+    "valueString": "B"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": false,
     "exact": "different",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": false
   },
   {
     "id": "primitive-annotation",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists",
-                                  "_valueString": {
-                                    "extension": [
-                                      {
-                                        "url": "urn:clinic:note",
-                                        "valueString": "A"
-                                      }
-                                    ]
-                                  }
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists",
+    "_valueString": {
+    "extension": [
+    {
+    "url": "urn:clinic:note",
+    "valueString": "A"
+    }
+    ]
+    }
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists",
-                                  "_valueString": {
-                                    "extension": [
-                                      {
-                                        "url": "urn:clinic:note",
-                                        "valueString": "B"
-                                      }
-                                    ]
-                                  }
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists",
+    "_valueString": {
+    "extension": [
+    {
+    "url": "urn:clinic:note",
+    "valueString": "B"
+    }
+    ]
+    }
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": false,
     "exact": "different",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": false
   },
   {
     "id": "coding-annotation",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin",
-                                    "extension": [
-                                      {
-                                        "url": "urn:clinic:note",
-                                        "valueString": "A"
-                                      }
-                                    ]
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin",
+    "extension": [
+    {
+    "url": "urn:clinic:note",
+    "valueString": "A"
+    }
+    ]
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin",
-                                    "extension": [
-                                      {
-                                        "url": "urn:clinic:note",
-                                        "valueString": "B"
-                                      }
-                                    ]
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin",
+    "extension": [
+    {
+    "url": "urn:clinic:note",
+    "valueString": "B"
+    }
+    ]
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": false,
     "exact": "different",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": false
   },
   {
     "id": "quantity-annotation",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                },
-                                {
-                                  "url": "quantity",
-                                  "extension": [
-                                    {
-                                      "url": "value",
-                                      "valueDecimal": 2,
-                                      "id": "A"
-                                    },
-                                    {
-                                      "url": "unit",
-                                      "valueString": "dose"
-                                    }
-                                  ]
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    },
+    {
+    "url": "quantity",
+    "extension": [
+    {
+    "url": "value",
+    "valueDecimal": 2,
+    "id": "A"
+    },
+    {
+    "url": "unit",
+    "valueString": "dose"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                },
-                                {
-                                  "url": "quantity",
-                                  "extension": [
-                                    {
-                                      "url": "value",
-                                      "valueDecimal": 2,
-                                      "id": "B"
-                                    },
-                                    {
-                                      "url": "unit",
-                                      "valueString": "dose"
-                                    }
-                                  ]
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    },
+    {
+    "url": "quantity",
+    "extension": [
+    {
+    "url": "value",
+    "valueDecimal": 2,
+    "id": "B"
+    },
+    {
+    "url": "unit",
+    "valueString": "dose"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": false,
     "exact": "different",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": false
   },
   {
     "id": "duplicate-predicate-field",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            },
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    },
+    {
+    "url": "kind",
+    "valueCode": "state"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            },
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    },
+    {
+    "url": "kind",
+    "valueCode": "state"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": false,
     "exact": "equivalent",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": false
   },
   {
     "id": "second-logic-occurrence",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            },
-                            {
-                              "url": "urn:clinic:future",
-                              "valueString": "A"
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:future",
+    "valueString": "A"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            },
-                            {
-                              "url": "urn:clinic:future",
-                              "valueString": "B"
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:future",
+    "valueString": "B"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": false,
     "exact": "different",
     "unknownIndices": [
-      1
+    1
     ],
     "ownUndefined": false
   },
   {
     "id": "malformed-missing-expected",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": false,
     "exact": "equivalent",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": false
   },
   {
     "id": "own-undefined-annotation",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin"
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": false,
     "exact": "equivalent",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": true
   },
   {
     "id": "known-translated-wording",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "finding",
-                              "valueCoding": {
-                                "system": "http://snomed.info/sct",
-                                "code": "271807003",
-                                "display": "Eruption of skin"
-                              }
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin",
-                                    "_display": {
-                                      "extension": [
-                                        {
-                                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                                          "extension": [
-                                            {
-                                              "url": "lang",
-                                              "valueCode": "th"
-                                            },
-                                            {
-                                              "url": "content",
-                                              "valueString": "มีผื่น"
-                                            }
-                                          ]
-                                        }
-                                      ]
-                                    }
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "finding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin",
+    "_display": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "มีผื่น"
+    }
+    ]
+    }
+    ]
+    }
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin",
-                                    "_display": {
-                                      "extension": [
-                                        {
-                                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                                          "extension": [
-                                            {
-                                              "url": "lang",
-                                              "valueCode": "th"
-                                            },
-                                            {
-                                              "url": "content",
-                                              "valueString": "มีผื่น"
-                                            }
-                                          ]
-                                        }
-                                      ]
-                                    }
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin",
+    "_display": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "มีผื่น"
+    }
+    ]
+    }
+    ]
+    }
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": true,
     "exact": "equivalent",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": false
   },
   {
     "id": "translated-unknown-sibling",
     "left": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "finding",
-                              "valueCoding": {
-                                "system": "http://snomed.info/sct",
-                                "code": "271807003",
-                                "display": "Eruption of skin"
-                              }
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin",
-                                    "_display": {
-                                      "extension": [
-                                        {
-                                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                                          "extension": [
-                                            {
-                                              "url": "lang",
-                                              "valueCode": "th"
-                                            },
-                                            {
-                                              "url": "content",
-                                              "valueString": "มีผื่น"
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "url": "urn:clinic:translation-note",
-                                          "valueString": "A"
-                                        }
-                                      ]
-                                    }
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "finding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin"
+    }
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin",
+    "_display": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "มีผื่น"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:translation-note",
+    "valueString": "A"
+    }
+    ]
+    }
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "right": {
-      "step": [
-        {
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tablet",
-                    "system": "http://standardterms.edqm.eu",
-                    "code": "15054000"
-                  }
-                }
-              ],
-              "condition": [
-                {
-                  "text": "rash persists",
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
-                      "extension": [
-                        {
-                          "url": "predicate",
-                          "extension": [
-                            {
-                              "url": "kind",
-                              "valueCode": "state"
-                            },
-                            {
-                              "url": "name",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "text",
-                              "valueString": "rash persists"
-                            },
-                            {
-                              "url": "expected",
-                              "valueBoolean": true
-                            },
-                            {
-                              "url": "wording",
-                              "extension": [
-                                {
-                                  "url": "role",
-                                  "valueCode": "condition"
-                                },
-                                {
-                                  "url": "text",
-                                  "valueString": "rash persists"
-                                },
-                                {
-                                  "url": "coding",
-                                  "valueCoding": {
-                                    "system": "http://snomed.info/sct",
-                                    "code": "271807003",
-                                    "display": "Eruption of skin",
-                                    "_display": {
-                                      "extension": [
-                                        {
-                                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                                          "extension": [
-                                            {
-                                              "url": "lang",
-                                              "valueCode": "th"
-                                            },
-                                            {
-                                              "url": "content",
-                                              "valueString": "มีผื่น"
-                                            }
-                                          ]
-                                        },
-                                        {
-                                          "url": "urn:clinic:translation-note",
-                                          "valueString": "B"
-                                        }
-                                      ]
-                                    }
-                                  }
-                                },
-                                {
-                                  "url": "aspect",
-                                  "valueCode": "persists"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet",
+    "system": "http://standardterms.edqm.eu",
+    "code": "15054000"
+    }
+    }
+    ],
+    "condition": [
+    {
+    "text": "rash persists",
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+    "extension": [
+    {
+    "url": "predicate",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "state"
+    },
+    {
+    "url": "name",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "expected",
+    "valueBoolean": true
+    },
+    {
+    "url": "wording",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "rash persists"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "271807003",
+    "display": "Eruption of skin",
+    "_display": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "มีผื่น"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:translation-note",
+    "valueString": "B"
+    }
+    ]
+    }
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "known": false,
     "exact": "different",
     "unknownIndices": [
-      0
+    0
     ],
     "ownUndefined": false
   }
@@ -5662,92 +5662,92 @@ const review625031Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "08:00",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "08:00 on the day before surgery",
-                "th": "15 นาทีก่อน 08:00 ในวันก่อนผ่าตัด"
-              },
-              "sourceId": "clock-day-before",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "08:00",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "08:00 on the day before surgery",
+    "th": "15 นาทีก่อน 08:00 ในวันก่อนผ่าตัด"
+    },
+    "sourceId": "clock-day-before",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedEn": "15 minutes before 08:00 on the day before surgery",
     "expectedTh": "15 นาทีก่อน 08:00 ในวันก่อนผ่าตัด"
@@ -5759,92 +5759,92 @@ const review625031Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "08:00",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "08:00 on the day after dialysis",
-                "th": "15 นาทีก่อน 08:00 ในวันหลังฟอกไต"
-              },
-              "sourceId": "clock-day-after",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "08:00",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "08:00 on the day after dialysis",
+    "th": "15 นาทีก่อน 08:00 ในวันหลังฟอกไต"
+    },
+    "sourceId": "clock-day-after",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedEn": "15 minutes before 08:00 on the day after dialysis",
     "expectedTh": "15 นาทีก่อน 08:00 ในวันหลังฟอกไต"
@@ -5856,92 +5856,92 @@ const review625031Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "08:00",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "15 minutes before 08:00 on the day before surgery",
-                "th": "15 นาทีก่อน 08:00 ในวันก่อนผ่าตัด"
-              },
-              "sourceId": "clock-complete-day-before",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "08:00",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "15 minutes before 08:00 on the day before surgery",
+    "th": "15 นาทีก่อน 08:00 ในวันก่อนผ่าตัด"
+    },
+    "sourceId": "clock-complete-day-before",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedEn": "15 minutes before 08:00 on the day before surgery",
     "expectedTh": "15 นาทีก่อน 08:00 ในวันก่อนผ่าตัด"
@@ -5953,92 +5953,92 @@ const review625031Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "CM",
-              "normalized": "CM",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "at breakfast",
-                "th": "15 นาทีก่อนอาหารเช้า"
-              },
-              "sourceId": "event-point-lead",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "CM",
+    "normalized": "CM",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "at breakfast",
+    "th": "15 นาทีก่อนอาหารเช้า"
+    },
+    "sourceId": "event-point-lead",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedEn": "15 minutes before breakfast",
     "expectedTh": "15 นาทีก่อนอาหารเช้า"
@@ -6050,92 +6050,92 @@ const review625031Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "CM",
-              "normalized": "CM",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "15 minutes before breakfast",
-                "th": "15 นาทีก่อนอาหารเช้า"
-              },
-              "sourceId": "event-complete",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "CM",
+    "normalized": "CM",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "15 minutes before breakfast",
+    "th": "15 นาทีก่อนอาหารเช้า"
+    },
+    "sourceId": "event-complete",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedEn": "15 minutes before breakfast",
     "expectedTh": "15 นาทีก่อนอาหารเช้า"
@@ -6147,120 +6147,120 @@ const review625031Fixtures = [
     "case": "measurement",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if low blood pressure",
-          "condition": {
-            "role": "condition",
-            "text": "low blood pressure",
-            "normalized": "low blood pressure",
-            "measurement": {
-              "kind": "measurement",
-              "name": "sbp",
-              "operation": "lt",
-              "value": 90,
-              "unit": "mmHg",
-              "text": "SBP below 90 mmHg"
-            },
-            "i18n": {
-              "en": "low blood pressure",
-              "th": "ความดันโลหิตต่ำ"
-            },
-            "sourceId": "measurement-label",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:review625031-note",
-                "valueString": "retain the complete fresh selected source"
-              }
-            ]
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if low blood pressure",
+    "condition": {
+    "role": "condition",
+    "text": "low blood pressure",
+    "normalized": "low blood pressure",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP below 90 mmHg"
+    },
+    "i18n": {
+    "en": "low blood pressure",
+    "th": "ความดันโลหิตต่ำ"
+    },
+    "sourceId": "measurement-label",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "SBP below 90 mmHg"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP below 90 mmHg"
     },
     "expectedLabel": {
-      "en": "low blood pressure",
-      "th": "ความดันโลหิตต่ำ"
+    "en": "low blood pressure",
+    "th": "ความดันโลหิตต่ำ"
     },
     "completeMeasurement": false,
     "unknownUnit": false
@@ -6272,120 +6272,120 @@ const review625031Fixtures = [
     "case": "measurement",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if low blood pressure",
-          "condition": {
-            "role": "condition",
-            "text": "low blood pressure",
-            "normalized": "low blood pressure",
-            "measurement": {
-              "kind": "measurement",
-              "name": "sbp",
-              "operation": "lt",
-              "value": 90,
-              "unit": "mmHg",
-              "text": "SBP below 90 mmHg"
-            },
-            "i18n": {
-              "en": "SBP < 90 mmHg",
-              "th": "SBP < 90 mmHg"
-            },
-            "sourceId": "measurement-complete",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:review625031-note",
-                "valueString": "retain the complete fresh selected source"
-              }
-            ]
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if low blood pressure",
+    "condition": {
+    "role": "condition",
+    "text": "low blood pressure",
+    "normalized": "low blood pressure",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP below 90 mmHg"
+    },
+    "i18n": {
+    "en": "SBP < 90 mmHg",
+    "th": "SBP < 90 mmHg"
+    },
+    "sourceId": "measurement-complete",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "SBP below 90 mmHg"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP below 90 mmHg"
     },
     "expectedLabel": {
-      "en": "SBP < 90 mmHg",
-      "th": "SBP < 90 mmHg"
+    "en": "SBP < 90 mmHg",
+    "th": "SBP < 90 mmHg"
     },
     "completeMeasurement": true,
     "unknownUnit": false
@@ -6397,120 +6397,120 @@ const review625031Fixtures = [
     "case": "measurement",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if low blood pressure",
-          "condition": {
-            "role": "condition",
-            "text": "low blood pressure",
-            "normalized": "low blood pressure",
-            "measurement": {
-              "kind": "measurement",
-              "name": "sbp",
-              "operation": "lt",
-              "value": 90,
-              "unit": "clinic-units",
-              "text": "SBP below 90 clinic-units"
-            },
-            "i18n": {
-              "en": "low blood pressure",
-              "th": "ความดันโลหิตต่ำ"
-            },
-            "sourceId": "measurement-unknown-unit",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:review625031-note",
-                "valueString": "retain the complete fresh selected source"
-              }
-            ]
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if low blood pressure",
+    "condition": {
+    "role": "condition",
+    "text": "low blood pressure",
+    "normalized": "low blood pressure",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "clinic-units",
+    "text": "SBP below 90 clinic-units"
+    },
+    "i18n": {
+    "en": "low blood pressure",
+    "th": "ความดันโลหิตต่ำ"
+    },
+    "sourceId": "measurement-unknown-unit",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "clinic-units",
-      "text": "SBP below 90 clinic-units"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "clinic-units",
+    "text": "SBP below 90 clinic-units"
     },
     "expectedLabel": {
-      "en": "low blood pressure",
-      "th": "ความดันโลหิตต่ำ"
+    "en": "low blood pressure",
+    "th": "ความดันโลหิตต่ำ"
     },
     "completeMeasurement": false,
     "unknownUnit": true
@@ -6521,163 +6521,163 @@ const review625031Fixtures = [
     "title": "B02 retains the complete active aspect persists annotated field",
     "case": "aspect",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "extension": [
-        {
-          "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
-          "extension": [
-            {
-              "url": "sourceLocale",
-              "valueCode": "en"
-            },
-            {
-              "url": "action",
-              "extension": [
-                {
-                  "url": "predicateLemma",
-                  "valueString": "call"
-                },
-                {
-                  "url": "predicateDisplay",
-                  "valueString": "Call"
-                },
-                {
-                  "url": "semanticClass",
-                  "valueString": "counsel"
-                },
-                {
-                  "url": "force",
-                  "valueCode": "sequence"
-                },
-                {
-                  "url": "sourceText",
-                  "valueString": ""
-                },
-                {
-                  "url": "spanStart",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "spanEnd",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "argument",
-                  "extension": [
-                    {
-                      "url": "role",
-                      "valueCode": "object"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "the clinic"
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "url": "graphRelation",
-              "extension": [
-                {
-                  "url": "kind",
-                  "valueCode": "if"
-                },
-                {
-                  "url": "toActionIndex",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "text",
-                  "valueString": "if dizziness"
-                },
-                {
-                  "url": "condition",
-                  "id": "clinic-selected-condition",
-                  "extension": [
-                    {
-                      "url": "role",
-                      "valueCode": "condition"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "dizziness"
-                    },
-                    {
-                      "url": "normalized",
-                      "valueString": "Dizziness"
-                    },
-                    {
-                      "url": "coding",
-                      "valueCoding": {
-                        "system": "http://snomed.info/sct",
-                        "code": "404640003",
-                        "display": "Dizziness"
-                      }
-                    },
-                    {
-                      "url": "aspect",
-                      "valueCode": "persists",
-                      "id": "clinic-aspect-persists",
-                      "_valueCode": {
-                        "id": "aspect-primitive",
-                        "extension": [
-                          {
-                            "url": "urn:clinic:aspect-note",
-                            "valueString": "retain the supplied aspect annotation"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "url": "urn:clinic:review625031-note",
-                      "valueString": "retain the complete fresh selected source"
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+    "extension": [
+    {
+    "url": "sourceLocale",
+    "valueCode": "en"
+    },
+    {
+    "url": "action",
+    "extension": [
+    {
+    "url": "predicateLemma",
+    "valueString": "call"
+    },
+    {
+    "url": "predicateDisplay",
+    "valueString": "Call"
+    },
+    {
+    "url": "semanticClass",
+    "valueString": "counsel"
+    },
+    {
+    "url": "force",
+    "valueCode": "sequence"
+    },
+    {
+    "url": "sourceText",
+    "valueString": ""
+    },
+    {
+    "url": "spanStart",
+    "valueInteger": 0
+    },
+    {
+    "url": "spanEnd",
+    "valueInteger": 0
+    },
+    {
+    "url": "argument",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "object"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "graphRelation",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "if"
+    },
+    {
+    "url": "toActionIndex",
+    "valueInteger": 0
+    },
+    {
+    "url": "text",
+    "valueString": "if dizziness"
+    },
+    {
+    "url": "condition",
+    "id": "clinic-selected-condition",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "dizziness"
+    },
+    {
+    "url": "normalized",
+    "valueString": "Dizziness"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists",
+    "id": "clinic-aspect-persists",
+    "_valueCode": {
+    "id": "aspect-primitive",
+    "extension": [
+    {
+    "url": "urn:clinic:aspect-note",
+    "valueString": "retain the supplied aspect annotation"
+    }
+    ]
+    }
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedAspect": {
-      "url": "aspect",
-      "valueCode": "persists",
-      "id": "clinic-aspect-persists",
-      "_valueCode": {
-        "id": "aspect-primitive",
-        "extension": [
-          {
-            "url": "urn:clinic:aspect-note",
-            "valueString": "retain the supplied aspect annotation"
-          }
-        ]
-      }
+    "url": "aspect",
+    "valueCode": "persists",
+    "id": "clinic-aspect-persists",
+    "_valueCode": {
+    "id": "aspect-primitive",
+    "extension": [
+    {
+    "url": "urn:clinic:aspect-note",
+    "valueString": "retain the supplied aspect annotation"
+    }
+    ]
+    }
     },
     "annotated": true
   },
@@ -6687,163 +6687,163 @@ const review625031Fixtures = [
     "title": "B02 retains the complete active aspect worsens annotated field",
     "case": "aspect",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "extension": [
-        {
-          "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
-          "extension": [
-            {
-              "url": "sourceLocale",
-              "valueCode": "en"
-            },
-            {
-              "url": "action",
-              "extension": [
-                {
-                  "url": "predicateLemma",
-                  "valueString": "call"
-                },
-                {
-                  "url": "predicateDisplay",
-                  "valueString": "Call"
-                },
-                {
-                  "url": "semanticClass",
-                  "valueString": "counsel"
-                },
-                {
-                  "url": "force",
-                  "valueCode": "sequence"
-                },
-                {
-                  "url": "sourceText",
-                  "valueString": ""
-                },
-                {
-                  "url": "spanStart",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "spanEnd",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "argument",
-                  "extension": [
-                    {
-                      "url": "role",
-                      "valueCode": "object"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "the clinic"
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "url": "graphRelation",
-              "extension": [
-                {
-                  "url": "kind",
-                  "valueCode": "if"
-                },
-                {
-                  "url": "toActionIndex",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "text",
-                  "valueString": "if dizziness"
-                },
-                {
-                  "url": "condition",
-                  "id": "clinic-selected-condition",
-                  "extension": [
-                    {
-                      "url": "role",
-                      "valueCode": "condition"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "dizziness"
-                    },
-                    {
-                      "url": "normalized",
-                      "valueString": "Dizziness"
-                    },
-                    {
-                      "url": "coding",
-                      "valueCoding": {
-                        "system": "http://snomed.info/sct",
-                        "code": "404640003",
-                        "display": "Dizziness"
-                      }
-                    },
-                    {
-                      "url": "aspect",
-                      "valueCode": "worsens",
-                      "id": "clinic-aspect-worsens",
-                      "_valueCode": {
-                        "id": "aspect-primitive",
-                        "extension": [
-                          {
-                            "url": "urn:clinic:aspect-note",
-                            "valueString": "retain the supplied aspect annotation"
-                          }
-                        ]
-                      }
-                    },
-                    {
-                      "url": "urn:clinic:review625031-note",
-                      "valueString": "retain the complete fresh selected source"
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+    "extension": [
+    {
+    "url": "sourceLocale",
+    "valueCode": "en"
+    },
+    {
+    "url": "action",
+    "extension": [
+    {
+    "url": "predicateLemma",
+    "valueString": "call"
+    },
+    {
+    "url": "predicateDisplay",
+    "valueString": "Call"
+    },
+    {
+    "url": "semanticClass",
+    "valueString": "counsel"
+    },
+    {
+    "url": "force",
+    "valueCode": "sequence"
+    },
+    {
+    "url": "sourceText",
+    "valueString": ""
+    },
+    {
+    "url": "spanStart",
+    "valueInteger": 0
+    },
+    {
+    "url": "spanEnd",
+    "valueInteger": 0
+    },
+    {
+    "url": "argument",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "object"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "graphRelation",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "if"
+    },
+    {
+    "url": "toActionIndex",
+    "valueInteger": 0
+    },
+    {
+    "url": "text",
+    "valueString": "if dizziness"
+    },
+    {
+    "url": "condition",
+    "id": "clinic-selected-condition",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "dizziness"
+    },
+    {
+    "url": "normalized",
+    "valueString": "Dizziness"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "worsens",
+    "id": "clinic-aspect-worsens",
+    "_valueCode": {
+    "id": "aspect-primitive",
+    "extension": [
+    {
+    "url": "urn:clinic:aspect-note",
+    "valueString": "retain the supplied aspect annotation"
+    }
+    ]
+    }
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedAspect": {
-      "url": "aspect",
-      "valueCode": "worsens",
-      "id": "clinic-aspect-worsens",
-      "_valueCode": {
-        "id": "aspect-primitive",
-        "extension": [
-          {
-            "url": "urn:clinic:aspect-note",
-            "valueString": "retain the supplied aspect annotation"
-          }
-        ]
-      }
+    "url": "aspect",
+    "valueCode": "worsens",
+    "id": "clinic-aspect-worsens",
+    "_valueCode": {
+    "id": "aspect-primitive",
+    "extension": [
+    {
+    "url": "urn:clinic:aspect-note",
+    "valueString": "retain the supplied aspect annotation"
+    }
+    ]
+    }
     },
     "annotated": true
   },
@@ -6853,143 +6853,143 @@ const review625031Fixtures = [
     "title": "B02 retains the complete active aspect persists plain field",
     "case": "aspect",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "extension": [
-        {
-          "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
-          "extension": [
-            {
-              "url": "sourceLocale",
-              "valueCode": "en"
-            },
-            {
-              "url": "action",
-              "extension": [
-                {
-                  "url": "predicateLemma",
-                  "valueString": "call"
-                },
-                {
-                  "url": "predicateDisplay",
-                  "valueString": "Call"
-                },
-                {
-                  "url": "semanticClass",
-                  "valueString": "counsel"
-                },
-                {
-                  "url": "force",
-                  "valueCode": "sequence"
-                },
-                {
-                  "url": "sourceText",
-                  "valueString": ""
-                },
-                {
-                  "url": "spanStart",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "spanEnd",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "argument",
-                  "extension": [
-                    {
-                      "url": "role",
-                      "valueCode": "object"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "the clinic"
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "url": "graphRelation",
-              "extension": [
-                {
-                  "url": "kind",
-                  "valueCode": "if"
-                },
-                {
-                  "url": "toActionIndex",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "text",
-                  "valueString": "if dizziness"
-                },
-                {
-                  "url": "condition",
-                  "id": "clinic-selected-condition",
-                  "extension": [
-                    {
-                      "url": "role",
-                      "valueCode": "condition"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "dizziness"
-                    },
-                    {
-                      "url": "normalized",
-                      "valueString": "Dizziness"
-                    },
-                    {
-                      "url": "coding",
-                      "valueCoding": {
-                        "system": "http://snomed.info/sct",
-                        "code": "404640003",
-                        "display": "Dizziness"
-                      }
-                    },
-                    {
-                      "url": "aspect",
-                      "valueCode": "persists"
-                    },
-                    {
-                      "url": "urn:clinic:review625031-note",
-                      "valueString": "retain the complete fresh selected source"
-                    }
-                  ]
-                }
-              ]
-            },
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+    "extension": [
+    {
+    "url": "sourceLocale",
+    "valueCode": "en"
+    },
+    {
+    "url": "action",
+    "extension": [
+    {
+    "url": "predicateLemma",
+    "valueString": "call"
+    },
+    {
+    "url": "predicateDisplay",
+    "valueString": "Call"
+    },
+    {
+    "url": "semanticClass",
+    "valueString": "counsel"
+    },
+    {
+    "url": "force",
+    "valueCode": "sequence"
+    },
+    {
+    "url": "sourceText",
+    "valueString": ""
+    },
+    {
+    "url": "spanStart",
+    "valueInteger": 0
+    },
+    {
+    "url": "spanEnd",
+    "valueInteger": 0
+    },
+    {
+    "url": "argument",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "object"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "graphRelation",
+    "extension": [
+    {
+    "url": "kind",
+    "valueCode": "if"
+    },
+    {
+    "url": "toActionIndex",
+    "valueInteger": 0
+    },
+    {
+    "url": "text",
+    "valueString": "if dizziness"
+    },
+    {
+    "url": "condition",
+    "id": "clinic-selected-condition",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "dizziness"
+    },
+    {
+    "url": "normalized",
+    "valueString": "Dizziness"
+    },
+    {
+    "url": "coding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    }
+    },
+    {
+    "url": "aspect",
+    "valueCode": "persists"
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedAspect": {
-      "url": "aspect",
-      "valueCode": "persists"
+    "url": "aspect",
+    "valueCode": "persists"
     },
     "annotated": false
   },
@@ -6999,99 +6999,99 @@ const review625031Fixtures = [
     "title": "B05 uses complete provider weekday evidence for the canonical exclusion",
     "case": "weekday",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "extension": [
-        {
-          "url": "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
-          "extension": [
-            {
-              "url": "day",
-              "valueCode": "mon"
-            }
-          ]
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+    "extension": [
+    {
+    "url": "day",
+    "valueCode": "mon"
+    }
+    ]
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Hold on MoonClinic",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "instruction",
-          "predicate": {
-            "lemma": "hold",
-            "display": "Hold",
-            "semanticClass": "withhold-administration"
-          },
-          "sourceText": "Hold on MoonClinic",
-          "span": {
-            "start": 0,
-            "end": 18
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ],
-          "args": [
-            {
-              "role": "time",
-              "text": "MoonClinic",
-              "normalized": "mon",
-              "relation": "on",
-              "span": {
-                "start": 8,
-                "end": 18
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "sourceText": "Hold on MoonClinic",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "instruction",
+    "predicate": {
+    "lemma": "hold",
+    "display": "Hold",
+    "semanticClass": "withhold-administration"
+    },
+    "sourceText": "Hold on MoonClinic",
+    "span": {
+    "start": 0,
+    "end": 18
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "args": [
+    {
+    "role": "time",
+    "text": "MoonClinic",
+    "normalized": "mon",
+    "relation": "on",
+    "span": {
+    "start": 8,
+    "end": 18
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "weekdayProvider": {
-      "pattern": "\\bMoonClinic\\b",
-      "flags": "giu",
-      "day": "mon"
+    "pattern": "\\bMoonClinic\\b",
+    "flags": "giu",
+    "day": "mon"
     },
     "qualified": false,
     "query": {
-      "from": "2027-01-04T00:00:00Z",
-      "orderedAt": "2027-01-04T00:00:00Z",
-      "timeZone": "UTC",
-      "limit": 2
+    "from": "2027-01-04T00:00:00Z",
+    "orderedAt": "2027-01-04T00:00:00Z",
+    "timeZone": "UTC",
+    "limit": 2
     }
   },
   {
@@ -7100,99 +7100,99 @@ const review625031Fixtures = [
     "title": "B05 retains an independent qualifier after a provider weekday",
     "case": "weekday",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "extension": [
-        {
-          "url": "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
-          "extension": [
-            {
-              "url": "day",
-              "valueCode": "mon"
-            }
-          ]
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-excluded-weekdays",
+    "extension": [
+    {
+    "url": "day",
+    "valueCode": "mon"
+    }
+    ]
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Hold on MoonClinic before travel",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "instruction",
-          "predicate": {
-            "lemma": "hold",
-            "display": "Hold",
-            "semanticClass": "withhold-administration"
-          },
-          "sourceText": "Hold on MoonClinic before travel",
-          "span": {
-            "start": 0,
-            "end": 32
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ],
-          "args": [
-            {
-              "role": "time",
-              "text": "MoonClinic before travel",
-              "normalized": "mon",
-              "relation": "on",
-              "span": {
-                "start": 8,
-                "end": 32
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "sourceText": "Hold on MoonClinic before travel",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "instruction",
+    "predicate": {
+    "lemma": "hold",
+    "display": "Hold",
+    "semanticClass": "withhold-administration"
+    },
+    "sourceText": "Hold on MoonClinic before travel",
+    "span": {
+    "start": 0,
+    "end": 32
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "args": [
+    {
+    "role": "time",
+    "text": "MoonClinic before travel",
+    "normalized": "mon",
+    "relation": "on",
+    "span": {
+    "start": 8,
+    "end": 32
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "weekdayProvider": {
-      "pattern": "\\bMoonClinic\\b",
-      "flags": "giu",
-      "day": "mon"
+    "pattern": "\\bMoonClinic\\b",
+    "flags": "giu",
+    "day": "mon"
     },
     "qualified": true,
     "query": {
-      "from": "2027-01-04T00:00:00Z",
-      "orderedAt": "2027-01-04T00:00:00Z",
-      "timeZone": "UTC",
-      "limit": 2
+    "from": "2027-01-04T00:00:00Z",
+    "orderedAt": "2027-01-04T00:00:00Z",
+    "timeZone": "UTC",
+    "limit": 2
     }
   },
   {
@@ -7202,92 +7202,92 @@ const review625031Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review624627-note",
-          "valueString": "retain this source annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "08:00",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "before 08:00, on dialysis days",
-                "th": "15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต"
-              },
-              "sourceId": "selected-clock",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review624627-note",
-                  "valueString": "retain this source annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review624627-note",
-              "valueString": "retain this source annotation"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "08:00",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "before 08:00, on dialysis days",
+    "th": "15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต"
+    },
+    "sourceId": "selected-clock",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ]
     },
     "expectedAnchor": "08:00",
     "comma": true,
@@ -7301,92 +7301,92 @@ const review625031Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review624627-note",
-          "valueString": "retain this source annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "08:00",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "15 minutes before 08:00, on dialysis days",
-                "th": "15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต"
-              },
-              "sourceId": "selected-clock",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review624627-note",
-                  "valueString": "retain this source annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review624627-note",
-              "valueString": "retain this source annotation"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "08:00",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "15 minutes before 08:00, on dialysis days",
+    "th": "15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต"
+    },
+    "sourceId": "selected-clock",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ]
     },
     "expectedAnchor": "08:00",
     "comma": true,
@@ -7400,92 +7400,92 @@ const review625031Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review624627-note",
-          "valueString": "retain this source annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "08:00",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "before 08:00 on dialysis days",
-                "th": "15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต"
-              },
-              "sourceId": "selected-clock",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review624627-note",
-                  "valueString": "retain this source annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review624627-note",
-              "valueString": "retain this source annotation"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "08:00",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "before 08:00 on dialysis days",
+    "th": "15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต"
+    },
+    "sourceId": "selected-clock",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ]
     },
     "expectedAnchor": "08:00",
     "comma": false,
@@ -7499,92 +7499,92 @@ const review625031Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review624627-note",
-          "valueString": "retain this source annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "evening meal",
-              "normalized": "CV",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "before the evening meal, on dialysis days",
-                "th": "15 นาทีก่อนอาหารเย็น เฉพาะวันที่ฟอกไต"
-              },
-              "sourceId": "selected-clock",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review624627-note",
-                  "valueString": "retain this source annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review624627-note",
-              "valueString": "retain this source annotation"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "evening meal",
+    "normalized": "CV",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "before the evening meal, on dialysis days",
+    "th": "15 นาทีก่อนอาหารเย็น เฉพาะวันที่ฟอกไต"
+    },
+    "sourceId": "selected-clock",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ]
     },
     "expectedAnchor": "the evening meal",
     "comma": true,
@@ -7597,89 +7597,89 @@ const review625031Fixtures = [
     "title": "B14 renders one selected amount when the current source object already contains it",
     "case": "rinse",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "instruction",
-          "predicate": {
-            "lemma": "rinse",
-            "display": "Rinse",
-            "realizer": "default",
-            "i18n": {
-              "th": "ล้าง"
-            }
-          },
-          "args": [
-            {
-              "role": "amount",
-              "text": "10 mL",
-              "quantity": {
-                "value": 10,
-                "unit": "mL"
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            },
-            {
-              "role": "object",
-              "text": "10 mL of saline",
-              "normalized": "10 mL of saline",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ],
-      "primaryOwnership": {}
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "instruction",
+    "predicate": {
+    "lemma": "rinse",
+    "display": "Rinse",
+    "realizer": "default",
+    "i18n": {
+    "th": "ล้าง"
+    }
+    },
+    "args": [
+    {
+    "role": "amount",
+    "text": "10 mL",
+    "quantity": {
+    "value": 10,
+    "unit": "mL"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    {
+    "role": "object",
+    "text": "10 mL of saline",
+    "normalized": "10 mL of saline",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "primaryOwnership": {}
     },
     "labelled": false
   },
@@ -7689,93 +7689,93 @@ const review625031Fixtures = [
     "title": "B14 retains the typed amount beside a fresh supplied object label",
     "case": "rinse",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "instruction",
-          "predicate": {
-            "lemma": "rinse",
-            "display": "Rinse",
-            "realizer": "default",
-            "i18n": {
-              "th": "ล้าง"
-            }
-          },
-          "args": [
-            {
-              "role": "amount",
-              "text": "10 mL",
-              "quantity": {
-                "value": 10,
-                "unit": "mL"
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            },
-            {
-              "role": "object",
-              "text": "10 mL of saline",
-              "normalized": "10 mL of saline",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ],
-              "i18n": {
-                "en": "clinic rinse solution",
-                "th": "น้ำยาล้างของคลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ],
-      "primaryOwnership": {}
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "instruction",
+    "predicate": {
+    "lemma": "rinse",
+    "display": "Rinse",
+    "realizer": "default",
+    "i18n": {
+    "th": "ล้าง"
+    }
+    },
+    "args": [
+    {
+    "role": "amount",
+    "text": "10 mL",
+    "quantity": {
+    "value": 10,
+    "unit": "mL"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    {
+    "role": "object",
+    "text": "10 mL of saline",
+    "normalized": "10 mL of saline",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "i18n": {
+    "en": "clinic rinse solution",
+    "th": "น้ำยาล้างของคลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "primaryOwnership": {}
     },
     "labelled": true
   }
@@ -7896,223 +7896,223 @@ const review625031OmittedMeasurementText = {
   "kind": "inline-condition",
   "r5": {
     "method": {
-      "text": "Take"
+    "text": "Take"
     },
     "timing": {
-      "repeat": {
-        "frequency": 1,
-        "period": 1,
-        "periodUnit": "d",
-        "timeOfDay": [
-          "08:00:00"
-        ]
-      }
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
     },
     "doseAndRate": [
-      {
-        "doseQuantity": {
-          "value": 1,
-          "unit": "tab"
-        }
-      }
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
     ],
     "extension": [
-      {
-        "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
-        "extension": [
-          {
-            "url": "sourceLocale",
-            "valueCode": "en"
-          },
-          {
-            "url": "action",
-            "extension": [
-              {
-                "url": "force",
-                "valueCode": "sequence"
-              },
-              {
-                "url": "predicateLemma",
-                "valueString": "call"
-              },
-              {
-                "url": "predicateDisplay",
-                "valueString": "Call"
-              },
-              {
-                "url": "semanticClass",
-                "valueString": "counsel"
-              },
-              {
-                "url": "predicateTranslation",
-                "extension": [
-                  {
-                    "url": "locale",
-                    "valueCode": "th"
-                  },
-                  {
-                    "url": "text",
-                    "valueString": "โทร"
-                  }
-                ]
-              },
-              {
-                "url": "spanStart",
-                "valueInteger": 0
-              },
-              {
-                "url": "spanEnd",
-                "valueInteger": 0
-              },
-              {
-                "url": "sourceText",
-                "valueString": ""
-              },
-              {
-                "url": "argument",
-                "extension": [
-                  {
-                    "url": "role",
-                    "valueCode": "object"
-                  },
-                  {
-                    "url": "text",
-                    "valueString": "the clinic"
-                  },
-                  {
-                    "url": "translation",
-                    "extension": [
-                      {
-                        "url": "locale",
-                        "valueCode": "en"
-                      },
-                      {
-                        "url": "text",
-                        "valueString": "the clinic"
-                      }
-                    ]
-                  },
-                  {
-                    "url": "translation",
-                    "extension": [
-                      {
-                        "url": "locale",
-                        "valueCode": "th"
-                      },
-                      {
-                        "url": "text",
-                        "valueString": "คลินิก"
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "url": "urn:clinic:review625031-note",
-                "valueString": "retain the complete fresh selected source"
-              }
-            ]
-          },
-          {
-            "url": "graphRelation",
-            "extension": [
-              {
-                "url": "kindCoding",
-                "valueCoding": {
-                  "system": "http://snomed.info/sct",
-                  "code": "421803000",
-                  "display": "If - dosing instruction fragment"
-                }
-              },
-              {
-                "url": "toActionIndex",
-                "valueInteger": 0
-              },
-              {
-                "url": "text",
-                "valueString": "if low blood pressure"
-              },
-              {
-                "url": "condition",
-                "extension": [
-                  {
-                    "url": "role",
-                    "valueCode": "condition"
-                  },
-                  {
-                    "url": "text",
-                    "valueString": "low blood pressure"
-                  },
-                  {
-                    "url": "normalized",
-                    "valueString": "low blood pressure"
-                  },
-                  {
-                    "url": "translation",
-                    "extension": [
-                      {
-                        "url": "locale",
-                        "valueCode": "en"
-                      },
-                      {
-                        "url": "text",
-                        "valueString": "low blood pressure"
-                      }
-                    ]
-                  },
-                  {
-                    "url": "translation",
-                    "extension": [
-                      {
-                        "url": "locale",
-                        "valueCode": "th"
-                      },
-                      {
-                        "url": "text",
-                        "valueString": "ความดันโลหิตต่ำ"
-                      }
-                    ]
-                  },
-                  {
-                    "url": "urn:clinic:review625031-note",
-                    "valueString": "retain the complete fresh selected source"
-                  },
-                  {
-                    "url": "measurement",
-                    "extension": [
-                      {
-                        "url": "name",
-                        "valueString": "sbp"
-                      },
-                      {
-                        "url": "operation",
-                        "valueCode": "lt"
-                      },
-                      {
-                        "url": "value",
-                        "valueDecimal": 90
-                      },
-                      {
-                        "url": "unit",
-                        "valueString": "mmHg"
-                      }
-                    ]
-                  }
-                ],
-                "id": "measurement-label"
-              },
-              {
-                "url": "urn:clinic:review625031-note",
-                "valueString": "retain the complete fresh selected source"
-              }
-            ]
-          },
-          {
-            "url": "urn:clinic:review625031-note",
-            "valueString": "retain the complete fresh selected source"
-          }
-        ]
-      }
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+    "extension": [
+    {
+    "url": "sourceLocale",
+    "valueCode": "en"
+    },
+    {
+    "url": "action",
+    "extension": [
+    {
+    "url": "force",
+    "valueCode": "sequence"
+    },
+    {
+    "url": "predicateLemma",
+    "valueString": "call"
+    },
+    {
+    "url": "predicateDisplay",
+    "valueString": "Call"
+    },
+    {
+    "url": "semanticClass",
+    "valueString": "counsel"
+    },
+    {
+    "url": "predicateTranslation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "โทร"
+    }
+    ]
+    },
+    {
+    "url": "spanStart",
+    "valueInteger": 0
+    },
+    {
+    "url": "spanEnd",
+    "valueInteger": 0
+    },
+    {
+    "url": "sourceText",
+    "valueString": ""
+    },
+    {
+    "url": "argument",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "object"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "en"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    }
+    ]
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "คลินิก"
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    {
+    "url": "graphRelation",
+    "extension": [
+    {
+    "url": "kindCoding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "421803000",
+    "display": "If - dosing instruction fragment"
+    }
+    },
+    {
+    "url": "toActionIndex",
+    "valueInteger": 0
+    },
+    {
+    "url": "text",
+    "valueString": "if low blood pressure"
+    },
+    {
+    "url": "condition",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "low blood pressure"
+    },
+    {
+    "url": "normalized",
+    "valueString": "low blood pressure"
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "en"
+    },
+    {
+    "url": "text",
+    "valueString": "low blood pressure"
+    }
+    ]
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "ความดันโลหิตต่ำ"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    },
+    {
+    "url": "measurement",
+    "extension": [
+    {
+    "url": "name",
+    "valueString": "sbp"
+    },
+    {
+    "url": "operation",
+    "valueCode": "lt"
+    },
+    {
+    "url": "value",
+    "valueDecimal": 90
+    },
+    {
+    "url": "unit",
+    "valueString": "mmHg"
+    }
+    ]
+    }
+    ],
+    "id": "measurement-label"
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
     ]
   },
   "expectedMeasurement": {
@@ -8193,227 +8193,227 @@ const review625031ExplicitMeasurementText = {
   "kind": "inline-condition",
   "r5": {
     "method": {
-      "text": "Take"
+    "text": "Take"
     },
     "timing": {
-      "repeat": {
-        "frequency": 1,
-        "period": 1,
-        "periodUnit": "d",
-        "timeOfDay": [
-          "08:00:00"
-        ]
-      }
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
     },
     "doseAndRate": [
-      {
-        "doseQuantity": {
-          "value": 1,
-          "unit": "tab"
-        }
-      }
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
     ],
     "extension": [
-      {
-        "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
-        "extension": [
-          {
-            "url": "sourceLocale",
-            "valueCode": "en"
-          },
-          {
-            "url": "action",
-            "extension": [
-              {
-                "url": "force",
-                "valueCode": "sequence"
-              },
-              {
-                "url": "predicateLemma",
-                "valueString": "call"
-              },
-              {
-                "url": "predicateDisplay",
-                "valueString": "Call"
-              },
-              {
-                "url": "semanticClass",
-                "valueString": "counsel"
-              },
-              {
-                "url": "predicateTranslation",
-                "extension": [
-                  {
-                    "url": "locale",
-                    "valueCode": "th"
-                  },
-                  {
-                    "url": "text",
-                    "valueString": "โทร"
-                  }
-                ]
-              },
-              {
-                "url": "spanStart",
-                "valueInteger": 0
-              },
-              {
-                "url": "spanEnd",
-                "valueInteger": 0
-              },
-              {
-                "url": "sourceText",
-                "valueString": ""
-              },
-              {
-                "url": "argument",
-                "extension": [
-                  {
-                    "url": "role",
-                    "valueCode": "object"
-                  },
-                  {
-                    "url": "text",
-                    "valueString": "the clinic"
-                  },
-                  {
-                    "url": "translation",
-                    "extension": [
-                      {
-                        "url": "locale",
-                        "valueCode": "en"
-                      },
-                      {
-                        "url": "text",
-                        "valueString": "the clinic"
-                      }
-                    ]
-                  },
-                  {
-                    "url": "translation",
-                    "extension": [
-                      {
-                        "url": "locale",
-                        "valueCode": "th"
-                      },
-                      {
-                        "url": "text",
-                        "valueString": "คลินิก"
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "url": "urn:clinic:review625031-note",
-                "valueString": "retain the complete fresh selected source"
-              }
-            ]
-          },
-          {
-            "url": "graphRelation",
-            "extension": [
-              {
-                "url": "kindCoding",
-                "valueCoding": {
-                  "system": "http://snomed.info/sct",
-                  "code": "421803000",
-                  "display": "If - dosing instruction fragment"
-                }
-              },
-              {
-                "url": "toActionIndex",
-                "valueInteger": 0
-              },
-              {
-                "url": "text",
-                "valueString": "if low blood pressure"
-              },
-              {
-                "url": "condition",
-                "extension": [
-                  {
-                    "url": "role",
-                    "valueCode": "condition"
-                  },
-                  {
-                    "url": "text",
-                    "valueString": "low blood pressure"
-                  },
-                  {
-                    "url": "normalized",
-                    "valueString": "low blood pressure"
-                  },
-                  {
-                    "url": "translation",
-                    "extension": [
-                      {
-                        "url": "locale",
-                        "valueCode": "en"
-                      },
-                      {
-                        "url": "text",
-                        "valueString": "low blood pressure"
-                      }
-                    ]
-                  },
-                  {
-                    "url": "translation",
-                    "extension": [
-                      {
-                        "url": "locale",
-                        "valueCode": "th"
-                      },
-                      {
-                        "url": "text",
-                        "valueString": "ความดันโลหิตต่ำ"
-                      }
-                    ]
-                  },
-                  {
-                    "url": "urn:clinic:review625031-note",
-                    "valueString": "retain the complete fresh selected source"
-                  },
-                  {
-                    "url": "measurement",
-                    "extension": [
-                      {
-                        "url": "name",
-                        "valueString": "sbp"
-                      },
-                      {
-                        "url": "operation",
-                        "valueCode": "lt"
-                      },
-                      {
-                        "url": "value",
-                        "valueDecimal": 90
-                      },
-                      {
-                        "url": "text",
-                        "valueString": "low blood pressure"
-                      },
-                      {
-                        "url": "unit",
-                        "valueString": "mmHg"
-                      }
-                    ]
-                  }
-                ],
-                "id": "measurement-label"
-              },
-              {
-                "url": "urn:clinic:review625031-note",
-                "valueString": "retain the complete fresh selected source"
-              }
-            ]
-          },
-          {
-            "url": "urn:clinic:review625031-note",
-            "valueString": "retain the complete fresh selected source"
-          }
-        ]
-      }
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+    "extension": [
+    {
+    "url": "sourceLocale",
+    "valueCode": "en"
+    },
+    {
+    "url": "action",
+    "extension": [
+    {
+    "url": "force",
+    "valueCode": "sequence"
+    },
+    {
+    "url": "predicateLemma",
+    "valueString": "call"
+    },
+    {
+    "url": "predicateDisplay",
+    "valueString": "Call"
+    },
+    {
+    "url": "semanticClass",
+    "valueString": "counsel"
+    },
+    {
+    "url": "predicateTranslation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "โทร"
+    }
+    ]
+    },
+    {
+    "url": "spanStart",
+    "valueInteger": 0
+    },
+    {
+    "url": "spanEnd",
+    "valueInteger": 0
+    },
+    {
+    "url": "sourceText",
+    "valueString": ""
+    },
+    {
+    "url": "argument",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "object"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "en"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    }
+    ]
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "คลินิก"
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    {
+    "url": "graphRelation",
+    "extension": [
+    {
+    "url": "kindCoding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "421803000",
+    "display": "If - dosing instruction fragment"
+    }
+    },
+    {
+    "url": "toActionIndex",
+    "valueInteger": 0
+    },
+    {
+    "url": "text",
+    "valueString": "if low blood pressure"
+    },
+    {
+    "url": "condition",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "low blood pressure"
+    },
+    {
+    "url": "normalized",
+    "valueString": "low blood pressure"
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "en"
+    },
+    {
+    "url": "text",
+    "valueString": "low blood pressure"
+    }
+    ]
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "ความดันโลหิตต่ำ"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    },
+    {
+    "url": "measurement",
+    "extension": [
+    {
+    "url": "name",
+    "valueString": "sbp"
+    },
+    {
+    "url": "operation",
+    "valueCode": "lt"
+    },
+    {
+    "url": "value",
+    "valueDecimal": 90
+    },
+    {
+    "url": "text",
+    "valueString": "low blood pressure"
+    },
+    {
+    "url": "unit",
+    "valueString": "mmHg"
+    }
+    ]
+    }
+    ],
+    "id": "measurement-label"
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
     ]
   },
   "expectedMeasurement": {
@@ -8476,144 +8476,144 @@ const review625273Fixtures = [
     "case": "measurement",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "take",
-            "display": "Take",
-            "semanticClass": "administration",
-            "i18n": {
-              "th": "รับประทาน"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-          "span": {
-            "start": 0,
-            "end": 51
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "SBP is below 90 mmHg after breakfast",
-              "relation": "if",
-              "i18n": {
-                "en": "SBP is below 90 mmHg after breakfast",
-                "th": "SBP < 90 mmHg หลังอาหารเช้า"
-              },
-              "span": {
-                "start": 15,
-                "end": 51
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review624627-note",
-                  "valueString": "retain this source annotation"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if SBP is below 90 mmHg after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "SBP is below 90 mmHg",
-            "measurement": {
-              "kind": "measurement",
-              "name": "sbp",
-              "operation": "lt",
-              "value": 90,
-              "unit": "mmHg",
-              "text": "SBP < 90 mmHg"
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:review624627-note",
-                "valueString": "retain this source annotation"
-              }
-            ],
-            "i18n": {
-              "en": "SBP < 90 mmHg",
-              "th": "SBP < 90 mmHg"
-            },
-            "span": {
-              "start": 15,
-              "end": 35
-            }
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review624627-note",
-              "valueString": "retain this source annotation"
-            }
-          ],
-          "span": {
-            "start": 12,
-            "end": 51
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 42,
-              "end": 51
-            },
-            "sourceId": "condition-breakfast",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:625273-timing",
-                "valueString": "retain the independent timing daughter"
-              }
-            ]
-          }
-        }
-      ]
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "take",
+    "display": "Take",
+    "semanticClass": "administration",
+    "i18n": {
+    "th": "รับประทาน"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "span": {
+    "start": 0,
+    "end": 51
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg after breakfast",
+    "relation": "if",
+    "i18n": {
+    "en": "SBP is below 90 mmHg after breakfast",
+    "th": "SBP < 90 mmHg หลังอาหารเช้า"
+    },
+    "span": {
+    "start": 15,
+    "end": 51
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if SBP is below 90 mmHg after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "i18n": {
+    "en": "SBP < 90 mmHg",
+    "th": "SBP < 90 mmHg"
+    },
+    "span": {
+    "start": 15,
+    "end": 35
+    }
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "span": {
+    "start": 12,
+    "end": 51
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 42,
+    "end": 51
+    },
+    "sourceId": "condition-breakfast",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:625273-timing",
+    "valueString": "retain the independent timing daughter"
+    }
+    ]
+    }
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "SBP < 90 mmHg"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
     },
     "scenario": "generated-time"
   },
@@ -8624,144 +8624,144 @@ const review625273Fixtures = [
     "case": "measurement",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "take",
-            "display": "Take",
-            "semanticClass": "administration",
-            "i18n": {
-              "th": "รับประทาน"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-          "span": {
-            "start": 0,
-            "end": 51
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "SBP is below 90 mmHg after breakfast",
-              "relation": "if",
-              "i18n": {
-                "en": "SBP is below 90 mmHg after breakfast",
-                "th": "SBP < 90 mmHg หลังอาหารเช้า"
-              },
-              "span": {
-                "start": 15,
-                "end": 51
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review624627-note",
-                  "valueString": "retain this source annotation"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if SBP is below 90 mmHg after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "SBP is below 90 mmHg after breakfast",
-            "measurement": {
-              "kind": "measurement",
-              "name": "sbp",
-              "operation": "lt",
-              "value": 90,
-              "unit": "mmHg",
-              "text": "SBP is below 90 mmHg after breakfast"
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:review624627-note",
-                "valueString": "retain this source annotation"
-              }
-            ],
-            "i18n": {
-              "en": "SBP is below 90 mmHg after breakfast",
-              "th": "SBP < 90 mmHg หลังอาหารเช้า"
-            },
-            "span": {
-              "start": 15,
-              "end": 51
-            }
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review624627-note",
-              "valueString": "retain this source annotation"
-            }
-          ],
-          "span": {
-            "start": 12,
-            "end": 51
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 42,
-              "end": 51
-            },
-            "sourceId": "condition-breakfast",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:625273-timing",
-                "valueString": "retain the independent timing daughter"
-              }
-            ]
-          }
-        }
-      ]
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "take",
+    "display": "Take",
+    "semanticClass": "administration",
+    "i18n": {
+    "th": "รับประทาน"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "span": {
+    "start": 0,
+    "end": 51
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg after breakfast",
+    "relation": "if",
+    "i18n": {
+    "en": "SBP is below 90 mmHg after breakfast",
+    "th": "SBP < 90 mmHg หลังอาหารเช้า"
+    },
+    "span": {
+    "start": 15,
+    "end": 51
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if SBP is below 90 mmHg after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg after breakfast",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP is below 90 mmHg after breakfast"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "i18n": {
+    "en": "SBP is below 90 mmHg after breakfast",
+    "th": "SBP < 90 mmHg หลังอาหารเช้า"
+    },
+    "span": {
+    "start": 15,
+    "end": 51
+    }
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "span": {
+    "start": 12,
+    "end": 51
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 42,
+    "end": 51
+    },
+    "sourceId": "condition-breakfast",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:625273-timing",
+    "valueString": "retain the independent timing daughter"
+    }
+    ]
+    }
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "SBP is below 90 mmHg after breakfast"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP is below 90 mmHg after breakfast"
     },
     "scenario": "complete-time"
   },
@@ -8771,111 +8771,111 @@ const review625273Fixtures = [
     "kind": "inline-condition",
     "title": "I03 retains one timing in the complete authored inline body",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not drive if dizziness after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "drive",
-            "display": "Drive",
-            "semanticClass": "activity",
-            "i18n": {
-              "th": "ขับรถ"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not drive if dizziness after breakfast",
-          "span": {
-            "start": 0,
-            "end": 41
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "dizziness after breakfast",
-              "relation": "if",
-              "i18n": {
-                "en": "dizziness after breakfast",
-                "th": "เวียนศีรษะหลังอาหารเช้า"
-              },
-              "span": {
-                "start": 16,
-                "end": 41
-              }
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizziness after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "dizziness",
-            "normalized": "Dizziness",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            },
-            "span": {
-              "start": 16,
-              "end": 25
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:condition-note",
-                "valueString": "retain all condition metadata"
-              }
-            ]
-          },
-          "span": {
-            "start": 13,
-            "end": 41
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 32,
-              "end": 41
-            }
-          }
-        }
-      ]
+    "sourceText": "Do not drive if dizziness after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "drive",
+    "display": "Drive",
+    "semanticClass": "activity",
+    "i18n": {
+    "th": "ขับรถ"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not drive if dizziness after breakfast",
+    "span": {
+    "start": 0,
+    "end": 41
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "dizziness after breakfast",
+    "relation": "if",
+    "i18n": {
+    "en": "dizziness after breakfast",
+    "th": "เวียนศีรษะหลังอาหารเช้า"
+    },
+    "span": {
+    "start": 16,
+    "end": 41
+    }
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizziness after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 25
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ]
+    },
+    "span": {
+    "start": 13,
+    "end": 41
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 32,
+    "end": 41
+    }
+    }
+    }
+    ]
     },
     "aspect": null,
     "completeInline": false,
@@ -8889,92 +8889,92 @@ const review625273Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "Breakfast, at home, plus 30 minutes",
-              "normalized": "CM",
-              "relation": "after",
-              "quantity": {
-                "value": 30,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "Breakfast, at home, plus 30 minutes",
-                "th": "30 นาทีหลังอาหารเช้าที่บ้าน"
-              },
-              "sourceId": "comma-complete-offset",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "Breakfast, at home, plus 30 minutes",
+    "normalized": "CM",
+    "relation": "after",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "Breakfast, at home, plus 30 minutes",
+    "th": "30 นาทีหลังอาหารเช้าที่บ้าน"
+    },
+    "sourceId": "comma-complete-offset",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedEn": "Breakfast, at home, plus 30 minutes",
     "expectedTh": "30 นาทีหลังอาหารเช้าที่บ้าน",
@@ -8987,92 +8987,92 @@ const review625273Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "Breakfast, at home",
-              "normalized": "CM",
-              "relation": "after",
-              "quantity": {
-                "value": 30,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "Breakfast, at home",
-                "th": "30 นาทีหลังอาหารเช้าที่บ้าน"
-              },
-              "sourceId": "comma-anchor-offset",
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "Breakfast, at home",
+    "normalized": "CM",
+    "relation": "after",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "Breakfast, at home",
+    "th": "30 นาทีหลังอาหารเช้าที่บ้าน"
+    },
+    "sourceId": "comma-anchor-offset",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedEn": "Breakfast, at home",
     "expectedTh": "30 นาทีหลังอาหารเช้าที่บ้าน",
@@ -9085,96 +9085,96 @@ const review625273Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "If dizzy 30 minutes after wound cleaning, call the clinic.",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "instruction",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "communication"
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 42,
-            "end": 57
-          },
-          "sourceText": "call the clinic"
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "condition": {
-            "role": "condition",
-            "text": "dizzy",
-            "normalized": "dizzy",
-            "i18n": {
-              "en": "dizzy",
-              "th": "เวียนศีรษะ"
-            },
-            "span": {
-              "start": 3,
-              "end": 8
-            }
-          },
-          "conditionTiming": {
-            "role": "activity",
-            "text": "wound cleaning",
-            "normalized": "cleaning",
-            "relation": "after",
-            "quantity": {
-              "value": 30,
-              "unit": "min"
-            },
-            "span": {
-              "start": 9,
-              "end": 40
-            },
-            "sourceId": "wound-cleaning-anchor",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:625273-activity",
-                "valueString": "retain the complete anchor"
-              }
-            ]
-          }
-        }
-      ]
+    "sourceText": "If dizzy 30 minutes after wound cleaning, call the clinic.",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "instruction",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "communication"
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 42,
+    "end": 57
+    },
+    "sourceText": "call the clinic"
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "condition": {
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "dizzy",
+    "i18n": {
+    "en": "dizzy",
+    "th": "เวียนศีรษะ"
+    },
+    "span": {
+    "start": 3,
+    "end": 8
+    }
+    },
+    "conditionTiming": {
+    "role": "activity",
+    "text": "wound cleaning",
+    "normalized": "cleaning",
+    "relation": "after",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "span": {
+    "start": 9,
+    "end": 40
+    },
+    "sourceId": "wound-cleaning-anchor",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:625273-activity",
+    "valueString": "retain the complete anchor"
+    }
+    ]
+    }
+    }
+    ]
     },
     "scenario": "activity-authored"
   },
@@ -9185,100 +9185,100 @@ const review625273Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "If dizzy 30 minutes after wound cleaning, call the clinic.",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "instruction",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "communication"
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 42,
-            "end": 57
-          },
-          "sourceText": "call the clinic"
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "condition": {
-            "role": "condition",
-            "text": "dizzy",
-            "normalized": "dizzy",
-            "i18n": {
-              "en": "dizzy",
-              "th": "เวียนศีรษะ"
-            },
-            "span": {
-              "start": 3,
-              "end": 8
-            }
-          },
-          "conditionTiming": {
-            "role": "activity",
-            "text": "wound cleaning",
-            "normalized": "cleaning",
-            "relation": "after",
-            "quantity": {
-              "value": 30,
-              "unit": "min"
-            },
-            "span": {
-              "start": 9,
-              "end": 40
-            },
-            "sourceId": "wound-cleaning-translated",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:625273-activity",
-                "valueString": "retain the complete anchor"
-              }
-            ],
-            "i18n": {
-              "en": "wound cleaning",
-              "th": "การทำความสะอาดแผล"
-            }
-          }
-        }
-      ]
+    "sourceText": "If dizzy 30 minutes after wound cleaning, call the clinic.",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "instruction",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "communication"
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 42,
+    "end": 57
+    },
+    "sourceText": "call the clinic"
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "condition": {
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "dizzy",
+    "i18n": {
+    "en": "dizzy",
+    "th": "เวียนศีรษะ"
+    },
+    "span": {
+    "start": 3,
+    "end": 8
+    }
+    },
+    "conditionTiming": {
+    "role": "activity",
+    "text": "wound cleaning",
+    "normalized": "cleaning",
+    "relation": "after",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "span": {
+    "start": 9,
+    "end": 40
+    },
+    "sourceId": "wound-cleaning-translated",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:625273-activity",
+    "valueString": "retain the complete anchor"
+    }
+    ],
+    "i18n": {
+    "en": "wound cleaning",
+    "th": "การทำความสะอาดแผล"
+    }
+    }
+    }
+    ]
     },
     "scenario": "activity-translated"
   },
@@ -9289,100 +9289,100 @@ const review625273Fixtures = [
     "case": "time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "If dizzy 30 minutes after cleaning, call the clinic.",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "instruction",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "communication"
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 36,
-            "end": 51
-          },
-          "sourceText": "call the clinic"
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "condition": {
-            "role": "condition",
-            "text": "dizzy",
-            "normalized": "dizzy",
-            "i18n": {
-              "en": "dizzy",
-              "th": "เวียนศีรษะ"
-            },
-            "span": {
-              "start": 3,
-              "end": 8
-            }
-          },
-          "conditionTiming": {
-            "role": "activity",
-            "text": "cleaning",
-            "normalized": "cleaning",
-            "relation": "after",
-            "quantity": {
-              "value": 30,
-              "unit": "min"
-            },
-            "span": {
-              "start": 9,
-              "end": 34
-            },
-            "sourceId": "bare-cleaning-anchor",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:625273-activity",
-                "valueString": "retain the complete anchor"
-              }
-            ],
-            "i18n": {
-              "en": "cleaning",
-              "th": "ทำความสะอาด"
-            }
-          }
-        }
-      ]
+    "sourceText": "If dizzy 30 minutes after cleaning, call the clinic.",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "instruction",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "communication"
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 36,
+    "end": 51
+    },
+    "sourceText": "call the clinic"
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "condition": {
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "dizzy",
+    "i18n": {
+    "en": "dizzy",
+    "th": "เวียนศีรษะ"
+    },
+    "span": {
+    "start": 3,
+    "end": 8
+    }
+    },
+    "conditionTiming": {
+    "role": "activity",
+    "text": "cleaning",
+    "normalized": "cleaning",
+    "relation": "after",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "span": {
+    "start": 9,
+    "end": 34
+    },
+    "sourceId": "bare-cleaning-anchor",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:625273-activity",
+    "valueString": "retain the complete anchor"
+    }
+    ],
+    "i18n": {
+    "en": "cleaning",
+    "th": "ทำความสะอาด"
+    }
+    }
+    }
+    ]
     },
     "scenario": "activity-bare"
   },
@@ -9393,237 +9393,237 @@ const review625273Fixtures = [
     "case": "measurement",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "extension": [
-        {
-          "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
-          "extension": [
-            {
-              "url": "sourceLocale",
-              "valueCode": "en"
-            },
-            {
-              "url": "action",
-              "extension": [
-                {
-                  "url": "force",
-                  "valueCode": "sequence"
-                },
-                {
-                  "url": "predicateLemma",
-                  "valueString": "call"
-                },
-                {
-                  "url": "predicateDisplay",
-                  "valueString": "Call"
-                },
-                {
-                  "url": "semanticClass",
-                  "valueString": "counsel"
-                },
-                {
-                  "url": "predicateTranslation",
-                  "extension": [
-                    {
-                      "url": "locale",
-                      "valueCode": "th"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "โทร"
-                    }
-                  ]
-                },
-                {
-                  "url": "spanStart",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "spanEnd",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "sourceText",
-                  "valueString": ""
-                },
-                {
-                  "url": "argument",
-                  "extension": [
-                    {
-                      "url": "role",
-                      "valueCode": "object"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "the clinic"
-                    },
-                    {
-                      "url": "translation",
-                      "extension": [
-                        {
-                          "url": "locale",
-                          "valueCode": "en"
-                        },
-                        {
-                          "url": "text",
-                          "valueString": "the clinic"
-                        }
-                      ]
-                    },
-                    {
-                      "url": "translation",
-                      "extension": [
-                        {
-                          "url": "locale",
-                          "valueCode": "th"
-                        },
-                        {
-                          "url": "text",
-                          "valueString": "คลินิก"
-                        }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            },
-            {
-              "url": "graphRelation",
-              "extension": [
-                {
-                  "url": "kindCoding",
-                  "valueCoding": {
-                    "system": "http://snomed.info/sct",
-                    "code": "421803000",
-                    "display": "If - dosing instruction fragment"
-                  }
-                },
-                {
-                  "url": "toActionIndex",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "text",
-                  "valueString": "if low blood pressure"
-                },
-                {
-                  "url": "condition",
-                  "extension": [
-                    {
-                      "url": "role",
-                      "valueCode": "condition"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "low blood pressure"
-                    },
-                    {
-                      "url": "normalized",
-                      "valueString": "low blood pressure"
-                    },
-                    {
-                      "url": "translation",
-                      "extension": [
-                        {
-                          "url": "locale",
-                          "valueCode": "en"
-                        },
-                        {
-                          "url": "text",
-                          "valueString": "low blood pressure"
-                        }
-                      ]
-                    },
-                    {
-                      "url": "translation",
-                      "extension": [
-                        {
-                          "url": "locale",
-                          "valueCode": "th"
-                        },
-                        {
-                          "url": "text",
-                          "valueString": "ความดันโลหิตต่ำ"
-                        }
-                      ]
-                    },
-                    {
-                      "url": "urn:clinic:review625031-note",
-                      "valueString": "retain the complete fresh selected source"
-                    },
-                    {
-                      "url": "measurement",
-                      "extension": [
-                        {
-                          "url": "name",
-                          "valueString": "sbp"
-                        },
-                        {
-                          "url": "operation",
-                          "valueCode": "lt"
-                        },
-                        {
-                          "url": "value",
-                          "valueDecimal": 90
-                        },
-                        {
-                          "url": "unit",
-                          "valueString": "mmHg"
-                        }
-                      ]
-                    }
-                  ],
-                  "id": "measurement-label"
-                },
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            },
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+    "extension": [
+    {
+    "url": "sourceLocale",
+    "valueCode": "en"
+    },
+    {
+    "url": "action",
+    "extension": [
+    {
+    "url": "force",
+    "valueCode": "sequence"
+    },
+    {
+    "url": "predicateLemma",
+    "valueString": "call"
+    },
+    {
+    "url": "predicateDisplay",
+    "valueString": "Call"
+    },
+    {
+    "url": "semanticClass",
+    "valueString": "counsel"
+    },
+    {
+    "url": "predicateTranslation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "โทร"
+    }
+    ]
+    },
+    {
+    "url": "spanStart",
+    "valueInteger": 0
+    },
+    {
+    "url": "spanEnd",
+    "valueInteger": 0
+    },
+    {
+    "url": "sourceText",
+    "valueString": ""
+    },
+    {
+    "url": "argument",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "object"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "en"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    }
+    ]
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "คลินิก"
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    {
+    "url": "graphRelation",
+    "extension": [
+    {
+    "url": "kindCoding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "421803000",
+    "display": "If - dosing instruction fragment"
+    }
+    },
+    {
+    "url": "toActionIndex",
+    "valueInteger": 0
+    },
+    {
+    "url": "text",
+    "valueString": "if low blood pressure"
+    },
+    {
+    "url": "condition",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "low blood pressure"
+    },
+    {
+    "url": "normalized",
+    "valueString": "low blood pressure"
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "en"
+    },
+    {
+    "url": "text",
+    "valueString": "low blood pressure"
+    }
+    ]
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "ความดันโลหิตต่ำ"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    },
+    {
+    "url": "measurement",
+    "extension": [
+    {
+    "url": "name",
+    "valueString": "sbp"
+    },
+    {
+    "url": "operation",
+    "valueCode": "lt"
+    },
+    {
+    "url": "value",
+    "valueDecimal": 90
+    },
+    {
+    "url": "unit",
+    "valueString": "mmHg"
+    }
+    ]
+    }
+    ],
+    "id": "measurement-label"
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "low blood pressure"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "low blood pressure"
     },
     "expectedLabel": {
-      "en": "low blood pressure",
-      "th": "ความดันโลหิตต่ำ"
+    "en": "low blood pressure",
+    "th": "ความดันโลหิตต่ำ"
     },
     "completeMeasurement": false,
     "unknownUnit": false,
@@ -9636,241 +9636,241 @@ const review625273Fixtures = [
     "case": "measurement",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "extension": [
-        {
-          "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
-          "extension": [
-            {
-              "url": "sourceLocale",
-              "valueCode": "en"
-            },
-            {
-              "url": "action",
-              "extension": [
-                {
-                  "url": "force",
-                  "valueCode": "sequence"
-                },
-                {
-                  "url": "predicateLemma",
-                  "valueString": "call"
-                },
-                {
-                  "url": "predicateDisplay",
-                  "valueString": "Call"
-                },
-                {
-                  "url": "semanticClass",
-                  "valueString": "counsel"
-                },
-                {
-                  "url": "predicateTranslation",
-                  "extension": [
-                    {
-                      "url": "locale",
-                      "valueCode": "th"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "โทร"
-                    }
-                  ]
-                },
-                {
-                  "url": "spanStart",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "spanEnd",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "sourceText",
-                  "valueString": ""
-                },
-                {
-                  "url": "argument",
-                  "extension": [
-                    {
-                      "url": "role",
-                      "valueCode": "object"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "the clinic"
-                    },
-                    {
-                      "url": "translation",
-                      "extension": [
-                        {
-                          "url": "locale",
-                          "valueCode": "en"
-                        },
-                        {
-                          "url": "text",
-                          "valueString": "the clinic"
-                        }
-                      ]
-                    },
-                    {
-                      "url": "translation",
-                      "extension": [
-                        {
-                          "url": "locale",
-                          "valueCode": "th"
-                        },
-                        {
-                          "url": "text",
-                          "valueString": "คลินิก"
-                        }
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            },
-            {
-              "url": "graphRelation",
-              "extension": [
-                {
-                  "url": "kindCoding",
-                  "valueCoding": {
-                    "system": "http://snomed.info/sct",
-                    "code": "421803000",
-                    "display": "If - dosing instruction fragment"
-                  }
-                },
-                {
-                  "url": "toActionIndex",
-                  "valueInteger": 0
-                },
-                {
-                  "url": "text",
-                  "valueString": "if low blood pressure"
-                },
-                {
-                  "url": "condition",
-                  "extension": [
-                    {
-                      "url": "role",
-                      "valueCode": "condition"
-                    },
-                    {
-                      "url": "text",
-                      "valueString": "low blood pressure"
-                    },
-                    {
-                      "url": "normalized",
-                      "valueString": "low blood pressure"
-                    },
-                    {
-                      "url": "translation",
-                      "extension": [
-                        {
-                          "url": "locale",
-                          "valueCode": "en"
-                        },
-                        {
-                          "url": "text",
-                          "valueString": "low blood pressure"
-                        }
-                      ]
-                    },
-                    {
-                      "url": "translation",
-                      "extension": [
-                        {
-                          "url": "locale",
-                          "valueCode": "th"
-                        },
-                        {
-                          "url": "text",
-                          "valueString": "ความดันโลหิตต่ำ"
-                        }
-                      ]
-                    },
-                    {
-                      "url": "urn:clinic:review625031-note",
-                      "valueString": "retain the complete fresh selected source"
-                    },
-                    {
-                      "url": "measurement",
-                      "extension": [
-                        {
-                          "url": "name",
-                          "valueString": "sbp"
-                        },
-                        {
-                          "url": "operation",
-                          "valueCode": "lt"
-                        },
-                        {
-                          "url": "value",
-                          "valueDecimal": 90
-                        },
-                        {
-                          "url": "text",
-                          "valueString": "low blood pressure"
-                        },
-                        {
-                          "url": "unit",
-                          "valueString": "mmHg"
-                        }
-                      ]
-                    }
-                  ],
-                  "id": "measurement-label"
-                },
-                {
-                  "url": "urn:clinic:review625031-note",
-                  "valueString": "retain the complete fresh selected source"
-                }
-              ]
-            },
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "extension": [
+    {
+    "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+    "extension": [
+    {
+    "url": "sourceLocale",
+    "valueCode": "en"
+    },
+    {
+    "url": "action",
+    "extension": [
+    {
+    "url": "force",
+    "valueCode": "sequence"
+    },
+    {
+    "url": "predicateLemma",
+    "valueString": "call"
+    },
+    {
+    "url": "predicateDisplay",
+    "valueString": "Call"
+    },
+    {
+    "url": "semanticClass",
+    "valueString": "counsel"
+    },
+    {
+    "url": "predicateTranslation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "โทร"
+    }
+    ]
+    },
+    {
+    "url": "spanStart",
+    "valueInteger": 0
+    },
+    {
+    "url": "spanEnd",
+    "valueInteger": 0
+    },
+    {
+    "url": "sourceText",
+    "valueString": ""
+    },
+    {
+    "url": "argument",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "object"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "en"
+    },
+    {
+    "url": "text",
+    "valueString": "the clinic"
+    }
+    ]
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "คลินิก"
+    }
+    ]
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    {
+    "url": "graphRelation",
+    "extension": [
+    {
+    "url": "kindCoding",
+    "valueCoding": {
+    "system": "http://snomed.info/sct",
+    "code": "421803000",
+    "display": "If - dosing instruction fragment"
+    }
+    },
+    {
+    "url": "toActionIndex",
+    "valueInteger": 0
+    },
+    {
+    "url": "text",
+    "valueString": "if low blood pressure"
+    },
+    {
+    "url": "condition",
+    "extension": [
+    {
+    "url": "role",
+    "valueCode": "condition"
+    },
+    {
+    "url": "text",
+    "valueString": "low blood pressure"
+    },
+    {
+    "url": "normalized",
+    "valueString": "low blood pressure"
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "en"
+    },
+    {
+    "url": "text",
+    "valueString": "low blood pressure"
+    }
+    ]
+    },
+    {
+    "url": "translation",
+    "extension": [
+    {
+    "url": "locale",
+    "valueCode": "th"
+    },
+    {
+    "url": "text",
+    "valueString": "ความดันโลหิตต่ำ"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    },
+    {
+    "url": "measurement",
+    "extension": [
+    {
+    "url": "name",
+    "valueString": "sbp"
+    },
+    {
+    "url": "operation",
+    "valueCode": "lt"
+    },
+    {
+    "url": "value",
+    "valueDecimal": 90
+    },
+    {
+    "url": "text",
+    "valueString": "low blood pressure"
+    },
+    {
+    "url": "unit",
+    "valueString": "mmHg"
+    }
+    ]
+    }
+    ],
+    "id": "measurement-label"
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    },
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "low blood pressure"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "low blood pressure"
     },
     "expectedLabel": {
-      "en": "low blood pressure",
-      "th": "ความดันโลหิตต่ำ"
+    "en": "low blood pressure",
+    "th": "ความดันโลหิตต่ำ"
     },
     "completeMeasurement": false,
     "unknownUnit": false,
@@ -9965,130 +9965,130 @@ describe("FULL6252731992 Review independent generated timing owner", () => {
   "kind": "inline-condition",
   "r5": {
     "method": {
-      "text": "Take"
+    "text": "Take"
     },
     "timing": {
-      "repeat": {
-        "frequency": 1,
-        "period": 1,
-        "periodUnit": "d",
-        "timeOfDay": [
-          "08:00:00"
-        ]
-      }
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
     },
     "doseAndRate": [
-      {
-        "doseQuantity": {
-          "value": 1,
-          "unit": "tab"
-        }
-      }
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
     ]
   },
   "graph": {
     "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
     "sourceLocale": "en",
     "actions": [
-      {
-        "force": "warning",
-        "polarity": "negate",
-        "predicate": {
-          "lemma": "take",
-          "display": "Take",
-          "semanticClass": "administration",
-          "i18n": {
-            "th": "รับประทาน"
-          }
-        },
-        "relation": "if",
-        "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-        "span": {
-          "start": 0,
-          "end": 51
-        },
-        "args": [
-          {
-            "role": "condition",
-            "text": "SBP is below 90 mmHg after breakfast",
-            "relation": "if",
-            "i18n": {
-              "en": "SBP is below 90 mmHg after breakfast",
-              "th": "SBP < 90 mmHg หลังอาหารเช้า"
-            },
-            "span": {
-              "start": 15,
-              "end": 51
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:review624627-note",
-                "valueString": "retain this source annotation"
-              }
-            ]
-          }
-        ]
-      }
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "take",
+    "display": "Take",
+    "semanticClass": "administration",
+    "i18n": {
+    "th": "รับประทาน"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "span": {
+    "start": 0,
+    "end": 51
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg after breakfast",
+    "relation": "if",
+    "i18n": {
+    "en": "SBP is below 90 mmHg after breakfast",
+    "th": "SBP < 90 mmHg หลังอาหารเช้า"
+    },
+    "span": {
+    "start": 15,
+    "end": 51
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ]
+    }
     ],
     "relations": [
-      {
-        "kind": "if",
-        "toActionIndex": 0,
-        "text": "if SBP is below 90 mmHg after breakfast",
-        "condition": {
-          "role": "condition",
-          "text": "SBP is below 90 mmHg after breakfast",
-          "measurement": {
-            "kind": "measurement",
-            "name": "sbp",
-            "operation": "lt",
-            "value": 90,
-            "unit": "mmHg",
-            "text": "SBP < 90 mmHg"
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review624627-note",
-              "valueString": "retain this source annotation"
-            }
-          ],
-          "span": {
-            "start": 15,
-            "end": 51
-          }
-        },
-        "sourceExtensions": [
-          {
-            "url": "urn:clinic:review624627-note",
-            "valueString": "retain this source annotation"
-          }
-        ],
-        "span": {
-          "start": 12,
-          "end": 51
-        },
-        "conditionTiming": {
-          "role": "time",
-          "text": "breakfast",
-          "normalized": "CM",
-          "relation": "after",
-          "i18n": {
-            "en": "breakfast",
-            "th": "อาหารเช้า"
-          },
-          "span": {
-            "start": 42,
-            "end": 51
-          },
-          "sourceId": "condition-breakfast",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:625273-timing",
-              "valueString": "retain the independent timing daughter"
-            }
-          ]
-        }
-      }
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if SBP is below 90 mmHg after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg after breakfast",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "span": {
+    "start": 15,
+    "end": 51
+    }
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "span": {
+    "start": 12,
+    "end": 51
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 42,
+    "end": 51
+    },
+    "sourceId": "condition-breakfast",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:625273-timing",
+    "valueString": "retain the independent timing daughter"
+    }
+    ]
+    }
+    }
     ]
   },
   "expectedMeasurement": {
@@ -10150,150 +10150,150 @@ const review625429Conditions = [
     "kind": "inline-condition",
     "title": "I02 retains Time beside a generated persistence predicate",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not drive if dizziness persists after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "drive",
-            "display": "Drive",
-            "semanticClass": "activity",
-            "i18n": {
-              "th": "ขับรถ"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not drive if dizziness persists after breakfast",
-          "span": {
-            "start": 0,
-            "end": 50
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "dizziness persists after breakfast",
-              "relation": "if",
-              "i18n": {
-                "th": "เวียนศีรษะ"
-              },
-              "span": {
-                "start": 16,
-                "end": 50
-              }
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizziness persists after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "dizziness",
-            "normalized": "Dizziness",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            },
-            "span": {
-              "start": 16,
-              "end": 25
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:condition-note",
-                "valueString": "retain all condition metadata"
-              }
-            ],
-            "aspect": "persists"
-          },
-          "span": {
-            "start": 13,
-            "end": 50
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 41,
-              "end": 50
-            }
-          }
-        }
-      ]
+    "sourceText": "Do not drive if dizziness persists after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "drive",
+    "display": "Drive",
+    "semanticClass": "activity",
+    "i18n": {
+    "th": "ขับรถ"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not drive if dizziness persists after breakfast",
+    "span": {
+    "start": 0,
+    "end": 50
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "dizziness persists after breakfast",
+    "relation": "if",
+    "i18n": {
+    "th": "เวียนศีรษะ"
+    },
+    "span": {
+    "start": 16,
+    "end": 50
+    }
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizziness persists after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 25
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ],
+    "aspect": "persists"
+    },
+    "span": {
+    "start": 13,
+    "end": 50
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 41,
+    "end": 50
+    }
+    }
+    }
+    ]
     },
     "aspect": "persists",
     "completeInline": false,
     "case": "plain",
     "scenario": "aspect-persists-label",
     "expectedCondition": {
-      "role": "condition",
-      "text": "dizziness",
-      "normalized": "Dizziness",
-      "coding": {
-        "system": "http://snomed.info/sct",
-        "code": "404640003",
-        "display": "Dizziness"
-      },
-      "span": {
-        "start": 16,
-        "end": 25
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:condition-note",
-          "valueString": "retain all condition metadata"
-        }
-      ],
-      "aspect": "persists"
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 25
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ],
+    "aspect": "persists"
     },
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "span": {
-        "start": 41,
-        "end": 50
-      }
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 41,
+    "end": 50
+    }
     }
   },
   {
@@ -10302,150 +10302,150 @@ const review625429Conditions = [
     "kind": "inline-condition",
     "title": "I02 keeps one Time in the complete supplied persistence body",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not drive if dizziness persists after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "drive",
-            "display": "Drive",
-            "semanticClass": "activity",
-            "i18n": {
-              "th": "ขับรถ"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not drive if dizziness persists after breakfast",
-          "span": {
-            "start": 0,
-            "end": 50
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "dizziness persists after breakfast",
-              "relation": "if",
-              "i18n": {
-                "th": "ยังเวียนศีรษะหลังอาหารเช้า"
-              },
-              "span": {
-                "start": 16,
-                "end": 50
-              }
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizziness persists after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "dizziness",
-            "normalized": "Dizziness",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            },
-            "span": {
-              "start": 16,
-              "end": 25
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:condition-note",
-                "valueString": "retain all condition metadata"
-              }
-            ],
-            "aspect": "persists"
-          },
-          "span": {
-            "start": 13,
-            "end": 50
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 41,
-              "end": 50
-            }
-          }
-        }
-      ]
+    "sourceText": "Do not drive if dizziness persists after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "drive",
+    "display": "Drive",
+    "semanticClass": "activity",
+    "i18n": {
+    "th": "ขับรถ"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not drive if dizziness persists after breakfast",
+    "span": {
+    "start": 0,
+    "end": 50
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "dizziness persists after breakfast",
+    "relation": "if",
+    "i18n": {
+    "th": "ยังเวียนศีรษะหลังอาหารเช้า"
+    },
+    "span": {
+    "start": 16,
+    "end": 50
+    }
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizziness persists after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 25
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ],
+    "aspect": "persists"
+    },
+    "span": {
+    "start": 13,
+    "end": 50
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 41,
+    "end": 50
+    }
+    }
+    }
+    ]
     },
     "aspect": "persists",
     "completeInline": true,
     "case": "plain",
     "scenario": "aspect-persists-complete-time",
     "expectedCondition": {
-      "role": "condition",
-      "text": "dizziness",
-      "normalized": "Dizziness",
-      "coding": {
-        "system": "http://snomed.info/sct",
-        "code": "404640003",
-        "display": "Dizziness"
-      },
-      "span": {
-        "start": 16,
-        "end": 25
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:condition-note",
-          "valueString": "retain all condition metadata"
-        }
-      ],
-      "aspect": "persists"
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 25
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ],
+    "aspect": "persists"
     },
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "span": {
-        "start": 41,
-        "end": 50
-      }
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 41,
+    "end": 50
+    }
     }
   },
   {
@@ -10454,150 +10454,150 @@ const review625429Conditions = [
     "kind": "inline-condition",
     "title": "I02 keeps one Time when adding persistence to a timed selected label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not drive if dizziness persists after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "drive",
-            "display": "Drive",
-            "semanticClass": "activity",
-            "i18n": {
-              "th": "ขับรถ"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not drive if dizziness persists after breakfast",
-          "span": {
-            "start": 0,
-            "end": 50
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "dizziness persists after breakfast",
-              "relation": "if",
-              "i18n": {
-                "th": "เวียนศีรษะหลังอาหารเช้า"
-              },
-              "span": {
-                "start": 16,
-                "end": 50
-              }
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizziness persists after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "dizziness",
-            "normalized": "Dizziness",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            },
-            "span": {
-              "start": 16,
-              "end": 25
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:condition-note",
-                "valueString": "retain all condition metadata"
-              }
-            ],
-            "aspect": "persists"
-          },
-          "span": {
-            "start": 13,
-            "end": 50
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 41,
-              "end": 50
-            }
-          }
-        }
-      ]
+    "sourceText": "Do not drive if dizziness persists after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "drive",
+    "display": "Drive",
+    "semanticClass": "activity",
+    "i18n": {
+    "th": "ขับรถ"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not drive if dizziness persists after breakfast",
+    "span": {
+    "start": 0,
+    "end": 50
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "dizziness persists after breakfast",
+    "relation": "if",
+    "i18n": {
+    "th": "เวียนศีรษะหลังอาหารเช้า"
+    },
+    "span": {
+    "start": 16,
+    "end": 50
+    }
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizziness persists after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 25
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ],
+    "aspect": "persists"
+    },
+    "span": {
+    "start": 13,
+    "end": 50
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 41,
+    "end": 50
+    }
+    }
+    }
+    ]
     },
     "aspect": "persists",
     "completeInline": false,
     "case": "plain",
     "scenario": "aspect-persists-timed-label",
     "expectedCondition": {
-      "role": "condition",
-      "text": "dizziness",
-      "normalized": "Dizziness",
-      "coding": {
-        "system": "http://snomed.info/sct",
-        "code": "404640003",
-        "display": "Dizziness"
-      },
-      "span": {
-        "start": 16,
-        "end": 25
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:condition-note",
-          "valueString": "retain all condition metadata"
-        }
-      ],
-      "aspect": "persists"
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 25
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ],
+    "aspect": "persists"
     },
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "span": {
-        "start": 41,
-        "end": 50
-      }
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 41,
+    "end": 50
+    }
     }
   },
   {
@@ -10606,150 +10606,150 @@ const review625429Conditions = [
     "kind": "inline-condition",
     "title": "I02 retains Time beside a generated worsening predicate",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not drive if dizziness worsens after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "drive",
-            "display": "Drive",
-            "semanticClass": "activity",
-            "i18n": {
-              "th": "ขับรถ"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not drive if dizziness worsens after breakfast",
-          "span": {
-            "start": 0,
-            "end": 49
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "dizziness worsens after breakfast",
-              "relation": "if",
-              "i18n": {
-                "th": "เวียนศีรษะ"
-              },
-              "span": {
-                "start": 16,
-                "end": 49
-              }
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizziness worsens after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "dizziness",
-            "normalized": "Dizziness",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            },
-            "span": {
-              "start": 16,
-              "end": 25
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:condition-note",
-                "valueString": "retain all condition metadata"
-              }
-            ],
-            "aspect": "worsens"
-          },
-          "span": {
-            "start": 13,
-            "end": 49
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 40,
-              "end": 49
-            }
-          }
-        }
-      ]
+    "sourceText": "Do not drive if dizziness worsens after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "drive",
+    "display": "Drive",
+    "semanticClass": "activity",
+    "i18n": {
+    "th": "ขับรถ"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not drive if dizziness worsens after breakfast",
+    "span": {
+    "start": 0,
+    "end": 49
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "dizziness worsens after breakfast",
+    "relation": "if",
+    "i18n": {
+    "th": "เวียนศีรษะ"
+    },
+    "span": {
+    "start": 16,
+    "end": 49
+    }
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizziness worsens after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 25
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ],
+    "aspect": "worsens"
+    },
+    "span": {
+    "start": 13,
+    "end": 49
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 40,
+    "end": 49
+    }
+    }
+    }
+    ]
     },
     "aspect": "worsens",
     "completeInline": false,
     "case": "plain",
     "scenario": "aspect-worsens-label",
     "expectedCondition": {
-      "role": "condition",
-      "text": "dizziness",
-      "normalized": "Dizziness",
-      "coding": {
-        "system": "http://snomed.info/sct",
-        "code": "404640003",
-        "display": "Dizziness"
-      },
-      "span": {
-        "start": 16,
-        "end": 25
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:condition-note",
-          "valueString": "retain all condition metadata"
-        }
-      ],
-      "aspect": "worsens"
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 25
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ],
+    "aspect": "worsens"
     },
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "span": {
-        "start": 40,
-        "end": 49
-      }
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 40,
+    "end": 49
+    }
     }
   },
   {
@@ -10759,144 +10759,144 @@ const review625429Conditions = [
     "case": "measurement",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "take",
-            "display": "Take",
-            "semanticClass": "administration",
-            "i18n": {
-              "th": "รับประทาน"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-          "span": {
-            "start": 0,
-            "end": 51
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "SBP is below 90 mmHg after breakfast",
-              "relation": "if",
-              "i18n": {
-                "en": "SBP is below 90 mmHg after breakfast",
-                "th": "SBP < 90 mmHg"
-              },
-              "span": {
-                "start": 15,
-                "end": 51
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review624627-note",
-                  "valueString": "retain this source annotation"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if SBP is below 90 mmHg after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "SBP is below 90 mmHg",
-            "measurement": {
-              "kind": "measurement",
-              "name": "sbp",
-              "operation": "lt",
-              "value": 90,
-              "unit": "mmHg",
-              "text": "SBP < 90 mmHg"
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:review624627-note",
-                "valueString": "retain this source annotation"
-              }
-            ],
-            "i18n": {
-              "en": "SBP < 90 mmHg",
-              "th": "SBP < 90 mmHg"
-            },
-            "span": {
-              "start": 15,
-              "end": 35
-            }
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review624627-note",
-              "valueString": "retain this source annotation"
-            }
-          ],
-          "span": {
-            "start": 12,
-            "end": 51
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 42,
-              "end": 51
-            },
-            "sourceId": "condition-breakfast",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:625273-timing",
-                "valueString": "retain the independent timing daughter"
-              }
-            ]
-          }
-        }
-      ]
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "take",
+    "display": "Take",
+    "semanticClass": "administration",
+    "i18n": {
+    "th": "รับประทาน"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "span": {
+    "start": 0,
+    "end": 51
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg after breakfast",
+    "relation": "if",
+    "i18n": {
+    "en": "SBP is below 90 mmHg after breakfast",
+    "th": "SBP < 90 mmHg"
+    },
+    "span": {
+    "start": 15,
+    "end": 51
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if SBP is below 90 mmHg after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "i18n": {
+    "en": "SBP < 90 mmHg",
+    "th": "SBP < 90 mmHg"
+    },
+    "span": {
+    "start": 15,
+    "end": 35
+    }
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "span": {
+    "start": 12,
+    "end": 51
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 42,
+    "end": 51
+    },
+    "sourceId": "condition-breakfast",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:625273-timing",
+    "valueString": "retain the independent timing daughter"
+    }
+    ]
+    }
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "SBP < 90 mmHg"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
     },
     "scenario": "comparison-only-time"
   },
@@ -10907,144 +10907,144 @@ const review625429Conditions = [
     "case": "measurement",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "take",
-            "display": "Take",
-            "semanticClass": "administration",
-            "i18n": {
-              "th": "รับประทาน"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-          "span": {
-            "start": 0,
-            "end": 51
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "SBP is below 90 mmHg after breakfast",
-              "relation": "if",
-              "i18n": {
-                "en": "SBP is below 90 mmHg after breakfast",
-                "th": "SBP < 90 mmHg หลังอาหารเช้า"
-              },
-              "span": {
-                "start": 15,
-                "end": 51
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review624627-note",
-                  "valueString": "retain this source annotation"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if SBP is below 90 mmHg after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "SBP is below 90 mmHg",
-            "measurement": {
-              "kind": "measurement",
-              "name": "sbp",
-              "operation": "lt",
-              "value": 90,
-              "unit": "mmHg",
-              "text": "SBP is below 90 mmHg"
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:review624627-note",
-                "valueString": "retain this source annotation"
-              }
-            ],
-            "i18n": {
-              "en": "SBP < 90 mmHg",
-              "th": "SBP < 90 mmHg หลังอาหารเช้า"
-            },
-            "span": {
-              "start": 15,
-              "end": 35
-            }
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review624627-note",
-              "valueString": "retain this source annotation"
-            }
-          ],
-          "span": {
-            "start": 12,
-            "end": 51
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 42,
-              "end": 51
-            },
-            "sourceId": "condition-breakfast",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:625273-timing",
-                "valueString": "retain the independent timing daughter"
-              }
-            ]
-          }
-        }
-      ]
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "take",
+    "display": "Take",
+    "semanticClass": "administration",
+    "i18n": {
+    "th": "รับประทาน"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "span": {
+    "start": 0,
+    "end": 51
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg after breakfast",
+    "relation": "if",
+    "i18n": {
+    "en": "SBP is below 90 mmHg after breakfast",
+    "th": "SBP < 90 mmHg หลังอาหารเช้า"
+    },
+    "span": {
+    "start": 15,
+    "end": 51
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if SBP is below 90 mmHg after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP is below 90 mmHg"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "i18n": {
+    "en": "SBP < 90 mmHg",
+    "th": "SBP < 90 mmHg หลังอาหารเช้า"
+    },
+    "span": {
+    "start": 15,
+    "end": 35
+    }
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "span": {
+    "start": 12,
+    "end": 51
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 42,
+    "end": 51
+    },
+    "sourceId": "condition-breakfast",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:625273-timing",
+    "valueString": "retain the independent timing daughter"
+    }
+    ]
+    }
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "SBP is below 90 mmHg"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP is below 90 mmHg"
     },
     "scenario": "short-source-timed-measurement-translation"
   }
@@ -11232,155 +11232,155 @@ const review625815Fixtures = [
     "kind": "inline-condition",
     "title": "I04 keeps independent breakfast Time with a selected finding label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not drive if dizzy after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "drive",
-            "display": "Drive",
-            "semanticClass": "activity",
-            "i18n": {
-              "th": "ขับรถ"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not drive if dizzy after breakfast",
-          "span": {
-            "start": 0,
-            "end": 37
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "dizzy after breakfast",
-              "relation": "if",
-              "i18n": {
-                "th": "เวียนศีรษะ"
-              },
-              "span": {
-                "start": 16,
-                "end": 37
-              }
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizzy after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "dizzy",
-            "normalized": "Dizziness",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            },
-            "span": {
-              "start": 16,
-              "end": 21
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:condition-note",
-                "valueString": "retain all condition metadata"
-              }
-            ]
-          },
-          "span": {
-            "start": 13,
-            "end": 37
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 28,
-              "end": 37
-            }
-          }
-        }
-      ]
+    "sourceText": "Do not drive if dizzy after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "drive",
+    "display": "Drive",
+    "semanticClass": "activity",
+    "i18n": {
+    "th": "ขับรถ"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not drive if dizzy after breakfast",
+    "span": {
+    "start": 0,
+    "end": 37
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "dizzy after breakfast",
+    "relation": "if",
+    "i18n": {
+    "th": "เวียนศีรษะ"
+    },
+    "span": {
+    "start": 16,
+    "end": 37
+    }
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizzy after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 21
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ]
+    },
+    "span": {
+    "start": 13,
+    "end": 37
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 28,
+    "end": 37
+    }
+    }
+    }
+    ]
     },
     "completeInline": false,
     "case": "plain",
     "scenario": "finding-time",
     "expectedCondition": {
-      "role": "condition",
-      "text": "dizzy",
-      "normalized": "Dizziness",
-      "coding": {
-        "system": "http://snomed.info/sct",
-        "code": "404640003",
-        "display": "Dizziness"
-      },
-      "span": {
-        "start": 16,
-        "end": 21
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:condition-note",
-          "valueString": "retain all condition metadata"
-        }
-      ]
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 21
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ]
     },
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "span": {
-        "start": 28,
-        "end": 37
-      }
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 28,
+    "end": 37
+    }
     },
     "expected": {
-      "thaiContains": [
-        "เวียนศีรษะ",
-        "หลังอาหารเช้า"
-      ],
-      "breakfastOccurrences": 1,
-      "conditionText": "dizzy"
+    "thaiContains": [
+    "เวียนศีรษะ",
+    "หลังอาหารเช้า"
+    ],
+    "breakfastOccurrences": 1,
+    "conditionText": "dizzy"
     }
   },
   {
@@ -11389,155 +11389,155 @@ const review625815Fixtures = [
     "kind": "inline-condition",
     "title": "I04 keeps independent breakfast Time with complete selected wording",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not drive if dizzy after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "drive",
-            "display": "Drive",
-            "semanticClass": "activity",
-            "i18n": {
-              "th": "ขับรถ"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not drive if dizzy after breakfast",
-          "span": {
-            "start": 0,
-            "end": 37
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "dizzy after breakfast",
-              "relation": "if",
-              "i18n": {
-                "th": "เวียนศีรษะหลังอาหารเช้า"
-              },
-              "span": {
-                "start": 16,
-                "end": 37
-              }
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizzy after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "dizzy",
-            "normalized": "Dizziness",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            },
-            "span": {
-              "start": 16,
-              "end": 21
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:condition-note",
-                "valueString": "retain all condition metadata"
-              }
-            ]
-          },
-          "span": {
-            "start": 13,
-            "end": 37
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 28,
-              "end": 37
-            }
-          }
-        }
-      ]
+    "sourceText": "Do not drive if dizzy after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "drive",
+    "display": "Drive",
+    "semanticClass": "activity",
+    "i18n": {
+    "th": "ขับรถ"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not drive if dizzy after breakfast",
+    "span": {
+    "start": 0,
+    "end": 37
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "dizzy after breakfast",
+    "relation": "if",
+    "i18n": {
+    "th": "เวียนศีรษะหลังอาหารเช้า"
+    },
+    "span": {
+    "start": 16,
+    "end": 37
+    }
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizzy after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 21
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ]
+    },
+    "span": {
+    "start": 13,
+    "end": 37
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 28,
+    "end": 37
+    }
+    }
+    }
+    ]
     },
     "completeInline": true,
     "case": "plain",
     "scenario": "finding-time",
     "expectedCondition": {
-      "role": "condition",
-      "text": "dizzy",
-      "normalized": "Dizziness",
-      "coding": {
-        "system": "http://snomed.info/sct",
-        "code": "404640003",
-        "display": "Dizziness"
-      },
-      "span": {
-        "start": 16,
-        "end": 21
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:condition-note",
-          "valueString": "retain all condition metadata"
-        }
-      ]
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 21
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ]
     },
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "span": {
-        "start": 28,
-        "end": 37
-      }
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 28,
+    "end": 37
+    }
     },
     "expected": {
-      "thaiContains": [
-        "เวียนศีรษะ",
-        "หลังอาหารเช้า"
-      ],
-      "breakfastOccurrences": 1,
-      "conditionText": "dizzy"
+    "thaiContains": [
+    "เวียนศีรษะ",
+    "หลังอาหารเช้า"
+    ],
+    "breakfastOccurrences": 1,
+    "conditionText": "dizzy"
     }
   },
   {
@@ -11547,177 +11547,177 @@ const review625815Fixtures = [
     "case": "measurement",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "take",
-            "display": "Take",
-            "semanticClass": "administration",
-            "i18n": {
-              "th": "รับประทาน"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
-          "span": {
-            "start": 0,
-            "end": 51
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "SBP is below 90 mmHg after breakfast",
-              "relation": "if",
-              "i18n": {
-                "en": "SBP is below 90 mmHg after breakfast",
-                "th": "ความดันโลหิตต่ำ"
-              },
-              "span": {
-                "start": 15,
-                "end": 51
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:review624627-note",
-                  "valueString": "retain this source annotation"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if SBP is below 90 mmHg after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "SBP is below 90 mmHg",
-            "measurement": {
-              "kind": "measurement",
-              "name": "sbp",
-              "operation": "lt",
-              "value": 90,
-              "unit": "mmHg",
-              "text": "SBP < 90 mmHg"
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:review624627-note",
-                "valueString": "retain this source annotation"
-              }
-            ],
-            "i18n": {
-              "en": "SBP < 90 mmHg",
-              "th": "ความดันโลหิตต่ำ"
-            },
-            "span": {
-              "start": 15,
-              "end": 35
-            }
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review624627-note",
-              "valueString": "retain this source annotation"
-            }
-          ],
-          "span": {
-            "start": 12,
-            "end": 51
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "span": {
-              "start": 42,
-              "end": 51
-            },
-            "sourceId": "condition-breakfast",
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:625273-timing",
-                "valueString": "retain the independent timing daughter"
-              }
-            ]
-          }
-        }
-      ]
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "take",
+    "display": "Take",
+    "semanticClass": "administration",
+    "i18n": {
+    "th": "รับประทาน"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "span": {
+    "start": 0,
+    "end": 51
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg after breakfast",
+    "relation": "if",
+    "i18n": {
+    "en": "SBP is below 90 mmHg after breakfast",
+    "th": "ความดันโลหิตต่ำ"
+    },
+    "span": {
+    "start": 15,
+    "end": 51
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ]
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if SBP is below 90 mmHg after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "SBP is below 90 mmHg",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "i18n": {
+    "en": "SBP < 90 mmHg",
+    "th": "ความดันโลหิตต่ำ"
+    },
+    "span": {
+    "start": 15,
+    "end": 35
+    }
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review624627-note",
+    "valueString": "retain this source annotation"
+    }
+    ],
+    "span": {
+    "start": 12,
+    "end": 51
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 42,
+    "end": 51
+    },
+    "sourceId": "condition-breakfast",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:625273-timing",
+    "valueString": "retain the independent timing daughter"
+    }
+    ]
+    }
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "SBP < 90 mmHg"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
     },
     "scenario": "measurement-time",
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "span": {
-        "start": 42,
-        "end": 51
-      },
-      "sourceId": "condition-breakfast",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:625273-timing",
-          "valueString": "retain the independent timing daughter"
-        }
-      ]
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 42,
+    "end": 51
+    },
+    "sourceId": "condition-breakfast",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:625273-timing",
+    "valueString": "retain the independent timing daughter"
+    }
+    ]
     },
     "expected": {
-      "thaiContains": [
-        "90",
-        "mmHg",
-        "หลังอาหารเช้า",
-        "ความดันโลหิตต่ำ"
-      ],
-      "breakfastOccurrences": 1,
-      "measurementValue": 90,
-      "measurementOperation": "lt"
+    "thaiContains": [
+    "90",
+    "mmHg",
+    "หลังอาหารเช้า",
+    "ความดันโลหิตต่ำ"
+    ],
+    "breakfastOccurrences": 1,
+    "measurementValue": 90,
+    "measurementOperation": "lt"
     }
   },
   {
@@ -11727,46 +11727,46 @@ const review625815Fixtures = [
     "title": "B01 retains onset PRN wording",
     "scenario": "prn-onset",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "asNeeded": true,
-      "asNeededFor": [
-        {
-          "text": "patient develops nausea"
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "asNeeded": true,
+    "asNeededFor": [
+    {
+    "text": "patient develops nausea"
+    }
+    ]
     },
     "expected": {
-      "reasonText": "patient develops nausea",
-      "amount": {
-        "value": 1,
-        "unit": "tab"
-      },
-      "thaiContains": [
-        "patient develops nausea"
-      ],
-      "audits": {
-        "th": true
-      }
+    "reasonText": "patient develops nausea",
+    "amount": {
+    "value": 1,
+    "unit": "tab"
+    },
+    "thaiContains": [
+    "patient develops nausea"
+    ],
+    "audits": {
+    "th": true
+    }
     }
   },
   {
@@ -11776,46 +11776,46 @@ const review625815Fixtures = [
     "title": "B01 retains presence PRN wording",
     "scenario": "prn-onset",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "asNeeded": true,
-      "asNeededFor": [
-        {
-          "text": "nausea"
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "asNeeded": true,
+    "asNeededFor": [
+    {
+    "text": "nausea"
+    }
+    ]
     },
     "expected": {
-      "reasonText": "nausea",
-      "amount": {
-        "value": 1,
-        "unit": "tab"
-      },
-      "thaiContains": [
-        "คลื่นไส้"
-      ],
-      "audits": {
-        "th": false
-      }
+    "reasonText": "nausea",
+    "amount": {
+    "value": 1,
+    "unit": "tab"
+    },
+    "thaiContains": [
+    "คลื่นไส้"
+    ],
+    "audits": {
+    "th": false
+    }
     }
   },
   {
@@ -11825,63 +11825,63 @@ const review625815Fixtures = [
     "title": "B01 retains translated-onset PRN wording",
     "scenario": "prn-onset",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "asNeeded": true,
-      "asNeededFor": [
-        {
-          "text": "patient develops nausea",
-          "_text": {
-            "extension": [
-              {
-                "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                "extension": [
-                  {
-                    "url": "lang",
-                    "valueCode": "th"
-                  },
-                  {
-                    "url": "content",
-                    "valueString": "ผู้ป่วยเริ่มมีอาการคลื่นไส้"
-                  }
-                ]
-              }
-            ]
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "asNeeded": true,
+    "asNeededFor": [
+    {
+    "text": "patient develops nausea",
+    "_text": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "ผู้ป่วยเริ่มมีอาการคลื่นไส้"
+    }
+    ]
+    }
+    ]
+    }
+    }
+    ]
     },
     "expected": {
-      "reasonText": "patient develops nausea",
-      "amount": {
-        "value": 1,
-        "unit": "tab"
-      },
-      "thaiContains": [
-        "ผู้ป่วยเริ่มมีอาการคลื่นไส้"
-      ],
-      "audits": {
-        "th": false
-      }
+    "reasonText": "patient develops nausea",
+    "amount": {
+    "value": 1,
+    "unit": "tab"
+    },
+    "thaiContains": [
+    "ผู้ป่วยเริ่มมีอาการคลื่นไส้"
+    ],
+    "audits": {
+    "th": false
+    }
     }
   },
   {
@@ -11891,51 +11891,51 @@ const review625815Fixtures = [
     "title": "B03 ties regional film audit to inherited quantity rendering",
     "scenario": "regional-unit",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "film"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "film"
+    }
+    }
+    ]
     },
     "locales": [
-      "en",
-      "th",
-      "th-TH"
+    "en",
+    "th",
+    "th-TH"
     ],
     "sigLocalization": {
-      "locale": "th-TH",
-      "doseUnitLabels": {
-        "film": {
-          "short": "แผ่นฟิล์ม",
-          "long": "แผ่นฟิล์ม"
-        }
-      }
+    "locale": "th-TH",
+    "doseUnitLabels": {
+    "film": {
+    "short": "แผ่นฟิล์ม",
+    "long": "แผ่นฟิล์ม"
+    }
+    }
     },
     "expected": {
-      "amount": {
-        "value": 1,
-        "unit": "film"
-      },
-      "regionalContains": "film",
-      "audits": {
-        "th-TH": true
-      }
+    "amount": {
+    "value": 1,
+    "unit": "film"
+    },
+    "regionalContains": "film",
+    "audits": {
+    "th-TH": true
+    }
     }
   },
   {
@@ -11945,51 +11945,51 @@ const review625815Fixtures = [
     "title": "B03 ties regional tablet audit to inherited quantity rendering",
     "scenario": "regional-unit",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tablet"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tablet"
+    }
+    }
+    ]
     },
     "locales": [
-      "en",
-      "th",
-      "th-TH"
+    "en",
+    "th",
+    "th-TH"
     ],
     "sigLocalization": {
-      "locale": "th-TH",
-      "doseUnitLabels": {
-        "film": {
-          "short": "แผ่นฟิล์ม",
-          "long": "แผ่นฟิล์ม"
-        }
-      }
+    "locale": "th-TH",
+    "doseUnitLabels": {
+    "film": {
+    "short": "แผ่นฟิล์ม",
+    "long": "แผ่นฟิล์ม"
+    }
+    }
     },
     "expected": {
-      "amount": {
-        "value": 1,
-        "unit": "tablet"
-      },
-      "regionalContains": "เม็ด",
-      "audits": {
-        "th-TH": false
-      }
+    "amount": {
+    "value": 1,
+    "unit": "tablet"
+    },
+    "regionalContains": "เม็ด",
+    "audits": {
+    "th-TH": false
+    }
     }
   },
   {
@@ -11998,92 +11998,92 @@ const review625815Fixtures = [
     "title": "B05 audits the selected weekday Time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "Monday",
-              "normalized": "mon",
-              "relation": "on"
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "Monday",
+    "normalized": "mon",
+    "relation": "on"
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "scenario": "typed-time",
     "expectedTime": {
-      "role": "time",
-      "text": "Monday",
-      "normalized": "mon",
-      "relation": "on"
+    "role": "time",
+    "text": "Monday",
+    "normalized": "mon",
+    "relation": "on"
     },
     "expected": {
-      "thaiContains": [
-        "วันจันทร์"
-      ],
-      "audits": {
-        "th": false
-      }
+    "thaiContains": [
+    "วันจันทร์"
+    ],
+    "audits": {
+    "th": false
+    }
     }
   },
   {
@@ -12092,90 +12092,90 @@ const review625815Fixtures = [
     "title": "B05 audits the selected clock Time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "08:00",
-              "normalized": "08:00"
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "08:00",
+    "normalized": "08:00"
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "scenario": "typed-time",
     "expectedTime": {
-      "role": "time",
-      "text": "08:00",
-      "normalized": "08:00"
+    "role": "time",
+    "text": "08:00",
+    "normalized": "08:00"
     },
     "expected": {
-      "thaiContains": [
-        "08:00"
-      ],
-      "audits": {
-        "th": false
-      }
+    "thaiContains": [
+    "08:00"
+    ],
+    "audits": {
+    "th": false
+    }
     }
   },
   {
@@ -12184,92 +12184,92 @@ const review625815Fixtures = [
     "title": "B05 audits the selected qualified-weekday Time",
     "kind": "inline-condition",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:review625031-note",
-          "valueString": "retain the complete fresh selected source"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "Monday after morning rounds",
-              "normalized": "mon",
-              "relation": "on"
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": "",
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:review625031-note",
-              "valueString": "retain the complete fresh selected source"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "Monday after morning rounds",
+    "normalized": "mon",
+    "relation": "on"
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": "",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:review625031-note",
+    "valueString": "retain the complete fresh selected source"
+    }
+    ]
+    }
+    ]
     },
     "scenario": "typed-time",
     "expectedTime": {
-      "role": "time",
-      "text": "Monday after morning rounds",
-      "normalized": "mon",
-      "relation": "on"
+    "role": "time",
+    "text": "Monday after morning rounds",
+    "normalized": "mon",
+    "relation": "on"
     },
     "expected": {
-      "thaiContains": [
-        "Monday after morning rounds"
-      ],
-      "audits": {
-        "th": true
-      }
+    "thaiContains": [
+    "Monday after morning rounds"
+    ],
+    "audits": {
+    "th": true
+    }
     }
   },
   {
@@ -12278,177 +12278,177 @@ const review625815Fixtures = [
     "kind": "inline-condition",
     "title": "I04 retains the selected measured Time qualifier with only bare-anchor wording",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not drive if dizzy 30 minutes after breakfast with milk",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "drive",
-            "display": "Drive",
-            "semanticClass": "activity",
-            "i18n": {
-              "th": "ขับรถ"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not drive if dizzy 30 minutes after breakfast with milk",
-          "span": {
-            "start": 0,
-            "end": 58
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "dizzy 30 minutes after breakfast with milk",
-              "relation": "if",
-              "i18n": {
-                "th": "เวียนศีรษะ30 นาทีหลังอาหารเช้า"
-              },
-              "span": {
-                "start": 16,
-                "end": 58
-              }
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizzy 30 minutes after breakfast with milk",
-          "condition": {
-            "role": "condition",
-            "text": "dizzy",
-            "normalized": "Dizziness",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            },
-            "span": {
-              "start": 16,
-              "end": 21
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:condition-note",
-                "valueString": "retain all condition metadata"
-              }
-            ]
-          },
-          "span": {
-            "start": 13,
-            "end": 58
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "30 minutes after breakfast with milk",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "30 minutes after breakfast with milk",
-              "th": "30 นาทีหลังอาหารเช้าพร้อมนม"
-            },
-            "span": {
-              "start": 22,
-              "end": 58
-            },
-            "quantity": {
-              "value": 30,
-              "unit": "min"
-            }
-          }
-        }
-      ]
+    "sourceText": "Do not drive if dizzy 30 minutes after breakfast with milk",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "drive",
+    "display": "Drive",
+    "semanticClass": "activity",
+    "i18n": {
+    "th": "ขับรถ"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not drive if dizzy 30 minutes after breakfast with milk",
+    "span": {
+    "start": 0,
+    "end": 58
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "dizzy 30 minutes after breakfast with milk",
+    "relation": "if",
+    "i18n": {
+    "th": "เวียนศีรษะ30 นาทีหลังอาหารเช้า"
+    },
+    "span": {
+    "start": 16,
+    "end": 58
+    }
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizzy 30 minutes after breakfast with milk",
+    "condition": {
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 21
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ]
+    },
+    "span": {
+    "start": 13,
+    "end": 58
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "30 minutes after breakfast with milk",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "30 minutes after breakfast with milk",
+    "th": "30 นาทีหลังอาหารเช้าพร้อมนม"
+    },
+    "span": {
+    "start": 22,
+    "end": 58
+    },
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    }
+    }
+    }
+    ]
     },
     "completeInline": false,
     "case": "plain",
     "scenario": "finding-qualified-time",
     "expectedCondition": {
-      "role": "condition",
-      "text": "dizzy",
-      "normalized": "Dizziness",
-      "coding": {
-        "system": "http://snomed.info/sct",
-        "code": "404640003",
-        "display": "Dizziness"
-      },
-      "span": {
-        "start": 16,
-        "end": 21
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:condition-note",
-          "valueString": "retain all condition metadata"
-        }
-      ]
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 21
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ]
     },
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "span": {
-        "start": 28,
-        "end": 37
-      }
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 28,
+    "end": 37
+    }
     },
     "expected": {
-      "thaiContains": [
-        "เวียนศีรษะ",
-        "30 นาทีหลังอาหารเช้าพร้อมนม"
-      ],
-      "selectedQualifiedTimeOccurrences": 1,
-      "conditionText": "dizzy"
+    "thaiContains": [
+    "เวียนศีรษะ",
+    "30 นาทีหลังอาหารเช้าพร้อมนม"
+    ],
+    "selectedQualifiedTimeOccurrences": 1,
+    "conditionText": "dizzy"
     },
     "expectedTime": {
-      "role": "time",
-      "text": "30 minutes after breakfast with milk",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "30 minutes after breakfast with milk",
-        "th": "30 นาทีหลังอาหารเช้าพร้อมนม"
-      },
-      "span": {
-        "start": 22,
-        "end": 58
-      },
-      "quantity": {
-        "value": 30,
-        "unit": "min"
-      }
+    "role": "time",
+    "text": "30 minutes after breakfast with milk",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "30 minutes after breakfast with milk",
+    "th": "30 นาทีหลังอาหารเช้าพร้อมนม"
+    },
+    "span": {
+    "start": 22,
+    "end": 58
+    },
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    }
     }
   },
   {
@@ -12457,178 +12457,178 @@ const review625815Fixtures = [
     "kind": "inline-condition",
     "title": "I04 retains the selected measured Time qualifier with complete supplied wording",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "Do not drive if dizzy 30 minutes after breakfast with milk",
-      "sourceLocale": "en",
-      "actions": [
-        {
-          "force": "warning",
-          "polarity": "negate",
-          "predicate": {
-            "lemma": "drive",
-            "display": "Drive",
-            "semanticClass": "activity",
-            "i18n": {
-              "th": "ขับรถ"
-            }
-          },
-          "relation": "if",
-          "sourceText": "Do not drive if dizzy 30 minutes after breakfast with milk",
-          "span": {
-            "start": 0,
-            "end": 58
-          },
-          "args": [
-            {
-              "role": "condition",
-              "text": "dizzy 30 minutes after breakfast with milk",
-              "relation": "if",
-              "i18n": {
-                "th": "เวียนศีรษะ30 นาทีหลังอาหารเช้าพร้อมนม"
-              },
-              "span": {
-                "start": 16,
-                "end": 58
-              }
-            }
-          ]
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizzy 30 minutes after breakfast with milk",
-          "condition": {
-            "role": "condition",
-            "text": "dizzy",
-            "normalized": "Dizziness",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            },
-            "span": {
-              "start": 16,
-              "end": 21
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:condition-note",
-                "valueString": "retain all condition metadata"
-              }
-            ]
-          },
-          "span": {
-            "start": 13,
-            "end": 58
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "30 minutes after breakfast with milk",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "30 minutes after breakfast with milk",
-              "th": "30 นาทีหลังอาหารเช้าพร้อมนม"
-            },
-            "span": {
-              "start": 22,
-              "end": 58
-            },
-            "quantity": {
-              "value": 30,
-              "unit": "min"
-            }
-          }
-        }
-      ]
+    "sourceText": "Do not drive if dizzy 30 minutes after breakfast with milk",
+    "sourceLocale": "en",
+    "actions": [
+    {
+    "force": "warning",
+    "polarity": "negate",
+    "predicate": {
+    "lemma": "drive",
+    "display": "Drive",
+    "semanticClass": "activity",
+    "i18n": {
+    "th": "ขับรถ"
+    }
+    },
+    "relation": "if",
+    "sourceText": "Do not drive if dizzy 30 minutes after breakfast with milk",
+    "span": {
+    "start": 0,
+    "end": 58
+    },
+    "args": [
+    {
+    "role": "condition",
+    "text": "dizzy 30 minutes after breakfast with milk",
+    "relation": "if",
+    "i18n": {
+    "th": "เวียนศีรษะ30 นาทีหลังอาหารเช้าพร้อมนม"
+    },
+    "span": {
+    "start": 16,
+    "end": 58
+    }
+    }
+    ]
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizzy 30 minutes after breakfast with milk",
+    "condition": {
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 21
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ]
+    },
+    "span": {
+    "start": 13,
+    "end": 58
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "30 minutes after breakfast with milk",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "30 minutes after breakfast with milk",
+    "th": "30 นาทีหลังอาหารเช้าพร้อมนม"
+    },
+    "span": {
+    "start": 22,
+    "end": 58
+    },
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    }
+    }
+    }
+    ]
     },
     "completeInline": false,
     "case": "plain",
     "scenario": "finding-qualified-time",
     "expectedCondition": {
-      "role": "condition",
-      "text": "dizzy",
-      "normalized": "Dizziness",
-      "coding": {
-        "system": "http://snomed.info/sct",
-        "code": "404640003",
-        "display": "Dizziness"
-      },
-      "span": {
-        "start": 16,
-        "end": 21
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:condition-note",
-          "valueString": "retain all condition metadata"
-        }
-      ]
+    "role": "condition",
+    "text": "dizzy",
+    "normalized": "Dizziness",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    },
+    "span": {
+    "start": 16,
+    "end": 21
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:condition-note",
+    "valueString": "retain all condition metadata"
+    }
+    ]
     },
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "span": {
-        "start": 28,
-        "end": 37
-      }
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "span": {
+    "start": 28,
+    "end": 37
+    }
     },
     "expected": {
-      "thaiContains": [
-        "เวียนศีรษะ",
-        "30 นาทีหลังอาหารเช้าพร้อมนม"
-      ],
-      "selectedQualifiedTimeOccurrences": 1,
-      "conditionText": "dizzy",
-      "breakfastOccurrences": 1
+    "thaiContains": [
+    "เวียนศีรษะ",
+    "30 นาทีหลังอาหารเช้าพร้อมนม"
+    ],
+    "selectedQualifiedTimeOccurrences": 1,
+    "conditionText": "dizzy",
+    "breakfastOccurrences": 1
     },
     "expectedTime": {
-      "role": "time",
-      "text": "30 minutes after breakfast with milk",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "30 minutes after breakfast with milk",
-        "th": "30 นาทีหลังอาหารเช้าพร้อมนม"
-      },
-      "span": {
-        "start": 22,
-        "end": 58
-      },
-      "quantity": {
-        "value": 30,
-        "unit": "min"
-      }
+    "role": "time",
+    "text": "30 minutes after breakfast with milk",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "30 minutes after breakfast with milk",
+    "th": "30 นาทีหลังอาหารเช้าพร้อมนม"
+    },
+    "span": {
+    "start": 22,
+    "end": 58
+    },
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    }
     }
   }
 ] as unknown as Review625815Fixture[];
@@ -12863,112 +12863,112 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "measured-time-label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "1/2 hour",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 30,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "1/2 hour"
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:full626347-source-note",
-                  "valueString": "retain the complete authored annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "1/2 hour",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "1/2 hour"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ]
     },
     "expectedTime": {
-      "role": "time",
-      "text": "1/2 hour",
-      "normalized": "08:00",
-      "relation": "before",
-      "quantity": {
-        "value": 30,
-        "unit": "min"
-      },
-      "i18n": {
-        "en": "1/2 hour"
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "1/2 hour",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "1/2 hour"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "targetLocale": "en",
-      "minutes": 30,
-      "relation": "before",
-      "clock": "08:00",
-      "completeSuppliedWording": null,
-      "retainedQualifier": null,
-      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    "targetLocale": "en",
+    "minutes": 30,
+    "relation": "before",
+    "clock": "08:00",
+    "completeSuppliedWording": null,
+    "retainedQualifier": null,
+    "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
     }
   },
   {
@@ -12977,112 +12977,112 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "measured-time-label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "0.5 hour",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 30,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "0.5 hour"
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:full626347-source-note",
-                  "valueString": "retain the complete authored annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "0.5 hour",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "0.5 hour"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ]
     },
     "expectedTime": {
-      "role": "time",
-      "text": "0.5 hour",
-      "normalized": "08:00",
-      "relation": "before",
-      "quantity": {
-        "value": 30,
-        "unit": "min"
-      },
-      "i18n": {
-        "en": "0.5 hour"
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "0.5 hour",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "0.5 hour"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "targetLocale": "en",
-      "minutes": 30,
-      "relation": "before",
-      "clock": "08:00",
-      "completeSuppliedWording": null,
-      "retainedQualifier": null,
-      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    "targetLocale": "en",
+    "minutes": 30,
+    "relation": "before",
+    "clock": "08:00",
+    "completeSuppliedWording": null,
+    "retainedQualifier": null,
+    "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
     }
   },
   {
@@ -13091,112 +13091,112 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "measured-time-label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "1/2 hour before 08:00",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 30,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "1/2 hour before 08:00"
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:full626347-source-note",
-                  "valueString": "retain the complete authored annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "1/2 hour before 08:00",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "1/2 hour before 08:00"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ]
     },
     "expectedTime": {
-      "role": "time",
-      "text": "1/2 hour before 08:00",
-      "normalized": "08:00",
-      "relation": "before",
-      "quantity": {
-        "value": 30,
-        "unit": "min"
-      },
-      "i18n": {
-        "en": "1/2 hour before 08:00"
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "1/2 hour before 08:00",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 30,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "1/2 hour before 08:00"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "targetLocale": "en",
-      "minutes": 30,
-      "relation": "before",
-      "clock": "08:00",
-      "completeSuppliedWording": "1/2 hour before 08:00",
-      "retainedQualifier": null,
-      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    "targetLocale": "en",
+    "minutes": 30,
+    "relation": "before",
+    "clock": "08:00",
+    "completeSuppliedWording": "1/2 hour before 08:00",
+    "retainedQualifier": null,
+    "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
     }
   },
   {
@@ -13205,112 +13205,112 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "measured-time-label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "ก่อน 8 น.",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "th": "ก่อน 8 น."
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:full626347-source-note",
-                  "valueString": "retain the complete authored annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "ก่อน 8 น.",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "th": "ก่อน 8 น."
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ]
     },
     "expectedTime": {
-      "role": "time",
-      "text": "ก่อน 8 น.",
-      "normalized": "08:00",
-      "relation": "before",
-      "quantity": {
-        "value": 15,
-        "unit": "min"
-      },
-      "i18n": {
-        "th": "ก่อน 8 น."
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "ก่อน 8 น.",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "th": "ก่อน 8 น."
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "targetLocale": "th",
-      "minutes": 15,
-      "relation": "before",
-      "clock": "08:00",
-      "completeSuppliedWording": null,
-      "retainedQualifier": null,
-      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    "targetLocale": "th",
+    "minutes": 15,
+    "relation": "before",
+    "clock": "08:00",
+    "completeSuppliedWording": null,
+    "retainedQualifier": null,
+    "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
     }
   },
   {
@@ -13319,112 +13319,112 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "measured-time-label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "ก่อน 8 นาฬิกา",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "th": "ก่อน 8 นาฬิกา"
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:full626347-source-note",
-                  "valueString": "retain the complete authored annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "ก่อน 8 นาฬิกา",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "th": "ก่อน 8 นาฬิกา"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ]
     },
     "expectedTime": {
-      "role": "time",
-      "text": "ก่อน 8 นาฬิกา",
-      "normalized": "08:00",
-      "relation": "before",
-      "quantity": {
-        "value": 15,
-        "unit": "min"
-      },
-      "i18n": {
-        "th": "ก่อน 8 นาฬิกา"
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "ก่อน 8 นาฬิกา",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "th": "ก่อน 8 นาฬิกา"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "targetLocale": "th",
-      "minutes": 15,
-      "relation": "before",
-      "clock": "08:00",
-      "completeSuppliedWording": null,
-      "retainedQualifier": null,
-      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    "targetLocale": "th",
+    "minutes": 15,
+    "relation": "before",
+    "clock": "08:00",
+    "completeSuppliedWording": null,
+    "retainedQualifier": null,
+    "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
     }
   },
   {
@@ -13433,112 +13433,112 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "measured-time-label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "15 นาทีก่อน 8 น.",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "th": "15 นาทีก่อน 8 น."
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:full626347-source-note",
-                  "valueString": "retain the complete authored annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "15 นาทีก่อน 8 น.",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "th": "15 นาทีก่อน 8 น."
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ]
     },
     "expectedTime": {
-      "role": "time",
-      "text": "15 นาทีก่อน 8 น.",
-      "normalized": "08:00",
-      "relation": "before",
-      "quantity": {
-        "value": 15,
-        "unit": "min"
-      },
-      "i18n": {
-        "th": "15 นาทีก่อน 8 น."
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "15 นาทีก่อน 8 น.",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "th": "15 นาทีก่อน 8 น."
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "targetLocale": "th",
-      "minutes": 15,
-      "relation": "before",
-      "clock": "08:00",
-      "completeSuppliedWording": "15 นาทีก่อน 8 น.",
-      "retainedQualifier": null,
-      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    "targetLocale": "th",
+    "minutes": 15,
+    "relation": "before",
+    "clock": "08:00",
+    "completeSuppliedWording": "15 นาทีก่อน 8 น.",
+    "retainedQualifier": null,
+    "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
     }
   },
   {
@@ -13547,112 +13547,112 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "measured-time-label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "before 08:00 (on dialysis days)",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "before 08:00 (on dialysis days)"
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:full626347-source-note",
-                  "valueString": "retain the complete authored annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "before 08:00 (on dialysis days)",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "before 08:00 (on dialysis days)"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ]
     },
     "expectedTime": {
-      "role": "time",
-      "text": "before 08:00 (on dialysis days)",
-      "normalized": "08:00",
-      "relation": "before",
-      "quantity": {
-        "value": 15,
-        "unit": "min"
-      },
-      "i18n": {
-        "en": "before 08:00 (on dialysis days)"
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "before 08:00 (on dialysis days)",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "before 08:00 (on dialysis days)"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "targetLocale": "en",
-      "minutes": 15,
-      "relation": "before",
-      "clock": "08:00",
-      "completeSuppliedWording": null,
-      "retainedQualifier": "(on dialysis days)",
-      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    "targetLocale": "en",
+    "minutes": 15,
+    "relation": "before",
+    "clock": "08:00",
+    "completeSuppliedWording": null,
+    "retainedQualifier": "(on dialysis days)",
+    "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
     }
   },
   {
@@ -13661,112 +13661,112 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "measured-time-label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "before 08:00 on dialysis days",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "before 08:00 on dialysis days"
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:full626347-source-note",
-                  "valueString": "retain the complete authored annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "before 08:00 on dialysis days",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "before 08:00 on dialysis days"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ]
     },
     "expectedTime": {
-      "role": "time",
-      "text": "before 08:00 on dialysis days",
-      "normalized": "08:00",
-      "relation": "before",
-      "quantity": {
-        "value": 15,
-        "unit": "min"
-      },
-      "i18n": {
-        "en": "before 08:00 on dialysis days"
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "before 08:00 on dialysis days",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "before 08:00 on dialysis days"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "targetLocale": "en",
-      "minutes": 15,
-      "relation": "before",
-      "clock": "08:00",
-      "completeSuppliedWording": null,
-      "retainedQualifier": "on dialysis days",
-      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    "targetLocale": "en",
+    "minutes": 15,
+    "relation": "before",
+    "clock": "08:00",
+    "completeSuppliedWording": null,
+    "retainedQualifier": "on dialysis days",
+    "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
     }
   },
   {
@@ -13775,112 +13775,112 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "measured-time-label",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            },
-            {
-              "role": "time",
-              "text": "15 minutes before 08:00 (on dialysis days)",
-              "normalized": "08:00",
-              "relation": "before",
-              "quantity": {
-                "value": 15,
-                "unit": "min"
-              },
-              "i18n": {
-                "en": "15 minutes before 08:00 (on dialysis days)"
-              },
-              "sourceExtensions": [
-                {
-                  "url": "urn:clinic:full626347-source-note",
-                  "valueString": "retain the complete authored annotation"
-                }
-              ]
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    },
+    {
+    "role": "time",
+    "text": "15 minutes before 08:00 (on dialysis days)",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "15 minutes before 08:00 (on dialysis days)"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ]
     },
     "expectedTime": {
-      "role": "time",
-      "text": "15 minutes before 08:00 (on dialysis days)",
-      "normalized": "08:00",
-      "relation": "before",
-      "quantity": {
-        "value": 15,
-        "unit": "min"
-      },
-      "i18n": {
-        "en": "15 minutes before 08:00 (on dialysis days)"
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "15 minutes before 08:00 (on dialysis days)",
+    "normalized": "08:00",
+    "relation": "before",
+    "quantity": {
+    "value": 15,
+    "unit": "min"
+    },
+    "i18n": {
+    "en": "15 minutes before 08:00 (on dialysis days)"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "targetLocale": "en",
-      "minutes": 15,
-      "relation": "before",
-      "clock": "08:00",
-      "completeSuppliedWording": "15 minutes before 08:00 (on dialysis days)",
-      "retainedQualifier": "(on dialysis days)",
-      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    "targetLocale": "en",
+    "minutes": 15,
+    "relation": "before",
+    "clock": "08:00",
+    "completeSuppliedWording": "15 minutes before 08:00 (on dialysis days)",
+    "retainedQualifier": "(on dialysis days)",
+    "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
     }
   },
   {
@@ -13889,115 +13889,115 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "qualified-measurement",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if your blood pressure is low while standing",
-          "condition": {
-            "role": "condition",
-            "text": "low blood pressure",
-            "normalized": "low blood pressure",
-            "measurement": {
-              "kind": "measurement",
-              "name": "sbp",
-              "operation": "lt",
-              "value": 90,
-              "unit": "mmHg",
-              "text": "SBP < 90 mmHg"
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:full626347-source-note",
-                "valueString": "retain the complete authored annotation"
-              }
-            ]
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:full626347-source-note",
-              "valueString": "retain the complete authored annotation"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if your blood pressure is low while standing",
+    "condition": {
+    "role": "condition",
+    "text": "low blood pressure",
+    "normalized": "low blood pressure",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "SBP < 90 mmHg"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
     },
     "expected": {
-      "conditionBody": "your blood pressure is low while standing",
-      "qualifier": "while standing",
-      "observation": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "valueOccurrences": 1,
-      "clinical": "The full relation wording and independently supplied SBP < 90 mmHg both belong to the conditional Call. A complete existing comparison is represented once."
+    "conditionBody": "your blood pressure is low while standing",
+    "qualifier": "while standing",
+    "observation": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "valueOccurrences": 1,
+    "clinical": "The full relation wording and independently supplied SBP < 90 mmHg both belong to the conditional Call. A complete existing comparison is represented once."
     }
   },
   {
@@ -14006,115 +14006,115 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "qualified-measurement",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if SBP < 90 mmHg while standing",
-          "condition": {
-            "role": "condition",
-            "text": "low blood pressure",
-            "normalized": "low blood pressure",
-            "measurement": {
-              "kind": "measurement",
-              "name": "sbp",
-              "operation": "lt",
-              "value": 90,
-              "unit": "mmHg",
-              "text": "SBP < 90 mmHg"
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:full626347-source-note",
-                "valueString": "retain the complete authored annotation"
-              }
-            ]
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:full626347-source-note",
-              "valueString": "retain the complete authored annotation"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if SBP < 90 mmHg while standing",
+    "condition": {
+    "role": "condition",
+    "text": "low blood pressure",
+    "normalized": "low blood pressure",
+    "measurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ]
     },
     "expectedMeasurement": {
-      "kind": "measurement",
-      "name": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "text": "SBP < 90 mmHg"
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
     },
     "expected": {
-      "conditionBody": "SBP < 90 mmHg while standing",
-      "qualifier": "while standing",
-      "observation": "sbp",
-      "operation": "lt",
-      "value": 90,
-      "unit": "mmHg",
-      "valueOccurrences": 1,
-      "clinical": "The full relation wording and independently supplied SBP < 90 mmHg both belong to the conditional Call. A complete existing comparison is represented once."
+    "conditionBody": "SBP < 90 mmHg while standing",
+    "qualifier": "while standing",
+    "observation": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "valueOccurrences": 1,
+    "clinical": "The full relation wording and independently supplied SBP < 90 mmHg both belong to the conditional Call. A complete existing comparison is represented once."
     }
   },
   {
@@ -14123,39 +14123,39 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "prn-presence",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "asNeeded": true,
-      "asNeededFor": [
-        {
-          "text": "you have a headache"
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "asNeeded": true,
+    "asNeededFor": [
+    {
+    "text": "you have a headache"
+    }
+    ]
     },
     "expected": {
-      "reasonText": "you have a headache",
-      "thaiContains": "ปวดศีรษะ",
-      "thaiAudit": false,
-      "clinical": "Only the complete registered presence phrase may use the stock headache translation; onset remains authored unless the whole onset translation is supplied."
+    "reasonText": "you have a headache",
+    "thaiContains": "ปวดศีรษะ",
+    "thaiAudit": false,
+    "clinical": "Only the complete registered presence phrase may use the stock headache translation; onset remains authored unless the whole onset translation is supplied."
     }
   },
   {
@@ -14164,39 +14164,39 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "prn-presence",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "asNeeded": true,
-      "asNeededFor": [
-        {
-          "text": "you develop a headache"
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "asNeeded": true,
+    "asNeededFor": [
+    {
+    "text": "you develop a headache"
+    }
+    ]
     },
     "expected": {
-      "reasonText": "you develop a headache",
-      "thaiContains": "you develop a headache",
-      "thaiAudit": true,
-      "clinical": "Only the complete registered presence phrase may use the stock headache translation; onset remains authored unless the whole onset translation is supplied."
+    "reasonText": "you develop a headache",
+    "thaiContains": "you develop a headache",
+    "thaiAudit": true,
+    "clinical": "Only the complete registered presence phrase may use the stock headache translation; onset remains authored unless the whole onset translation is supplied."
     }
   },
   {
@@ -14205,56 +14205,56 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "prn-presence",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ],
-      "asNeeded": true,
-      "asNeededFor": [
-        {
-          "text": "you develop a headache",
-          "_text": {
-            "extension": [
-              {
-                "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                "extension": [
-                  {
-                    "url": "lang",
-                    "valueCode": "th"
-                  },
-                  {
-                    "url": "content",
-                    "valueString": "เริ่มมีอาการปวดศีรษะ"
-                  }
-                ]
-              }
-            ]
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "asNeeded": true,
+    "asNeededFor": [
+    {
+    "text": "you develop a headache",
+    "_text": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "เริ่มมีอาการปวดศีรษะ"
+    }
+    ]
+    }
+    ]
+    }
+    }
+    ]
     },
     "expected": {
-      "reasonText": "you develop a headache",
-      "thaiContains": "เริ่มมีอาการปวดศีรษะ",
-      "thaiAudit": false,
-      "clinical": "Only the complete registered presence phrase may use the stock headache translation; onset remains authored unless the whole onset translation is supplied."
+    "reasonText": "you develop a headache",
+    "thaiContains": "เริ่มมีอาการปวดศีรษะ",
+    "thaiAudit": false,
+    "clinical": "Only the complete registered presence phrase may use the stock headache translation; onset remains authored unless the whole onset translation is supplied."
     }
   },
   {
@@ -14263,126 +14263,126 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "spanless-condition-time",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizziness persists after breakfast",
-          "condition": {
-            "role": "condition",
-            "text": "dizziness",
-            "normalized": "Dizziness",
-            "aspect": "persists",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            }
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:full626347-source-note",
-                "valueString": "retain the complete authored annotation"
-              }
-            ]
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:full626347-source-note",
-              "valueString": "retain the complete authored annotation"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizziness persists after breakfast",
+    "condition": {
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "aspect": "persists",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    }
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ]
     },
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "retainedEnglish": "dizziness persists after breakfast",
-      "englishBreakfastOccurrences": 1,
-      "clinical": "The complete persistence condition and selected After breakfast Time are stated once, without requiring source offsets."
+    "retainedEnglish": "dizziness persists after breakfast",
+    "englishBreakfastOccurrences": 1,
+    "clinical": "The complete persistence condition and selected After breakfast Time are stated once, without requiring source offsets."
     }
   },
   {
@@ -14391,126 +14391,126 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "spanless-condition-time",
     "r5": {
-      "method": {
-        "text": "Take"
-      },
-      "timing": {
-        "repeat": {
-          "frequency": 1,
-          "period": 1,
-          "periodUnit": "d",
-          "timeOfDay": [
-            "08:00:00"
-          ]
-        }
-      },
-      "doseAndRate": [
-        {
-          "doseQuantity": {
-            "value": 1,
-            "unit": "tab"
-          }
-        }
-      ]
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ]
     },
     "graph": {
-      "sourceText": "",
-      "sourceLocale": "en",
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ],
-      "actions": [
-        {
-          "force": "sequence",
-          "predicate": {
-            "lemma": "call",
-            "display": "Call",
-            "semanticClass": "counsel",
-            "i18n": {
-              "th": "โทร"
-            }
-          },
-          "args": [
-            {
-              "role": "object",
-              "text": "the clinic",
-              "i18n": {
-                "en": "the clinic",
-                "th": "คลินิก"
-              }
-            }
-          ],
-          "span": {
-            "start": 0,
-            "end": 0
-          },
-          "sourceText": ""
-        }
-      ],
-      "relations": [
-        {
-          "kind": "if",
-          "toActionIndex": 0,
-          "text": "if dizziness persists",
-          "condition": {
-            "role": "condition",
-            "text": "dizziness",
-            "normalized": "Dizziness",
-            "aspect": "persists",
-            "coding": {
-              "system": "http://snomed.info/sct",
-              "code": "404640003",
-              "display": "Dizziness"
-            }
-          },
-          "conditionTiming": {
-            "role": "time",
-            "text": "breakfast",
-            "normalized": "CM",
-            "relation": "after",
-            "i18n": {
-              "en": "breakfast",
-              "th": "อาหารเช้า"
-            },
-            "sourceExtensions": [
-              {
-                "url": "urn:clinic:full626347-source-note",
-                "valueString": "retain the complete authored annotation"
-              }
-            ]
-          },
-          "sourceExtensions": [
-            {
-              "url": "urn:clinic:full626347-source-note",
-              "valueString": "retain the complete authored annotation"
-            }
-          ]
-        }
-      ]
+    "sourceText": "",
+    "sourceLocale": "en",
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ],
+    "actions": [
+    {
+    "force": "sequence",
+    "predicate": {
+    "lemma": "call",
+    "display": "Call",
+    "semanticClass": "counsel",
+    "i18n": {
+    "th": "โทร"
+    }
+    },
+    "args": [
+    {
+    "role": "object",
+    "text": "the clinic",
+    "i18n": {
+    "en": "the clinic",
+    "th": "คลินิก"
+    }
+    }
+    ],
+    "span": {
+    "start": 0,
+    "end": 0
+    },
+    "sourceText": ""
+    }
+    ],
+    "relations": [
+    {
+    "kind": "if",
+    "toActionIndex": 0,
+    "text": "if dizziness persists",
+    "condition": {
+    "role": "condition",
+    "text": "dizziness",
+    "normalized": "Dizziness",
+    "aspect": "persists",
+    "coding": {
+    "system": "http://snomed.info/sct",
+    "code": "404640003",
+    "display": "Dizziness"
+    }
+    },
+    "conditionTiming": {
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ]
     },
     "expectedTiming": {
-      "role": "time",
-      "text": "breakfast",
-      "normalized": "CM",
-      "relation": "after",
-      "i18n": {
-        "en": "breakfast",
-        "th": "อาหารเช้า"
-      },
-      "sourceExtensions": [
-        {
-          "url": "urn:clinic:full626347-source-note",
-          "valueString": "retain the complete authored annotation"
-        }
-      ]
+    "role": "time",
+    "text": "breakfast",
+    "normalized": "CM",
+    "relation": "after",
+    "i18n": {
+    "en": "breakfast",
+    "th": "อาหารเช้า"
+    },
+    "sourceExtensions": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
     },
     "expected": {
-      "retainedEnglish": "dizziness persists",
-      "englishBreakfastOccurrences": 1,
-      "clinical": "The complete persistence condition and selected After breakfast Time are stated once, without requiring source offsets."
+    "retainedEnglish": "dizziness persists",
+    "englishBreakfastOccurrences": 1,
+    "clinical": "The complete persistence condition and selected After breakfast Time are stated once, without requiring source offsets."
     }
   },
   {
@@ -14519,106 +14519,106 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "coding-display-translation",
     "r6": {
-      "step": [
-        {
-          "component": [
-            {
-              "method": {
-                "text": "Take"
-              },
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tab"
-                  }
-                }
-              ],
-              "additionalInstruction": [
-                {
-                  "coding": [
-                    {
-                      "system": "http://snomed.info/sct",
-                      "code": "21029003",
-                      "display": "30 minutes before bedtime",
-                      "_display": {
-                        "extension": [
-                          {
-                            "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                            "extension": [
-                              {
-                                "url": "lang",
-                                "valueCode": "th"
-                              },
-                              {
-                                "url": "content",
-                                "valueString": "ก่อนนอน 30 นาที"
-                              }
-                            ]
-                          }
-                        ]
-                      },
-                      "extension": [
-                        {
-                          "url": "urn:clinic:full626347-source-note",
-                          "valueString": "retain the complete authored annotation"
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "additionalInstruction": [
+    {
+    "coding": [
+    {
+    "system": "http://snomed.info/sct",
+    "code": "21029003",
+    "display": "30 minutes before bedtime",
+    "_display": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "ก่อนนอน 30 นาที"
+    }
+    ]
+    }
+    ]
+    },
+    "extension": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "expected": {
-      "wholeInstruction": {
-        "coding": [
-          {
-            "system": "http://snomed.info/sct",
-            "code": "21029003",
-            "display": "30 minutes before bedtime",
-            "_display": {
-              "extension": [
-                {
-                  "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                  "extension": [
-                    {
-                      "url": "lang",
-                      "valueCode": "th"
-                    },
-                    {
-                      "url": "content",
-                      "valueString": "ก่อนนอน 30 นาที"
-                    }
-                  ]
-                }
-              ]
-            },
-            "extension": [
-              {
-                "url": "urn:clinic:full626347-source-note",
-                "valueString": "retain the complete authored annotation"
-              }
-            ]
-          }
-        ]
-      },
-      "thaiContains": "ก่อนนอน 30 นาที",
-      "thaiAudit": false,
-      "clinical": "A selected Coding._display translation covers only that display. Whole-concept translation takes precedence; a longer independent concept text cannot be reduced to the Coding display."
+    "wholeInstruction": {
+    "coding": [
+    {
+    "system": "http://snomed.info/sct",
+    "code": "21029003",
+    "display": "30 minutes before bedtime",
+    "_display": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "ก่อนนอน 30 นาที"
+    }
+    ]
+    }
+    ]
+    },
+    "extension": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ]
+    },
+    "thaiContains": "ก่อนนอน 30 นาที",
+    "thaiAudit": false,
+    "clinical": "A selected Coding._display translation covers only that display. Whole-concept translation takes precedence; a longer independent concept text cannot be reduced to the Coding display."
     }
   },
   {
@@ -14627,142 +14627,142 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "coding-display-translation",
     "r6": {
-      "step": [
-        {
-          "component": [
-            {
-              "method": {
-                "text": "Take"
-              },
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tab"
-                  }
-                }
-              ],
-              "additionalInstruction": [
-                {
-                  "coding": [
-                    {
-                      "system": "http://snomed.info/sct",
-                      "code": "21029003",
-                      "display": "30 minutes before bedtime",
-                      "_display": {
-                        "extension": [
-                          {
-                            "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                            "extension": [
-                              {
-                                "url": "lang",
-                                "valueCode": "th"
-                              },
-                              {
-                                "url": "content",
-                                "valueString": "ก่อนนอน 30 นาที"
-                              }
-                            ]
-                          }
-                        ]
-                      },
-                      "extension": [
-                        {
-                          "url": "urn:clinic:full626347-source-note",
-                          "valueString": "retain the complete authored annotation"
-                        }
-                      ]
-                    }
-                  ],
-                  "text": "30 minutes before bedtime",
-                  "_text": {
-                    "extension": [
-                      {
-                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                        "extension": [
-                          {
-                            "url": "lang",
-                            "valueCode": "th"
-                          },
-                          {
-                            "url": "content",
-                            "valueString": "ก่อนเข้านอนครึ่งชั่วโมง"
-                          }
-                        ]
-                      }
-                    ]
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "additionalInstruction": [
+    {
+    "coding": [
+    {
+    "system": "http://snomed.info/sct",
+    "code": "21029003",
+    "display": "30 minutes before bedtime",
+    "_display": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "ก่อนนอน 30 นาที"
+    }
+    ]
+    }
+    ]
+    },
+    "extension": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "text": "30 minutes before bedtime",
+    "_text": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "ก่อนเข้านอนครึ่งชั่วโมง"
+    }
+    ]
+    }
+    ]
+    }
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "expected": {
-      "wholeInstruction": {
-        "coding": [
-          {
-            "system": "http://snomed.info/sct",
-            "code": "21029003",
-            "display": "30 minutes before bedtime",
-            "_display": {
-              "extension": [
-                {
-                  "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                  "extension": [
-                    {
-                      "url": "lang",
-                      "valueCode": "th"
-                    },
-                    {
-                      "url": "content",
-                      "valueString": "ก่อนนอน 30 นาที"
-                    }
-                  ]
-                }
-              ]
-            },
-            "extension": [
-              {
-                "url": "urn:clinic:full626347-source-note",
-                "valueString": "retain the complete authored annotation"
-              }
-            ]
-          }
-        ],
-        "text": "30 minutes before bedtime",
-        "_text": {
-          "extension": [
-            {
-              "url": "http://hl7.org/fhir/StructureDefinition/translation",
-              "extension": [
-                {
-                  "url": "lang",
-                  "valueCode": "th"
-                },
-                {
-                  "url": "content",
-                  "valueString": "ก่อนเข้านอนครึ่งชั่วโมง"
-                }
-              ]
-            }
-          ]
-        }
-      },
-      "thaiContains": "ก่อนเข้านอนครึ่งชั่วโมง",
-      "thaiAudit": false,
-      "clinical": "A selected Coding._display translation covers only that display. Whole-concept translation takes precedence; a longer independent concept text cannot be reduced to the Coding display."
+    "wholeInstruction": {
+    "coding": [
+    {
+    "system": "http://snomed.info/sct",
+    "code": "21029003",
+    "display": "30 minutes before bedtime",
+    "_display": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "ก่อนนอน 30 นาที"
+    }
+    ]
+    }
+    ]
+    },
+    "extension": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "text": "30 minutes before bedtime",
+    "_text": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "ก่อนเข้านอนครึ่งชั่วโมง"
+    }
+    ]
+    }
+    ]
+    }
+    },
+    "thaiContains": "ก่อนเข้านอนครึ่งชั่วโมง",
+    "thaiAudit": false,
+    "clinical": "A selected Coding._display translation covers only that display. Whole-concept translation takes precedence; a longer independent concept text cannot be reduced to the Coding display."
     }
   },
   {
@@ -14771,108 +14771,108 @@ const n6ReviewFixtures = [
     "kind": "inline-condition",
     "scenario": "coding-display-translation",
     "r6": {
-      "step": [
-        {
-          "component": [
-            {
-              "method": {
-                "text": "Take"
-              },
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "timeOfDay": [
-                    "08:00:00"
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tab"
-                  }
-                }
-              ],
-              "additionalInstruction": [
-                {
-                  "coding": [
-                    {
-                      "system": "http://snomed.info/sct",
-                      "code": "21029003",
-                      "display": "30 minutes before bedtime",
-                      "_display": {
-                        "extension": [
-                          {
-                            "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                            "extension": [
-                              {
-                                "url": "lang",
-                                "valueCode": "th"
-                              },
-                              {
-                                "url": "content",
-                                "valueString": "ก่อนนอน 30 นาที"
-                              }
-                            ]
-                          }
-                        ]
-                      },
-                      "extension": [
-                        {
-                          "url": "urn:clinic:full626347-source-note",
-                          "valueString": "retain the complete authored annotation"
-                        }
-                      ]
-                    }
-                  ],
-                  "text": "30 minutes before bedtime on dialysis days"
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    "step": [
+    {
+    "component": [
+    {
+    "method": {
+    "text": "Take"
+    },
+    "timing": {
+    "repeat": {
+    "frequency": 1,
+    "period": 1,
+    "periodUnit": "d",
+    "timeOfDay": [
+    "08:00:00"
+    ]
+    }
+    },
+    "doseAndRate": [
+    {
+    "doseQuantity": {
+    "value": 1,
+    "unit": "tab"
+    }
+    }
+    ],
+    "additionalInstruction": [
+    {
+    "coding": [
+    {
+    "system": "http://snomed.info/sct",
+    "code": "21029003",
+    "display": "30 minutes before bedtime",
+    "_display": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "ก่อนนอน 30 นาที"
+    }
+    ]
+    }
+    ]
+    },
+    "extension": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "text": "30 minutes before bedtime on dialysis days"
+    }
+    ]
+    }
+    ]
+    }
+    ]
     },
     "expected": {
-      "wholeInstruction": {
-        "coding": [
-          {
-            "system": "http://snomed.info/sct",
-            "code": "21029003",
-            "display": "30 minutes before bedtime",
-            "_display": {
-              "extension": [
-                {
-                  "url": "http://hl7.org/fhir/StructureDefinition/translation",
-                  "extension": [
-                    {
-                      "url": "lang",
-                      "valueCode": "th"
-                    },
-                    {
-                      "url": "content",
-                      "valueString": "ก่อนนอน 30 นาที"
-                    }
-                  ]
-                }
-              ]
-            },
-            "extension": [
-              {
-                "url": "urn:clinic:full626347-source-note",
-                "valueString": "retain the complete authored annotation"
-              }
-            ]
-          }
-        ],
-        "text": "30 minutes before bedtime on dialysis days"
-      },
-      "thaiContains": "30 minutes before bedtime on dialysis days",
-      "thaiAudit": true,
-      "clinical": "A selected Coding._display translation covers only that display. Whole-concept translation takes precedence; a longer independent concept text cannot be reduced to the Coding display."
+    "wholeInstruction": {
+    "coding": [
+    {
+    "system": "http://snomed.info/sct",
+    "code": "21029003",
+    "display": "30 minutes before bedtime",
+    "_display": {
+    "extension": [
+    {
+    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+    "extension": [
+    {
+    "url": "lang",
+    "valueCode": "th"
+    },
+    {
+    "url": "content",
+    "valueString": "ก่อนนอน 30 นาที"
+    }
+    ]
+    }
+    ]
+    },
+    "extension": [
+    {
+    "url": "urn:clinic:full626347-source-note",
+    "valueString": "retain the complete authored annotation"
+    }
+    ]
+    }
+    ],
+    "text": "30 minutes before bedtime on dialysis days"
+    },
+    "thaiContains": "30 minutes before bedtime on dialysis days",
+    "thaiAudit": true,
+    "clinical": "A selected Coding._display translation covers only that display. Whole-concept translation takes precedence; a longer independent concept text cannot be reduced to the Coding display."
     }
   }
 ] as unknown as N6ReviewFixture[];
@@ -14970,5 +14970,117 @@ describe("FULL626347 Review selected Time and condition wording", () => {
       expect(input).toStrictEqual(before);
     }
     expect(fixture).toStrictEqual(fixtureBefore);
+  });
+});
+
+
+describe("FULL626717 selected Time and live condition wording", () => {
+  const fixtures: any[] = [
+    {"id":"I10-parenthesized-meal-qualifier","finding":"I10","kind":"inline-condition","expectedClinical":"Call the clinic 15 minutes before breakfast. Retain the selected dialysis-day qualifier when present. The independent tablet remains one daily at 08:00.","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"actions":[{"force":"sequence","predicate":{"lemma":"call","display":"Call","semanticClass":"counsel","i18n":{"th":"โทร"}},"args":[{"role":"object","text":"the clinic","i18n":{"en":"the clinic","th":"คลินิก"}},{"role":"time","text":"before breakfast (on dialysis days)","normalized":"CM","relation":"before","quantity":{"value":15,"unit":"min"},"i18n":{"en":"before breakfast (on dialysis days)"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}],"span":{"start":0,"end":0},"sourceText":""}]},"expectedTime":{"role":"time","text":"before breakfast (on dialysis days)","normalized":"CM","relation":"before","quantity":{"value":15,"unit":"min"},"i18n":{"en":"before breakfast (on dialysis days)"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"expected":{"targetLocale":"en","minutes":15,"relation":"before","anchor":"CM","retainedQualifier":"(on dialysis days)","wholeSuppliedTime":null}},
+    {"id":"I10-bare-meal-control","finding":"I10","kind":"inline-condition","expectedClinical":"Call the clinic 15 minutes before breakfast. Retain the selected dialysis-day qualifier when present. The independent tablet remains one daily at 08:00.","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"actions":[{"force":"sequence","predicate":{"lemma":"call","display":"Call","semanticClass":"counsel","i18n":{"th":"โทร"}},"args":[{"role":"object","text":"the clinic","i18n":{"en":"the clinic","th":"คลินิก"}},{"role":"time","text":"before breakfast","normalized":"CM","relation":"before","quantity":{"value":15,"unit":"min"},"i18n":{"en":"before breakfast"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}],"span":{"start":0,"end":0},"sourceText":""}]},"expectedTime":{"role":"time","text":"before breakfast","normalized":"CM","relation":"before","quantity":{"value":15,"unit":"min"},"i18n":{"en":"before breakfast"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"expected":{"targetLocale":"en","minutes":15,"relation":"before","anchor":"CM","retainedQualifier":null,"wholeSuppliedTime":null}},
+    {"id":"I10-complete-measured-meal-control","finding":"I10","kind":"inline-condition","expectedClinical":"Call the clinic 15 minutes before breakfast. Retain the selected dialysis-day qualifier when present. The independent tablet remains one daily at 08:00.","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"actions":[{"force":"sequence","predicate":{"lemma":"call","display":"Call","semanticClass":"counsel","i18n":{"th":"โทร"}},"args":[{"role":"object","text":"the clinic","i18n":{"en":"the clinic","th":"คลินิก"}},{"role":"time","text":"15 minutes before breakfast (on dialysis days)","normalized":"CM","relation":"before","quantity":{"value":15,"unit":"min"},"i18n":{"en":"15 minutes before breakfast (on dialysis days)"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}],"span":{"start":0,"end":0},"sourceText":""}]},"expectedTime":{"role":"time","text":"15 minutes before breakfast (on dialysis days)","normalized":"CM","relation":"before","quantity":{"value":15,"unit":"min"},"i18n":{"en":"15 minutes before breakfast (on dialysis days)"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"expected":{"targetLocale":"en","minutes":15,"relation":"before","anchor":"CM","retainedQualifier":"(on dialysis days)","wholeSuppliedTime":"15 minutes before breakfast (on dialysis days)"}},
+    {"id":"I11-any-measured-qualitative-label","finding":"I11","kind":"inline-condition","expectedClinical":"Do not drive when SBP is below 90 mmHg OR pulse is below 50 bpm. Retain the complete selected qualitative Thai label, both live comparisons and their OR scope.","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"Do not drive if blood pressure or pulse is low","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"actions":[{"force":"warning","polarity":"negate","predicate":{"lemma":"drive","display":"Drive","semanticClass":"activity","i18n":{"th":"ขับรถ"}},"relation":"if","args":[{"role":"condition","relation":"if","text":"blood pressure or pulse is low","span":{"start":16,"end":46},"i18n":{"th":"ความดันโลหิตหรือชีพจรต่ำ"}}],"span":{"start":0,"end":46},"sourceText":"Do not drive if blood pressure or pulse is low"}],"relations":[{"kind":"if","toActionIndex":0,"text":"if blood pressure or pulse is low","span":{"start":13,"end":46},"condition":{"operator":"any","text":"blood pressure or pulse is low","operands":[{"role":"condition","text":"blood pressure is low","normalized":"blood pressure is low","measurement":{"kind":"measurement","name":"sbp","operation":"lt","value":90,"unit":"mmHg","text":"SBP < 90 mmHg"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},{"role":"condition","text":"pulse is low","normalized":"pulse is low","measurement":{"kind":"measurement","name":"pulse","operation":"lt","value":50,"unit":"bpm","text":"pulse < 50 bpm"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}],"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}]},"expected":{"operator":"any","completeInlineTranslation":"ความดันโลหิตหรือชีพจรต่ำ","retainNegativeDrive":true,"measurementLeaves":[{"kind":"measurement","name":"sbp","operation":"lt","value":90,"unit":"mmHg","text":"SBP < 90 mmHg"},{"kind":"measurement","name":"pulse","operation":"lt","value":50,"unit":"bpm","text":"pulse < 50 bpm"}]}},
+    {"id":"I11-complete-comparison-label-control","finding":"I11","kind":"inline-condition","expectedClinical":"Do not drive under the same SBP-or-pulse comparison. Keep the complete supplied comparison wording, every threshold/unit, and OR scope. No comparison render may alter its complete returned wording.","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"Do not drive if blood pressure or pulse is low","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"actions":[{"force":"warning","polarity":"negate","predicate":{"lemma":"drive","display":"Drive","semanticClass":"activity","i18n":{"th":"ขับรถ"}},"relation":"if","args":[{"role":"condition","relation":"if","text":"blood pressure or pulse is low","span":{"start":16,"end":46},"i18n":{"th":"SBP < 90 mmHg หรือ pulse < 50 bpm"}}],"span":{"start":0,"end":46},"sourceText":"Do not drive if blood pressure or pulse is low"}],"relations":[{"kind":"if","toActionIndex":0,"text":"if blood pressure or pulse is low","span":{"start":13,"end":46},"condition":{"operator":"any","text":"blood pressure or pulse is low","operands":[{"role":"condition","text":"blood pressure is low","normalized":"blood pressure is low","measurement":{"kind":"measurement","name":"sbp","operation":"lt","value":90,"unit":"mmHg","text":"SBP < 90 mmHg"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"i18n":{"th":"SBP < 90 mmHg"}},{"role":"condition","text":"pulse is low","normalized":"pulse is low","measurement":{"kind":"measurement","name":"pulse","operation":"lt","value":50,"unit":"bpm","text":"pulse < 50 bpm"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"i18n":{"th":"pulse < 50 bpm"}}],"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}]},"expected":{"operator":"any","completeInlineTranslation":"SBP < 90 mmHg หรือ pulse < 50 bpm","retainNegativeDrive":true,"measurementLeaves":[{"kind":"measurement","name":"sbp","operation":"lt","value":90,"unit":"mmHg","text":"SBP < 90 mmHg"},{"kind":"measurement","name":"pulse","operation":"lt","value":50,"unit":"bpm","text":"pulse < 50 bpm"}]}},
+    {"id":"I11-plain-state-translation-control","finding":"I11","kind":"inline-condition","expectedClinical":"Do not drive if dizzy. A plain state with no live measurement uses its complete selected Thai translation; no threshold is invented.","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"Do not drive if you are dizzy","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"actions":[{"force":"warning","polarity":"negate","predicate":{"lemma":"drive","display":"Drive","semanticClass":"activity","i18n":{"th":"ขับรถ"}},"relation":"if","args":[{"role":"condition","relation":"if","text":"you are dizzy","span":{"start":16,"end":29},"i18n":{"th":"มีอาการเวียนศีรษะ"}}],"span":{"start":0,"end":29},"sourceText":"Do not drive if you are dizzy"}],"relations":[{"kind":"if","toActionIndex":0,"text":"if you are dizzy","span":{"start":13,"end":29},"condition":{"role":"condition","text":"you are dizzy","normalized":"dizzy","i18n":{"th":"มีอาการเวียนศีรษะ"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}]},"expected":{"operator":null,"completeInlineTranslation":"มีอาการเวียนศีรษะ","retainNegativeDrive":true,"measurementLeaves":[]}},
+    {"id":"I11-mixed-measurement-state-control","finding":"I11","kind":"inline-condition","expectedClinical":"Do not drive under the conjunction of SBP below 90 mmHg AND dizziness. Retain the state leaf, threshold, conjunction and full selected qualitative wording.","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"Do not drive if blood pressure is low and you are dizzy","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"actions":[{"force":"warning","polarity":"negate","predicate":{"lemma":"drive","display":"Drive","semanticClass":"activity","i18n":{"th":"ขับรถ"}},"relation":"if","args":[{"role":"condition","relation":"if","text":"blood pressure is low and you are dizzy","span":{"start":16,"end":55},"i18n":{"th":"ความดันโลหิตต่ำและมีอาการเวียนศีรษะ"}}],"span":{"start":0,"end":55},"sourceText":"Do not drive if blood pressure is low and you are dizzy"}],"relations":[{"kind":"if","toActionIndex":0,"text":"if blood pressure is low and you are dizzy","span":{"start":13,"end":55},"condition":{"operator":"all","text":"blood pressure is low and you are dizzy","operands":[{"role":"condition","text":"blood pressure is low","normalized":"blood pressure is low","measurement":{"kind":"measurement","name":"sbp","operation":"lt","value":90,"unit":"mmHg","text":"SBP < 90 mmHg"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},{"role":"condition","text":"you are dizzy","normalized":"dizzy","i18n":{"th":"มีอาการเวียนศีรษะ"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}],"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}]},"expected":{"operator":"all","completeInlineTranslation":"ความดันโลหิตต่ำและมีอาการเวียนศีรษะ","retainNegativeDrive":true,"measurementLeaves":[{"kind":"measurement","name":"sbp","operation":"lt","value":90,"unit":"mmHg","text":"SBP < 90 mmHg"}]}},
+    {"id":"B05-complete-predicate-time","finding":"B05","kind":"inline-condition","expectedClinical":"Call the clinic if SBP is below 90 mmHg after breakfast. The complete Thai predicate mentions breakfast once; a comparison-only predicate still receives the independent After-breakfast adjunct.","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"Call the clinic if SBP < 90 mmHg after breakfast","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"actions":[{"force":"sequence","predicate":{"lemma":"call","display":"Call","semanticClass":"counsel","i18n":{"th":"โทร"}},"args":[{"role":"object","text":"the clinic","i18n":{"en":"the clinic","th":"คลินิก"}}],"span":{"start":0,"end":15},"sourceText":"Call the clinic"}],"relations":[{"kind":"if","toActionIndex":0,"text":"if SBP < 90 mmHg after breakfast","span":{"start":16,"end":48},"condition":{"role":"condition","text":"SBP < 90 mmHg","normalized":"sbp","measurement":{"kind":"measurement","name":"sbp","operation":"lt","value":90,"unit":"mmHg","text":"SBP < 90 mmHg"},"span":{"start":19,"end":32},"i18n":{"th":"SBP < 90 mmHg หลังอาหารเช้า"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"conditionTiming":{"role":"time","text":"breakfast","normalized":"CM","relation":"after","span":{"start":39,"end":48},"i18n":{"en":"breakfast","th":"อาหารเช้า"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}]},"expected":{"condition":{"role":"condition","text":"SBP < 90 mmHg","normalized":"sbp","measurement":{"kind":"measurement","name":"sbp","operation":"lt","value":90,"unit":"mmHg","text":"SBP < 90 mmHg"},"span":{"start":19,"end":32},"i18n":{"th":"SBP < 90 mmHg หลังอาหารเช้า"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"time":{"role":"time","text":"breakfast","normalized":"CM","relation":"after","span":{"start":39,"end":48},"i18n":{"en":"breakfast","th":"อาหารเช้า"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"thaiComparison":"SBP < 90 mmHg","thaiTiming":"หลังอาหารเช้า","thaiBreakfastOccurrences":1,"fullSuppliedPredicate":"SBP < 90 mmHg หลังอาหารเช้า"}},
+    {"id":"B05-comparison-with-independent-time-control","finding":"B05","kind":"inline-condition","expectedClinical":"Call the clinic if SBP is below 90 mmHg after breakfast. The complete Thai predicate mentions breakfast once; a comparison-only predicate still receives the independent After-breakfast adjunct.","r5":{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]},"graph":{"sourceText":"Call the clinic if SBP < 90 mmHg after breakfast","sourceLocale":"en","sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}],"actions":[{"force":"sequence","predicate":{"lemma":"call","display":"Call","semanticClass":"counsel","i18n":{"th":"โทร"}},"args":[{"role":"object","text":"the clinic","i18n":{"en":"the clinic","th":"คลินิก"}}],"span":{"start":0,"end":15},"sourceText":"Call the clinic"}],"relations":[{"kind":"if","toActionIndex":0,"text":"if SBP < 90 mmHg after breakfast","span":{"start":16,"end":48},"condition":{"role":"condition","text":"SBP < 90 mmHg","normalized":"sbp","measurement":{"kind":"measurement","name":"sbp","operation":"lt","value":90,"unit":"mmHg","text":"SBP < 90 mmHg"},"span":{"start":19,"end":32},"i18n":{"th":"SBP < 90 mmHg"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"conditionTiming":{"role":"time","text":"breakfast","normalized":"CM","relation":"after","span":{"start":39,"end":48},"i18n":{"en":"breakfast","th":"อาหารเช้า"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]}]},"expected":{"condition":{"role":"condition","text":"SBP < 90 mmHg","normalized":"sbp","measurement":{"kind":"measurement","name":"sbp","operation":"lt","value":90,"unit":"mmHg","text":"SBP < 90 mmHg"},"span":{"start":19,"end":32},"i18n":{"th":"SBP < 90 mmHg"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"time":{"role":"time","text":"breakfast","normalized":"CM","relation":"after","span":{"start":39,"end":48},"i18n":{"en":"breakfast","th":"อาหารเช้า"},"sourceExtensions":[{"url":"urn:clinic:full626717-note","valueString":"retain the complete authored annotation"}]},"thaiComparison":"SBP < 90 mmHg","thaiTiming":"หลังอาหารเช้า","thaiBreakfastOccurrences":1,"fullSuppliedPredicate":"SBP < 90 mmHg"}}
+  ];
+
+  function clinicalWords(text: string, locale: "en" | "th", fixture: any) {
+    if (fixture.finding === "I10") {
+      if (locale === "en") {
+        expect(text).toContain("15 minutes before breakfast");
+        expect(text.split("15 minutes")).toHaveLength(2);
+        if (fixture.expected.retainedQualifier) expect(text).toContain(fixture.expected.retainedQualifier);
+        if (fixture.expected.wholeSuppliedTime) expect(text.split(fixture.expected.wholeSuppliedTime)).toHaveLength(2);
+      }
+    } else if (fixture.finding === "I11") {
+      expect(text).toMatch(locale === "en" ? /\bDo not drive\b/iu : /ห้ามขับรถ/u);
+      for (const leaf of fixture.expected.measurementLeaves) expect(text).toContain(leaf.text);
+      if (fixture.expected.operator === "any") {
+        expect(text).toMatch(locale === "en" ? /SBP < 90 mmHg\s+or\s+pulse < 50 bpm/iu
+          : /SBP < 90 mmHg\s*หรือ\s*pulse < 50 bpm/u);
+      } else if (fixture.expected.operator === "all") {
+        expect(text).toMatch(locale === "en" ? /SBP < 90 mmHg\s+and\s+[^.]*dizz/iu
+          : /SBP < 90 mmHg\s*และ\s*[^.]*เวียนศีรษะ/u);
+      } else expect(text).not.toMatch(/SBP|mmHg|bpm/iu);
+      if (locale === "th") {
+        expect(text.split(fixture.expected.completeInlineTranslation)).toHaveLength(2);
+        if (fixture.id === "I11-complete-comparison-label-control") {
+          expect(text.split("SBP < 90 mmHg")).toHaveLength(2);
+          expect(text.split("pulse < 50 bpm")).toHaveLength(2);
+        }
+      }
+    } else {
+      expect(text).toContain("SBP < 90 mmHg");
+      expect(text.split(locale === "en" ? "breakfast" : "อาหารเช้า")).toHaveLength(2);
+      if (locale === "th") expect(text).toContain(fixture.expected.thaiTiming);
+    }
+  }
+  it.each(fixtures)("$id", fixture => {
+    const originalFixture = structuredClone(fixture);
+    const row = copy(fixture.r5) as FhirDosage;
+    row.extension = [...(row.extension ?? []), buildInstructionGraphExtension(copy(fixture.graph))!];
+    const rows = [row], rowsBefore = structuredClone(rows);
+    const native = importCanonicalCourse(rows), projected = projectCanonicalCourse(native);
+    const forms = [native, copy(rows), copy(projected.fhirNext)];
+    for (const input of forms) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), courseBefore = structuredClone(course);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], graph = member.syntax!.instructionGraph!;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(graph.sourceExtensions).toStrictEqual(fixture.graph.sourceExtensions);
+      if (fixture.finding === "I10") {
+        expect(graph.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Time)).toMatchObject(fixture.expectedTime);
+      } else {
+        expect(graph.relations?.[0].condition).toMatchObject(fixture.graph.relations[0].condition);
+        if (fixture.finding === "I11") expect(graph.actions[0].polarity).toBe(AdvicePolarity.Negate);
+        else expect(graph.relations?.[0].conditionTiming).toMatchObject(fixture.expected.time);
+      }
+      for (const locale of ["en", "th"] as const) {
+        for (const realizationMode of ["normalized", "roundtrip"] as const) {
+          const options = { locale, realizationMode }, optionsBefore = structuredClone(options);
+          clinicalWords(formatSig(input, "long", options), locale, fixture);
+          expect(options).toStrictEqual(optionsBefore);
+        }
+        for (const style of ["short", "long"] as const) {
+          let calls = 0;
+          const callback = (context: any) => {
+            calls++;
+            const clause = context.clause, clauseBefore = structuredClone(clause);
+            const defaultText = context.defaultText, formatDefault = context.formatDefault;
+            const short = context.formatDefault("short"), long = context.formatDefault("long");
+            expect(short).toContain(locale === "en" ? "1 tab" : "1 เม็ด");
+            clinicalWords(long, locale, fixture);
+            expect(context.formatDefault(style)).toBe(defaultText);
+            expect(context.clause).toBe(clause);
+            expect(context.clause).toStrictEqual(clauseBefore);
+            expect(context.defaultText).toBe(defaultText);
+            expect(context.formatDefault).toBe(formatDefault);
+            return "Clinic-selected complete instruction.";
+          };
+          const options = { locale, realizationMode: "normalized" as const,
+            i18n: style === "short" ? { formatShort: callback } : { formatLong: callback } };
+          const optionsBefore = { ...options, i18n: { ...options.i18n } };
+          expect(formatSig(input, style, options)).toBe("Clinic-selected complete instruction.");
+          expect(calls).toBe(1);
+          expect(options).toStrictEqual(optionsBefore);
+        }
+      }
+      const options = structuredClone(query), optionsBefore = structuredClone(options);
+      expect(nextDueDoses(input, options)).toStrictEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(options).toStrictEqual(optionsBefore);
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(courseBefore);
+    }
+    expect(rows).toStrictEqual(rowsBefore);
+    expect(fixture).toStrictEqual(originalFixture);
   });
 });

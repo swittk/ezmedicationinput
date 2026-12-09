@@ -4827,7 +4827,8 @@ function elapsedArgumentEndsAt(parts: Lexeme[], index: number, options?: ParseOp
     isExplicitPrnClauseLead(parts, index) ||
     relationHasGrammarFeature(actionArgumentRelation(surface), "conditionalTail") ||
     ACTION_COORDINATION_CONNECTORS.has(surface) &&
-      Boolean(ACTION_SEQUENCE_MARKERS.has(key(parts[index + 1])) || actionMatchAt(parts, index + 1, options));
+      Boolean(ACTION_SEQUENCE_MARKERS.has(key(parts[index + 1])) || actionMatchAt(parts, index + 1, options) ||
+        prefixedActionAt(parts, index + 1, options));
 }
 
 /** Bounded clock limits keep their own governors on the elapsed action. */

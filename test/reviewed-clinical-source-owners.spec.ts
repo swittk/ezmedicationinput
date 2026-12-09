@@ -199,6 +199,19 @@ describe("complete clinical owners after measured and selected nominals", () => 
         expect(bedtime.length).toBeGreaterThan(0);
         expect(bedtime.some(clause => (locale === "en" ? /(?<![\d.])2\s+tablets?\b/iu : /(?<![\d.])2\s*เม็ด/u).test(clause))).toBe(true);
         expect(shared || [...breakfast, ...bedtime].every(clause => nausea.test(clause) && exception.test(clause))).toBe(true);
+        // An affirmative hold must never turn into an instruction not to hold.
+        const negatedHold = locale === "en"
+          ? /\b(?:do\s+not|don't|must\s+not|never)\s+(?:hold|omit|skip)\b/iu
+          : /(?:อย่า|ห้าม|ไม่ต้อง|ไม่ควร)\s*งด/u;
+        expect(clauses.some(clause => nausea.test(clause) && negatedHold.test(clause))).toBe(false);
+        const affirmativeShared = clauses.some(clause => nauseaTriggersHold.test(clause) &&
+          !negatedHold.test(clause) && (locale === "en"
+            ? /\b(?:hold|omit|skip)\s+both\s+doses\b/iu
+            : /(?:งด|ห้ามรับประทาน)[^.;\n]*ทั้ง(?:สอง|2)/u).test(clause));
+        const localException = locale === "en"
+          ? /\bunless\b|only\s+if\s+not/iu : /เว้นแต่|เฉพาะเมื่อ\s*ไม่/u;
+        expect(affirmativeShared || [...breakfast, ...bedtime].every(clause =>
+          nausea.test(clause) && localException.test(clause))).toBe(true);
       }
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
@@ -494,5 +507,52 @@ describe("FULL621755 selected withholding action and complete wording", () => {
       expect(input).toStrictEqual(before);
     }
     expect(row).toStrictEqual(saved);
+  });
+});
+
+
+describe("FULL626717 modifier-led coordinated procedure ownership", () => {
+  const fixtures: any[] = [
+    {"id":"B04-modifier-led-coordinated-procedure","finding":"B04","kind":"inline-condition","expectedClinical":"Rinse 10 mL for 30 seconds twice daily with its authored Before-08:00 limit, then perform the coordinated Spit-out action. Retain immediacy on Spit when authored; it must not detach the clock from Rinse.","source":"Rinse 10 mL for 30 seconds twice daily before 8 am and immediately spit out","sourceR5Projection":"parsed-fhir-with-course","expected":{"rinseAmount":{"value":10,"unit":"mL"},"elapsed":{"value":30,"unit":"s"},"frequency":2,"period":1,"periodUnit":"d","clock":"08:00","clockRelation":"before","secondAction":"spit","immediacy":true}},
+    {"id":"B04-bare-coordinated-procedure-control","finding":"B04","kind":"inline-condition","expectedClinical":"Rinse 10 mL for 30 seconds twice daily with its authored Before-08:00 limit, then perform the coordinated Spit-out action. Retain immediacy on Spit when authored; it must not detach the clock from Rinse.","source":"Rinse 10 mL for 30 seconds twice daily before 8 am and spit out","sourceR5Projection":"parsed-fhir-with-course","expected":{"rinseAmount":{"value":10,"unit":"mL"},"elapsed":{"value":30,"unit":"s"},"frequency":2,"period":1,"periodUnit":"d","clock":"08:00","clockRelation":"before","secondAction":"spit","immediacy":false}}
+  ];
+
+  it.each(fixtures)("$id", fixture => {
+    const original = structuredClone(fixture), parsed = parseSig(fixture.source), parsedBefore = structuredClone(parsed);
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), courseBefore = structuredClone(course);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], actions = member.syntax!.instructionGraph!.actions;
+      const rinse = actions.find(action => action.predicate.lemma === "rinse")!;
+      const spit = actions.find(action => action.predicate.lemma === "spit")!;
+      expect(rinse).toBeDefined();
+      expect(spit).toBeDefined();
+      expect(member.amounts?.[0].quantity).toMatchObject(fixture.expected.rinseAmount);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(rinse.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Duration,
+        quantity: expect.objectContaining(fixture.expected.elapsed) }));
+      const time = rinse.args.find(arg => arg.role === AdviceArgumentRole.Time)!;
+      expect(time).toMatchObject({ relation: AdviceRelation.Before, text: "8 am" });
+      expect(time.normalized).toMatch(/^08:00(?::00)?$/u);
+      if (fixture.expected.immediacy) expect(spit.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, conceptId: "immediacy"
+      }));
+      else expect(spit.args.some(arg => arg.conceptId === "immediacy")).toBe(false);
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(locale === "en" ? "30 seconds" : "30 วินาที");
+        expect(text).toContain("08:00");
+        expect(text).toMatch(locale === "en" ? /\bbefore\b/iu : /ก่อน/u);
+        expect(text).toMatch(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
+        if (fixture.expected.immediacy) expect(text).toMatch(locale === "en" ? /\bimmediately\b/iu : /ทันที/u);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(courseBefore);
+    }
+    expect(parsed).toStrictEqual(parsedBefore);
+    expect(fixture).toStrictEqual(original);
   });
 });

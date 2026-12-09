@@ -325,7 +325,7 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
 
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
-  const coding = boundaryContextCoding(boundary);
+  const coding = boundaryContextCoding(boundary, locale);
   const display = !boundary.contextCode?.text && coding?.display?.trim();
   const context = display && !instructionConceptDefinitionForWording(display, coding) &&
       !suppliedTranslation(locale, coding?._display, coding?.i18n)
