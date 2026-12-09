@@ -873,6 +873,68 @@ function isConsumedSpan(
   return firstStart === span.start && lastEnd === span.end;
 }
 
+/** Registered advice reads the actual selected condition and closed opaque
+ * coordinate alongside its Action. These are temporary coding views, never
+ * new executable arguments or Action occurrences. Indices retain exact owners. */
+export function selectedAdviceCodingFrames(
+  frames: readonly AdviceFrame[], ...contexts: readonly HpsgSynsem[]
+): readonly AdviceFrame[] | undefined {
+  let scoped: AdviceFrame[] | undefined;
+  let occurrences: ReturnType<typeof selectedActionOccurrences> | undefined;
+  const applied: { frame: AdviceFrame; predicate: object; relation: AdviceRelation }[] = [];
+  const tails = new Set<NonNullable<HpsgInstructionDirective["unresolvedCoordinationTail"]>>();
+  const positionOf = (target: AdviceFrame) => {
+    occurrences ??= selectedActionOccurrences(frames);
+    const frame = occurrences.current(target);
+    return frame ? frames.indexOf(frame) : -1;
+  };
+  const scope = (condition: {
+    frames: readonly AdviceFrame[]; predicate?: NonNullable<HpsgSynsem["cont"]["condition"]>["predicate"];
+    relation: AdviceRelation; sourceStart: number; sourceEnd: number
+  }): boolean => {
+    for (const target of condition.frames) {
+      const position = positionOf(target);
+      if (position < 0) continue;
+      const predicate = condition.predicate, frame = frames[position];
+      if (!predicate || "operator" in predicate) return false;
+      let repeated = false;
+      for (const value of applied) if (value.frame === frame && value.predicate === predicate &&
+          value.relation === condition.relation) { repeated = true; break; }
+      if (repeated) continue;
+      applied.push({ frame, predicate, relation: condition.relation });
+      scoped ??= frames.slice();
+      const previous = scoped[position];
+      scoped[position] = { ...previous, relation: condition.relation,
+        args: previous.args.concat({ ...predicate, relation: condition.relation,
+          span: predicate.span ?? { start: condition.sourceStart, end: condition.sourceEnd } }) };
+    }
+    return true;
+  };
+  for (const context of contexts) {
+    for (const condition of context.valence.instructionConditionAntecedents ?? [])
+      if (!scope(condition)) return undefined;
+    for (const value of context.cont.scopedAdministrations ?? [])
+      if (!scope(value.condition)) return undefined;
+    for (const directive of context.valence.instructionDirectives ?? []) {
+      const tail = directive.unresolvedCoordinationTail;
+      if (!tail?.closed || !tail.instruction?.text || tails.has(tail)) continue;
+      const position = positionOf(directive.frame);
+      if (position < 0) continue;
+      tails.add(tail);
+      scoped ??= frames.slice();
+      const previous = scoped[position];
+      // The selected coordinator and opaque nominal form this one constituent.
+      // Preserve its complete authored text for the registry's literal operand;
+      // the actual nominal, row and native Action remain unchanged.
+      scoped[position] = { ...previous, args: previous.args.concat({
+        ...tail.argument, text: tail.instruction.text, normalized: undefined,
+        span: tail.sourceRange
+      }) };
+    }
+  }
+  return scoped ?? frames;
+}
+
 /** Only the actual full selected Action rows receive support partitions here.
  * Local Event views and independently supplied rows keep their own authority. */
 function completeSelectedDirectiveRows(
@@ -883,7 +945,6 @@ function completeSelectedDirectiveRows(
   const rows = selected.valence.instructions, actions = selected.valence.instructionActions;
   if (!rows?.length || !actions?.length) return selected;
   let result: CanonicalAdditionalInstructionExpr[] | undefined;
-  let occurrences: ReturnType<typeof selectedActionOccurrences> | undefined;
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index], frames = row.frames;
     // An unchanged daughter already retains its lexical or earlier composed
@@ -897,38 +958,9 @@ function completeSelectedDirectiveRows(
     let current = true;
     for (const frame of frames) if (actions.indexOf(frame) < 0) { current = false; break; }
     if (!current) { if (result) result.push(row); continue; }
-    let scoped: AdviceFrame[] | undefined;
-    let unsupportedScope = false;
-    const applied: { frame: AdviceFrame; predicate: object; relation: AdviceRelation }[] = [];
-    const scope = (condition: {
-      frames: readonly AdviceFrame[]; predicate?: NonNullable<HpsgSynsem["cont"]["condition"]>["predicate"];
-      relation: AdviceRelation; sourceStart: number; sourceEnd: number
-    }) => {
-      if (!condition.frames.length) return;
-      occurrences ??= selectedActionOccurrences(actions);
-      for (const target of condition.frames) {
-        const frame = occurrences.current(target) ?? target, position = frames.indexOf(frame);
-        if (position < 0) continue;
-        const predicate = condition.predicate;
-        if (!predicate || "operator" in predicate) { unsupportedScope = true; continue; }
-        let repeated = false;
-        for (const value of applied) if (value.frame === frame && value.predicate === predicate &&
-            value.relation === condition.relation) { repeated = true; break; }
-        if (repeated) continue;
-        applied.push({ frame, predicate, relation: condition.relation });
-        scoped ??= frames.slice();
-        const previous = scoped[position];
-        scoped[position] = { ...previous, relation: condition.relation,
-          args: previous.args.concat({ ...predicate, relation: condition.relation,
-            span: predicate.span ?? { start: condition.sourceStart, end: condition.sourceEnd } }) };
-      }
-    };
-    // Coding reads the selected predicate occurrence. It does not change the
-    // Action's own arguments or infer conditional meaning from row wording.
-    for (const condition of selected.valence.instructionConditionAntecedents ?? []) scope(condition);
-    for (const value of selected.cont.scopedAdministrations ?? []) scope(value.condition);
-    if (unsupportedScope) { if (result) result.push(row); continue; }
-    const next = partitionSelectedAdviceInstruction(row, locale, scoped ?? frames);
+    const scoped = selectedAdviceCodingFrames(frames, selected);
+    if (!scoped) { if (result) result.push(row); continue; }
+    const next = partitionSelectedAdviceInstruction(row, locale, scoped);
     if (!result && (next.length !== 1 || next[0] !== row)) result = rows.slice(0, index);
     if (result) for (const value of next) result.push(value);
   }

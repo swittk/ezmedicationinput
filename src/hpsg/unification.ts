@@ -2,7 +2,7 @@ import { composeAdministrationTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
-import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
+import { completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
@@ -614,9 +614,13 @@ function composeMaterialReferenceInstructions(
   }) : instructions;
   // The witness is licensed before provider labels are installed. Neither
   // requested locale nor its translations can change its ownership or polarity.
-  for (const definition of matchComposedAdviceCodings(actions)) {
+  const codingFrames = selectedAdviceCodingFrames(actions, left, right) ?? actions;
+  const supportingOccurrences: AdviceFrame[][] = [];
+  const definitions = matchComposedAdviceCodings(codingFrames, locale, supportingOccurrences);
+  for (let definitionIndex = 0; definitionIndex < definitions.length; definitionIndex++) {
+    const definition = definitions[definitionIndex];
     if (!definition.coding) continue;
-    const witness = composedCodedAdviceActions(actions, definition.coding);
+    const witness = supportingOccurrences[definitionIndex].map(frame => actions[codingFrames.indexOf(frame)]);
     const referenced = bindings?.some(binding => witness.indexOf(binding.original) >= 0 && witness.some(frame =>
       binding.opposite.some(value => selectedActionOrigin(value) === selectedActionOrigin(frame))));
     const complemented = complement && witness.some(frame =>
@@ -654,8 +658,16 @@ function composeMaterialReferenceInstructions(
     const candidate: HpsgInstructionFeature = { text: definition.text, frames };
     const covered = rows?.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum &&
       instructionRefines(candidate, row));
-    if (!covered || covered.length < 2 || !frames.every(frame => covered.some(row =>
-        row.frames?.some(value => selectedActionOrigin(value) === selectedActionOrigin(frame))))) continue;
+    const codedSupport = codingFrames !== actions ? rows?.filter(row => row.coding && row.frames?.length &&
+      row.frames.every(frame => frames.indexOf(frame) >= 0) &&
+      composedCodedAdviceActions(codingFrames, row.coding, locale).length > 0) : undefined;
+    if (!covered?.length || covered.length + (codedSupport?.length ?? 0) < 2 ||
+        !frames.every(frame => covered.some(row => row.frames?.indexOf(frame)! >= 0) ||
+          codedSupport?.some(row => row.frames?.indexOf(frame)! >= 0))) continue;
+    if (codingFrames !== actions) {
+      candidate.coding = { ...definition.coding, i18n: definition.i18n };
+      if (definition.i18n) candidate.i18n = definition.i18n;
+    }
     candidate.attachment = covered.some(row => row.attachment === "independent") ? "independent" : "administration";
     for (const row of covered) candidate.evidence = appendUniqueStructured(candidate.evidence, row.evidence);
     const replacements: HpsgInstructionFeature[] = [];
@@ -1628,18 +1640,29 @@ function scopedInstruction(
   condition: HpsgConditionFeature,
   target: HpsgSynsem
 ): HpsgInstructionFeature[] | undefined {
-  // The selected condition owns these action daughters regardless of their
-  // surface normalization. Keep unrelated or unframed instructions separate.
+  // Scope owns exact selected Action occurrences and their closed opaque
+  // coordinate daughters. An unrelated unframed row remains independent.
+  const occurrences = selectedActionOccurrences(target.valence.instructionActions ?? condition.frames);
+  const ownedFrames = new Set<AdviceFrame>();
+  for (const frame of condition.frames) {
+    const current = occurrences.current(frame);
+    if (current) ownedFrames.add(current);
+  }
+  const opaqueRows = new Set<HpsgInstructionFeature>();
+  for (const directive of target.valence.instructionDirectives ?? []) {
+    const tail = directive.unresolvedCoordinationTail;
+    const owner = occurrences.current(directive.frame);
+    if (tail?.closed && tail.instruction && owner && ownedFrames.has(owner))
+      opaqueRows.add(tail.instruction);
+  }
   let hasOwnedInstruction = false;
   let evidence: HpsgInstructionFeature["evidence"];
   const targetInstructions = (target.valence.instructions ?? []).filter(instruction => {
-    const owned = instruction.frames?.length && instruction.frames.every(frame =>
-      condition.frames.some(selected =>
-        selected.predicate.lemma === frame.predicate.lemma &&
-        selected.polarity === frame.polarity &&
-        selected.span.start <= frame.span.start && frame.span.end <= selected.span.end
-      )
-    );
+    const owned = opaqueRows.has(instruction) || instruction.frames?.length &&
+      instruction.frames.every(frame => {
+        const current = occurrences.current(frame);
+        return Boolean(current && ownedFrames.has(current));
+      });
     if (owned) {
       hasOwnedInstruction = true;
       if (instruction.evidence?.length)
