@@ -1295,11 +1295,14 @@ function combineEventLeftWithClinicalRight(
       // value retains the original nominal source. Later Time completion reads
       // this selected phrase extent rather than only the noun's extent.
       const first = context.tokens[right.span.start].sourceStart;
+      // The complete Calendar vector owns every selected weekday. A trailing
+      // relation marker remains its own daughter outside that Time extent.
+      const calendarEnd = Math.max(...calendarConstraints.map(value => value.sourceRange.end));
       const synsem: HpsgSynsem = { ...calendar, valence: { ...calendar.valence,
         temporal: { ...calendar.valence.temporal, constraints: calendarConstraints.map(value =>
           value.sourceRange.start === first ? { ...value, sourceRange: {
             start: context.tokens[left.span.start].sourceStart,
-            end: context.tokens[right.span.end - 1].sourceEnd
+            end: calendarEnd
           } } : value) } } };
       const type = "head-marker-phrase";
       const fs = combineSignFeatureStructures(left.fs, right.fs, type, "right", synsem);
