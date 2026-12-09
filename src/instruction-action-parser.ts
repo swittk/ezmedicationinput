@@ -5695,8 +5695,12 @@ export function instructionActionLexicalCandidates(
     // A coordinator cannot begin an unregistered direct nominal with no left
     // member. Retain its separate opaque-tail alternative before closing the
     // bare head below; a complete configured nominal keeps its own precedence.
-    const leadingCoordination = !wholeNominal && argumentStart < end
-      ? coordinationConnectorKind(key(parts[argumentStart])) : "unknown";
+    // The connector construction admits punctuation plus an overt coordinator
+    // as one linker. The same linker cannot become this head's direct Object.
+    const leadingCoordinationStart = !wholeNominal && argumentStart + 1 < end &&
+      key(parts[argumentStart]) === "," ? argumentStart + 1 : argumentStart;
+    const leadingCoordination = !wholeNominal && leadingCoordinationStart < end
+      ? coordinationConnectorKind(key(parts[leadingCoordinationStart])) : "unknown";
     const primaryAmount = !wholeNominal && leadingCoordination === "unknown" && definitionCanRepresentPrimaryAdministration(definition)
       ? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
@@ -5914,10 +5918,10 @@ export function instructionActionLexicalCandidates(
          /^[,;:]$/u.test(key(parts[end - 1])))) end--;
     let unresolvedCoordinationTail: HpsgInstructionDirective["unresolvedCoordinationTail"];
     if (leadingCoordination !== "unknown") {
-      const argument = argumentStart + 1 < end
-        ? argumentFromParts(parts, argumentStart + 1, end, sourceText, undefined, options) : undefined;
+      const argument = leadingCoordinationStart + 1 < end
+        ? argumentFromParts(parts, leadingCoordinationStart + 1, end, sourceText, undefined, options) : undefined;
       if (argument?.role === AdviceArgumentRole.Object && !argument.relation && !hasAdviceArgumentFacts(argument))
-        unresolvedCoordinationTail = { argument: { ...argument, span: rangeFor(parts, argumentStart + 1, end, 0) },
+        unresolvedCoordinationTail = { argument: { ...argument, span: rangeFor(parts, leadingCoordinationStart + 1, end, 0) },
           coordination: leadingCoordination, sourceRange: rangeFor(parts, argumentStart, end, 0) };
       // The coordinator and its nominal never become this head's direct Object.
       end = argumentStart;
