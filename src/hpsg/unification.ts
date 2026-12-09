@@ -562,8 +562,8 @@ function composeMaterialReferenceInstructions(
   let selected = actions;
   for (let index = 0; index < actions.length; index++) {
     const frame = actions[index];
-    if (!frame.args.some(argument => argument.role === AdviceArgumentRole.Object &&
-        !argument.conceptId && !argument.coding && !argument.quantity)) continue;
+    // The shared proof handles both an authored reference and omitted material.
+    // The latter retains its empty argument position rather than a new Object.
     const origin = selectedActionOrigin(frame);
     const inLeft = leftActions.some(value => selectedActionOrigin(value) === origin);
     const inRight = rightActions.some(value => selectedActionOrigin(value) === origin);
@@ -732,7 +732,9 @@ function closesSelectedTemporalCoordination(
   left: HpsgSynsem, right: HpsgSynsem,
   marker: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>,
   clocks: NonNullable<HpsgSynsem["valence"]["temporal"]>["clocks"],
-  events: NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]
+  events: NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"],
+  eventSelections: HpsgSynsem["valence"]["eventSelections"],
+  actions: HpsgSynsem["valence"]["instructionActions"]
 ): boolean {
   const range = marker.sourceRange, a = left.valence.temporal, b = right.valence.temporal;
   if (!range || marker.coordination !== "conjunction" ||
@@ -754,10 +756,37 @@ function closesSelectedTemporalCoordination(
   if (selected.length !== daughters.length || !selected.every(value => daughters.some(daughter =>
       value.sourceRange.start === daughter.sourceRange.start && value.sourceRange.end === daughter.sourceRange.end)))
     return false;
-  const owner = selected[0].owner, scope = selected[0].selectedScope;
-  return selected.every(value => value.selectedScope === scope &&
-    (value.owner ? selectedActionOrigin(value.owner) : undefined) ===
-      (owner ? selectedActionOrigin(owner) : undefined));
+  const occurrences = selectedActionOccurrences(actions ?? []);
+  let owner: AdviceFrame | undefined, scope: "administration" | "procedure" | undefined;
+  for (let index = 0; index < selected.length; index++) {
+    const value = selected[index];
+    let nextOwner = value.owner, nextScope = value.selectedScope;
+    if ("event" in value && value.administration && !nextOwner) {
+      // Executable Event anchors retain the actual administration object, while
+      // their selected Event owns the Action. Follow that projection, not a
+      // matching text/span or merely the lexical origin of another occurrence.
+      if (nextScope && nextScope !== "administration") return false;
+      let found = false;
+      for (const event of eventSelections ?? []) {
+        if (event.representation !== "schedule" || event.administration !== value.administration ||
+            !event.timing?.anchors?.some(anchor =>
+              anchor.event === value.event && anchor.sourceRange === value.sourceRange)) continue;
+        const current = event.owner && occurrences.current(event.owner);
+        if (!current || found && nextOwner !== current) return false;
+        nextOwner = current;
+        nextScope = "administration";
+        found = true;
+      }
+      if (!found) return false;
+    }
+    if (nextOwner) {
+      nextOwner = occurrences.current(nextOwner);
+      if (!nextOwner) return false;
+    }
+    if (index === 0) { owner = nextOwner; scope = nextScope; }
+    else if (nextOwner !== owner || nextScope !== scope) return false;
+  }
+  return true;
 }
 
 /** Actual authored Time and another selected Event complement share a conjunction
@@ -2858,7 +2887,8 @@ function unifyClinicalAdjunctsAndCoordination(
   );
   if (coordinationMarker === undefined &&
       left.cont.coordinationMarker && right.cont.coordinationMarker) return undefined;
-  if (coordinationMarker && closesSelectedTemporalCoordination(left, right, coordinationMarker, clocks, eventAnchors))
+  if (coordinationMarker && closesSelectedTemporalCoordination(
+      left, right, coordinationMarker, clocks, eventAnchors, eventSelections, instructionActions))
     coordinationMarker = undefined;
   let closedTemporalDelimiter: TextRange | undefined;
   if (coordinationMarker && closesInstructionEventCoordination(left, right, coordinationMarker, eventSelections)) {

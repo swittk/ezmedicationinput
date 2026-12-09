@@ -1096,16 +1096,27 @@ function framesShareMaterialReferent(
   });
 }
 
-/** Bind only a reference whose complete medication antecedent is among the
- * actual selected daughters. Locale contributes wording after that same proof;
- * original arguments and provider records remain untouched. */
+/** Bind a reference or omitted object only when its complete medication
+ * antecedent is among the actual selected daughters. Omitted material keeps
+ * the actual argument array; locale adds wording only to an authored reference. */
 export function boundAdviceMaterialReferenceArguments(
   frame: AdviceFrame, allFrames: readonly AdviceFrame[], locale?: string,
   antecedents: readonly AdviceFrame[] = allFrames
 ): AdviceArgument[] | undefined {
   const reference = materialReferent(frame);
-  const registered = reference && registeredMedicationMaterialReference(reference);
-  if (!reference || !registered || !antecedents.some(candidate =>
+  if (!reference) {
+    // The existing ordered shared-referent proof also licenses an omitted
+    // object. Do not manufacture an argument or infer identity from two verbs.
+    for (const candidate of antecedents) {
+      if (candidate === frame) continue;
+      const material = materialReferent(candidate);
+      if (material && completeMedicationMaterial(material) &&
+          framesShareMaterialReferent(candidate, frame, allFrames)) return frame.args;
+    }
+    return undefined;
+  }
+  const registered = registeredMedicationMaterialReference(reference);
+  if (!registered || !antecedents.some(candidate =>
       candidate !== frame && framesShareMaterialReferent(candidate, frame, allFrames))) return undefined;
   const labels = (locale ? getAdviceLocaleAdapter(locale).medicationConditions
     ?.medicationTargetReferences?.get(normalizeLoosePhraseKey(reference.text)) : undefined) ?? registered;
