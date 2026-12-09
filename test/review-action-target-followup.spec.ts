@@ -8,6 +8,7 @@ import {
 } from "../src/index";
 
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { canonicalChoiceSelected } from "../src/canonical/course";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
@@ -1004,17 +1005,35 @@ describe("FULL621209 selected Time and complement preservation", () => {
   it("already retains neutral meal advice with the explicitly selected sublingual route", () => {
     const parsed = parseSig("Take 1 tablet sublingually with or after food");
     for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
-      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
-      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: "37839007" }));
-      expect(member.additionalInstructions).toContainEqual(expect.objectContaining({
-        text: "With or after food", coding: expect.arrayContaining([expect.objectContaining({ code: "311504000" })])
-      }));
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["C"], ["PC"]]);
+      expect(members[0].choice).toBeDefined();
+      expect(members[1].choice).toBeDefined();
+      expect(members[0].choice!.groupId).toBe(members[1].choice!.groupId);
+      expect(members[0].choice!.branchId).not.toBe(members[1].choice!.branchId);
+      for (const member of members) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: "37839007" }));
+        expect(member.additionalInstructions).toContainEqual(expect.objectContaining({
+          text: "With or after food", coding: expect.arrayContaining([expect.objectContaining({ code: "311504000" })])
+        }));
+        expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+        expect(member.schedule?.recurrence?.period).toBeUndefined();
+        expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+        const choice = member.choice!;
+        expect(members.filter(other => canonicalChoiceSelected(other.choice,
+          { [choice.groupId]: choice.branchId }))).toEqual([member]);
+      }
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("1 tablet sublingually. With or after food.");
+      expect(en).toMatch(/^Choose one: /u);
+      expect(en).toContain("1 tablet sublingually");
+      expect(en).toContain("With or after food.");
       expect(en).not.toContain("Take with or after food");
-      expect(th).toContain("1 เม็ด ใต้ลิ้น. พร้อมหรือหลังอาหาร.");
+      expect(th).toMatch(/^เลือกอย่างใดอย่างหนึ่ง: /u);
+      expect(th).toContain("1 เม็ด ใต้ลิ้น");
+      expect(th).toContain("พร้อมหรือหลังอาหาร.");
       expect(th).not.toContain("รับประทานพร้อมหรือหลังอาหาร");
       expect(input).toStrictEqual(before);
     }

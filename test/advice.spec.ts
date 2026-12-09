@@ -31,7 +31,7 @@ import {
   type AdviceFrame, type CanonicalSigClause, type CanonicalInstructionGraph, type FhirR6DosageInstruction, type ParseOptions, type MedicationInstructionActionInput
 } from "../src/types";
 import type { CanonicalCourse } from "../src/canonical/course";
-import { administrationHasAmountFacts } from "../src/canonical/course";
+import { administrationHasAmountFacts, canonicalChoiceSelected } from "../src/canonical/course";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { conditionToR6 } from "../src/dosage-course";
 
@@ -3903,19 +3903,38 @@ describe("registered meal alternatives retain selected administration wording", 
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {
         const saved = JSON.stringify(input), course = importCanonicalCourse(input);
         const members = course.stages.flatMap(stage => stage.administrations);
-        expect(members).toHaveLength(1);
-        expect(members[0].amounts).toMatchObject([{ quantity: { value: 4, unit: "U" } }]);
-        expect(members[0].method?.coding?.[0]).toMatchObject({ system: SNOMED_SYSTEM, code: "740685003" });
-        expect(members[0].route).toBeUndefined();
-        expect(members[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
-        expect(members[0].additionalInstructions).toHaveLength(1);
-        expect(members[0].additionalInstructions?.[0].coding?.[0]).toMatchObject({
-          system: SNOMED_SYSTEM, code: "311504000", display: "With or after food"
-        });
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-          .toBe("Inject 4 U. With or after food.");
-        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-          .toBe("ฉีดครั้งละ 4 ยูนิต. พร้อมหรือหลังอาหาร.");
+        expect(members).toHaveLength(2);
+        expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual(
+          timing === "after or with meals" ? [["PC"], ["C"]] : [["C"], ["PC"]]);
+        expect(members[0].choice).toBeDefined();
+        expect(members[1].choice).toBeDefined();
+        expect(members[0].choice!.groupId).toBe(members[1].choice!.groupId);
+        expect(members[0].choice!.branchId).not.toBe(members[1].choice!.branchId);
+        for (const member of members) {
+          expect(member.amounts).toMatchObject([{ quantity: { value: 4, unit: "U" } }]);
+          expect(member.method?.coding?.[0]).toMatchObject({ system: SNOMED_SYSTEM, code: "740685003" });
+          expect(member.route).toBeUndefined();
+          expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+          expect(member.schedule?.recurrence?.period).toBeUndefined();
+          expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+          expect(member.additionalInstructions).toHaveLength(1);
+          expect(member.additionalInstructions?.[0].coding?.[0]).toMatchObject({
+            system: SNOMED_SYSTEM, code: "311504000", display: "With or after food"
+          });
+          const choice = member.choice!;
+          expect(members.filter(other => canonicalChoiceSelected(other.choice,
+            { [choice.groupId]: choice.branchId }))).toEqual([member]);
+        }
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).toMatch(/^Choose one: /u);
+        expect(en).toContain("Inject 4 U");
+        expect(en).toContain("With or after food.");
+        expect(en).not.toContain("Take");
+        expect(th).toMatch(/^เลือกอย่างใดอย่างหนึ่ง: /u);
+        expect(th).toContain("ฉีดครั้งละ 4 ยูนิต");
+        expect(th).toContain("พร้อมหรือหลังอาหาร.");
+        expect(th).not.toContain("รับประทาน");
         expect(course.instruction).toBe(source);
         expect(JSON.stringify(input)).toBe(saved);
       }
@@ -3933,22 +3952,44 @@ describe("registered meal alternatives retain selected administration wording", 
       JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const saved = JSON.stringify(input), course = importCanonicalCourse(input);
-      const member = course.stages[0].administrations[0];
-      expect(member.route?.coding?.[0].code).toBe(RouteCode["Subcutaneous route"]);
-      expect(member.amounts).toMatchObject([{ quantity: { value: 4, unit: "U" } }]);
-      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-      expect(member.schedule?.recurrence?.anchors ?? []).toEqual([]);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["PC"], ["C"]]);
+      expect(members[0].choice).toBeDefined();
+      expect(members[1].choice).toBeDefined();
+      expect(members[0].choice!.groupId).toBe(members[1].choice!.groupId);
+      expect(members[0].choice!.branchId).not.toBe(members[1].choice!.branchId);
+      expect(() => nextDueDoses(input, query))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      for (const [index, member] of members.entries()) {
+        expect(member.route?.coding?.[0].code).toBe(RouteCode["Subcutaneous route"]);
+        expect(member.amounts).toMatchObject([{ quantity: { value: 4, unit: "U" } }]);
+        expect(member.method?.coding?.[0]).toMatchObject({ system: SNOMED_SYSTEM, code: "740685003" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+        expect(member.additionalInstructions?.[0].coding?.[0]).toMatchObject({
+          system: SNOMED_SYSTEM, code: "311504000", display: "With or after food"
+        });
+        const choice = member.choice!;
+        const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(members.filter(other => canonicalChoiceSelected(other.choice, selected.alternativeChoices))).toEqual([member]);
+        const clock = ["17:45", "13:15"][index];
+        expect(nextDueDoses(input, selected)).toEqual([
+          "2027-01-01T" + clock + ":00+00:00", "2027-01-02T" + clock + ":00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 8, unit: "[iU]", quantityKind: "scheduled" });
+      }
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/^Choose one: /u);
       expect(en).toContain("With or after food.");
       expect(en).not.toContain("Take");
+      expect(th).toMatch(/^เลือกอย่างใดอย่างหนึ่ง: /u);
       expect(th).toContain("พร้อมหรือหลังอาหาร.");
       expect(th).not.toContain("รับประทาน");
-      expect(nextDueDoses(input, query)).toEqual([
-        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
-      ]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 8, unit: "[iU]", quantityKind: "scheduled" });
       expect(JSON.stringify(input)).toBe(saved);
     }
     expect(JSON.stringify(parsed)).toBe(snapshot);
@@ -3960,10 +4001,34 @@ describe("registered meal alternatives retain selected administration wording", 
       JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const saved = JSON.stringify(input);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Take 1 tablet orally. Take with or after food.");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("รับประทานครั้งละ 1 เม็ด. รับประทานพร้อมหรือหลังอาหาร.");
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["PC"], ["C"]]);
+      expect(members[0].choice).toBeDefined();
+      expect(members[1].choice).toBeDefined();
+      expect(members[0].choice!.groupId).toBe(members[1].choice!.groupId);
+      expect(members[0].choice!.branchId).not.toBe(members[1].choice!.branchId);
+      for (const member of members) {
+        expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        expect(member.route?.coding?.[0].code).toBe(RouteCode["Oral route"]);
+        expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+        expect(member.schedule?.recurrence?.period).toBeUndefined();
+        expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+        expect(member.additionalInstructions?.[0].coding?.[0]).toMatchObject({
+          system: SNOMED_SYSTEM, code: "311504000", display: "With or after food"
+        });
+        const choice = member.choice!;
+        expect(members.filter(other => canonicalChoiceSelected(other.choice,
+          { [choice.groupId]: choice.branchId }))).toEqual([member]);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/^Choose one: /u);
+      expect(en).toContain("Take 1 tablet orally");
+      expect(en).toContain("Take with or after food.");
+      expect(th).toMatch(/^เลือกอย่างใดอย่างหนึ่ง: /u);
+      expect(th).toContain("รับประทานครั้งละ 1 เม็ด");
+      expect(th).toContain("รับประทานพร้อมหรือหลังอาหาร.");
       expect(JSON.stringify(input)).toBe(saved);
     }
   });

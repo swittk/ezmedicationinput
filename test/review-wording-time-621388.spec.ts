@@ -578,8 +578,8 @@ describe("FULL626717 per-option authored date exclusions", () => {
     const isChoice = fixture.id === "B12-date-exclusion-per-option";
     if (isChoice) {
       expect(parsed.items?.map(item => item.shortText)).toEqual([
-        "1 tab PO 30 minutes before breakfast except 2026-01-09",
-        "1 tab PO 1 hour after breakfast except 2026-01-09"
+        "1 tab PO 30 minutes before breakfast except 2026-01-09.",
+        "1 tab PO 1 hour after breakfast except 2026-01-09."
       ]);
       expect(parsed.items?.map(item => item.longText)).toEqual([
         "Take 1 tablet orally 30 minutes before breakfast except 2026-01-09.",

@@ -1597,8 +1597,12 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   bodySiteObject: renderBodySiteObject,
   bodySiteDisplay: featureDisplayText,
   bodySiteNominalModifiers: applyBodySiteNominalModifiersEnglish,
-  bodySiteLaterality: (text, laterality) => laterality === "both"
-    ? `both ${pluralizeBodySiteText(text)}` : `${laterality} ${text}`,
+  bodySiteLaterality: (text, laterality) => {
+    if (laterality === "both") return `both ${pluralizeBodySiteText(text)}`;
+    // Selected wording may own its article; laterality belongs after it.
+    const article = /^the\s+/iu.exec(text)?.[0] ?? "";
+    return `${article}${laterality} ${text.slice(article.length)}`;
+  },
   bodySiteSpatialText(relation, target, kind) {
     const direct = kind === "modifier" ? relation === "above" || relation === "below"
       : ["above", "around", "behind", "below", "beneath", "between", "inside", "near", "outside", "under"].indexOf(relation) >= 0;

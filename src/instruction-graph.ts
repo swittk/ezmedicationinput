@@ -3567,19 +3567,32 @@ function instructionGraphCondition(
   if (sourceReplayed) {
     // Only the selected replay can cover a source-scoped edge. An argument
     // retained in the frame is not evidence that its canonical renderer used it.
-    if (relation.span && target.span.start <= relation.span.start &&
-        relation.span.end <= target.span.end) return undefined;
-    if (!relation.span && relation.condition && "operator" in relation.condition) {
+    let sourceCovered = Boolean(relation.span && target.span.start <= relation.span.start &&
+      relation.span.end <= target.span.end);
+    if (!sourceCovered && !relation.span && relation.condition && "operator" in relation.condition) {
       const condition = relation.condition;
       const groups = inlineInstructionConditionGroups(target, undefined, undefined, undefined, sourceLocale);
-      if (groups?.some(group => group.kind === relation.kind && group.authoredBody !== undefined &&
-          selectedConditionCoversInlineGroup(condition, group.arguments, relation.kind, group.authoredBody, sourceLocale)))
-        return undefined;
+      sourceCovered = Boolean(groups?.some(group => group.kind === relation.kind && group.authoredBody !== undefined &&
+        selectedConditionCoversInlineGroup(condition, group.arguments, relation.kind, group.authoredBody, sourceLocale)));
     }
-    if (!relation.span && target.relation === relation.kind) {
+    if (!sourceCovered && !relation.span && target.relation === relation.kind) {
       const body = conditionRelationBody(relation.text ?? "", relation.kind);
-      if (body && target.args.some(arg =>
-          arg.role === AdviceArgumentRole.Free && arg.text.trim() === body)) return undefined;
+      sourceCovered = Boolean(body && target.args.some(arg =>
+        arg.role === AdviceArgumentRole.Free && arg.text.trim() === body));
+    }
+    if (sourceCovered) {
+      const condition = relation.condition;
+      if (!condition || !("operator" in condition) || !instructionConditionHasMeasurement(condition)) return undefined;
+      // Source replay retains the authored label, not the live comparison tree.
+      // Emit that tree once beside it; only an identical full body is redundant.
+      const measured = realizeCodedCondition(condition, targetLocale);
+      const body = conditionRelationBody(relation.text ?? "", relation.kind);
+      return measured && measured !== body ? {
+        text: "(" + measured + ")",
+        position: "post",
+        start: relation.span?.start ?? target.span.end,
+        imperative: !target.modality && target.polarity !== AdvicePolarity.Negate
+      } : undefined;
     }
   }
   let selectedInlineBody: string | undefined;

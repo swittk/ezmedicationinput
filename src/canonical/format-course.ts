@@ -352,7 +352,8 @@ function treatmentBoundaryRangeText(
 /** Select the actual display label before falling back to a code identifier. */
 export function boundaryContextCoding(boundary: CanonicalBoundary | undefined, locale?: string): FhirCoding | undefined {
   let fallback: FhirCoding | undefined;
-  for (const coding of boundary?.contextCode?.coding ?? []) {
+  const codings: readonly FhirCoding[] = boundary?.contextCode?.coding ?? [];
+  for (const coding of codings) {
     if (coding.display?.trim() || getPrimitiveTranslation(coding._display, locale) ||
         localizedValue(coding.i18n, locale)) return coding;
     if (!fallback && coding.code?.trim()) fallback = coding;

@@ -1695,13 +1695,16 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           } else if (prefix.complete && prefix.clause.route && !prefix.hasHead && !prefix.hasSchedule && !prefix.prn) {
             proposals.push(keep('structure.route-complement', 500, 'left.typed-route-only', true));
           } else {
-            // An infusion's volume and rate can be comma-separated arguments
-            // of one administration. The existing complete HPSG probe owns
-            // that interpretation and is reused for the resulting segment.
+            // A dose can be followed by its rate or a relative event complement.
+            // Keep the relative event's internal coordination in the existing
+            // bounded probe; the complete whole must retain the same dose.
+            const relative = eventOffsetQuantityAt({ tokens, options }, site.rightIndex);
+            const complementEnd = relative && MEAL_RELATION_BY_TOKEN.has(lexeme(tokens[relative.next]))
+              ? Math.max(end, probeEnd(site.rightIndex, true)) : end;
             const suffix = (prefix.method || prefix.clause.route) && (prefix.clause.dose?.value !== undefined || prefix.clause.dose?.range)
-              ? evidence.probe(right.sourceStart, end) : undefined;
+              ? evidence.probe(right.sourceStart, complementEnd) : undefined;
             const full = suffix && !suffix.clause.dose && !suffix.method && !suffix.prn
-              ? evidence.probe(start, end) : undefined;
+              ? evidence.probe(start, complementEnd) : undefined;
             const sameDose = full?.complete &&
               full.clause.dose?.value === prefix.clause.dose?.value &&
               full.clause.dose?.range?.low === prefix.clause.dose?.range?.low &&

@@ -1265,7 +1265,13 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // Native source ownership preserves directions beside independent advice.
   // Unverified roundtrip inputs already take that path in sourceDisplayEdit;
   // verified source mode retains the existing graph-source replay below.
-  if (!primary && !dosage.method && dosage.text?.trim() && options?.realizationMode !== "roundtrip") return true;
+  // A companion-only translation has no scalar source for roundtrip replay.
+  // The native owner selects it without inventing administration facts.
+  if (!primary && !dosage.method &&
+      (dosage.text?.trim()
+        ? options?.realizationMode !== "roundtrip"
+        : dosage._text && getPrimitiveTranslation(
+          dosage._text, resolveSigWordingLocale(options?.locale, options?.i18n)))) return true;
   if (primary?.extension?.some(extension => extension.url === R5_EXPRESSION_SLOT_SOURCE_URL)) return true;
   if ((dosage.doseAndRate?.length ?? 0) > 1 || hasAmountRole(primary?.type)) return true;
   if ((primary?.rateQuantity || primary?.rateRatio || primary?.rateRange || primary?.doseExpression || primary?.rateExpression) &&

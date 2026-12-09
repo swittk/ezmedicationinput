@@ -1325,7 +1325,10 @@ export interface ClinicalDurationMatch {
   unit: FhirPeriodUnit;
   unitSurface: string;
   comparator?: CanonicalScheduleExpr["administrationDurationComparator"];
-  range?: CanonicalScheduleExpr["administrationDurationRange"];
+  range?: {
+    low: { value: number; unit: FhirPeriodUnit };
+    high: { value: number; unit: FhirPeriodUnit };
+  };
   end: number;
 }
 

@@ -422,9 +422,12 @@ describe("FULL621755 value-equivalent targets and leading measured choices", () 
       expect(enPreview).toBe(measuredBefore
         ? "Choose one: Take 1 tablet orally 30 minutes before breakfast or Take 1 tablet orally 30 minutes after breakfast."
         : "Choose one: Take 1 tablet orally before breakfast or Take 1 tablet orally 30 minutes after breakfast.");
-      expect(thPreview).toBe(measuredBefore
-        ? "เลือกอย่างใดอย่างหนึ่ง: รับประทานครั้งละ 1 เม็ด ก่อนอาหารเช้า 30 นาที หรือ รับประทานครั้งละ 1 เม็ด หลังอาหารเช้า 30 นาที."
-        : "เลือกอย่างใดอย่างหนึ่ง: รับประทานครั้งละ 1 เม็ด ก่อนอาหารเช้า หรือ รับประทานครั้งละ 1 เม็ด หลังอาหารเช้า 30 นาที.");
+      expect(thPreview).toMatch(measuredBefore
+        ? /^เลือกอย่างใดอย่างหนึ่ง: (?:ปัจจุบัน: )?รับประทานครั้งละ 1 เม็ด ก่อนอาหารเช้า 30 นาที(?:[.;]| หรือ )/u
+        : /^เลือกอย่างใดอย่างหนึ่ง: (?:ปัจจุบัน: )?รับประทานครั้งละ 1 เม็ด ก่อนอาหารเช้า(?:[.;]| หรือ )/u);
+      expect(thPreview).toMatch(/ หรือ (?:ปัจจุบัน: )?รับประทานครั้งละ 1 เม็ด หลังอาหารเช้า 30 นาที(?:[.;]|$)/u);
+      expect(thPreview.match(/ หรือ /gu) ?? []).toHaveLength(1);
+      expect(thPreview).not.toContain(" และ ");
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(saved);

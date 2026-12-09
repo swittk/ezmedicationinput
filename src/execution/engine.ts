@@ -4487,10 +4487,12 @@ function scheduleTreatmentRelativeCourse(
           // The group owns one allowance through unrelated global stage cuts.
           // This map is local to a complete course cycle; only an explicitly
           // repeated stage opens another occurrence within that cycle.
-          const group = `${shared.groupId}:${stageRepeatsSharedAllowance(stage) ? window.start.getTime() : 0}`;
+          const maximum = repeatOccurrenceCap(originalRepeat!);
+          // A count-free continuation keeps its shared policy identity without
+          // reusing the preceding phase's finite occurrence allowance.
+          const group = `${shared.groupId}:${maximum === undefined ? "unbounded" : "finite"}:${stageRepeatsSharedAllowance(stage) ? window.start.getTime() : 0}`;
           let allowance = sharedCounts?.get(group);
           if (!allowance) {
-            const maximum = repeatOccurrenceCap(originalRepeat!);
             allowance = { remaining: maximum === undefined ? undefined :
               Math.max(0, maximum - Math.floor(options.priorCount ?? 0)),
               key: `shared:${shared.groupId}`, members: [] };
@@ -5522,9 +5524,8 @@ function chronologicalRepeatedEvents(
   };
   // Without dated events, finite members own their complete windows. The
   // next prelude is needed only for an unbounded fence or another cycle.
-  const deferOpening = !until && !quantityEstimation &&
-    !!(options as PhaseCountOptions).initialStageCompletion &&
-    !course.stages.some(stage => stage.administrations.some(member => member.schedule?.explicitEvents?.length));
+  const openDeferredCycle = !until && !quantityEstimation
+    ? deferredRepeatedCycleOpening(course, options, zone) : undefined;
   let cycleStart = anchor,
     cycleIndex = 0;
   while (
@@ -5534,19 +5535,11 @@ function chronologicalRepeatedEvents(
     const next = advance?.(cycleStart);
     if (advance && (!next || next <= cycleStart)) break;
     const nextWithinQuery = !next || !until || next.getTime() + cycleLead < until.getTime();
-    const deferNext = deferOpening && !!advance && nextWithinQuery;
-    const openingOptions = options, openingIndex = cycleIndex;
-    let nextOptions = deferNext ? undefined : advance && nextWithinQuery
+    const opening = advance && nextWithinQuery ? openDeferredCycle?.(options, next!, cycleIndex) : undefined;
+    const nextOptions = opening ? undefined : advance && nextWithinQuery
       ? advanceInitialStageCompletion(options, next!, course, cycleIndex) : options;
-    let executionEnd = next && repeatedCycleExecutionEnd(course, cycleIndex, next, zone,
-      options, nextOptions ?? options, nextWithinQuery && !deferNext);
-    const resolveNextEnd = deferNext ? () => {
-      if (!nextOptions) {
-        nextOptions = advanceInitialStageCompletion(openingOptions, next!, course, openingIndex);
-        executionEnd = repeatedCycleExecutionEnd(course, openingIndex, next!, zone, openingOptions, nextOptions);
-      }
-      return executionEnd!;
-    } : undefined;
+    const executionEnd = opening?.executionEnd ?? (next && repeatedCycleExecutionEnd(
+      course, cycleIndex, next, zone, options, nextOptions ?? options, nextWithinQuery));
     const sourceClock = repeatedCycleWallClock(calendar, firstClock, cycleStart, zone);
     scheduleTreatmentRelativeCourse(
       singleCycle,
@@ -5566,13 +5559,13 @@ function chronologicalRepeatedEvents(
       context,
       from,
       until,
-      resolveNextEnd
+      opening?.resolveEnd
     );
     drain(next ? next.getTime() + cycleLead : until?.getTime() ?? Number.POSITIVE_INFINITY);
     if (!next || results.length >= resultLimit) break;
-    resolveNextEnd?.();
+    opening?.resolveEnd();
     cycleStart = next;
-    options = nextOptions!;
+    options = opening?.nextOptions ?? nextOptions!;
     cycleIndex++;
   }
   if (results.length < resultLimit) drain(until?.getTime() ?? Number.POSITIVE_INFINITY);
@@ -5669,25 +5662,17 @@ function scheduleRepeatedCourse(
   // count. One future result cannot cap a two-year course at 366 cycles.
   const maxCycles = Math.min(positiveInteger(course.cycleCount) ?? Infinity,
     Math.max(366, limit * 366, historicalOrdinal + 366));
-  const deferOpening = !!(options as PhaseCountOptions).initialStageCompletion &&
-    !course.stages.some(stage => stage.administrations.some(member => member.schedule?.explicitEvents?.length));
+  const openDeferredCycle = deferredRepeatedCycleOpening(course, options, timeZone);
   while (guard < maxCycles) {
     const cycleEnd = advance(cycleStart);
     if (!cycleEnd || cycleEnd <= cycleStart) break;
-    const openingOptions = options, openingIndex = guard;
-    let nextOptions = deferOpening ? undefined : advanceInitialStageCompletion(options, cycleEnd, course, guard);
-    let executionEnd = repeatedCycleExecutionEnd(course, guard, cycleEnd, timeZone,
-      options, nextOptions ?? options, !deferOpening);
-    const resolveNextEnd = deferOpening ? () => {
-      if (!nextOptions) {
-        nextOptions = advanceInitialStageCompletion(openingOptions, cycleEnd, course, openingIndex);
-        executionEnd = repeatedCycleExecutionEnd(course, openingIndex, cycleEnd, timeZone, openingOptions, nextOptions);
-      }
-      return executionEnd;
-    } : undefined;
+    const opening = openDeferredCycle?.(options, cycleEnd, guard);
+    const nextOptions = opening ? undefined : advanceInitialStageCompletion(options, cycleEnd, course, guard);
     // A late query may need the unbounded current tail beyond the nominal
     // interval. Resolve its actual fence before using the horizon to skip it.
-    if (from >= cycleEnd) resolveNextEnd?.();
+    if (from >= cycleEnd) opening?.resolveEnd();
+    const executionEnd = opening?.executionEnd ?? repeatedCycleExecutionEnd(
+      course, guard, cycleEnd, timeZone, options, nextOptions!);
     const sourceClock = repeatedCycleWallClock(calendarCycle, firstClock, cycleStart, timeZone);
     const actualStart = cycleLead ? new Date(cycleStart.getTime() + cycleLead) : cycleStart;
     const horizon = repeatedCourseHorizon(singleCycle, cycleStart, executionEnd, timeZone, sourceClock, options, guard);
@@ -5713,7 +5698,7 @@ function scheduleRepeatedCourse(
         undefined,
         undefined,
         undefined,
-        resolveNextEnd
+        opening?.resolveEnd
       );
       if (rollingUsage) {
         for (const at of candidates) if (Date.parse(occurrenceTime(at)) >= from.getTime()) results.push(at);
@@ -5729,8 +5714,8 @@ function scheduleRepeatedCourse(
     // A future cycle's absolute-event lead can precede its nominal start.
     // Stop only after every cycle that could improve the requested result ran.
     if (results.length === limit && cycleStart.getTime() + cycleLead > Date.parse(occurrenceTime(results[limit - 1]))) break;
-    resolveNextEnd?.();
-    options = nextOptions!;
+    opening?.resolveEnd();
+    options = opening?.nextOptions ?? nextOptions!;
   }
   return results;
 }
@@ -6372,6 +6357,35 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
           advanceInitialStageCompletion } : options };
   });
 }
+interface DeferredRepeatedCycleOpening {
+  nextOptions?: NextDueDoseOptions;
+  executionEnd: Date;
+  resolveEnd: () => Date;
+}
+/** Share one deferred prelude/fence owner while dated events stay eager.
+ * Eligibility is read once per course; each cycle retains its own resolution. */
+function deferredRepeatedCycleOpening(
+  course: CanonicalCourse, initialOptions: NextDueDoseOptions, timeZone: string
+): ((options: NextDueDoseOptions, nominalEnd: Date, cycleIndex: number) => DeferredRepeatedCycleOpening) | undefined {
+  if (!(initialOptions as PhaseCountOptions).initialStageCompletion ||
+      course.stages.some(stage => stage.administrations.some(member => member.schedule?.explicitEvents?.length)))
+    return undefined;
+  return (options, nominalEnd, cycleIndex) => {
+    const opening: DeferredRepeatedCycleOpening = {
+      executionEnd: repeatedCycleExecutionEnd(course, cycleIndex, nominalEnd, timeZone, options, options, false),
+      resolveEnd: () => {
+        if (!opening.nextOptions) {
+          opening.nextOptions = advanceInitialStageCompletion(options, nominalEnd, course, cycleIndex);
+          opening.executionEnd = repeatedCycleExecutionEnd(
+            course, cycleIndex, nominalEnd, timeZone, options, opening.nextOptions);
+        }
+        return opening.executionEnd;
+      },
+    };
+    return opening;
+  };
+}
+
 /** The final local window owns its interval without resolving another prelude.
  * Keep this execution fence separate from every accepted phase completion. */
 function repeatedCycleExecutionEnd(
