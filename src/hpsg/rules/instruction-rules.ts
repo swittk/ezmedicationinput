@@ -330,7 +330,8 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   const actions = head.synsem.valence.instructionActions;
   if (actions?.length !== 1) return undefined;
   const directive = head.synsem.valence.instructionDirectives?.find(value => value.frame === actions[0]);
-  const tail = directive?.unresolvedCoordinationTail, argument = tail?.argument;
+  const originalTail = directive?.unresolvedCoordinationTail;
+  let tail = originalTail, argument = tail?.argument;
   if (!directive || !tail || tail.closed || !argument?.span ||
       head.tokens[head.tokens.length - 1].sourceEnd !== actions[0].span.end) return undefined;
   const marker = OPAQUE_COORDINATION_RULE.match(context, head.span.end).find(sign =>
@@ -338,11 +339,30 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
     sign.tokens[0].sourceStart === tail.sourceRange.start &&
     sign.tokens[sign.tokens.length - 1].sourceEnd <= argument.span!.start);
   if (!marker) return undefined;
-  const tokens = context.tokens.slice(marker.span.end).filter(token => token.index < context.limit &&
+  let tokens = context.tokens.slice(marker.span.end).filter(token => token.index < context.limit &&
     token.sourceStart >= argument.span!.start && token.sourceEnd <= argument.span!.end);
   if (!tokens.length || tokens[0].index !== marker.span.end ||
       tokens[0].sourceStart !== argument.span.start || tokens[tokens.length - 1].sourceEnd !== argument.span.end ||
       tokens.some(token => context.state.consumed.has(token.index))) return undefined;
+  // A complete selected condition is an external daughter of this warning,
+  // rather than text inside its unresolved coordinate. Retain its own tokens
+  // for ordinary scope composition and close only the preceding opaque nominal.
+  for (let index = 1; index < tokens.length; index++) {
+    const start = tokens[index].index;
+    if (!startsMedicationGuard(context, start) ||
+        !intrinsicConditionCandidatesAt(context, start).some(sign => {
+          const condition = sign.synsem.valence.instructionCondition;
+          return condition?.predicate && condition.sourceStart === tokens[index].sourceStart &&
+            condition.sourceEnd === argument!.span!.end;
+        })) continue;
+    tokens = tokens.slice(0, index);
+    const end = tokens[tokens.length - 1].sourceEnd;
+    argument = { ...argument, text: context.state.input.slice(argument.span.start, end),
+      normalized: tokens.map(normalizeTokenLower).join(" "),
+      span: { start: argument.span.start, end } };
+    tail = { ...tail, argument, sourceRange: { ...tail.sourceRange, end } };
+    break;
+  }
   const sourceRange = { ...tail.sourceRange, text: context.state.input.slice(tail.sourceRange.start, tail.sourceRange.end) };
   const instruction: CanonicalAdditionalInstructionExpr = {
     text: sourceRange.text, frames: [], attachment: "administration",
@@ -369,7 +389,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   const scopedInstruction = scopeOpaqueDirectiveInstruction(instruction, frame, argument);
   const synsem: HpsgSynsem = { ...selected, valence: { ...selected.valence,
     instructionDirectives: selected.valence.instructionDirectives?.map(value =>
-      value.frame === frame && value.unresolvedCoordinationTail === tail
+      value.frame === frame && value.unresolvedCoordinationTail === originalTail
         ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true, instruction: scopedInstruction } } : value),
     instructions: [...(selected.valence.instructions ?? []), scopedInstruction]
   } };
