@@ -1981,7 +1981,9 @@ function bindConditionalTargetReferences(
     if (position === undefined) continue;
     let matched = false;
     for (const target of matchedTargets) {
-      if (target.durationBounded || target.allocationUnresolved || target.hasUnconsumedSource) continue;
+      // Duration bounds keep the condition advisory; they do not erase the
+      // selected medication referent or its registered wording.
+      if (target.allocationUnresolved || target.hasUnconsumedSource) continue;
       for (const range of target.sourceActionRanges ?? []) {
         if (range.start === frame.span.start && range.end === frame.span.end) { matched = true; break; }
       }
