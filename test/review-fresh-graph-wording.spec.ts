@@ -7875,3 +7875,580 @@ describe("FULL6250313744 fresh graph semantics and complete wording", () => {
     expect(fixture).toStrictEqual(savedFixture);
   });
 });
+
+
+const review625031OmittedMeasurementText = {
+  "id": "measurement-omitted-wire-text",
+  "finding": "I05",
+  "title": "I05 retains the typed threshold when fresh measurement wire text is omitted",
+  "case": "measurement",
+  "kind": "inline-condition",
+  "r5": {
+    "method": {
+      "text": "Take"
+    },
+    "timing": {
+      "repeat": {
+        "frequency": 1,
+        "period": 1,
+        "periodUnit": "d",
+        "timeOfDay": [
+          "08:00:00"
+        ]
+      }
+    },
+    "doseAndRate": [
+      {
+        "doseQuantity": {
+          "value": 1,
+          "unit": "tab"
+        }
+      }
+    ],
+    "extension": [
+      {
+        "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+        "extension": [
+          {
+            "url": "sourceLocale",
+            "valueCode": "en"
+          },
+          {
+            "url": "action",
+            "extension": [
+              {
+                "url": "force",
+                "valueCode": "sequence"
+              },
+              {
+                "url": "predicateLemma",
+                "valueString": "call"
+              },
+              {
+                "url": "predicateDisplay",
+                "valueString": "Call"
+              },
+              {
+                "url": "semanticClass",
+                "valueString": "counsel"
+              },
+              {
+                "url": "predicateTranslation",
+                "extension": [
+                  {
+                    "url": "locale",
+                    "valueCode": "th"
+                  },
+                  {
+                    "url": "text",
+                    "valueString": "โทร"
+                  }
+                ]
+              },
+              {
+                "url": "spanStart",
+                "valueInteger": 0
+              },
+              {
+                "url": "spanEnd",
+                "valueInteger": 0
+              },
+              {
+                "url": "sourceText",
+                "valueString": ""
+              },
+              {
+                "url": "argument",
+                "extension": [
+                  {
+                    "url": "role",
+                    "valueCode": "object"
+                  },
+                  {
+                    "url": "text",
+                    "valueString": "the clinic"
+                  },
+                  {
+                    "url": "translation",
+                    "extension": [
+                      {
+                        "url": "locale",
+                        "valueCode": "en"
+                      },
+                      {
+                        "url": "text",
+                        "valueString": "the clinic"
+                      }
+                    ]
+                  },
+                  {
+                    "url": "translation",
+                    "extension": [
+                      {
+                        "url": "locale",
+                        "valueCode": "th"
+                      },
+                      {
+                        "url": "text",
+                        "valueString": "คลินิก"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "url": "urn:clinic:review625031-note",
+                "valueString": "retain the complete fresh selected source"
+              }
+            ]
+          },
+          {
+            "url": "graphRelation",
+            "extension": [
+              {
+                "url": "kindCoding",
+                "valueCoding": {
+                  "system": "http://snomed.info/sct",
+                  "code": "421803000",
+                  "display": "If - dosing instruction fragment"
+                }
+              },
+              {
+                "url": "toActionIndex",
+                "valueInteger": 0
+              },
+              {
+                "url": "text",
+                "valueString": "if low blood pressure"
+              },
+              {
+                "url": "condition",
+                "extension": [
+                  {
+                    "url": "role",
+                    "valueCode": "condition"
+                  },
+                  {
+                    "url": "text",
+                    "valueString": "low blood pressure"
+                  },
+                  {
+                    "url": "normalized",
+                    "valueString": "low blood pressure"
+                  },
+                  {
+                    "url": "translation",
+                    "extension": [
+                      {
+                        "url": "locale",
+                        "valueCode": "en"
+                      },
+                      {
+                        "url": "text",
+                        "valueString": "low blood pressure"
+                      }
+                    ]
+                  },
+                  {
+                    "url": "translation",
+                    "extension": [
+                      {
+                        "url": "locale",
+                        "valueCode": "th"
+                      },
+                      {
+                        "url": "text",
+                        "valueString": "ความดันโลหิตต่ำ"
+                      }
+                    ]
+                  },
+                  {
+                    "url": "urn:clinic:review625031-note",
+                    "valueString": "retain the complete fresh selected source"
+                  },
+                  {
+                    "url": "measurement",
+                    "extension": [
+                      {
+                        "url": "name",
+                        "valueString": "sbp"
+                      },
+                      {
+                        "url": "operation",
+                        "valueCode": "lt"
+                      },
+                      {
+                        "url": "value",
+                        "valueDecimal": 90
+                      },
+                      {
+                        "url": "unit",
+                        "valueString": "mmHg"
+                      }
+                    ]
+                  }
+                ],
+                "id": "measurement-label"
+              },
+              {
+                "url": "urn:clinic:review625031-note",
+                "valueString": "retain the complete fresh selected source"
+              }
+            ]
+          },
+          {
+            "url": "urn:clinic:review625031-note",
+            "valueString": "retain the complete fresh selected source"
+          }
+        ]
+      }
+    ]
+  },
+  "expectedMeasurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "low blood pressure"
+  },
+  "expectedLabel": {
+    "en": "low blood pressure",
+    "th": "ความดันโลหิตต่ำ"
+  },
+  "completeMeasurement": false,
+  "unknownUnit": false
+} as unknown as Review625031Fixture;
+describe("FULL6250313744 fresh optional measurement wording", () => {
+  it("I05 retains the typed threshold when fresh measurement wire text is omitted", () => {
+    const fixture = review625031OmittedMeasurementText, savedFixture = structuredClone(fixture);
+    const retainedMeasurement = {
+  "url": "measurement",
+  "extension": [
+    {
+      "url": "name",
+      "valueString": "sbp"
+    },
+    {
+      "url": "operation",
+      "valueCode": "lt"
+    },
+    {
+      "url": "value",
+      "valueDecimal": 90
+    },
+    {
+      "url": "unit",
+      "valueString": "mmHg"
+    }
+  ]
+};
+    for (const [formIndex, input] of review625031Views(fixture).entries()) {
+      const before = structuredClone(input), course = review625031.importCanonicalCourse(input);
+      const beforeCourse = structuredClone(course), member = course.stages[0].administrations[0];
+      const condition = member.syntax!.instructionGraph!.relations![0].condition!;
+      expect("operator" in condition).toBe(false);
+      if ("operator" in condition) throw new Error("Expected the fresh selected measurement leaf");
+      expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
+      expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
+      expect(condition.sourceExtensions).toContainEqual(retainedMeasurement);
+      const en = review625031.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("Call the clinic if low blood pressure.");
+      expect(th).toContain("ความดันโลหิตต่ำ");
+      expect(th).toContain("SBP < 90 mmHg");
+      expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+      expect(th).not.toContain("low blood pressure");
+      expect(review625031.hasUntranslatedText(input, "th")).toBe(false);
+      const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      const savedOptions = structuredClone(options);
+      expect(review625031.nextDueDoses(input, options)).toStrictEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(review625031.calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toStrictEqual(formIndex === 1
+        ? { totalUnits: 2, unit: "tab" } : { totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      expect(options).toStrictEqual(savedOptions);
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(beforeCourse);
+    }
+    expect(fixture).toStrictEqual(savedFixture);
+  });
+});
+
+
+const review625031ExplicitMeasurementText = {
+  "id": "measurement-explicit-qualitative-wire-text",
+  "finding": "I05",
+  "title": "I05 retains the typed threshold when fresh measurement wire text is a qualitative label",
+  "case": "measurement",
+  "kind": "inline-condition",
+  "r5": {
+    "method": {
+      "text": "Take"
+    },
+    "timing": {
+      "repeat": {
+        "frequency": 1,
+        "period": 1,
+        "periodUnit": "d",
+        "timeOfDay": [
+          "08:00:00"
+        ]
+      }
+    },
+    "doseAndRate": [
+      {
+        "doseQuantity": {
+          "value": 1,
+          "unit": "tab"
+        }
+      }
+    ],
+    "extension": [
+      {
+        "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+        "extension": [
+          {
+            "url": "sourceLocale",
+            "valueCode": "en"
+          },
+          {
+            "url": "action",
+            "extension": [
+              {
+                "url": "force",
+                "valueCode": "sequence"
+              },
+              {
+                "url": "predicateLemma",
+                "valueString": "call"
+              },
+              {
+                "url": "predicateDisplay",
+                "valueString": "Call"
+              },
+              {
+                "url": "semanticClass",
+                "valueString": "counsel"
+              },
+              {
+                "url": "predicateTranslation",
+                "extension": [
+                  {
+                    "url": "locale",
+                    "valueCode": "th"
+                  },
+                  {
+                    "url": "text",
+                    "valueString": "โทร"
+                  }
+                ]
+              },
+              {
+                "url": "spanStart",
+                "valueInteger": 0
+              },
+              {
+                "url": "spanEnd",
+                "valueInteger": 0
+              },
+              {
+                "url": "sourceText",
+                "valueString": ""
+              },
+              {
+                "url": "argument",
+                "extension": [
+                  {
+                    "url": "role",
+                    "valueCode": "object"
+                  },
+                  {
+                    "url": "text",
+                    "valueString": "the clinic"
+                  },
+                  {
+                    "url": "translation",
+                    "extension": [
+                      {
+                        "url": "locale",
+                        "valueCode": "en"
+                      },
+                      {
+                        "url": "text",
+                        "valueString": "the clinic"
+                      }
+                    ]
+                  },
+                  {
+                    "url": "translation",
+                    "extension": [
+                      {
+                        "url": "locale",
+                        "valueCode": "th"
+                      },
+                      {
+                        "url": "text",
+                        "valueString": "คลินิก"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "url": "urn:clinic:review625031-note",
+                "valueString": "retain the complete fresh selected source"
+              }
+            ]
+          },
+          {
+            "url": "graphRelation",
+            "extension": [
+              {
+                "url": "kindCoding",
+                "valueCoding": {
+                  "system": "http://snomed.info/sct",
+                  "code": "421803000",
+                  "display": "If - dosing instruction fragment"
+                }
+              },
+              {
+                "url": "toActionIndex",
+                "valueInteger": 0
+              },
+              {
+                "url": "text",
+                "valueString": "if low blood pressure"
+              },
+              {
+                "url": "condition",
+                "extension": [
+                  {
+                    "url": "role",
+                    "valueCode": "condition"
+                  },
+                  {
+                    "url": "text",
+                    "valueString": "low blood pressure"
+                  },
+                  {
+                    "url": "normalized",
+                    "valueString": "low blood pressure"
+                  },
+                  {
+                    "url": "translation",
+                    "extension": [
+                      {
+                        "url": "locale",
+                        "valueCode": "en"
+                      },
+                      {
+                        "url": "text",
+                        "valueString": "low blood pressure"
+                      }
+                    ]
+                  },
+                  {
+                    "url": "translation",
+                    "extension": [
+                      {
+                        "url": "locale",
+                        "valueCode": "th"
+                      },
+                      {
+                        "url": "text",
+                        "valueString": "ความดันโลหิตต่ำ"
+                      }
+                    ]
+                  },
+                  {
+                    "url": "urn:clinic:review625031-note",
+                    "valueString": "retain the complete fresh selected source"
+                  },
+                  {
+                    "url": "measurement",
+                    "extension": [
+                      {
+                        "url": "name",
+                        "valueString": "sbp"
+                      },
+                      {
+                        "url": "operation",
+                        "valueCode": "lt"
+                      },
+                      {
+                        "url": "value",
+                        "valueDecimal": 90
+                      },
+                      {
+                        "url": "text",
+                        "valueString": "low blood pressure"
+                      },
+                      {
+                        "url": "unit",
+                        "valueString": "mmHg"
+                      }
+                    ]
+                  }
+                ],
+                "id": "measurement-label"
+              },
+              {
+                "url": "urn:clinic:review625031-note",
+                "valueString": "retain the complete fresh selected source"
+              }
+            ]
+          },
+          {
+            "url": "urn:clinic:review625031-note",
+            "valueString": "retain the complete fresh selected source"
+          }
+        ]
+      }
+    ]
+  },
+  "expectedMeasurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "low blood pressure"
+  },
+  "expectedLabel": {
+    "en": "low blood pressure",
+    "th": "ความดันโลหิตต่ำ"
+  },
+  "completeMeasurement": false,
+  "unknownUnit": false
+} as unknown as Review625031Fixture;
+describe("FULL6250313744 fresh optional measurement wording", () => {
+  it("I05 retains the typed threshold when fresh measurement wire text is a qualitative label", () => {
+    const fixture = review625031ExplicitMeasurementText, savedFixture = structuredClone(fixture);
+    for (const [formIndex, input] of review625031Views(fixture).entries()) {
+      const before = structuredClone(input), course = review625031.importCanonicalCourse(input);
+      const beforeCourse = structuredClone(course), member = course.stages[0].administrations[0];
+      const condition = member.syntax!.instructionGraph!.relations![0].condition!;
+      expect("operator" in condition).toBe(false);
+      if ("operator" in condition) throw new Error("Expected the fresh selected measurement leaf");
+      expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
+      expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
+      expect(condition.sourceExtensions?.filter(field => field.url === "measurement") ?? []).toStrictEqual([]);
+      const en = review625031.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("Call the clinic if low blood pressure.");
+      expect(th).toContain("ความดันโลหิตต่ำ");
+      expect(th).toContain("SBP < 90 mmHg");
+      expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+      expect(th).not.toContain("low blood pressure");
+      expect(review625031.hasUntranslatedText(input, "th")).toBe(false);
+      const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      const savedOptions = structuredClone(options);
+      expect(review625031.nextDueDoses(input, options)).toStrictEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(review625031.calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toStrictEqual(formIndex === 1
+        ? { totalUnits: 2, unit: "tab" } : { totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      expect(options).toStrictEqual(savedOptions);
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(beforeCourse);
+    }
+    expect(fixture).toStrictEqual(savedFixture);
+  });
+});

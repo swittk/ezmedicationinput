@@ -98,7 +98,9 @@ export interface InstructionActionLocaleAdapter {
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
-  renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>, normalized?: string): string;
+  /** False suppresses authored source already covered by the selected condition translation. */
+  renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>,
+    normalized?: string, preserveAuthoredWording?: boolean): string;
   parseConditionWorsening?(body: string): string | undefined;
   renderConditionWorsening?(body: string): string;
   /** Selected symptom subject and its resolution, without assigning a composite code. */
@@ -1539,8 +1541,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   renderConditionBody(base, conditionForm, persists) {
     return persists ? `${lowerInitial(base)} persists` : lowerInitial(conditionForm ?? base);
   },
-  renderConditionMeasurement(condition, normalized) {
-    return realizeMedicationMeasurement(condition, ENGLISH_COURSE, true, normalized);
+  renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
+    return realizeMedicationMeasurement(condition, ENGLISH_COURSE, preserveAuthoredWording, normalized);
   },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
@@ -1752,8 +1754,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const body = conditionForm ?? base;
     return persists ? `ยัง${body}` : body;
   },
-  renderConditionMeasurement(condition, normalized) {
-    return realizeMedicationMeasurement(condition, THAI_COURSE, true, normalized);
+  renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
+    return realizeMedicationMeasurement(condition, THAI_COURSE, preserveAuthoredWording, normalized);
   },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();

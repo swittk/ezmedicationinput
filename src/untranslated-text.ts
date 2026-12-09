@@ -27,7 +27,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, measurementConditionWordingCovered, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -275,10 +275,12 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
       !compatibleLocale(sourceLocale, locale) && !getInstructionActionLocaleAdapter(locale).renderConditionWorsening)
     return true;
   if (condition.measurement) {
-    if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale) &&
-        measurementConditionWordingCovered(condition, locale)) return false;
+    const supplied = suppliedTranslation(locale, undefined, condition.i18n, sourceLocale);
+    if (supplied && measurementConditionWordingCovered(condition, locale)) return false;
     if (untranslatedCondition(condition.measurement, locale, sourceLocale)) return true;
     if (compatibleLocale(sourceLocale, locale)) return false;
+    if (supplied && selectedConditionCoversMeasurementSource(condition) &&
+        getInstructionActionLocaleAdapter(locale).renderConditionMeasurement) return false;
     const canonical = realizeMedicationMeasurement(condition.measurement);
     const comparison = realizeMedicationMeasurement(condition.measurement, resolveCourseLanguage(locale));
     return retainedMedicationMeasurementWording(condition.measurement.text, canonical, comparison, condition.normalized) !== undefined;
