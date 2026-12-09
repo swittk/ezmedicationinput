@@ -1,5 +1,5 @@
 import { directActionNominalSign } from "./core-rules";
-import { hasOpenInstructionDirective } from "../action-directives";
+import { hasOpenInstructionDirective, scopeOpaqueDirectiveInstruction } from "../action-directives";
 import { intrinsicConditionCandidatesAt, otherwiseConditionMarkerAt } from "../constructions";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
@@ -366,11 +366,12 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   }) : original;
   const selected = frame === original ? head.synsem
     : publishSelectedActionOccurrences(head.synsem, head.synsem.head.method, [frame]);
+  const scopedInstruction = scopeOpaqueDirectiveInstruction(instruction, frame, argument);
   const synsem: HpsgSynsem = { ...selected, valence: { ...selected.valence,
     instructionDirectives: selected.valence.instructionDirectives?.map(value =>
       value.frame === frame && value.unresolvedCoordinationTail === tail
-        ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true } } : value),
-    instructions: [...(selected.valence.instructions ?? []), instruction]
+        ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true, instruction: scopedInstruction } } : value),
+    instructions: [...(selected.valence.instructions ?? []), scopedInstruction]
   } };
   const fs = combineSignFeatureStructures(markedFs, nominal.fs, "coordination-phrase", "left", synsem);
   if (!fs) return undefined;

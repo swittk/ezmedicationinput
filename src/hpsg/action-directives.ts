@@ -5,7 +5,29 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type A
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
+import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
+import { localizedValue } from "../localization";
+import { realizeSelectedOpaqueDirective } from "../instruction-graph";
 import type { HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
+
+/** Only the completed native tail's scope owner supplies its force. Keep its
+ * raw row/source and unknown operand intact; locale wording carries that same
+ * scope through ordinary additional-instruction export, including fresh wires. */
+export function scopeOpaqueDirectiveInstruction(
+  instruction: CanonicalAdditionalInstructionExpr, owner: AdviceFrame, argument: AdviceArgument
+): CanonicalAdditionalInstructionExpr {
+  if (owner.polarity !== AdvicePolarity.Negate && !owner.modality) return instruction;
+  let i18n: Record<string, string> | undefined;
+  for (const adapter of registeredInstructionActionLocaleAdapters()) {
+    const body = localizedValue(argument.i18n, adapter.locale) ?? argument.text;
+    const text = realizeSelectedOpaqueDirective(owner, body, adapter.locale);
+    if (instruction.i18n?.[adapter.locale] !== text) {
+      if (!i18n) i18n = { ...instruction.i18n };
+      i18n[adapter.locale] = text;
+    }
+  }
+  return i18n ? { ...instruction, i18n } : instruction;
+}
 
 export function mergeInstructionDirectives(left: HpsgSynsem["valence"]["instructionDirectives"],
   right: HpsgSynsem["valence"]["instructionDirectives"]): HpsgSynsem["valence"]["instructionDirectives"] {
@@ -479,6 +501,8 @@ function scopeDirectiveSynsem(
     }
   }
   const origRows = synsem.valence.instructions;
+  const origDirectives = synsem.valence.instructionDirectives;
+  let scopedDirectives: HpsgInstructionDirective[] | undefined;
   let scopedRows: HpsgSynsem["valence"]["instructions"];
   if (origRows) {
     scopedRows = new Array(origRows.length);
@@ -492,7 +516,23 @@ function scopeDirectiveSynsem(
         }
       }
       if (!anyDiff || !rowFrames) {
-        scopedRows[i] = row;
+        let currentRow = row;
+        if (!rowFrames?.length && occurrences && origDirectives) {
+          for (let j = 0; j < origDirectives.length; j++) {
+            const directive = origDirectives[j], tail = directive.unresolvedCoordinationTail;
+            if (!tail?.closed || tail.instruction !== row) continue;
+            const owner = occurrences.current(directive.frame);
+            if (!owner || owner.polarity === directive.frame.polarity &&
+                owner.modality === directive.frame.modality) continue;
+            currentRow = scopeOpaqueDirectiveInstruction(row, owner, tail.argument);
+            if (currentRow !== row) {
+              if (!scopedDirectives) scopedDirectives = origDirectives.slice();
+              scopedDirectives[j] = { ...directive,
+                unresolvedCoordinationTail: { ...tail, instruction: currentRow } };
+            }
+          }
+        }
+        scopedRows[i] = currentRow;
         continue;
       }
       const frames = new Array<AdviceFrame>(rowFrames.length);
@@ -537,6 +577,7 @@ function scopeDirectiveSynsem(
     instructionAmounts: scopedAmounts,
     instructions: scopedRows
   });
+  if (scopedDirectives) valence.instructionDirectives = scopedDirectives;
   if (origRows && scopedRows && synsem.valence.instructionManners?.length) {
     const manners = synsem.valence.instructionManners;
     const nextManners = new Array(manners.length);

@@ -352,6 +352,8 @@ export interface HpsgInstructionDirective {
   unresolvedCoordinationTail?: {
     argument: AdviceArgument; coordination: "conjunction" | "disjunction";
     sourceRange: TextRange; closed?: true;
+    /** The exact opaque row produced by this completed constituent. */
+    instruction?: CanonicalAdditionalInstructionExpr;
   };
   /** Intrinsic Amount alternatives of a measured accompaniment. The selected
    * administration mother closes one; the procedural nominal remains intact. */

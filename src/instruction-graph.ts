@@ -1960,6 +1960,25 @@ export function realizeSelectedInstructionAction(
     realizeAction(frame, actionLocale, false, undefined, undefined, useAdviceWording, undefined, presentation, graph), conditions, actionLocale);
 }
 
+/** A native directive can scope an opaque coordinate without inventing an
+ * Action for its unknown body. The producer supplies that completed body and
+ * its actual current scope owner; the locale receives its whole-body contract. */
+export function realizeSelectedOpaqueDirective(
+  frame: AdviceFrame, body: string, locale: string
+): string {
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  const modalityText = hasRegisteredAdviceWording(locale, "realizeModality")
+    ? getAdviceLocaleAdapter(locale).realizeModality(frame.modality) : undefined;
+  if (frame.polarity !== AdvicePolarity.Negate)
+    return adapter.applyPositiveModality(body, frame, modalityText);
+  const definition = frameActionDefinition(frame);
+  return adapter.renderNegated({
+    frame, locale, label: actionLabel(frame, locale, definition), definition, modalityText,
+    translateArgumentConcept: argument => translatedArgumentConcept(argument, locale),
+    translateQuantity: quantity => translatedQuantity(quantity, locale)
+  }, body);
+}
+
 /** A rich source action can carry its own Manner/Time but no Amount because a
  * preceding preparatory verb supplied the original quantity. When the
  * clinician edits the canonical dose, never let that amountless rich action
