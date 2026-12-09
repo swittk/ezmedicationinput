@@ -2228,9 +2228,10 @@ function selectedWithholdingCalendar(
   return frames.length ? { adjunct, frames } : undefined;
 }
 
-/** An adjacent complete weekday phrase fills the selected withholding head's
- * Time complement. Actual values and tokens supply the argument and its owner. */
-function withholdingCalendarDaughters(
+/** An adjacent complete calendar phrase fills its selected Action's Time.
+ * Medication withholding retains its target operation; an ordinary procedure
+ * owns the same authored constituent without conditioning another Dose. */
+function selectedActionCalendarDaughters(
   left: HpsgSign, right: HpsgSign, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
   context: HpsgUnificationContext
 ): { left: HpsgSynsem; right: HpsgSynsem } | null | undefined {
@@ -2254,14 +2255,29 @@ function withholdingCalendarDaughters(
       selectWithholdingTarget(member, target.valence.instructionActions, true))
       .filter((member): member is HpsgInstructionWithholdingDaughter => Boolean(member));
     const actions = target.valence.instructionActions;
-    if (members?.length !== 1 || !actions?.length) return undefined;
-    const member = members[0];
-    // A lexical withholding candidate is a sense view constructed from its
-    // actual Action. Resolve that recorded input, never its whole origin fiber.
-    const occurrences = actions.length > 1 ? selectedActionOccurrences(actions) : undefined;
-    const predecessor = selectedActionPredecessor(member.frame);
-    const action = actions.length === 1 ? actions[0]
-      : occurrences!.current(member.frame) ?? (predecessor && occurrences!.current(predecessor));
+    if (!actions?.length || members && members.length > 1) return undefined;
+    const member = members?.[0];
+    const occurrences = selectedActionOccurrences(actions);
+    let action: AdviceFrame | undefined;
+    if (member) {
+      // A withholding sense view has a recorded constructor input. It is not
+      // a license to choose an arbitrary refinement of the same lexical head.
+      const predecessor = selectedActionPredecessor(member.frame);
+      action = actions.length === 1 ? actions[0]
+        : occurrences.current(member.frame) ?? (predecessor && occurrences.current(predecessor));
+    } else if (activityDay && equalStructuredValues(activityDay.condition, activityDay.calendarDayCondition)) {
+      // An ordinary procedure has no medication-withholding target. Its actual
+      // edge Action may select this Day phrase, never a preceding Dose owner.
+      const edge = targetSign.span.end === calendarSign.span.start
+        ? targetSign.tokens[targetSign.tokens.length - 1] : targetSign.tokens[0];
+      if (edge) for (const candidate of actions) {
+        if (candidate.span.start <= edge.sourceStart && edge.sourceEnd <= candidate.span.end &&
+            selectedActionAttachment(candidate, target.head.dose, target.head.method) === "procedure") {
+          if (action) return undefined;
+          action = candidate;
+        }
+      }
+    }
     if (!action) return undefined;
     const tokens = calendarSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
     if (!tokens.length) return undefined;
@@ -2322,10 +2338,10 @@ function withholdingCalendarDaughters(
         ? calendarText + " " + action.sourceText
         : action.sourceText + " " + calendarText;
     }
-    const frame = preserveSelectedActionOrigin(action, { ...action, predicate: member.frame.predicate,
+    const frame = preserveSelectedActionOrigin(action, { ...action, predicate: member?.frame.predicate ?? action.predicate,
       args: existing.length ? action.args : [...action.args, argument], span: source,
       sourceText: selectedSourceText });
-    const replace = (value: AdviceFrame) => selectedActionOrigin(value) === selectedActionOrigin(frame) ? frame : value;
+    const replace = (value: AdviceFrame) => occurrences.current(value) === action ? frame : value;
     // The actual preposed calendar has filled this head's Time valence. Its
     // terminal comma is grammatical provenance, not a remaining Then/AND.
     const delimiter = calendarSign.span.end === targetSign.span.start && span.end <= action.span.start &&
@@ -2349,7 +2365,11 @@ function withholdingCalendarDaughters(
       calendar: weekdays
         ? { ...calendar, cont: content, valence: { ...calendar.valence, temporal: { ...calendar.valence.temporal,
           constraints: constraints!.map(value => ({ ...value, owner: frame, selectedScope: "procedure" as const })) } } }
-        : { ...calendar, cont: content }
+        : { ...calendar, cont: member ? content : { ...content,
+          // The original Day predicate remains on the selected lexical daughter.
+          // Its complete source now belongs to this local Time argument; it has
+          // no independently selected medication recipient.
+          clinicalAdjunct: { ...activityDay!, condition: undefined, calendarDayCondition: undefined } } }
     };
   };
   const rightCalendar = bind(left, right, leftSynsem, rightSynsem);
@@ -4817,7 +4837,7 @@ function prepareComplexCombineDaughters(
   const withholdingCalendar = operation === "unify" &&
       (wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length ||
        wcLeft.cont.clinicalAdjunct?.calendarDayCondition || wcRight.cont.clinicalAdjunct?.calendarDayCondition)
-    ? withholdingCalendarDaughters(left, right, wcLeft, wcRight, context)
+    ? selectedActionCalendarDaughters(left, right, wcLeft, wcRight, context)
     : undefined;
   if (withholdingCalendar === null) return undefined;
   let selectedLeft = withholdingCalendar?.left ?? wcLeft;
@@ -4864,8 +4884,8 @@ function prepareCombineDaughters(
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||
       ls.valence.temporal?.constraints?.length || rs.valence.temporal?.constraints?.length ||
-      ls.valence.instructionWithholding?.length && rs.cont.clinicalAdjunct?.calendarDayCondition ||
-      rs.valence.instructionWithholding?.length && ls.cont.clinicalAdjunct?.calendarDayCondition ||
+      ls.valence.instructionActions?.length && rs.cont.clinicalAdjunct?.calendarDayCondition ||
+      rs.valence.instructionActions?.length && ls.cont.clinicalAdjunct?.calendarDayCondition ||
       ls.valence.prn || rs.valence.prn ||
       (ls.cont.instructionRelationMarkers?.length || rs.cont.instructionRelationMarkers?.length) &&
         (ls.valence.temporal?.recurrenceRanges?.length || rs.valence.temporal?.recurrenceRanges?.length)) {
