@@ -149,7 +149,9 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
       KIND: featureAtom("unresolved-coordination-tail", "string"), OWNER: selectedActionFeature(directive.frame),
       ARGUMENT: selectedActionArgumentFeature(tail.argument), COORDINATION: featureAtom(tail.coordination, "string"),
       SOURCE_START: featureAtom(tail.sourceRange.start, "number"), SOURCE_END: featureAtom(tail.sourceRange.end, "number"),
-      ...(tail.closed ? { CLOSED: featureAtom(true, "boolean") } : {})
+      ...(tail.closed ? { CLOSED: featureAtom(true, "boolean") } : {}),
+      // The completed opaque row remains the actual scoped constituent value.
+      ...(tail.instruction ? { INSTRUCTION: featureAtom(tail.instruction, "json") } : {})
     }));
     for (const candidate of directive.accompanimentAmounts ?? []) members.push(featureNode("instruction-complement-feature", {
       KIND: featureAtom("accompaniment-amount", "string"), OWNER: selectedActionFeature(directive.frame),
