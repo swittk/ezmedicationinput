@@ -4030,7 +4030,9 @@ describe("round60 supported execution and quantity boundaries", () => {
   it.each(versions.flatMap(version => ["", "once "].map(once => ({ version, once }))))(
     "places the next morning after the single predecessor's actual day ($once/$version)", ({ version, once }) => {
       const source = "Take 1 tablet " + once + "at 22:00 and take 2 tablets the next morning";
-      expect(createBoundaryPlan(source).relations).toEqual(expect.arrayContaining([expect.objectContaining({ rule: "regimen.sequence" })]));
+      const plan = createBoundaryPlan(source);
+      expect(plan.selectedHpsgSign?.synsem.cont.utterance?.links).toEqual(
+        expect.arrayContaining([expect.objectContaining({ kind: "sequence", phaseBoundary: true })]));
       const input = wire(parseSig(source).meta.canonical.course!, version), before = JSON.stringify(input);
       const lateOrder = { from: "2026-12-01T23:00:00Z", orderedAt: "2026-12-01T23:00:00Z", timeZone: "UTC",
         eventClock: { MORN: "08:00" }, limit: 3 };
