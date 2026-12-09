@@ -2246,7 +2246,7 @@ function withholdingCalendarDaughters(
         coordination.sourceRange.end === marker.sourceRange.end ? undefined : coordination } : calendar.cont;
     return {
       target: { ...target, valence: { ...target.valence,
-        instructionActions: target.valence.instructionActions.map(replace),
+        instructionActions: target.valence.instructionActions!.map(replace),
         instructionWithholding: target.valence.instructionWithholding?.map(value =>
           selectedActionOrigin(value.frame) === selectedActionOrigin(frame) ? { ...value, frame } : value),
         instructions: target.valence.instructions?.map(value => value.frames
