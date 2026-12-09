@@ -1161,11 +1161,13 @@ function combineEventLeftWithClinicalRight(
         ...(right.synsem.cont.eventSelections?.map(event => event.source) ?? [])
       ];
       // A frame envelope is provenance, not proof that an argument owns every
-      // word inside it. The selected lexical head and clinical daughters close
+      // token inside it. The selected lexical head and clinical daughters close
       // the Action; their adjacent registered governors retain grammar only.
+      // Punctuation needs the same actual argument/coordination ownership. An
+      // independent instruction daughter cannot close a nominal by filling a
+      // gap between the head and provisional lexical arguments.
       const completeSource = actionHead && right.tokens.every((token, index) =>
         action.span.start <= token.sourceStart && token.sourceEnd <= actionHead.end ||
-        token.kind === LexKind.Separator || token.kind === LexKind.Punctuation ||
         clockCoordination && coordinationRange && coordinationRange.start <= token.sourceStart &&
           token.sourceEnd <= coordinationRange.end ||
         selectedSiteTokens.has(token.index) ||
