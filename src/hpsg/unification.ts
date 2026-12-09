@@ -1675,13 +1675,19 @@ function scopedInstruction(
     if (current) ownedFrames.add(current);
   }
   const opaqueRows = new Set<HpsgInstructionFeature>();
+  let independentOpaque = false;
   for (const directive of target.valence.instructionDirectives ?? []) {
     const tail = directive.unresolvedCoordinationTail;
     const owner = occurrences.current(directive.frame);
-    if (tail?.closed && tail.instruction && owner && ownedFrames.has(owner) &&
-        owner.args.indexOf(tail.argument) >= 0)
-      opaqueRows.add(tail.instruction);
+    if (!tail?.closed || !tail.instruction || !owner || !ownedFrames.has(owner) ||
+        (target.valence.instructions?.indexOf(tail.instruction) ?? -1) < 0) continue;
+    if (owner.args.indexOf(tail.argument) >= 0) opaqueRows.add(tail.instruction);
+    else independentOpaque = true;
   }
+  // The known Actions and an independent opaque coordinate retain separate
+  // row owners. Their selected condition already travels in this native scope;
+  // a second full-source row would falsely claim the opaque daughter's wording.
+  if (independentOpaque) return target.valence.instructions;
   let hasOwnedInstruction = false;
   let evidence: HpsgInstructionFeature["evidence"];
   const targetInstructions = (target.valence.instructions ?? []).filter(instruction => {
