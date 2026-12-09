@@ -8875,8 +8875,9 @@ describe("punctuated selected regimen boundaries", () => {
     "รับประทาน 1 เม็ด วันละครั้ง; ห้ามบดหรือเคี้ยว 1 เม็ด; หรือรับประทาน 2 เม็ด วันละครั้ง"
   ])("lets the explicit disjunction own its punctuated boundary: %s", source => {
     const plan = createBoundaryPlan(source), parsed = parseBatch(source), saved = JSON.stringify(parsed);
-    expect(plan.relations.filter(relation => relation.kind === "alternative")).toHaveLength(1);
-    expect(plan.relations.some(relation => relation.kind === "independent")).toBe(false);
+    const links = plan.selectedHpsgSign?.synsem.cont.utterance?.links ?? [];
+    expect(links.filter(relation => relation.kind === "alternative")).toHaveLength(1);
+    expect(links.some(relation => relation.kind === "independent")).toBe(false);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(2);
@@ -8900,7 +8901,8 @@ describe("punctuated selected regimen boundaries", () => {
     { source: "Take 1 tablet daily x2d; then take 2 tablets daily x2d", days: 4, relation: "sequence" }
   ])("retains independently selected conjunction and sequence: $source", ({ source, days, relation }) => {
     const parsed = parseBatch(source);
-    expect(createBoundaryPlan(source).relations).toContainEqual(expect.objectContaining({ kind: relation }));
+    expect(createBoundaryPlan(source).selectedHpsgSign?.synsem.cont.utterance?.links)
+      .toContainEqual(expect.objectContaining({ kind: relation }));
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: days, durationUnit: "d" })).toMatchObject({ totalUnits: 6, unit: "tab" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toContain("Choose one");
