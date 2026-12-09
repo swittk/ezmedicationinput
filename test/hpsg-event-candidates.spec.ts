@@ -56,6 +56,60 @@ describe("main-chart event candidate selection", () => {
     expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
   });
 
+  it.each([AdviceRelation.Before, AdviceRelation.After])(
+    "keeps repeated Clean actions and each Rinse material on its own %s daughter", relation => {
+      const phrases = [`Clean skin ${relation} rinse with warm water`,
+        `Clean face ${relation} rinse with clean water`];
+      const source = phrases.join(" and ");
+      const selected = parseClauseSign(source)!;
+      const actions = selected.synsem.valence.instructionActions!;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["clean", "clean"]);
+      expect(actions.map(action => action.sourceText)).toEqual(phrases);
+      expect(actions.map(action => action.args.find(argument => argument.role === AdviceArgumentRole.Site)?.text))
+        .toEqual(["skin", "face"]);
+      const events = selected.synsem.cont.eventSelections!;
+      expect(events).toHaveLength(2);
+      for (let index = 0; index < events.length; index++) {
+        const event = events[index];
+        expect(selectedActionOrigin(event.owner!)).toBe(selectedActionOrigin(actions[index]));
+        expect(event.daughters).toHaveLength(1);
+        expect(event.daughters[0].relation).toBe(relation);
+        const rinse = event.daughters[0].nominal.actionSynsem!;
+        expect(rinse.valence.instructionActions).toHaveLength(1);
+        const action = rinse.valence.instructionActions![0];
+        const material = index === 0 ? "warm water" : "clean water";
+        expect(action.predicate.lemma).toBe("rinse");
+        expect(action.sourceText).toBe(`rinse with ${material}`);
+        expect(action.args).toEqual([expect.objectContaining({ role: AdviceArgumentRole.Substance,
+          relation: AdviceRelation.With, text: material,
+          span: { start: source.indexOf(material), end: source.indexOf(material) + material.length } })]);
+        const accompaniment = rinse.cont.eventSelections!;
+        expect(accompaniment).toHaveLength(1);
+        expect(selectedActionOrigin(accompaniment[0].owner!)).toBe(selectedActionOrigin(action));
+        expect(actions[index].args.some(argument => argument.role === AdviceArgumentRole.Substance)).toBe(false);
+      }
+      expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    });
+
+  it("retains a caller-declared Activity nominal that also spells a procedural verb", () => {
+    const source = "after rinse";
+    const options: ParseOptions = { instructionConceptMap: { rinse: {
+      code: "clinic-rinse", role: AdviceArgumentRole.Activity, display: "clinic rinse",
+      i18n: { th: "การล้างของคลินิก" }
+    } } };
+    const chart = eventChart(lexInput(source, options), undefined, options, source);
+    expect(chart.signs.some(sign => {
+      const syntax = sign.synsem.cont.eventSyntax;
+      return syntax?.kind === "nominal" && syntax.nominal.kind === "activity" &&
+        syntax.nominal.argument?.conceptId === "clinic-rinse";
+    })).toBe(true);
+    const selected = parseClauseSign("Take 1 tablet " + source, options)!;
+    expect(selected.synsem.head.schedule?.activityTiming).toMatchObject([
+      { relation: "after", activity: { coding: { code: "clinic-rinse" } } }
+    ]);
+    expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+  });
+
   it("binds both authored Method heads and each material to its own coordinated action", () => {
     const source = "Rinse with warm water and then rinse with clean water";
     const sign = parseClauseSign(source)!;

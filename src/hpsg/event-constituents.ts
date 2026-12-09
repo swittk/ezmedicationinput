@@ -307,6 +307,8 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
   // The registered noun is an open lexical daughter. Its temporal governor
   // and local administration must select it before it contributes a schedule.
   const registeredActivity = activityEventNominalAt(context, start);
+  let workflowNominal: HpsgEventNominal | undefined;
+  let workflowNominalIndex = 0;
   if (registeredActivity && available(context, start, registeredActivity.end)) {
     const { activity, hasEventPhase, end } = registeredActivity;
     const text = source(context, start, end);
@@ -325,11 +327,20 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       // Keep the registered noun's complete concept identity on its selected argument.
       const argument = activity && !hasEventPhase
         ? nominalArgument(context, registeredActivity.start, end) : undefined;
-      result.push({ start, end, kind: "activity", lead, temporalActivity, ...(hasEventPhase ? { eventPhase: true as const } : {}),
+      const nominal: HpsgEventNominal = { start, end, kind: "activity", lead, temporalActivity,
+        ...(hasEventPhase ? { eventPhase: true as const } : {}),
         argument: argument ? { ...argument, text } : { role: AdviceArgumentRole.Activity, text,
           ...(activity && !hasEventPhase ? { normalized: activity.display,
             i18n: activity.i18n, coding: activity.coding } : {}) },
-        specificity: nominalSpecificity(context, start, end, 3) });
+        specificity: nominalSpecificity(context, start, end, 3) };
+      if (activity || hasEventPhase) result.push(nominal);
+      else {
+        // A workflow word is a nominal fallback, not another procedural body.
+        // Defer its admission to the existing Action lookup below, preserving
+        // both lexical query order and the position of a genuine noun reading.
+        workflowNominal = nominal;
+        workflowNominalIndex = result.length;
+      }
     }
   }
   const nominalStart = INSTRUCTION_NOMINAL_ARTICLES.has(lead) ? start + 1 : start;
@@ -353,18 +364,13 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
         result.push({ start, end, kind: "opaque", argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
     }
   }
-  // A registered procedural verb can be a nominal activity under a temporal
-  // governor. Its open nominal candidates do not mint an instruction action;
-  // a later material adjunct and BEFORE/AFTER head must close the phrase.
+  // A procedural Activity is the selected Action constituent, including its
+  // own nominal and material arguments. The headed Event construction below
+  // derives that reading from its SYNSEM. A second argument-free lexical
+  // Activity would bypass the Action's valence and coordinator licensing.
   const activity = actionMatchAt(context.tokens, start, context.options, true);
-  if (activity?.definition.procedural) {
-    const headEnd = start + activity.length;
-    if (available(context, start, headEnd)) {
-      result.push({ start, end: headEnd, kind: "activity", lead, specificity: 1 });
-      for (let end = headEnd; end < context.limit && opaqueNominalWord(context, end); end++)
-        result.push({ start, end: end + 1, kind: "activity", lead, specificity: 1 });
-    }
-  }
+  if (workflowNominal && !activity?.definition.procedural)
+    result.splice(workflowNominalIndex, 0, workflowNominal);
   // A temporal governor licenses an open opaque nominal daughter. The
   // measured head must still select it in the chart before it has meaning.
   const priorRelation = start > 0
