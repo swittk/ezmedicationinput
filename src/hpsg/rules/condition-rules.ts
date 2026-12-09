@@ -677,7 +677,12 @@ function withholdingDoseTarget(
       }
       // Quantity daughters were consumed above; remaining dotted, colon,
       // meridiem and registered suffix clocks keep their temporal meaning.
-      const clock = parseClockAt(context.tokens, index, end);
+      // The action nominal may end before the terminal punctuation that
+      // completes a registered clock suffix. Only that adjacent dot belongs
+      // to this clock reader; the nominal and other target readers stay bounded.
+      const clock = parseClockAt(context.tokens, index, end) ??
+        (context.tokens[end]?.sourceStart === span.end && context.tokens[end].original === "."
+          ? parseClockAt(context.tokens, index, end + 1) : undefined);
       if (clock) {
         target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), clock.value])];
         if (!selector) selectors.push(selector = {});

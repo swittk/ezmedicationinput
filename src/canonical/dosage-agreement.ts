@@ -360,6 +360,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         // Keep explicit finding authority without requiring duplicate storage.
         const first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : undefined);
         const second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : undefined);
+        if (!a.finding && !b.finding && (!first || !second)) return true;
         return first || second
           ? equivalent(first, second, (leftCode, rightCode) => codedIdentity(leftCode) === codedIdentity(rightCode))
           : a.name === b.name;

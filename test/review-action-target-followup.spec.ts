@@ -1190,6 +1190,14 @@ describe("FULL625273 measured reference cadence punctuation", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toMatch(locale === "en" ? /30\s+seconds/iu : /30\s*วินาที/u);
         expect(text).toMatch(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
+        const reference = text.match(locale === "en"
+          ? /\b(?:taking|take)\b(?:(?!\bswish\b|\bspit\b|[;!?]).)*/iu
+          : /รับประทาน(?:(?!กลั้วปาก|บ้วนทิ้ง|จากนั้น).)*/u)?.[0];
+        expect(reference).toBeDefined();
+        expect(reference).toMatch(locale === "en"
+          ? /(?<![\d.])1\s+tablets?\b/iu : /(?<![\d.])1\s*เม็ด/u);
+        expect(reference).toMatch(locale === "en"
+          ? /\btwice\s+daily\b/iu : /twice\s+daily|วัน\s*ละ\s*2\s*ครั้ง/iu);
       }
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);

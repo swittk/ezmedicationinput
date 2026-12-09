@@ -769,7 +769,7 @@ export function selectedCycleDayOneWording(
     // covers only its whole registered nominal or day-one definition frame.
     const displayCovered = event?.display !== undefined &&
       normalizeConceptSurface(completeSource) === normalizeConceptSurface(event.display.replace(/[.。]$/u, "")) &&
-      (suppliedTranslation !== undefined || !definition);
+      (suppliedTranslation !== undefined || !definition || !displayDefinition);
     const registeredCovered = definition && (
       instructionConceptDefinitionForWording(completeSource, event) === definition ||
       medicationConditionLexicalFeatures(locale).calendar.cycle.dayOneDefinitions?.some(frame =>

@@ -1881,6 +1881,12 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
   const last = context.tokens[index];
   if (!last || context.state.consumed.has(last.index)) return undefined;
   const lower = normalizeTokenLower(last), relation = mealRelationFromToken(lower);
+  if (EVERY_INTERVAL_TOKENS.has(lower)) {
+    const nominalEnd = qualifiedMealStateNominalEnd(
+      context.tokens, index + 1, context.options, context.state.input);
+    if (nominalEnd !== undefined && tokensAvailable(context, index, nominalEnd - index))
+      return completeQualifiedEventAdvice(context, index, nominalEnd);
+  }
   const eventOrGovernor = EVENT_TIMING_TOKENS[lower] || relation ||
     resolveAdviceRelationSurface(lower) === AdviceRelation.Without;
   if (!eventOrGovernor && !EVENT_PREPOSITIONS.has(lower)) return undefined;

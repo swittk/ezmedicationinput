@@ -780,11 +780,13 @@ describe("FULL622901 complete timing and successor owners", () => {
         expect(alternatives[0]).toMatch(locale === "en" ? /\bwith\b/iu : /พร้อม|ระหว่าง/u);
         expect(alternatives[0]).not.toMatch(locale === "en" ? /\b(?:before|after)\b/iu : /ก่อน|หลัง/u);
         const choicePrefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
-        const withDoseScope = text.split(choicePrefix)[0] + " " + alternatives[0];
-        const withAmounts = [...withDoseScope.matchAll(locale === "en"
-          ? /(?<![\d.])(\d+(?:\.\d+)?)\s+tablets?\b/giu : /(?<![\d.])(\d+(?:\.\d+)?)\s*เม็ด/gu)];
-        expect(withAmounts.length).toBeGreaterThan(0);
-        expect(withAmounts.map(match => Number(match[1]))).toEqual(withAmounts.map(() => 1));
+        for (const option of alternatives) {
+          const doseScope = text.split(choicePrefix)[0] + " " + option;
+          const amounts = [...doseScope.matchAll(locale === "en"
+            ? /(?<![\d.])(\d+(?:\.\d+)?)\s+tablets?\b/giu : /(?<![\d.])(\d+(?:\.\d+)?)\s*เม็ด/gu)];
+          expect(amounts.length).toBeGreaterThan(0);
+          expect(amounts.map(match => Number(match[1]))).toEqual(amounts.map(() => 1));
+        }
         expect(alternatives[1]).toMatch(locale === "en" ? /30\s+minutes\s+before\s+(?:breakfast|dinner)/iu : /ก่อนอาหาร(?:เช้า|เย็น)/u);
         expect(alternatives[1]).toContain(locale === "en" ? "30 minutes" : "30 นาที");
         expect(alternatives[1]).not.toMatch(locale === "en" ? /\b(?:after|with)\s+(?:breakfast|dinner)\b/iu : /หลังอาหาร(?:เช้า|เย็น)/u);

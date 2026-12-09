@@ -3138,7 +3138,8 @@ export function selectedConditionCoversMeasurementSource(condition: CanonicalIns
 /** Supplied condition wording covers a typed measurement through its complete
  * typed source or a registered comparison with the same live meaning. */
 export function measurementConditionWordingCovered(
-  condition: CanonicalInstructionCondition, locale: string, displayedWording: string | undefined = undefined
+  condition: CanonicalInstructionCondition, locale: string, displayedWording: string | undefined = undefined,
+  comparisonOnly = false
 ): boolean {
   if ("operator" in condition || !condition.measurement) return false;
   const supplied = (displayedWording ?? localizedValue(condition.i18n, locale))?.trim();
@@ -3148,7 +3149,7 @@ export function measurementConditionWordingCovered(
     value.name === selected.name.toLowerCase() && value.operation === selected.operation &&
     value.value === selected.value && value.unit === selected.unit;
   const measurementSource = (displayedWording ?? selected.text)?.trim();
-  if (measurementSource && (displayedWording !== undefined || selectedConditionCoversMeasurementSource(condition))) {
+  if (!comparisonOnly && measurementSource && (displayedWording !== undefined || selectedConditionCoversMeasurementSource(condition))) {
     // The existing typed renderer also covers complete observation names and units
     // outside the registered grammar, without retaining extra authored wording.
     if (measurementSource === realizeMedicationMeasurement(selected)) return true;
@@ -3570,16 +3571,24 @@ function instructionGraphCondition(
           const suppliedCondition = localizedValue(condition.i18n, targetLocale);
           const authoredBody = argument.text.trim();
           selectedInlineBodyCoversTiming = selectedInlineBody === undefined ||
-            Boolean(suppliedCondition && selectedInlineBody.includes(suppliedCondition) &&
-              selectedConditionCoversBody(condition, argument.text)) ||
-            selectedInlineBody.includes(selected) ||
-            Boolean(authoredBody && selectedInlineBody.includes(authoredBody));
+            !measurementConditionWordingCovered(condition, targetLocale, selectedInlineBody, true) && (
+              Boolean(suppliedCondition && selectedInlineBody.includes(suppliedCondition) &&
+                selectedConditionCoversBody(condition, argument.text)) ||
+              selectedInlineBody.includes(selected) ||
+              Boolean(authoredBody && selectedInlineBody.includes(authoredBody)));
         } else selectedInlineBody = selected;
         if (condition && !("operator" in condition) && condition.aspect && !condition.measurement) {
           const adapter = getInstructionActionLocaleAdapter(targetLocale);
-          const completeAspect = condition.aspect === "persists"
-            ? adapter.parseConditionPersistence(selected).persists
-            : Boolean(adapter.parseConditionWorsening?.(selected));
+          const persistence = condition.aspect === "persists"
+            ? adapter.parseConditionPersistence(selected) : undefined;
+          const worsening = condition.aspect === "worsens"
+            ? adapter.parseConditionWorsening?.(selected) : undefined;
+          const completeAspect = persistence?.persists ?? Boolean(worsening);
+          // A complete registered finding atom, with or without its aspect,
+          // cannot own the independently selected Time. Keep timed labels whole.
+          const finding = resolveSymptomDefinition(persistence?.body ?? worsening ?? selected);
+          if (condition.coding && finding && codingEquivalent(finding.coding, condition.coding))
+            selectedInlineBodyCoversTiming = false;
           if (!completeAspect) selectedInlineBody = realizeCodedCondition({ ...condition,
             i18n: { ...condition.i18n, [targetLocale]: selected } }, targetLocale);
         }

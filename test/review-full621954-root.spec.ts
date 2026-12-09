@@ -9012,3 +9012,142 @@ describe("FULL625031 singleton shared-count deferred source-day occupancy", () =
     expect({ input, options }).toStrictEqual(before);
   });
 });
+
+
+const root625429IndependentClock = {
+  "id": "B12 distinct breakfast range preserves the independent 08:00 clock",
+  "kind": "independent-r5",
+  "input": {
+    "doseAndRate": [
+      {
+        "doseQuantity": {
+          "value": 1,
+          "unit": "tab"
+        }
+      }
+    ],
+    "timing": {
+      "repeat": {
+        "when": [
+          "PCM"
+        ],
+        "boundsDuration": {
+          "value": 1,
+          "unit": "d",
+          "code": "d",
+          "system": "http://unitsofmeasure.org"
+        },
+        "extension": [
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+            "valueCode": "event-source-day"
+          },
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min",
+            "valueInteger": 30
+          },
+          {
+            "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max",
+            "valueInteger": 60
+          }
+        ],
+        "timeOfDay": [
+          "08:00:00"
+        ]
+      }
+    }
+  },
+  "literalR6": {
+    "step": [
+      {
+        "component": [
+          {
+            "doseAndRate": [
+              {
+                "doseQuantity": {
+                  "value": 1,
+                  "unit": "tab"
+                }
+              }
+            ],
+            "timing": {
+              "repeat": {
+                "when": [
+                  "PCM"
+                ],
+                "boundsDuration": {
+                  "value": 1,
+                  "unit": "d",
+                  "code": "d",
+                  "system": "http://unitsofmeasure.org"
+                },
+                "extension": [
+                  {
+                    "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                    "valueCode": "event-source-day"
+                  },
+                  {
+                    "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-min",
+                    "valueInteger": 30
+                  },
+                  {
+                    "url": "urn:ezmedicationinput:StructureDefinition:medication-timing-offset-max",
+                    "valueInteger": 60
+                  }
+                ],
+                "timeOfDay": [
+                  "08:00:00"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "querySets": [
+    {
+      "kind": "complete due/detail/supply",
+      "options": {
+        "orderedAt": "2027-01-02T00:00:00Z",
+        "from": "2027-01-02T00:00:00Z",
+        "timeZone": "UTC",
+        "limit": 6,
+        "eventClock": {
+          "CM": "06:00"
+        }
+      },
+      "supply": {
+        "durationValue": 3,
+        "durationUnit": "d"
+      }
+    }
+  ],
+  "expectedDue": [
+    "2027-01-02T08:00:00+00:00"
+  ],
+  "expectedTotal": "timing-required"
+} as unknown as Root623865Fixture;
+describe("FULL6254296665 distinct independent clock ownership", () => {
+  it.each(forms)("B12 keeps 08:00 separate from the breakfast range in %s", form => {
+    const fixture = root625429IndependentClock;
+    const input = form === "native" ? importCanonicalCourse(fresh(fixture.input!))
+      : form === "r5" ? fresh(fixture.input!) : fresh(fixture.literalR6!);
+    const query = fixture.querySets[0], options = fresh(query.options);
+    const before = structuredClone({ input, options });
+    const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+    expect(recurrence).toMatchObject({
+      anchors: ["PCM"], clocks: ["08:00:00"], offsetMin: 30, offsetMax: 60,
+      courseLengthReference: "event-source-day"
+    });
+    expect(options.eventClock).toEqual({ CM: "06:00" });
+    expect(nextDueDoses(input, options)).toEqual(["2027-01-02T08:00:00+00:00"]);
+    expect(Q901.nextDueDosesDetailed(input, options).map(dose => ({
+      time: dose.time, value: dose.administration.amounts?.[0].quantity.value,
+      unit: dose.administration.amounts?.[0].quantity.unit
+    }))).toEqual([{ time: "2027-01-02T08:00:00+00:00", value: 1, unit: "tab" }]);
+    expect(() => calculateTotalUnits({ dosage: input, ...options, ...query.supply }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    expect({ input, options }).toStrictEqual(before);
+  });
+});

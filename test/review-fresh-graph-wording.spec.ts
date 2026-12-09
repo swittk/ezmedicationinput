@@ -9888,6 +9888,8 @@ describe("FULL6252731992 Review complete timing and live measurement", () => {
           expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
           expect(en).toMatch(/SBP\s*(?:<|is below)\s*90\s+mmHg/u);
           expect(th).toContain("SBP < 90 mmHg");
+          expect(en).toMatch(/if\s+SBP\s*(?:<|is below)\s*90\s+mmHg\s+after\s+breakfast(?=[.;]|$)/u);
+          expect(th).toMatch(/ถ้า\s*SBP\s*<\s*90\s+mmHg\s*หลัง\s*อาหารเช้า(?=[.;]|$)/u);
           expect(en.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
           expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
         }
@@ -10106,8 +10108,10 @@ describe("FULL6252731992 Review independent generated timing owner", () => {
       const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toMatch(/after\s+breakfast/iu);
       expect(th).toMatch(/หลัง\s*อาหารเช้า/u);
-      expect(en.match(/\bbreakfast\b/giu)).toHaveLength(1);
+    expect(en.match(/\bbreakfast\b/giu)).toHaveLength(1);
       expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
+      expect(en).toMatch(/if\s+SBP\s*(?:<|is below)\s*90\s+mmHg\s+after\s+breakfast(?=[.;]|$)/u);
+      expect(th).toMatch(/ถ้า\s*SBP\s*<\s*90\s+mmHg\s*หลัง\s*อาหารเช้า(?=[.;]|$)/u);
       expect(en).toMatch(/SBP\s*(?:<|is below)\s*90\s+mmHg/u);
       expect(th).toContain("SBP < 90 mmHg");
       expect(en.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
@@ -10122,5 +10126,1079 @@ describe("FULL6252731992 Review independent generated timing owner", () => {
       expect(course).toStrictEqual(beforeCourse);
     }
     expect(fixture).toStrictEqual(savedFixture);
+  });
+});
+
+type Review625429ConditionFixture = Review625031Fixture & {
+  scenario: string; aspect?: "persists" | "worsens";
+};
+const review625429Conditions = [
+  {
+    "id": "aspect-persists-label",
+    "finding": "I02",
+    "kind": "inline-condition",
+    "title": "I02 retains Time beside a generated persistence predicate",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "Do not drive if dizziness persists after breakfast",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "warning",
+          "polarity": "negate",
+          "predicate": {
+            "lemma": "drive",
+            "display": "Drive",
+            "semanticClass": "activity",
+            "i18n": {
+              "th": "ขับรถ"
+            }
+          },
+          "relation": "if",
+          "sourceText": "Do not drive if dizziness persists after breakfast",
+          "span": {
+            "start": 0,
+            "end": 50
+          },
+          "args": [
+            {
+              "role": "condition",
+              "text": "dizziness persists after breakfast",
+              "relation": "if",
+              "i18n": {
+                "th": "เวียนศีรษะ"
+              },
+              "span": {
+                "start": 16,
+                "end": 50
+              }
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if dizziness persists after breakfast",
+          "condition": {
+            "role": "condition",
+            "text": "dizziness",
+            "normalized": "Dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "span": {
+              "start": 16,
+              "end": 25
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:condition-note",
+                "valueString": "retain all condition metadata"
+              }
+            ],
+            "aspect": "persists"
+          },
+          "span": {
+            "start": 13,
+            "end": 50
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "span": {
+              "start": 41,
+              "end": 50
+            }
+          }
+        }
+      ]
+    },
+    "aspect": "persists",
+    "completeInline": false,
+    "case": "plain",
+    "scenario": "aspect-persists-label",
+    "expectedCondition": {
+      "role": "condition",
+      "text": "dizziness",
+      "normalized": "Dizziness",
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "404640003",
+        "display": "Dizziness"
+      },
+      "span": {
+        "start": 16,
+        "end": 25
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:condition-note",
+          "valueString": "retain all condition metadata"
+        }
+      ],
+      "aspect": "persists"
+    },
+    "expectedTiming": {
+      "role": "time",
+      "text": "breakfast",
+      "normalized": "CM",
+      "relation": "after",
+      "i18n": {
+        "en": "breakfast",
+        "th": "อาหารเช้า"
+      },
+      "span": {
+        "start": 41,
+        "end": 50
+      }
+    }
+  },
+  {
+    "id": "aspect-persists-complete-time",
+    "finding": "I02",
+    "kind": "inline-condition",
+    "title": "I02 keeps one Time in the complete supplied persistence body",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "Do not drive if dizziness persists after breakfast",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "warning",
+          "polarity": "negate",
+          "predicate": {
+            "lemma": "drive",
+            "display": "Drive",
+            "semanticClass": "activity",
+            "i18n": {
+              "th": "ขับรถ"
+            }
+          },
+          "relation": "if",
+          "sourceText": "Do not drive if dizziness persists after breakfast",
+          "span": {
+            "start": 0,
+            "end": 50
+          },
+          "args": [
+            {
+              "role": "condition",
+              "text": "dizziness persists after breakfast",
+              "relation": "if",
+              "i18n": {
+                "th": "ยังเวียนศีรษะหลังอาหารเช้า"
+              },
+              "span": {
+                "start": 16,
+                "end": 50
+              }
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if dizziness persists after breakfast",
+          "condition": {
+            "role": "condition",
+            "text": "dizziness",
+            "normalized": "Dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "span": {
+              "start": 16,
+              "end": 25
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:condition-note",
+                "valueString": "retain all condition metadata"
+              }
+            ],
+            "aspect": "persists"
+          },
+          "span": {
+            "start": 13,
+            "end": 50
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "span": {
+              "start": 41,
+              "end": 50
+            }
+          }
+        }
+      ]
+    },
+    "aspect": "persists",
+    "completeInline": true,
+    "case": "plain",
+    "scenario": "aspect-persists-complete-time",
+    "expectedCondition": {
+      "role": "condition",
+      "text": "dizziness",
+      "normalized": "Dizziness",
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "404640003",
+        "display": "Dizziness"
+      },
+      "span": {
+        "start": 16,
+        "end": 25
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:condition-note",
+          "valueString": "retain all condition metadata"
+        }
+      ],
+      "aspect": "persists"
+    },
+    "expectedTiming": {
+      "role": "time",
+      "text": "breakfast",
+      "normalized": "CM",
+      "relation": "after",
+      "i18n": {
+        "en": "breakfast",
+        "th": "อาหารเช้า"
+      },
+      "span": {
+        "start": 41,
+        "end": 50
+      }
+    }
+  },
+  {
+    "id": "aspect-persists-timed-label",
+    "finding": "I02",
+    "kind": "inline-condition",
+    "title": "I02 keeps one Time when adding persistence to a timed selected label",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "Do not drive if dizziness persists after breakfast",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "warning",
+          "polarity": "negate",
+          "predicate": {
+            "lemma": "drive",
+            "display": "Drive",
+            "semanticClass": "activity",
+            "i18n": {
+              "th": "ขับรถ"
+            }
+          },
+          "relation": "if",
+          "sourceText": "Do not drive if dizziness persists after breakfast",
+          "span": {
+            "start": 0,
+            "end": 50
+          },
+          "args": [
+            {
+              "role": "condition",
+              "text": "dizziness persists after breakfast",
+              "relation": "if",
+              "i18n": {
+                "th": "เวียนศีรษะหลังอาหารเช้า"
+              },
+              "span": {
+                "start": 16,
+                "end": 50
+              }
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if dizziness persists after breakfast",
+          "condition": {
+            "role": "condition",
+            "text": "dizziness",
+            "normalized": "Dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "span": {
+              "start": 16,
+              "end": 25
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:condition-note",
+                "valueString": "retain all condition metadata"
+              }
+            ],
+            "aspect": "persists"
+          },
+          "span": {
+            "start": 13,
+            "end": 50
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "span": {
+              "start": 41,
+              "end": 50
+            }
+          }
+        }
+      ]
+    },
+    "aspect": "persists",
+    "completeInline": false,
+    "case": "plain",
+    "scenario": "aspect-persists-timed-label",
+    "expectedCondition": {
+      "role": "condition",
+      "text": "dizziness",
+      "normalized": "Dizziness",
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "404640003",
+        "display": "Dizziness"
+      },
+      "span": {
+        "start": 16,
+        "end": 25
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:condition-note",
+          "valueString": "retain all condition metadata"
+        }
+      ],
+      "aspect": "persists"
+    },
+    "expectedTiming": {
+      "role": "time",
+      "text": "breakfast",
+      "normalized": "CM",
+      "relation": "after",
+      "i18n": {
+        "en": "breakfast",
+        "th": "อาหารเช้า"
+      },
+      "span": {
+        "start": 41,
+        "end": 50
+      }
+    }
+  },
+  {
+    "id": "aspect-worsens-label",
+    "finding": "I02",
+    "kind": "inline-condition",
+    "title": "I02 retains Time beside a generated worsening predicate",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "Do not drive if dizziness worsens after breakfast",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "warning",
+          "polarity": "negate",
+          "predicate": {
+            "lemma": "drive",
+            "display": "Drive",
+            "semanticClass": "activity",
+            "i18n": {
+              "th": "ขับรถ"
+            }
+          },
+          "relation": "if",
+          "sourceText": "Do not drive if dizziness worsens after breakfast",
+          "span": {
+            "start": 0,
+            "end": 49
+          },
+          "args": [
+            {
+              "role": "condition",
+              "text": "dizziness worsens after breakfast",
+              "relation": "if",
+              "i18n": {
+                "th": "เวียนศีรษะ"
+              },
+              "span": {
+                "start": 16,
+                "end": 49
+              }
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if dizziness worsens after breakfast",
+          "condition": {
+            "role": "condition",
+            "text": "dizziness",
+            "normalized": "Dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "span": {
+              "start": 16,
+              "end": 25
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:condition-note",
+                "valueString": "retain all condition metadata"
+              }
+            ],
+            "aspect": "worsens"
+          },
+          "span": {
+            "start": 13,
+            "end": 49
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "span": {
+              "start": 40,
+              "end": 49
+            }
+          }
+        }
+      ]
+    },
+    "aspect": "worsens",
+    "completeInline": false,
+    "case": "plain",
+    "scenario": "aspect-worsens-label",
+    "expectedCondition": {
+      "role": "condition",
+      "text": "dizziness",
+      "normalized": "Dizziness",
+      "coding": {
+        "system": "http://snomed.info/sct",
+        "code": "404640003",
+        "display": "Dizziness"
+      },
+      "span": {
+        "start": 16,
+        "end": 25
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:condition-note",
+          "valueString": "retain all condition metadata"
+        }
+      ],
+      "aspect": "worsens"
+    },
+    "expectedTiming": {
+      "role": "time",
+      "text": "breakfast",
+      "normalized": "CM",
+      "relation": "after",
+      "i18n": {
+        "en": "breakfast",
+        "th": "อาหารเช้า"
+      },
+      "span": {
+        "start": 40,
+        "end": 49
+      }
+    }
+  },
+  {
+    "id": "comparison-only-time",
+    "finding": "I07",
+    "title": "I07 retains independent Time beside a comparison-only selected translation",
+    "case": "measurement",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "warning",
+          "polarity": "negate",
+          "predicate": {
+            "lemma": "take",
+            "display": "Take",
+            "semanticClass": "administration",
+            "i18n": {
+              "th": "รับประทาน"
+            }
+          },
+          "relation": "if",
+          "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+          "span": {
+            "start": 0,
+            "end": 51
+          },
+          "args": [
+            {
+              "role": "condition",
+              "text": "SBP is below 90 mmHg after breakfast",
+              "relation": "if",
+              "i18n": {
+                "en": "SBP is below 90 mmHg after breakfast",
+                "th": "SBP < 90 mmHg"
+              },
+              "span": {
+                "start": 15,
+                "end": 51
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:review624627-note",
+                  "valueString": "retain this source annotation"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if SBP is below 90 mmHg after breakfast",
+          "condition": {
+            "role": "condition",
+            "text": "SBP is below 90 mmHg",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP < 90 mmHg"
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:review624627-note",
+                "valueString": "retain this source annotation"
+              }
+            ],
+            "i18n": {
+              "en": "SBP < 90 mmHg",
+              "th": "SBP < 90 mmHg"
+            },
+            "span": {
+              "start": 15,
+              "end": 35
+            }
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review624627-note",
+              "valueString": "retain this source annotation"
+            }
+          ],
+          "span": {
+            "start": 12,
+            "end": 51
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "span": {
+              "start": 42,
+              "end": 51
+            },
+            "sourceId": "condition-breakfast",
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:625273-timing",
+                "valueString": "retain the independent timing daughter"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "text": "SBP < 90 mmHg"
+    },
+    "scenario": "comparison-only-time"
+  },
+  {
+    "id": "short-source-timed-measurement-translation",
+    "finding": "I07",
+    "title": "I07 retains one Time in a selected timed measurement translation",
+    "case": "measurement",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "warning",
+          "polarity": "negate",
+          "predicate": {
+            "lemma": "take",
+            "display": "Take",
+            "semanticClass": "administration",
+            "i18n": {
+              "th": "รับประทาน"
+            }
+          },
+          "relation": "if",
+          "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+          "span": {
+            "start": 0,
+            "end": 51
+          },
+          "args": [
+            {
+              "role": "condition",
+              "text": "SBP is below 90 mmHg after breakfast",
+              "relation": "if",
+              "i18n": {
+                "en": "SBP is below 90 mmHg after breakfast",
+                "th": "SBP < 90 mmHg หลังอาหารเช้า"
+              },
+              "span": {
+                "start": 15,
+                "end": 51
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:review624627-note",
+                  "valueString": "retain this source annotation"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if SBP is below 90 mmHg after breakfast",
+          "condition": {
+            "role": "condition",
+            "text": "SBP is below 90 mmHg",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP is below 90 mmHg"
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:review624627-note",
+                "valueString": "retain this source annotation"
+              }
+            ],
+            "i18n": {
+              "en": "SBP < 90 mmHg",
+              "th": "SBP < 90 mmHg หลังอาหารเช้า"
+            },
+            "span": {
+              "start": 15,
+              "end": 35
+            }
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review624627-note",
+              "valueString": "retain this source annotation"
+            }
+          ],
+          "span": {
+            "start": 12,
+            "end": 51
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "span": {
+              "start": 42,
+              "end": 51
+            },
+            "sourceId": "condition-breakfast",
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:625273-timing",
+                "valueString": "retain the independent timing daughter"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "text": "SBP is below 90 mmHg"
+    },
+    "scenario": "short-source-timed-measurement-translation"
+  }
+] as unknown as Review625429ConditionFixture[];
+const review625429ExpectedThai: Record<string, string> = {
+  "aspect-persists-label": "ห้ามขับรถถ้ายังเวียนศีรษะหลังอาหารเช้า.",
+  "aspect-persists-complete-time": "ห้ามขับรถถ้ายังเวียนศีรษะหลังอาหารเช้า.",
+  "aspect-persists-timed-label": "ห้ามขับรถถ้ายังเวียนศีรษะหลังอาหารเช้า.",
+  "aspect-worsens-label": "ห้ามขับรถถ้าเวียนศีรษะมากขึ้นหลังอาหารเช้า.",
+  "comparison-only-time": "ห้ามรับประทานถ้าSBP < 90 mmHgหลังอาหารเช้า.",
+  "short-source-timed-measurement-translation": "ห้ามรับประทานถ้าSBP < 90 mmHg หลังอาหารเช้า."
+};
+describe("FULL6254296665 Review independent condition Time", () => {
+  for (const fixture of review625429Conditions) it(fixture.title, () => {
+    const savedFixture = structuredClone(fixture);
+    for (const [formIndex, input] of review625031Views(fixture).entries()) {
+      const before = structuredClone(input), course = review625031.importCanonicalCourse(input);
+      const beforeCourse = structuredClone(course), member = course.stages[0].administrations[0];
+      const graph = member.syntax!.instructionGraph!, expected = fixture.graph!.relations![0];
+      const condition = graph.relations![0].condition!;
+      expect("operator" in condition).toBe(false);
+      if ("operator" in condition) throw new Error("Expected the independently selected condition leaf");
+      expect(graph.sourceText).toBe(fixture.graph!.sourceText);
+      expect(graph.relations![0].condition).toMatchObject(expected.condition!);
+      expect(graph.relations![0].conditionTiming).toMatchObject(expected.conditionTiming!);
+      if (fixture.aspect) expect(condition.aspect).toBe(fixture.aspect);
+      if (fixture.expectedMeasurement) expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const en = review625031.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toBe("Take 1 tablet once daily at 8:00 am. " + fixture.graph!.sourceText + ".");
+      expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00. " + review625429ExpectedThai[fixture.id]);
+      expect(en.match(/\bbreakfast\b/giu)).toHaveLength(1);
+      expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
+      if (fixture.expectedMeasurement) {
+        expect(en).toMatch(/if\s+SBP\s*(?:<|is below)\s*90\s+mmHg\s+after\s+breakfast(?=[.;]|$)/u);
+        expect(th).toMatch(/ถ้า\s*SBP\s*<\s*90\s+mmHg\s*หลัง\s*อาหารเช้า(?=[.;]|$)/u);
+        expect(en.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+        expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+      }
+      const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      const savedOptions = structuredClone(options);
+      const expectedDue = ["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"];
+      expect(review625031.nextDueDoses(input, options)).toStrictEqual(expectedDue);
+      expect(review625031.nextDueDosesDetailed(input, options).map(row => row.time)).toStrictEqual(expectedDue);
+      expect(review625031.calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toStrictEqual(
+        formIndex === 1 ? { totalUnits: 2, unit: "tab" } : { totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      expect(options).toStrictEqual(savedOptions);
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(beforeCourse);
+    }
+    expect(fixture).toStrictEqual(savedFixture);
+  });
+});
+
+type Review625429ClockFixture = {
+  id: string; title: string; scenario: string; source?: string; r5?: import("../src").FhirDosage[];
+  query?: Parameters<typeof review625031.nextDueDoses>[1]; expectedDue: string[]; expectedTotal: number;
+};
+const review625429Clocks = [
+  {
+    "id": "morning-qualifier-clock",
+    "finding": "B19",
+    "title": "B19 attaches the typed morning qualifier to its explicit clock",
+    "kind": "inline-condition",
+    "scenario": "morning-clock",
+    "r5": [
+      {
+        "id": "clinic-row",
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "additionalInstruction": [
+          {
+            "text": "morning",
+            "coding": [
+              {
+                "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+                "code": "morning",
+                "display": "morning"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "expectedDue": [
+      "2027-01-01T08:00:00+00:00",
+      "2027-01-02T08:00:00+00:00"
+    ],
+    "expectedTotal": 2
+  },
+  {
+    "id": "morning-independent-clock",
+    "finding": "B19",
+    "title": "B19 preserves an independently coordinated morning event beside clock events",
+    "kind": "inline-condition",
+    "scenario": "morning-independent",
+    "source": "Take 1 tablet at 8 AM and in the morning and at 8 PM in the evening every day",
+    "query": {
+      "orderedAt": "2026-12-01T00:00:00Z",
+      "from": "2026-12-01T00:00:00Z",
+      "timeZone": "UTC",
+      "limit": 6,
+      "eventClock": {
+        "MORN": "09:00",
+        "EVE": "18:00"
+      }
+    },
+    "expectedDue": [
+      "2026-12-01T08:00:00+00:00",
+      "2026-12-01T09:00:00+00:00",
+      "2026-12-01T20:00:00+00:00",
+      "2026-12-02T08:00:00+00:00",
+      "2026-12-02T09:00:00+00:00",
+      "2026-12-02T20:00:00+00:00"
+    ],
+    "expectedTotal": 6
+  }
+] as unknown as Review625429ClockFixture[];
+describe("FULL6254296665 Review clock qualifier ownership", () => {
+  for (const fixture of review625429Clocks) it(fixture.title, () => {
+    const savedFixture = structuredClone(fixture);
+    const parsed = fixture.source ? review625031.parseSig(fixture.source) : undefined;
+    const row = fixture.r5 && review625031Fresh(fixture.r5), savedRow = structuredClone(row);
+    const native = parsed?.meta.canonical.course ?? review625031.importCanonicalCourse(row!);
+    const projected = parsed ? undefined : review625031.projectCanonicalCourse(native);
+    const inputs = [native, review625031Fresh(parsed?.fhir ?? row!), review625031Fresh(parsed?.fhirNext ?? projected!.fhirNext)];
+    const savedParsed = structuredClone(parsed);
+    for (const input of inputs) {
+      const before = structuredClone(input), course = review625031.importCanonicalCourse(input), beforeCourse = structuredClone(course);
+      const en = review625031.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.scenario === "morning-clock") {
+        expect(en).toBe("Use 1 tablet once daily in the morning at 8:00 am.");
+        expect(th).toBe("ใช้ครั้งละ 1 เม็ด วันละครั้ง ตอนเช้า เวลา 08:00.");
+      } else {
+        expect(en).toBe("Take 1 tablet orally daily in the morning and at 8:00 am, 8:00 pm.");
+        expect(th).toBe("รับประทานครั้งละ 1 เม็ด ทุกวัน ตอนเช้า และ เวลา 08:00, 20:00.");
+      }
+      expect(en.match(/in the morning/gu)).toHaveLength(1);
+      expect(th.match(/ตอนเช้า/gu)).toHaveLength(1);
+      const options = fixture.query ?? { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      const savedOptions = structuredClone(options);
+      expect(review625031.nextDueDoses(input, options)).toStrictEqual(fixture.expectedDue);
+      expect(review625031.nextDueDosesDetailed(input, options).map(value => value.time)).toStrictEqual(fixture.expectedDue);
+      expect(review625031.calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toStrictEqual(
+        { totalUnits: fixture.expectedTotal, unit: "tab", quantityKind: "scheduled" });
+      expect(options).toStrictEqual(savedOptions);expect(input).toStrictEqual(before);expect(course).toStrictEqual(beforeCourse);
+    }
+    expect(row).toStrictEqual(savedRow);expect(parsed).toStrictEqual(savedParsed);expect(fixture).toStrictEqual(savedFixture);
   });
 });

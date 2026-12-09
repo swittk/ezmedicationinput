@@ -5559,7 +5559,7 @@ export function parseInstructionActionProgram(
           if (cadenceEnd !== undefined && actionArgumentRelation(key(parts[cadenceEnd])) === AdviceRelation.Until) {
             let endpointStart = cadenceEnd + 1;
             while (EVENT_ARTICLE_TOKENS.has(key(parts[endpointStart]))) endpointStart++;
-            if (eventTimingExpressionAt(parts, endpointStart)) {
+            if (eventTimingExpressionAt(parts, endpointStart) || parseClockAt(parts, endpointStart)) {
               untilCadence = rangeFor(parts, index, cadenceEnd, baseOffset);
               index = cadenceEnd - 1;
               continue;

@@ -6546,7 +6546,7 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
 import * as release625273 from "../src/index";
 function completeDoseCap625273(text: string, label: string): boolean {
   const literal = label.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
-  return new RegExp("(?<![\\d.])2(?![\\d.])\\s+" + literal + "(?=$|\\s|[.,;:])", "u").test(text);
+  return new RegExp("(?:maximum per administration|สูงสุดต่อครั้ง):\\s*(?<![\\d.])2(?![\\d.])\\s+" + literal + "(?=$|\\s|[.,;:])", "iu").test(text);
 }
 describe("FULL625273 selected wording and residual annotations", () => {
   const fixtures: any[] = [
@@ -8429,6 +8429,1685 @@ describe("FULL625273 selected wording and residual annotations", () => {
       expect(completeDoseCap625273("Maximum per administration: 2 " + label + ".", label)).toBe(true);
       expect(completeDoseCap625273("Maximum per administration: 12 " + label + ".", label)).toBe(false);
       expect(completeDoseCap625273("Maximum per administration: 2.5 " + label + ".", label)).toBe(false);
+      expect(completeDoseCap625273("สูงสุดต่อครั้ง: 2 " + label + ".", label)).toBe(true);
+      expect(completeDoseCap625273("maximum per dosage: 2 " + label + ".", label)).toBe(false);
+      expect(completeDoseCap625273("Take 2 " + label + ".", label)).toBe(false);
+      expect(completeDoseCap625273("สูงสุดตลอดคำสั่งการใช้ยานี้: 2 " + label + ".", label)).toBe(false);
     }
+  });
+});
+
+
+// FULL6254296665: supported source windows, selected wording and typed state meaning.
+import * as release625429 from "../src/index";
+describe("FULL6254296665 Release selected wording and typed-state contracts", () => {
+  const fixtures: any[] = [
+  {
+    "id": "source-day-offset-overhang",
+    "finding": "I01",
+    "r6": {
+      "step": [
+        {
+          "start": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                  "code": "treatment-day-start"
+                }
+              ]
+            },
+            "offsetDuration": {
+              "value": 1,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            }
+          },
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ],
+                  "offset": 60
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "queryOptions": {
+      "eventClock": {
+        "CM": "08:00",
+        "CV": "23:30",
+        "HS": "22:00"
+      }
+    },
+    "expected": {
+      "kind": "stage-window",
+      "sourceDay": true,
+      "explicitActualEnd": false,
+      "inferredAdministrationDayOnlyAllowed": false,
+      "sourceEventOverhang": "2027-01-03T00:30:00.000Z",
+      "ordinaryHeading": null
+    }
+  },
+  {
+    "id": "ordinary-civil-day-window-control",
+    "finding": "I01",
+    "r6": {
+      "step": [
+        {
+          "start": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                  "code": "treatment-day-start"
+                }
+              ]
+            },
+            "offsetDuration": {
+              "value": 1,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            }
+          },
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  }
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "queryOptions": {
+      "eventClock": {
+        "CM": "08:00",
+        "CV": "23:30",
+        "HS": "22:00"
+      }
+    },
+    "expected": {
+      "kind": "stage-window",
+      "sourceDay": false,
+      "explicitActualEnd": false,
+      "inferredAdministrationDayOnlyAllowed": true,
+      "sourceEventOverhang": null,
+      "ordinaryHeading": "On day 2 only:"
+    }
+  },
+  {
+    "id": "source-day-independent-actual-end-control",
+    "finding": "I01",
+    "r6": {
+      "step": [
+        {
+          "start": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                  "code": "treatment-day-start"
+                }
+              ]
+            },
+            "offsetDuration": {
+              "value": 1,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            }
+          },
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ],
+                  "offset": 60
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ],
+          "end": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                  "code": "treatment-day-start"
+                }
+              ]
+            },
+            "offsetDuration": {
+              "value": 2,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            }
+          }
+        }
+      ]
+    },
+    "queryOptions": {
+      "eventClock": {
+        "CM": "08:00",
+        "CV": "23:30",
+        "HS": "22:00"
+      }
+    },
+    "expected": {
+      "kind": "stage-window",
+      "sourceDay": true,
+      "explicitActualEnd": true,
+      "inferredAdministrationDayOnlyAllowed": true,
+      "sourceEventOverhang": null,
+      "ordinaryHeading": "On day 2 only:"
+    }
+  },
+  {
+    "id": "source-day-configured-offset-overhang",
+    "finding": "I01",
+    "r6": {
+      "step": [
+        {
+          "start": {
+            "contextCode": {
+              "coding": [
+                {
+                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
+                  "code": "treatment-day-start"
+                }
+              ]
+            },
+            "offsetDuration": {
+              "value": 1,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            }
+          },
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "PCV"
+                  ],
+                  "boundsDuration": {
+                    "value": 1,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "queryOptions": {
+      "eventClock": {
+        "CM": "08:00",
+        "CV": "23:30",
+        "HS": "22:00"
+      },
+      "mealOffsets": {
+        "PCV": 60
+      }
+    },
+    "expected": {
+      "kind": "stage-window",
+      "sourceDay": true,
+      "explicitActualEnd": false,
+      "inferredAdministrationDayOnlyAllowed": false,
+      "sourceEventOverhang": "2027-01-03T00:30:00.000Z",
+      "ordinaryHeading": null
+    }
+  },
+  {
+    "id": "rate-translation-only",
+    "finding": "B01",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "type": {
+                    "_text": {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "en-GB"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "For the loading dose only"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "rateQuantity": {
+                    "value": 25,
+                    "unit": "mL/h",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "mL/h"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "formatOptions": {
+      "locale": "en-GB"
+    },
+    "expected": {
+      "kind": "rate-role",
+      "selected": "For the loading dose only",
+      "value": 25,
+      "unit": "mL/h"
+    }
+  },
+  {
+    "id": "rate-no-role-wording-control",
+    "finding": "B01",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "type": {},
+                  "rateQuantity": {
+                    "value": 25,
+                    "unit": "mL/h",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "mL/h"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "formatOptions": {
+      "locale": "en-GB"
+    },
+    "expected": {
+      "kind": "rate-role",
+      "selected": null,
+      "value": 25,
+      "unit": "mL/h"
+    }
+  },
+  {
+    "id": "rate-source-and-selected-translation-control",
+    "finding": "B01",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "type": {
+                    "text": "Clinic loading infusion",
+                    "_text": {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "en-GB"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "For the loading dose only"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "rateQuantity": {
+                    "value": 25,
+                    "unit": "mL/h",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "mL/h"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "formatOptions": {
+      "locale": "en-GB"
+    },
+    "expected": {
+      "kind": "rate-role",
+      "selected": "For the loading dose only",
+      "value": 25,
+      "unit": "mL/h"
+    }
+  },
+  {
+    "id": "cycle-identical-qualified-display",
+    "finding": "B06",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "modifierExtension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+                  "extension": [
+                    {
+                      "url": "day",
+                      "valueInteger": 2
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 3
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 4
+                    },
+                    {
+                      "url": "dayOneEvent",
+                      "valueCoding": {
+                        "display": "first day of full menstrual flow (not spotting)",
+                        "system": "http://snomed.info/sct",
+                        "code": "769564007"
+                      }
+                    },
+                    {
+                      "url": "dayOneSource",
+                      "valueString": "first day of full menstrual flow (not spotting)"
+                    },
+                    {
+                      "url": "reason",
+                      "valueCode": "cycle-day eligibility"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "cycle",
+      "qualifiedDisplay": "first day of full menstrual flow (not spotting)",
+      "sourceText": "first day of full menstrual flow (not spotting)",
+      "sameWholeWording": true,
+      "translation": null
+    }
+  },
+  {
+    "id": "cycle-independent-qualified-source-control",
+    "finding": "B06",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "modifierExtension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+                  "extension": [
+                    {
+                      "url": "day",
+                      "valueInteger": 2
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 3
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 4
+                    },
+                    {
+                      "url": "dayOneEvent",
+                      "valueCoding": {
+                        "display": "Onset of menstrual cycle (qualifier value)",
+                        "system": "http://snomed.info/sct",
+                        "code": "769564007"
+                      }
+                    },
+                    {
+                      "url": "dayOneSource",
+                      "valueString": "first day of full menstrual flow (not spotting)"
+                    },
+                    {
+                      "url": "reason",
+                      "valueCode": "cycle-day eligibility"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "cycle",
+      "qualifiedDisplay": "Onset of menstrual cycle (qualifier value)",
+      "sourceText": "first day of full menstrual flow (not spotting)",
+      "sameWholeWording": false,
+      "translation": null
+    }
+  },
+  {
+    "id": "cycle-qualified-display-selected-translation-control",
+    "finding": "B06",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "modifierExtension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+                  "extension": [
+                    {
+                      "url": "day",
+                      "valueInteger": 2
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 3
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 4
+                    },
+                    {
+                      "url": "dayOneEvent",
+                      "valueCoding": {
+                        "display": "first day of full menstrual flow (not spotting)",
+                        "system": "http://snomed.info/sct",
+                        "code": "769564007",
+                        "_display": {
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "en"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "clinic-selected complete onset definition"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "url": "dayOneSource",
+                      "valueString": "first day of full menstrual flow (not spotting)"
+                    },
+                    {
+                      "url": "reason",
+                      "valueCode": "cycle-day eligibility"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "cycle",
+      "qualifiedDisplay": "first day of full menstrual flow (not spotting)",
+      "sourceText": "first day of full menstrual flow (not spotting)",
+      "sameWholeWording": true,
+      "translation": "clinic-selected complete onset definition"
+    }
+  },
+  {
+    "id": "cycle-display-only-stock-alias-control",
+    "finding": "B06",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "modifierExtension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility",
+                  "extension": [
+                    {
+                      "url": "day",
+                      "valueInteger": 2
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 3
+                    },
+                    {
+                      "url": "day",
+                      "valueInteger": 4
+                    },
+                    {
+                      "url": "dayOneEvent",
+                      "valueCoding": {
+                        "display": "Onset of menstrual cycle (qualifier value)"
+                      }
+                    },
+                    {
+                      "url": "dayOneSource",
+                      "valueString": "Onset of menstrual cycle (qualifier value)"
+                    },
+                    {
+                      "url": "reason",
+                      "valueCode": "cycle-day eligibility"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "cycle",
+      "qualifiedDisplay": "Onset of menstrual cycle (qualifier value)",
+      "sourceText": "Onset of menstrual cycle (qualifier value)",
+      "sameWholeWording": true,
+      "translation": null
+    }
+  },
+  {
+    "id": "labels-only-fallback-audit",
+    "finding": "B07",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "labelRegistration": {
+      "locale": "x-625429-labels",
+      "doseUnitLabels": {
+        "tab": {
+          "short": "registered-tab",
+          "long": "registered tablet"
+        }
+      }
+    },
+    "formatOptions": {
+      "locale": "x-625429-labels"
+    },
+    "callbackDefaults": true,
+    "callbackLocales": [
+      "x-625429-labels"
+    ],
+    "expected": {
+      "kind": "active-unit-audit",
+      "locale": "x-625429-labels",
+      "untranslated": true,
+      "reason": "Labels-only registration does not provide the quantity renderer; active native fallback is English.",
+      "callbackWholeReturnsPreserved": true
+    }
+  },
+  {
+    "id": "stock-thai-unit-owner-control",
+    "finding": "B07",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "formatOptions": {
+      "locale": "th"
+    },
+    "callbackDefaults": true,
+    "expected": {
+      "kind": "active-unit-audit",
+      "locale": "th",
+      "untranslated": false,
+      "callbackWholeReturnsPreserved": true
+    }
+  },
+  {
+    "id": "state-one-sided-stock-wording",
+    "finding": "B17",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ]
+      }
+    ],
+    "conditionPair": {
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          }
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true
+      },
+      "options": {}
+    },
+    "expected": {
+      "kind": "state-comparison",
+      "status": "equivalent",
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          }
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true
+      }
+    }
+  },
+  {
+    "id": "state-no-wording-control",
+    "finding": "B17",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ]
+      }
+    ],
+    "conditionPair": {
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true
+      },
+      "options": {}
+    },
+    "expected": {
+      "kind": "state-comparison",
+      "status": "equivalent",
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true
+      }
+    }
+  },
+  {
+    "id": "state-different-name-control",
+    "finding": "B17",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ]
+      }
+    ],
+    "conditionPair": {
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          }
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "rash",
+        "text": "rash",
+        "expected": true
+      },
+      "options": {}
+    },
+    "expected": {
+      "kind": "state-comparison",
+      "status": "different",
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          }
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "rash",
+        "text": "rash",
+        "expected": true
+      }
+    }
+  },
+  {
+    "id": "state-different-expected-control",
+    "finding": "B17",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ]
+      }
+    ],
+    "conditionPair": {
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          }
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": false
+      },
+      "options": {}
+    },
+    "expected": {
+      "kind": "state-comparison",
+      "status": "different",
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          }
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": false
+      }
+    }
+  },
+  {
+    "id": "state-different-aspect-control",
+    "finding": "B17",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ]
+      }
+    ],
+    "conditionPair": {
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          },
+          "aspect": "persists"
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          },
+          "aspect": "worsens"
+        }
+      },
+      "options": {}
+    },
+    "expected": {
+      "kind": "state-comparison",
+      "status": "different",
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          },
+          "aspect": "persists"
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          },
+          "aspect": "worsens"
+        }
+      }
+    }
+  },
+  {
+    "id": "state-conflicting-coded-wording-control",
+    "finding": "B17",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ]
+      }
+    ],
+    "conditionPair": {
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          }
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "271807003",
+            "display": "Rash"
+          }
+        }
+      },
+      "options": {}
+    },
+    "expected": {
+      "kind": "state-comparison",
+      "status": "different",
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "22253000",
+            "display": "Pain"
+          }
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "wording": {
+          "role": "condition",
+          "text": "Pain",
+          "normalized": "Pain",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "271807003",
+            "display": "Rash"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "state-explicit-finding-one-side-control",
+    "finding": "B17",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ]
+      }
+    ],
+    "conditionPair": {
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "finding": {
+          "system": "http://snomed.info/sct",
+          "code": "22253000",
+          "display": "Pain"
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true
+      },
+      "options": {}
+    },
+    "expected": {
+      "kind": "state-comparison",
+      "status": "different",
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "finding": {
+          "system": "http://snomed.info/sct",
+          "code": "22253000",
+          "display": "Pain"
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true
+      }
+    }
+  },
+  {
+    "id": "state-same-explicit-finding-control",
+    "finding": "B17",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ]
+      }
+    ],
+    "conditionPair": {
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "finding": {
+          "system": "http://snomed.info/sct",
+          "code": "22253000",
+          "display": "Pain"
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "finding": {
+          "system": "http://snomed.info/sct",
+          "code": "22253000",
+          "display": "Pain"
+        }
+      },
+      "options": {}
+    },
+    "expected": {
+      "kind": "state-comparison",
+      "status": "equivalent",
+      "left": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "finding": {
+          "system": "http://snomed.info/sct",
+          "code": "22253000",
+          "display": "Pain"
+        }
+      },
+      "right": {
+        "kind": "state",
+        "name": "pain",
+        "text": "pain",
+        "expected": true,
+        "finding": {
+          "system": "http://snomed.info/sct",
+          "code": "22253000",
+          "display": "Pain"
+        }
+      }
+    }
+  }
+];
+  const query = {"orderedAt": "2027-01-01T00:00:00Z", "from": "2027-01-01T00:00:00Z", "timeZone": "UTC", "limit": 4, "eventClock": {"CM": "08:00", "CV": "18:00", "HS": "22:00"}, "frequencyDefaults": {"byFrequency": {"freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"]}}};
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const count = (text: string, phrase: string) => text.split(phrase).length - 1;
+  for (const fixture of fixtures) it(fixture.finding + " " + fixture.id, () => {
+    const fixtureBefore = structuredClone(fixture);
+    if (fixture.labelRegistration) {
+      const registration = structuredClone(fixture.labelRegistration), saved = structuredClone(registration);
+      release625429.registerSigLocalization(registration);
+      expect(registration).toStrictEqual(saved);
+    }
+    let inputs: Array<["native" | "R5" | "R6", any]>, paired: any;
+    if (fixture.conditionPair) {
+      const left = fresh(fixture.r5), right = fresh(fixture.r5);
+      const leftCondition = structuredClone(fixture.conditionPair.left);
+      const rightCondition = structuredClone(fixture.conditionPair.right);
+      release625429.setDosageCondition(left[0], leftCondition);
+      release625429.setDosageCondition(right[0], rightCondition);
+      expect(leftCondition).toStrictEqual(fixture.conditionPair.left);
+      expect(rightCondition).toStrictEqual(fixture.conditionPair.right);
+      const native = release625429.importCanonicalCourse(left), other = release625429.importCanonicalCourse(right);
+      inputs = [["native", native], ["R5", fresh(left)], ["R6", fresh(release625429.projectCanonicalCourse(native).fhirNext)]];
+      paired = { native: other, R5: fresh(right), R6: fresh(release625429.projectCanonicalCourse(other).fhirNext) };
+    } else {
+      inputs = [["native", release625429.importCanonicalCourse(fresh(fixture.r6))],
+        ["R5", fresh(release625429.toFhirR5Dosages(fresh(fixture.r6)))], ["R6", fresh(fixture.r6)]];
+    }
+    for (const [kind, input] of inputs) {
+      const inputBefore = structuredClone(input);
+      const course = release625429.importCanonicalCourse(input), courseBefore = structuredClone(course);
+      const member = course.stages[0].administrations[0], stage = course.stages[0];
+      const texts: Record<string, { short: string; long: string }> = {};
+      for (const locale of ["en", "th"]) {
+        const options = { locale, realizationMode: "normalized" as const }, optionsBefore = structuredClone(options);
+        texts[locale] = {
+          short: release625429.formatSig(input, "short", options),
+          long: release625429.formatSig(input, "long", options)
+        };
+        expect(options).toStrictEqual(optionsBefore);
+      }
+      if (fixture.finding === "I01") {
+        expect(stage.start).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 1, code: "d" } });
+        expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: 1, code: "d" });
+        const sourceDay = fixture.expected.sourceDay, explicit = fixture.expected.explicitActualEnd;
+        if (sourceDay) expect(member.schedule?.recurrence?.courseLengthReference).toBe("event-source-day");
+        if (explicit) expect(stage.end).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 2, code: "d" } });
+        else expect(stage.end).toBeUndefined();
+        for (const style of ["short", "long"] as const) {
+          if (sourceDay && !explicit) {
+            expect(texts.en[style]).toContain("From day 2 onward:");
+            expect(texts.en[style]).not.toContain("day 2 only");
+            expect(texts.th[style]).toContain("ตั้งแต่วันที่ 2 เป็นต้นไป:");
+            expect(texts.th[style]).not.toContain("เฉพาะวันที่ 2");
+          } else {
+            expect(texts.en[style]).toContain("On day 2 only:");
+            expect(texts.th[style]).toContain("เฉพาะวันที่ 2:");
+          }
+        }
+        const options = { ...structuredClone(query), ...structuredClone(fixture.queryOptions ?? {}) };
+        const optionsBefore = structuredClone(options);
+        const expected = explicit ? [] : [sourceDay ? "2027-01-03T00:30:00+00:00" : "2027-01-02T23:30:00+00:00"];
+        expect(release625429.nextDueDoses(input, options)).toStrictEqual(expected);
+        expect(release625429.nextDueDosesDetailed(input, options).map(value => value.time)).toStrictEqual(expected);
+        expect(options).toStrictEqual(optionsBefore);
+      } else if (fixture.finding === "B01") {
+        expect(member.amounts?.[0].rate).toMatchObject({ value: 25, unit: "mL/h", system: "http://unitsofmeasure.org", code: "mL/h" });
+        for (const style of ["short", "long"] as const) {
+          const options = { locale: "en-GB", realizationMode: "normalized" as const }, saved = structuredClone(options);
+          const text = release625429.formatSig(input, style, options);
+          if (fixture.expected.selected) {
+            expect(text).toContain("Rate (For the loading dose only): 25 mL/h");
+            expect(count(text, "For the loading dose only")).toBe(1);
+          } else {
+            expect(text).toContain("Rate: 25 mL/h");
+            expect(text).not.toContain("loading dose");
+          }
+          expect(options).toStrictEqual(saved);
+        }
+        expect(release625429.hasUntranslatedText(input, "en-GB")).toBe(false);
+      } else if (fixture.finding === "B06") {
+        expect(member.cycleDays?.days).toStrictEqual([2, 3, 4]);
+        expect(member.cycleDays?.dayOneSourceText).toBe(fixture.expected.sourceText);
+        expect(member.cycleDays?.dayOneEvent?.display).toBe(fixture.expected.qualifiedDisplay);
+        for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
+          const text = texts[locale][style];
+          if (fixture.expected.translation && locale === "en") {
+            expect(text).toContain("Count " + fixture.expected.translation + " as day 1");
+            expect(count(text, fixture.expected.translation)).toBe(1);
+            expect(text).not.toContain(fixture.expected.sourceText);
+          } else expect(count(text, fixture.expected.sourceText)).toBe(1);
+        }
+        if (fixture.id === "cycle-independent-qualified-source-control") {
+          expect(texts.en.long).toContain("Count the first day of menstruation as day 1; " + fixture.expected.sourceText);
+          expect(texts.th.long).toContain("นับวันแรกที่ประจำเดือนมาเป็นวันที่ 1; " + fixture.expected.sourceText);
+        }
+      } else if (fixture.finding === "B07") {
+        const locale = fixture.expected.locale, options = { locale, realizationMode: "normalized" as const };
+        expect(release625429.hasUntranslatedText(input, locale)).toBe(fixture.expected.untranslated);
+        if (fixture.labelRegistration) {
+          expect(release625429.resolveSigLocalization(locale)?.doseUnitLabels).toStrictEqual(fixture.labelRegistration.doseUnitLabels);
+          expect(release625429.formatSig(input, "short", options)).toBe("1 tab 1x/d 08:00");
+          expect(release625429.formatSig(input, "long", options)).toBe("Use 1 tablet once daily at 8:00 am.");
+        } else {
+          expect(release625429.formatSig(input, "short", options)).toBe("1 เม็ด วันละครั้ง 08:00");
+          expect(release625429.formatSig(input, "long", options)).toBe("ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00.");
+        }
+      } else if (fixture.finding === "B17") {
+        expect(member.predicate).toMatchObject(fixture.conditionPair.left);
+        const other = paired[kind], otherBefore = structuredClone(other);
+        const options = structuredClone(fixture.conditionPair.options), optionsBefore = structuredClone(options);
+        const result = release625429.compareDosages(input, other, options);
+        expect(result.status, JSON.stringify(result.differences)).toBe(fixture.expected.status);
+        expect(release625429.areDosagesEquivalent(input, other, options)).toBe(fixture.expected.status === "equivalent");
+        expect(other).toStrictEqual(otherBefore);
+        expect(options).toStrictEqual(optionsBefore);
+      }
+      if (fixture.callbackDefaults)
+        for (const locale of fixture.callbackLocales ?? ["en", "th"]) for (const style of ["short", "long"] as const)
+          for (const mode of ["short", "empty", "sentinel"]) {
+            let calls = 0, returned: string | undefined;
+            const callback = (context: any) => {
+              calls++;
+              const clause = context.clause, saved = structuredClone(clause);
+              const short = context.formatDefault("short"), long = context.formatDefault("long");
+              const again = context.formatDefault(style);
+              expect(context.defaultText).toBe(again);
+              expect(context.style).toBe(style);
+              expect(context.clause).toBe(clause);
+              expect(clause).toStrictEqual(saved);
+              expect(short).toBe((texts[locale] ?? texts.en).short);
+              expect(long).toBe((texts[locale] ?? texts.en).long);
+              returned = mode === "short" ? short : mode === "empty" ? "" : "Clinic-selected complete instruction.";
+              return returned;
+            };
+            const options = { locale, realizationMode: "normalized" as const,
+              i18n: style === "short" ? { formatShort: callback } : { formatLong: callback } };
+            const optionsBefore = { ...options, i18n: { ...options.i18n } };
+            expect(release625429.formatSig(input, style, options)).toBe(returned);
+            expect(calls).toBe(1);
+            expect(options).toStrictEqual(optionsBefore);
+          }
+      expect(input).toStrictEqual(inputBefore);
+      expect(course).toStrictEqual(courseBefore);
+    }
+    expect(fixture).toStrictEqual(fixtureBefore);
   });
 });

@@ -12,7 +12,7 @@ import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
-import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
+import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, appendLocalizedClockAndQualifiers, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, resolveSigWordingLocale, type SigLongContext, type SigDoseScope } from "../../i18n";
 import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
@@ -1375,10 +1375,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       standaloneOccurrenceCount ??
       describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
     const eventParts = alternateEventCadence ? [] : collectWhenPhrases(schedule, options);
-    if (temporalQualifiers) eventParts.push(...temporalQualifiers.values());
     timingText = schedule.timingTextIsLiteral ? schedule.timingText
       : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
-    if (timingText) eventParts.push(timingText);
     const eventWindowPart = describeEventWindowEnglish(schedule, words);
     let clockPart: string | undefined;
     if (schedule.timeOfDay?.length) {
@@ -1398,9 +1396,9 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       }
       if (timeStrings.length) {
         clockPart = `at ${timeStrings.join(", ")}`;
-        eventParts.push(clockPart);
       }
     }
+    appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule.timeOfDay?.length === 1);
     const timing = combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options);
     const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeek(schedule);
     const monthDayPart = describeDayOfMonth(schedule);

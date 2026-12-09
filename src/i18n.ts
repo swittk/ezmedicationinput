@@ -51,6 +51,7 @@ import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, l
 import {
   collectLocalizedWhenPhrases,
   combineLocalizedFrequencyAndEvents,
+  appendLocalizedClockAndQualifiers,
   type LocalizedTimingGrammar
 } from "./localized-timing";
 import {
@@ -2423,10 +2424,8 @@ function formatLongThai(
     standaloneOccurrenceCount ??
     describeFrequencyCountThai(inferDailyOccurrenceCount(schedule, options));
   const eventParts = alternateEventCadence ? [] : collectWhenPhrasesThai(schedule, options);
-  if (temporalQualifiers) eventParts.push(...temporalQualifiers.values());
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
-  if (timingText) eventParts.push(timingText);
   const eventWindowPart = describeEventWindowThai(schedule, words);
   let clockPart: string | undefined;
   if (schedule.timeOfDay?.length) {
@@ -2437,9 +2436,9 @@ function formatLongThai(
     }
     if (timeStrings.length) {
       clockPart = `เวลา ${timeStrings.join(", ")}`;
-      eventParts.push(clockPart);
     }
   }
+  appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule.timeOfDay?.length === 1);
   const timing = combineFrequencyAndEventsThai(schedule, frequencyPart, eventParts, options);
   const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeekThai(schedule);
   const monthDayPart = describeDayOfMonthThai(schedule);

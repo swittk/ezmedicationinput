@@ -119,6 +119,13 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   return Boolean(text || coding?.display?.trim() || kind === "route" && complete);
 }
 
+/** A label table alone does not install a dose or whole-clause renderer. */
+function selectedDoseUnitLabels(locale: string) {
+  const localization = resolveSigLocalization(locale);
+  return localization?.formatDose || localization?.formatShort || localization?.formatLong
+    ? localization.doseUnitLabels : undefined;
+}
+
 function registeredDoseUnitLabel(text: string,
   labels: Readonly<Record<string, { short: string; long: string }>> | undefined): boolean {
   for (const key in labels) {
@@ -133,7 +140,7 @@ function untranslatedUnit(unit: string | undefined, locale: string,
   const text = unit?.trim();
   if (!text || suppliedTranslation(locale, element)) return false;
   const normalized = normalizeUnit(text);
-  const labels = resolveSigLocalization(locale)?.doseUnitLabels;
+  const labels = selectedDoseUnitLabels(locale);
   const label = labels?.[text.toLowerCase()] ?? (normalized ? labels?.[normalized.toLowerCase()] : undefined);
   if (label?.long.trim() || label?.short.trim() || registeredDoseUnitLabel(text, labels)) return false;
   // Reuse the registered whole/factor lookup, retaining lexical qualifications
@@ -165,7 +172,7 @@ function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, loca
 function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
   // Carrier and rate units are emitted verbatim. An available translation or a matching
   // physical code cannot cover different wording that remains in the output.
-  const labels = resolveSigLocalization(locale)?.doseUnitLabels;
+  const labels = selectedDoseUnitLabels(locale);
   if (registeredDoseUnitLabel(text, labels)) return false;
   // The existing temporal quantity owner recognizes English words and
   // abbreviations that are not dosage-unit aliases. A physical code alone

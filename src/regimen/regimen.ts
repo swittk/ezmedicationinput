@@ -736,18 +736,22 @@ export function scopeSequentialPhaseSemantics(
     // Reassemble only a complete original set, using each daughter's current
     // timing rather than restoring the source option's earlier offsets.
     const projectedSource = states[prior[0]]?.eventAlternativeProjection;
+    let projectedAlternativeCount = 0;
     const completeProjectedChoice = Boolean(projectedSource &&
-      prior.length === projectedSource.alternativeCount &&
       prior.every((index, position) => {
         const projection = states[index]?.eventAlternativeProjection, schedule = schedules[position];
+        const first = prior.findIndex(member =>
+          states[member]?.eventAlternativeProjection?.alternativeIndex === projection?.alternativeIndex);
+        if (first === position) projectedAlternativeCount++;
+        const sibling = schedules[first];
         return projection !== undefined && projection.source === projectedSource.source &&
           projection.alternativeCount === projectedSource.alternativeCount &&
           projection.alternativeIndex !== undefined && projection.alternativeIndex >= 0 &&
           projection.alternativeIndex < projectedSource.alternativeCount &&
-          prior.findIndex(member => states[member]?.eventAlternativeProjection?.alternativeIndex ===
-            projection.alternativeIndex) === position &&
-          schedule !== undefined && !schedule.eventAlternatives?.length && !schedule.timeOfDay?.length;
-      }));
+          schedule !== undefined && !schedule.eventAlternatives?.length && !schedule.timeOfDay?.length &&
+          schedule.offset === sibling?.offset && schedule.offsetMin === sibling?.offsetMin &&
+          schedule.offsetMax === sibling?.offsetMax;
+      }) && projectedAlternativeCount === projectedSource.alternativeCount);
     // A recurring event and its offset form one donated anchor in both
     // explicit timing references and ordinary sequential ellipsis.
     const recurringAnchors = completeProjectedChoice ? undefined
@@ -759,7 +763,17 @@ export function scopeSequentialPhaseSemantics(
         const index = prior.find(member =>
           states[member]?.eventAlternativeProjection?.alternativeIndex === alternativeIndex)!;
         const schedule = states[index].primaryClause.schedule!;
-        return { when: schedule.when, offset: schedule.offset,
+        let when = schedule.when;
+        for (const member of prior) {
+          if (member === index ||
+              states[member]?.eventAlternativeProjection?.alternativeIndex !== alternativeIndex) continue;
+          // Allocate a union only for actual concurrent daughters of one option.
+          // A single daughter keeps its current anchor reference unchanged.
+          if (when === schedule.when) when = schedule.when ? [...schedule.when] : [];
+          for (const event of states[member].primaryClause.schedule?.when ?? [])
+            if (when.indexOf(event) < 0) when.push(event);
+        }
+        return { when, offset: schedule.offset,
           offsetMin: schedule.offsetMin, offsetMax: schedule.offsetMax };
       }) : shared?.eventAlternatives;
     const eventChoiceSource = completeProjectedChoice ? projectedSource!.source
@@ -1253,7 +1267,8 @@ export function expandRegimenAdjustmentPhases(
             ? eventAlternativeScheduleProjections({
               ...donor.primaryClause.schedule!,
               eventAlternatives: alternatives.map((option, index) => ({
-                ...option, when: option.when!.filter(event => event !== replacedAlternativeEvents![index])
+                ...option, count: undefined,
+                when: option.when!.filter(event => event !== replacedAlternativeEvents![index])
               }))
             }, `event-count:${donorIndex + 1}`, selectedAdministrationTargetIndex(donor.primaryClause))
             : undefined;

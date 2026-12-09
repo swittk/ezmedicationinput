@@ -342,18 +342,38 @@ function eventSourceDayHorizon(
   if ((timing.explicitEvents?.length || !repeat.clocks?.length) &&
       resolvedEventOffsetMinutes(repeat) === null &&
       repeat.anchors?.some(code => code !== TimingEvent.Immediate)) {
-    // A range widens only the search fence; it never selects a dose time.
-    // Recurring ranges without an independent clock use the same finite bound.
-    // An incomplete range supplies no complete finite upper opportunity bound.
-    if (repeat.offsetMin === undefined || repeat.offsetMax === undefined) return null;
-    let high = 0;
+    // Possibility bounds never select a dose time. A before-event minimum
+    // bounds its latest opportunity; an after-event minimum remains unbounded.
+    let horizon = end.getTime();
     for (const code of repeat.anchors) {
       if (code === TimingEvent.Immediate) continue;
-      high = Math.max(high, signedEventOffset(code, repeat.offsetMin), signedEventOffset(code, repeat.offsetMax));
+      const upper = signedEventOffset(code, 1) < 0 ? repeat.offsetMin : repeat.offsetMax;
+      if (upper === undefined) return null;
+      const high = repeat.offsetMin !== undefined && repeat.offsetMax !== undefined
+        ? Math.max(signedEventOffset(code, repeat.offsetMin), signedEventOffset(code, repeat.offsetMax))
+        : signedEventOffset(code, upper);
+      let codeHorizon = end.getTime() + Math.max(0, high) * 60000;
+      if (!timing.explicitEvents?.length) {
+        // Reuse configured event clocks without assigning an offset endpoint.
+        // The nominal source end remains the floor for phase completion.
+        const clocks = selectDailyMealClockEntries(repeat, expandTiming(code, config, { offset: 0 }));
+        if (clocks.length) {
+          const sourceDay = startOfLocalDay(end, zone);
+          let knownHorizon = end.getTime();
+          for (const clock of clocks) {
+            let last = resolveExpandedTime(sourceDay, clock, zone);
+            if (!last || last >= end)
+              last = resolveExpandedTime(addLocalDays(sourceDay, -1, zone), clock, zone);
+            if (!last) { knownHorizon = codeHorizon; break; }
+            // A range's upper endpoint is inclusive; search fences are exclusive.
+            knownHorizon = Math.max(knownHorizon, last.getTime() + high * 60000 + 1);
+          }
+          codeHorizon = knownHorizon;
+        }
+      }
+      horizon = Math.max(horizon, codeHorizon);
     }
-    if (high === 0) return end;
-    const horizon = new Date(end.getTime() + high * 60000);
-    return Number.isFinite(horizon.getTime()) ? horizon : null;
+    return Number.isFinite(horizon) ? new Date(horizon) : null;
   }
   const entries = resolveExplicitClockEntries(repeat, config, Boolean(repeat.dayOfWeek?.length), false);
   const overhang = clockOffsetRange(entries)?.high ?? 0;
@@ -3558,7 +3578,6 @@ function sourceDayClockAdministrationCompletion(
       administration.asNeeded ||
       administration.excludedDates?.length || administration.excludedWeekdays?.length ||
       executionChoice(administration) || (options.priorCount !== undefined && options.priorCount !== 0) ||
-      options.priorDoseTimes?.length ||
       phase.calendarEligibility || phase.deferredCalendarAllowances || phase.countedActualTimes ||
       phase.prnOpportunityFrom || phase.explicitEventStatus || phase.explicitEventDateEligibility ||
       hasPeriodLimits(administration) || executableQuantityCaps(administration, capContext).length)
@@ -3572,6 +3591,14 @@ function sourceDayClockAdministrationCompletion(
       getTimingOccurrenceCap(repeat) || requiresActivityClock(timing.recurrence) ||
       resolvedEventOffsetMinutes(repeat) === null || isWakingHoursInterval(repeat) ||
       arrayIncludes(repeat.anchors ?? [], TimingEvent.Immediate)) return undefined;
+  if (options.priorDoseTimes?.length) for (const stamp of options.priorDoseTimes) {
+    const occupied = completionAfterAcceptedAdministration(administration, coerceDate(stamp, "priorDoseTimes"), timeZone);
+    // Recorded work contained within the nominal course does not prolong it.
+    // An unresolved or overhanging completion retains the historical owner.
+    if (!occupied || !Number.isFinite(occupied.end.getTime()) ||
+        occupied.end > durationEnd || occupied.point && occupied.end.getTime() === durationEnd.getTime())
+      return undefined;
+  }
   const dayFilter = new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase()));
   const dayFiltered = dayFilter.size > 0;
   const entries = resolveExplicitClockEntries(repeat, config, dayFiltered, false);

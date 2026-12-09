@@ -789,7 +789,7 @@ describe("FULL622901 complete Until clock wording", () => {
         const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         const until = text.match(/\buntil\b([^.;]*)/iu);
         expect(until).not.toBeNull();
-        expect(until![1]).toMatch(/\b(?:08:00(?::00)?|8(?::00)?\s*am)\b/iu);
+        expect(until![1]).toMatch(/\b(?:08:00(?::00)?|8(?::00)?\s*am)\b(?![\d:]|\s*p\.?m\.?\b)/iu);
         if (fixture.weekday) expect(until![1]).toMatch(/\bmonday\b/iu);
         if (fixture.followed) {
           expect(until![1]).not.toMatch(/\bcall\b/iu);
@@ -800,4 +800,44 @@ describe("FULL622901 complete Until clock wording", () => {
       expect(parsed).toStrictEqual(original);
     });
   }
+});
+
+
+describe("FULL6254296665 cadence before complete Until endpoints", () => {
+  for (const fixture of [
+    { endpoint: "8 am", normalized: "08:00:00" },
+    { endpoint: "08:00", normalized: "08:00:00" },
+    { endpoint: "morning", normalized: "MORN" }
+  ]) it("B04 retains daily Until " + fixture.endpoint, () => {
+    const source = "Take 1 tablet daily until " + fixture.endpoint;
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], graph = member.syntax!.instructionGraph!;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      const take = graph.actions.find(action => action.predicate.lemma === "take")!;
+      expect(take).toBeDefined(); expect(take.sourceText).toBe(source);
+      expect(take.relation).toBe(AdviceRelation.Until);
+      expect(take.args.filter(argument => argument.relation === AdviceRelation.Until))
+        .toEqual([expect.objectContaining({
+          role: AdviceArgumentRole.Time, relation: AdviceRelation.Until,
+          text: fixture.endpoint, normalized: fixture.normalized
+        })]);
+      expect(take.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" }
+      }));
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const until = english.match(/\buntil\b([^.;]*)/iu);
+      expect(until).not.toBeNull();
+      if (fixture.endpoint === "morning") expect(until![1]).toMatch(/\bmorning\b/iu);
+      else expect(until![1]).toMatch(/\b(?:08:00(?::00)?|8(?::00)?\s*am)\b(?![\d:]|\s*p\.?m\.?\b)/iu);
+      expect(graph.coverage?.complete).toBe(true);
+      expect(course.instruction).toBe(source); expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
 });

@@ -1,4 +1,4 @@
-import { CanonicalScheduleExpr, EventTiming, FhirPeriodUnit } from "./types";
+import { CanonicalAdditionalInstructionExpr, CanonicalScheduleExpr, EventTiming, FhirPeriodUnit } from "./types";
 import {
   getMealTimingGroup,
   inferDailyOccurrenceCount,
@@ -177,6 +177,21 @@ function isBedtimeOnlyWhen(
 ): boolean {
   const filtered = filterLocalizedWhenEvents(schedule);
   return filtered.length === 1 && filtered[0] === EventTiming["Before Sleep"];
+}
+
+/** Only an inline qualifier and one explicit clock describe the same selected
+ * position. Independent event phrases remain in the caller's existing list. */
+export function appendLocalizedClockAndQualifiers(
+  events: string[], qualifiers: ReadonlyMap<CanonicalAdditionalInstructionExpr, string> | undefined,
+  timingText: string | undefined, clock: string | undefined, singleClock: boolean
+): void {
+  if (clock && singleClock && !timingText && qualifiers?.size === 1) {
+    events.push(qualifiers.values().next().value! + " " + clock);
+    return;
+  }
+  if (qualifiers) events.push(...qualifiers.values());
+  if (timingText) events.push(timingText);
+  if (clock) events.push(clock);
 }
 
 export function combineLocalizedFrequencyAndEvents(
