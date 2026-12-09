@@ -1,3 +1,4 @@
+import { equalStructuredValues } from "../stable-structure";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
