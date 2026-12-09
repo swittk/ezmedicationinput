@@ -1714,13 +1714,12 @@ function opaqueNegativeDirective(
   context: HpsgClauseContext, start: number, separators: Token[]
 ): HpsgSign | undefined {
   for (const prefix of ACTION_COORDINATED_DIRECTIVE_PREFIXES) {
-    if (prefix.requiresCoordination || prefix.complement || prefix.polarity !== AdvicePolarity.Negate ||
-        !prefix.parts.every((part, index) => normalizeTokenLower(context.tokens[start + index]) === part)) continue;
-    const unknown = start + prefix.parts.length, token = context.tokens[unknown];
-    if (!token || !opaqueNominalWord(context, unknown) || actionMatchAt(context.tokens, unknown, context.options) ||
-        resolveMedicationInstructionConcept(normalizeTokenLower(token), context.options)) continue;
+    if (prefix.requiresCoordination || prefix.complement || prefix.polarity !== AdvicePolarity.Negate) continue;
     const head = tokensAvailable(context, start, prefix.parts.length + 1);
-    if (!head) continue;
+    if (!head || !prefix.parts.every((part, index) => normalizeTokenLower(head[index]) === part)) continue;
+    const unknown = start + prefix.parts.length, token = context.tokens[unknown];
+    if (!opaqueNominalWord(context, unknown) || actionMatchAt(context.tokens, unknown, context.options) ||
+        resolveMedicationInstructionConcept(normalizeTokenLower(token), context.options)) continue;
     let end = unknown + 1, tail = opaqueDirectiveListTail(context, end);
     if (!tail) continue;
     const tokens = head.slice();
