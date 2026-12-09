@@ -873,16 +873,15 @@ function isConsumedSpan(
   return firstStart === span.start && lastEnd === span.end;
 }
 
-/** Registered advice reads the actual selected condition and closed opaque
- * coordinate alongside its Action. These are temporary coding views, never
- * new executable arguments or Action occurrences. Indices retain exact owners. */
+/** Registered advice reads the actual selected condition alongside its Action.
+ * These are temporary predicate views; native complements already belong to
+ * the selected Action. Indices retain exact current owners. */
 export function selectedAdviceCodingFrames(
   frames: readonly AdviceFrame[], ...contexts: readonly HpsgSynsem[]
 ): readonly AdviceFrame[] | undefined {
   let scoped: AdviceFrame[] | undefined;
   let occurrences: ReturnType<typeof selectedActionOccurrences> | undefined;
   const applied: { frame: AdviceFrame; predicate: object; relation: AdviceRelation }[] = [];
-  const tails = new Set<NonNullable<HpsgInstructionDirective["unresolvedCoordinationTail"]>>();
   const positionOf = (target: AdviceFrame) => {
     occurrences ??= selectedActionOccurrences(frames);
     const frame = occurrences.current(target);
@@ -915,22 +914,7 @@ export function selectedAdviceCodingFrames(
       if (!scope(condition)) return undefined;
     for (const value of context.cont.scopedAdministrations ?? [])
       if (!scope(value.condition)) return undefined;
-    for (const directive of context.valence.instructionDirectives ?? []) {
-      const tail = directive.unresolvedCoordinationTail;
-      if (!tail?.closed || !tail.instruction?.text || tails.has(tail)) continue;
-      const position = positionOf(directive.frame);
-      if (position < 0) continue;
-      tails.add(tail);
-      scoped ??= frames.slice();
-      const previous = scoped[position];
-      // The selected coordinator and opaque nominal form this one constituent.
-      // Preserve its complete authored text for the registry's literal operand;
-      // the actual nominal, row and native Action remain unchanged.
-      scoped[position] = { ...previous, args: previous.args.concat({
-        ...tail.argument, text: tail.instruction.text, normalized: undefined,
-        span: tail.sourceRange
-      }) };
-    }
+
   }
   return scoped ?? frames;
 }

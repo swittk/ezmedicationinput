@@ -1802,6 +1802,49 @@ function scopeSynsem(
     else (remainingRequirements ??= []).push(requirement);
   }
   if (!closedScope) return undefined;
+  // Scope selects the complete opaque coordinate, not a second executable
+  // Action. Discharge that already closed nominal on its actual conditioned
+  // owner so ordinary argument transport retains the same complement.
+  const targetActions = target.valence.instructionActions;
+  const targetDirectives = target.valence.instructionDirectives;
+  if (targetActions?.length && targetDirectives?.length) {
+    const occurrences = selectedActionOccurrences(targetActions);
+    const scopedOwners = new Set<AdviceFrame>();
+    for (const frame of condition.frames) {
+      const owner = occurrences.current(frame);
+      if (owner) scopedOwners.add(owner);
+    }
+    let actions: AdviceFrame[] | undefined;
+    const argumentsByDirective = new Map<number, AdviceArgument>();
+    for (let index = 0; index < targetDirectives.length; index++) {
+      const directive = targetDirectives[index], tail = directive.unresolvedCoordinationTail;
+      if (!tail?.closed || !tail.instruction || !target.valence.instructions?.includes(tail.instruction)) continue;
+      const owner = occurrences.current(directive.frame);
+      if (!owner || !scopedOwners.has(owner) || owner.args.includes(tail.argument) ||
+          tail.sourceRange.start < condition.targetStart || tail.sourceRange.end > condition.targetEnd) continue;
+      const position = targetActions.indexOf(owner);
+      const previous = actions?.[position] ?? owner;
+      const argument: AdviceArgument = { ...tail.argument, text: tail.instruction.text,
+        normalized: normalizeLoosePhraseKey(tail.instruction.text), span: tail.sourceRange };
+      const completed = preserveSelectedActionOrigin(previous,
+        { ...previous, args: previous.args.concat(argument) });
+      actions ??= targetActions.slice();
+      actions[position] = completed;
+      argumentsByDirective.set(index, argument);
+    }
+    if (actions) {
+      const directives = targetDirectives.map((directive, index) => {
+        const argument = argumentsByDirective.get(index);
+        return argument ? { ...directive,
+          unresolvedCoordinationTail: { ...directive.unresolvedCoordinationTail!, argument } } : directive;
+      });
+      target = publishSelectedActionOccurrences(
+        { ...target, valence: { ...target.valence, instructionDirectives: directives } },
+        target.head.method, actions);
+      const current = selectedActionOccurrences(actions);
+      condition = { ...condition, frames: condition.frames.map(frame => current.current(frame) ?? frame) };
+    }
+  }
   const consequentMarker = predicateDaughter && condition.sourceEnd <= condition.targetStart
     ? conditionSign.synsem.cont.instructionRelationMarkers?.find(marker => !marker.implicit &&
         marker.kind === AdviceRelation.Then && predicateDaughter.sourceEnd <= marker.sourceRange.start &&
