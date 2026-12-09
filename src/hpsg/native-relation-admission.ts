@@ -99,7 +99,7 @@ type CompleteTemporalFields = AssertNoMissingFields<
   Exclude<keyof HpsgTemporalValence,
     "constraints" | "clocks" | "weeklySelectorFrequency" | "independentFrequency" | "dailyFrequencyDefault" | "independentCadence" | "countCadences" | "coordinationRanges" |
     "eventAnchors" | "dayOnset" | "durations" | "doseRanges" | "recurrenceRanges" |
-    "continuingOnset" | "singleDayOnset" | "independentPhaseOrigin">
+    "continuingOnset" | "singleDayOnset" | "singleDayDefault" | "independentPhaseOrigin">
 >;
 type CompleteEventSelectionFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventSelection,
@@ -310,6 +310,7 @@ const K_TEMPORAL_COORD = hashKey("coordinationRanges");
 const K_DAY_ONSET = hashKey("dayOnset"), K_DURATIONS = hashKey("durations"), K_DOSE_RANGES = hashKey("doseRanges");
 const K_REC_RANGES = hashKey("recurrenceRanges"), K_CONT_ONSET = hashKey("continuingOnset");
 const K_SINGLE_ONSET = hashKey("singleDayOnset"), K_INDEP_PHASE = hashKey("independentPhaseOrigin");
+const K_SINGLE_DAY_DEFAULT = hashKey("singleDayDefault");
 const K_KIND = hashKey("kind"), K_FROM = hashKey("from"), K_TO = hashKey("to"), K_SOURCE_RANGE = hashKey("sourceRange");
 const K_IMPLICIT = hashKey("implicit"), K_ACTION = hashKey("action"), K_ADMINISTRATION = hashKey("administration");
 const K_INST_RELATIONS = hashKey("instructionRelations"), K_INST_MARKERS = hashKey("instructionRelationMarkers");
@@ -987,6 +988,7 @@ function equalTemporalValence(a: HpsgTemporalValence | undefined, b: HpsgTempora
       a.independentCadence !== b.independentCadence ||
       a.continuingOnset !== b.continuingOnset ||
       a.singleDayOnset !== b.singleDayOnset ||
+      a.singleDayDefault !== b.singleDayDefault ||
       a.independentPhaseOrigin !== b.independentPhaseOrigin) return false;
   if (!equalRangeList(a.countCadences, b.countCadences) ||
       !equalRangeList(a.coordinationRanges, b.coordinationRanges) ||
@@ -2041,6 +2043,7 @@ export class NativeRelationAdmissionHash {
     if (t.recurrenceRanges !== undefined) { hash = (hash + Math.imul(K_REC_RANGES ^ hashRangeList(t.recurrenceRanges), 0x01000193)) >>> 0; count++; }
     if (t.continuingOnset !== undefined) { hash = (hash + Math.imul(K_CONT_ONSET ^ hashBool(t.continuingOnset), 0x01000193)) >>> 0; count++; }
     if (t.singleDayOnset !== undefined) { hash = (hash + Math.imul(K_SINGLE_ONSET ^ hashBool(t.singleDayOnset), 0x01000193)) >>> 0; count++; }
+    if (t.singleDayDefault !== undefined) { hash = (hash + Math.imul(K_SINGLE_DAY_DEFAULT ^ hashStr(t.singleDayDefault), 0x01000193)) >>> 0; count++; }
     if (t.independentPhaseOrigin !== undefined) { hash = (hash + Math.imul(K_INDEP_PHASE ^ hashBool(t.independentPhaseOrigin), 0x01000193)) >>> 0; count++; }
     const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
     this.values.set(t, result);

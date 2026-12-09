@@ -11,7 +11,7 @@ import { completeSelectedAdministrationNominal, selectedActionAttachment, select
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
-import { bindAdministrationDuration, closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
+import { bindAdministrationDuration, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
@@ -740,6 +740,7 @@ function mergeTemporalValence(
     coordinationRanges: appendSourceRanges(left.coordinationRanges, right.coordinationRanges),
     continuingOnset: left.continuingOnset ?? right.continuingOnset,
     singleDayOnset: left.singleDayOnset ?? right.singleDayOnset,
+    singleDayDefault: left.singleDayDefault ?? right.singleDayDefault,
     independentPhaseOrigin: left.independentPhaseOrigin ?? right.independentPhaseOrigin,
     weeklySelectorFrequency: left.weeklySelectorFrequency ?? right.weeklySelectorFrequency,
     independentFrequency: left.independentFrequency ?? right.independentFrequency,
@@ -2805,6 +2806,15 @@ function unifyPreChecksAndConditions(
   right: HpsgSynsem,
   context: HpsgUnificationContext
 ): UnifiedPreChecks | undefined {
+  // An adjustment selector following a complete Pause and its selected Then
+  // belongs to the successor Amount. Generic unification must not attach that
+  // still-unmeasured selector backward to the paused action.
+  for (const [prior, adjustment] of [[left, right], [right, left]]) {
+    const pause = prior.cont.clinicalAdjunct?.treatmentPause;
+    if (pause && !prior.head.dose && !adjustment.head.dose && adjustment.cont.regimenAdjustment &&
+        prior.cont.instructionRelationMarkers?.some(marker => marker.kind === "then" &&
+          pause.range.end <= marker.sourceRange.start)) return undefined;
+  }
   const leftDay = selectedWithholdingActivityDay(right, left);
   const rightDay = selectedWithholdingActivityDay(left, right);
   left = leftDay ?? left;
@@ -2927,6 +2937,14 @@ function unifySelectedScheduleAndRelative(
   if (rightDurationSchedule !== right.head.schedule && rightTemporal) {
     rightTemporal = markTemporalDurationScope(rightTemporal, selectedDurationKind(right.head.schedule, rightDurationSchedule));
   }
+  // Refinement follows the already selected temporal scope: a procedure's
+  // local cadence cannot discharge an administration's provisional allowance.
+  const leftOccurrence = leftTemporal?.singleDayDefault
+    ? refineSingleDayDefault(leftSchedule, leftTemporal, rightSchedule, rightTemporal) : undefined;
+  const rightOccurrence = rightTemporal?.singleDayDefault
+    ? refineSingleDayDefault(rightSchedule, rightTemporal, leftSchedule, leftTemporal) : undefined;
+  if (leftOccurrence) { leftSchedule = leftOccurrence.schedule; leftTemporal = leftOccurrence.temporal; }
+  if (rightOccurrence) { rightSchedule = rightOccurrence.schedule; rightTemporal = rightOccurrence.temporal; }
   // The actual consuming head owns local Immediate before incompatible
   // occurrence slots unify with the opposing selected trigger daughter.
   const preparedTime = dose?.actionBinding?.preparation && eventAnchors?.length

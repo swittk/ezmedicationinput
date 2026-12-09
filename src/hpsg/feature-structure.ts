@@ -397,6 +397,7 @@ function temporalSourceDaughtersFeature(
 function temporalDaughtersFeature(synsem: HpsgSynsem): HpsgFeatureNode {
   const temporal = synsem.valence.temporal!;
   return featureNode("temporal-valence-feature", {
+    ...(temporal.singleDayDefault ? { SINGLE_DAY_DEFAULT: featureAtom(temporal.singleDayDefault, "string") } : {}),
     ...(temporal.dailyFrequencyDefault ? { DAILY_FREQUENCY_DEFAULT: featureAtom(true, "boolean") } : {}),
     ...(temporal.weeklySelectorFrequency ? { WEEKLY_SELECTOR_FREQUENCY: featureAtom(true, "boolean") } : {}),
     ...(temporal.independentCadence ? { INDEPENDENT_CADENCE: featureAtom(true, "boolean") } : {}),
@@ -441,6 +442,7 @@ function synsemShapeKey(synsem: HpsgSynsem): string {
     synsem.valence.prn ? "P" : "",
     synsem.valence.temporal ? "E" +
       (synsem.valence.temporal.dailyFrequencyDefault ? "D" : "") +
+      (synsem.valence.temporal.singleDayDefault ? "O" : "") +
       (synsem.valence.temporal.weeklySelectorFrequency ? "W" : "") +
       (synsem.valence.temporal.independentCadence ? "C" : "") : "",
     synsem.valence.instructions?.length ? "I" : "",

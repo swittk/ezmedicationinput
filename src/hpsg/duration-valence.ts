@@ -125,7 +125,9 @@ export function closeRelativeAdministrationPoint(synsem: HpsgSynsem): HpsgSynsem
  * cardinality. NEXT contributes a typed single-day or continuing onset;
  * projection does not reinterpret rule names to supply these meanings.
  */
-function composeOccurrenceSchedule(sign: HpsgSign): HpsgScheduleFeature | undefined {
+function composeOccurrenceSchedule(sign: HpsgSign): {
+  schedule: HpsgScheduleFeature; singleDayDefault?: HpsgTemporalValence["singleDayDefault"]
+} | undefined {
   const dose = sign.synsem.head.dose;
   const schedule = sign.synsem.head.schedule;
   const temporal = sign.synsem.valence.temporal;
@@ -133,6 +135,7 @@ function composeOccurrenceSchedule(sign: HpsgSign): HpsgScheduleFeature | undefi
   const dividedCount = clinical?.dividedDoseCount;
   const clinicalDuration = clinical?.administrationDuration;
   let result = schedule;
+  let singleDayDefault: HpsgTemporalValence["singleDayDefault"];
   const writable = () => result = result === schedule ? { ...schedule } : result!;
   // Inherited cadence cannot turn the selected single NEXT occurrence into
   // a continuing course. Authored recurrence keeps its own temporal valence.
@@ -153,9 +156,11 @@ function composeOccurrenceSchedule(sign: HpsgSign): HpsgScheduleFeature | undefi
       // cardinality is resolved from the selected configured positions.
       target.duration = 1;
       target.durationUnit = FhirPeriodUnit.Day;
+      singleDayDefault = "duration";
     } else {
       target.count = dividedCount ??
         Math.max(1, (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
+      if (dividedCount === undefined) singleDayDefault = "count";
       if (dividedCount === undefined && schedule.eventAlternatives?.length) {
         // The selected single-day onset locates each option's own positions once.
         target.eventAlternatives = schedule.eventAlternatives.map(alternative => ({
@@ -184,13 +189,43 @@ function composeOccurrenceSchedule(sign: HpsgSign): HpsgScheduleFeature | undefi
         (dividedCount !== undefined || target.timingReference !== "previous") &&
         target.count === undefined && target.countMax === undefined) target.count = dividedCount ?? 1;
   }
-  return result;
+  return result === schedule ? undefined : { schedule: result!, singleDayDefault };
+}
+
+/** An authored recurrence refines this selected occurrence's provisional day
+ * allowance. The constructor flag distinguishes it from an explicit count, so
+ * an authored once/count daughter is never erased by a later cadence. */
+export function refineSingleDayDefault(
+  schedule: HpsgScheduleFeature | undefined, temporal: HpsgTemporalValence,
+  explicit: HpsgScheduleFeature | undefined, explicitTemporal: HpsgTemporalValence | undefined
+): { schedule: HpsgScheduleFeature; temporal: HpsgTemporalValence } | undefined {
+  const kind = temporal.singleDayDefault;
+  if (!kind || !schedule || !explicit || explicitTemporal?.singleDayDefault) return undefined;
+  const recurrence = explicitTemporal?.independentCadence &&
+    (explicitTemporal.independentFrequency || explicitTemporal.recurrenceRanges?.length) &&
+    explicit.period !== undefined && explicit.periodUnit !== undefined;
+  const allowance = kind === "count"
+    ? explicit.count !== undefined || explicit.countMax !== undefined
+    : explicit.duration !== undefined || explicit.durationMax !== undefined;
+  if (!recurrence && !allowance) return undefined;
+  const selected = { ...schedule };
+  if (kind === "count") {
+    delete selected.count;
+    if (selected.eventAlternatives?.length) selected.eventAlternatives = selected.eventAlternatives.map(option => {
+      const value = { ...option }; delete value.count; return value;
+    });
+  } else {
+    delete selected.duration;
+    delete selected.durationUnit;
+  }
+  return { schedule: selected, temporal: { ...temporal, singleDayDefault: undefined } };
 }
 
 /** The clause construction resolves occurrence and local duration valence before projection. */
 export function selectClauseDurationValence(sign: HpsgSign): HpsgSign {
-  const schedule = composeOccurrenceSchedule(sign);
-  if (schedule === sign.synsem.head.schedule) return sign;
+  const selected = composeOccurrenceSchedule(sign);
+  if (!selected) return sign;
+  const { schedule, singleDayDefault } = selected;
   const previousOptions = sign.synsem.head.schedule?.eventAlternatives;
   const currentOptions = schedule?.eventAlternatives;
   let events: HpsgEventSelection[] | undefined;
@@ -209,6 +244,8 @@ export function selectClauseDurationValence(sign: HpsgSign): HpsgSign {
     }
   }
   const synsem = { ...sign.synsem, head: { ...sign.synsem.head, schedule },
+    ...(singleDayDefault ? { valence: { ...sign.synsem.valence,
+      temporal: { ...sign.synsem.valence.temporal, singleDayDefault } } } : {}),
     ...(events ? { cont: { ...sign.synsem.cont, eventSelections: events } } : {}) };
   return { ...sign, synsem, fs: { ...sign.fs,
     features: { ...sign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };

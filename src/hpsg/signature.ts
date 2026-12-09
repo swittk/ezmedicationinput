@@ -219,6 +219,8 @@ export interface HpsgTemporalValence {
   recurrenceRanges?: TextRange[];
   continuingOnset?: true;
   singleDayOnset?: true;
+  /** Allowance supplied by single-day closure, not an authored count or course. */
+  singleDayDefault?: "count" | "duration";
   independentPhaseOrigin?: true;
 }
 
