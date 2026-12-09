@@ -1,7 +1,7 @@
 import { selectedRegimenEventNominal } from "../event-constituents";
 import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
-import { quantityTokenAvailable, medicationAmountAt } from "../quantity-lexicon";
+import { quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { selectedActionValenceAt } from "../procedural-context";
@@ -177,6 +177,12 @@ for (const inventory of [
   }
 }
 
+type PhaseAdjustmentMatch =
+  | { kind: "replace-target"; end: number; targetStart: number }
+  | { kind: "replace" | "add"; end: number }
+  | { kind: "add"; end: number; boundaryStart: number;
+      additionalAmount: NonNullable<ReturnType<typeof medicationAmountAt>> };
+
 /** Bounded lexical recognition shared by chart and boundary candidacy.
  * @param tokens Source tokens with the existing locale normalization.
  * @param start Candidate head index; never searches arbitrary later text.
@@ -184,7 +190,7 @@ for (const inventory of [
  */
 export function phaseAdjustmentAt(
   tokens: readonly Token[], start: number, limit = tokens.length, options?: ParseOptions
-) {
+): PhaseAdjustmentMatch | undefined {
   const first = tokens[start];
   if (!first || start >= limit) return undefined;
   const candidates = PHASE_ADJUSTMENTS_BY_FIRST.get(normalizeTokenLower(first));
