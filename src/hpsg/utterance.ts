@@ -2189,7 +2189,7 @@ function refineEventCalendarMembers(
         adjustment.synsem.head.dose.unit === item.synsem.head.dose.unit &&
         administrationHeadCompatible(adjustment.synsem, item.synsem) &&
         adjustmentSchedule?.when?.length === 1 && !adjustmentSchedule.timeOfDay?.length &&
-        schedule?.eventAlternatives?.every(option => option.when?.some(event => event === adjustmentSchedule.when![0])));
+        schedule?.eventAlternatives?.some(option => option.when?.some(event => event === adjustmentSchedule.when![0])));
     const event = adjustmentChoice && schedule?.eventAlternatives?.length && !item.choice
       ? item.synsem.cont.eventSelections?.find(selected => selected.representation === "schedule" &&
           selected.timing?.schedule.eventAlternatives === schedule.eventAlternatives) : undefined;
