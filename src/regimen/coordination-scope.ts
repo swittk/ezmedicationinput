@@ -2481,12 +2481,18 @@ function partitionCoordinatedDailyMealCadence(
     local.periodUnit = FhirPeriodUnit.Day;
     delete local.timingCode;
     clause.sourceProjectionVerified = false;
+    const spans: CanonicalEvidence['spans'] = [];
+    for (const item of cadenceEvidence) {
+      for (const span of item.spans) {
+        spans.push({
+          ...span, start: span.start + origin.start - member.start,
+          end: span.end + origin.start - member.start
+        });
+      }
+    }
     const evidence: CanonicalEvidence = {
       rule,
-      spans: cadenceEvidence.flatMap(item => item.spans.map(span => ({
-        ...span, start: span.start + origin.start - member.start,
-        end: span.end + origin.start - member.start
-      }))),
+      spans,
       scheduleFields: fields,
       note: 'The exact daily cadence scopes over the complete conjunctive meal set; each timing daughter owns its selected share.'
     };
