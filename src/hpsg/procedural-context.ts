@@ -94,7 +94,8 @@ export function localProcedureDurationSpan(
   if (!definition?.procedural || definition.administrationDurationIntroducers?.length ||
       frame.polarity === AdvicePolarity.Negate || frame.modality) return undefined;
   const quantifiedHead = definition.argumentParser === "amount-duration" && frameHasQuantifiedAmount(frame);
-  const siteHead = definition.argumentParser === "site-relation" &&
+  const siteHead = (definition.argumentParser === "site-relation" ||
+    definition.argumentParser === undefined && definition.semanticClass === "cleanse") &&
     frame.args.some(argument => argument.role === AdviceArgumentRole.Site);
   if (!quantifiedHead && !siteHead) return undefined;
   return frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.span;
