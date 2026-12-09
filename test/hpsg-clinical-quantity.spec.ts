@@ -2444,7 +2444,9 @@ describe("round35 quantity ownership and lexical neighbors", () => {
     });
     expect(getQuantityComparator(parsed.fhir[1].doseAndRate?.[0].doseQuantity))
       .toBe(qualifier === "about" ? "~" : "<=");
-    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({ when: ["MORN"], treatmentStartOffsetDays: 1 });
+    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({
+      when: ["MORN"], phaseStartReference: "previous-phase-next-day", count: 1
+    });
     const control = parsePublicSig("Take 1 tablet daily for about one week");
     expect(control.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
     expect(control.meta.canonical.clauses[0].dose?.comparator).toBeUndefined();
