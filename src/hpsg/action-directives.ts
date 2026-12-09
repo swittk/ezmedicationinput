@@ -196,6 +196,28 @@ function unresolvedAvoidanceHead(from: AdviceFrame, before: HpsgInstructionDirec
     !to.args.length && after.head.start === to.span.start && after.head.end === to.span.end;
 }
 
+/** A completed opaque terminal closes only the actual selected Action chain.
+ * Current constructor correspondence resolves edge endpoints; a shared lexical
+ * origin alone cannot choose among distinct nominal readings. */
+function hasClosedOpaqueWarningChain(synsem: HpsgSynsem, first: AdviceFrame): boolean {
+  const directives = synsem.valence.instructionDirectives;
+  if (!directives?.some(value => value.unresolvedCoordinationTail?.closed)) return false;
+  const occurrences = selectedActionOccurrences(synsem.valence.instructionActions ?? []);
+  const closed = new Set<AdviceFrame>(), explicit = new Set<AdviceFrame>();
+  for (const directive of directives) {
+    const frame = occurrences.current(directive.frame);
+    if (!frame) continue;
+    if (directive.unresolvedCoordinationTail?.closed) closed.add(frame);
+    if (directive.explicit) explicit.add(frame);
+  }
+  const edges = synsem.valence.instructionCoordinations;
+  if (edges) for (let index = edges.length - 1; index >= 0; index--) {
+    const edge = edges[index], from = occurrences.current(edge.left), to = occurrences.current(edge.right);
+    if (from && to && !explicit.has(to) && closed.has(to)) closed.add(from);
+  }
+  return closed.has(first);
+}
+
 /** The same actual implicit directive boundary cannot partition an unclosed
  * warning into separate administrations under another binary association. */
 export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem, range: TextRange): boolean {
@@ -203,17 +225,23 @@ export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem
   let from: AdviceFrame | undefined, to: AdviceFrame | undefined;
   for (const directive of left.valence.instructionDirectives ?? []) {
     if (directive.head.end > range.start || before && before.head.end >= directive.head.end) continue;
-    const action = left.valence.instructionActions?.find(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(directive.frame));
+    const actions = left.valence.instructionActions;
+    const action = actions && actions.indexOf(directive.frame) >= 0
+      ? directive.frame : actions?.length ? selectedActionOccurrences(actions).current(directive.frame) : undefined;
     if (action) { before = directive; from = action; }
   }
   for (const directive of right.valence.instructionDirectives ?? []) {
     if (directive.head.start < range.end || after && after.head.start <= directive.head.start) continue;
-    const action = right.valence.instructionActions?.find(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(directive.frame));
+    const actions = right.valence.instructionActions;
+    const action = actions && actions.indexOf(directive.frame) >= 0
+      ? directive.frame : actions?.length ? selectedActionOccurrences(actions).current(directive.frame) : undefined;
     if (action) { after = directive; to = action; }
   }
-  return Boolean(before && after && from && to && unresolvedWarningNominal(from, before, to, after));
+  if (!before || !after || !from || !to) return false;
+  if (unresolvedWarningNominal(from, before, to, after)) return true;
+  return from.polarity === AdvicePolarity.Negate && before.explicit === true &&
+    !before.dependent && !before.complementRelation && !after.explicit &&
+    to.polarity !== AdvicePolarity.Negate && hasClosedOpaqueWarningChain(right, to);
 }
 
 /** The selected explicit negative directive owns its bare disjunct. The

@@ -5989,12 +5989,17 @@ export function instructionActionLexicalCandidates(
                 const complete = buildActionFrame(parts, start, completeEnd, argumentStart, sourceText, 0, 0,
                   options, prefix, undefined, undefined, undefined, match);
                 const operand = complete?.frame.args[0];
-                if (complete && complete.frame.args.length === 1 && operand?.span &&
-                    hasAdviceArgumentFacts(operand) && operand.span.start === parts[argumentStart].sourceStart &&
-                    operand.span.end === parts[completeEnd - 1].sourceEnd)
-                  candidates.push({ ...complete, unresolvedCoordinationTail: {
+                if (complete && complete.frame.args.length === 1 && operand && hasAdviceArgumentFacts(operand) &&
+                    (!operand.span || operand.span.start === parts[argumentStart].sourceStart &&
+                      operand.span.end === parts[completeEnd - 1].sourceEnd)) {
+                  // Registered nominal facts may not carry a source range. This
+                  // actual bounded argument construction supplies that ownership.
+                  const frame = operand.span ? complete.frame : { ...complete.frame,
+                    args: [{ ...operand, span: rangeFor(parts, argumentStart, completeEnd, 0) }] };
+                  candidates.push({ ...complete, frame, unresolvedCoordinationTail: {
                     argument: opaque, coordination, sourceRange: rangeFor(parts, completeEnd, nominalEnd, 0)
                   } });
+                }
               }
             }
           }
