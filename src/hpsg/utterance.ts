@@ -1725,7 +1725,8 @@ function composeAdjunct(
   const left = headSide === "left" ? head : adjunct, right = headSide === "left" ? adjunct : head;
   // The selected target daughter owns this scope operation with or without
   // an authored delimiter. Ordinary adjacency must not reuse its open target.
-  const targetScope = adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional);
+  const targetScope = adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional) ||
+    headSide === "left" && unmarkedCalendarAdjunct(adjunct);
   let unified = targetScope
     ? unifySynsem(headSide === "left" ? head.synsem : targetDaughter,
       headSide === "left" ? targetDaughter : head.synsem, context.deps) : undefined;
@@ -1877,6 +1878,23 @@ function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[]
       !value.quantifier && (value.when?.length || value.timeOfDay?.length || value.clockRanges?.length ||
         wholeMedicationCalendarTarget(value, sign.synsem))))
     ? targets : undefined;
+}
+
+/** A complete withholding clause can select its adjacent administration without
+ * punctuation. The current Action must own the whole selected source envelope. */
+function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
+  const s = sign.synsem, targets = eventCalendarTargets(sign), clinical = s.cont.clinicalAdjunct;
+  if (!targets || !closed(sign) || s.cont.utterance || s.head.method || s.head.dose || s.head.schedule ||
+      s.valence.prn || s.cont.guard || s.cont.condition || clinical?.condition ||
+      clinical?.calendarDayCondition || clinical?.unresolved) return false;
+  const actions = s.valence.instructionActions;
+  if (!actions || actions.length !== 1) return false;
+  const action = actions[0], range = sourceRange(sign);
+  if (action.span.start !== range.start || action.span.end !== range.end) return false;
+  return Boolean(s.valence.instructionWithholding?.some(daughter =>
+    !daughter.adviceOnly && selectedActionOrigin(daughter.frame) === selectedActionOrigin(action))) &&
+    targets.every(target => target.sourceActionRanges?.some(source =>
+      source.start === action.span.start && source.end === action.span.end));
 }
 
 /** The selected nominal can restrict existing clocks without creating a Time. */
@@ -4694,8 +4712,9 @@ function extendMemberDaughters(
 function extend(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext
 ): HpsgUtterance | undefined {
+  const calendarAdjunct = headSide === "left" && unmarkedCalendarAdjunct(adjunct);
   let value = phrase.synsem.cont.utterance ??
-    ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem)) &&
+    ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct) &&
       administration(phrase) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
   const closure = selectedDirectiveClosure(adjunct), method = adjunct.synsem.head.method;
@@ -5583,7 +5602,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (a && b ? juxtaposed(a, b) : true))
       return make(undefined, undefined, left.members + right.members, joinFeatureEnvelope(left, right));
     const adjunct = !a && b ? b : a && !b ? a : b && leftAdministration &&
-      (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem)) ? b : undefined;
+      (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;
     if (!adjunct || !adjunctConstraints?.adjunct) return undefined;
     if (a && !b && right.pending && !adjunctConstraints.frontedPendingRight) return undefined;
@@ -5608,7 +5627,8 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     { left: administrationDaughter, right: administrationDaughter },
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: terminalInstruction, right: sign => sign.type === "connector-sign" },
-    { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) }
+    { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" ||
+      Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) }
   ],
   restricted: restrictedUtteranceProduction,
   combine(context, left, right, acceptMother) {
@@ -5654,7 +5674,8 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         left.span.start === 0 && right.span.end === context.limit);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
-    const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" || pendingConditionalTarget(right.synsem)
+    const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" ||
+      pendingConditionalTarget(right.synsem) || unmarkedCalendarAdjunct(right)
       ? extend(left, right, "left", context)
       : right.synsem.cont.utterance ? extend(right, left, "right", context) : undefined;
     const selected = value && composeUtteranceDaughters(value, context,
