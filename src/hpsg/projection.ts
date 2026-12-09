@@ -636,6 +636,19 @@ export function projectHpsgSignToState(
   const schedule = sign.synsem.head.schedule;
   if (schedule && schedule.attachmentClass !== "procedure") {
     applySchedule(state, schedule, deps);
+    if (schedule.eventAlternatives) {
+      let source: ParserState["eventAlternativeSource"], ambiguous = false;
+      for (const event of sign.synsem.cont.eventSelections ?? []) {
+        if (event.representation !== "schedule" ||
+            event.timing?.schedule.eventAlternatives !== schedule.eventAlternatives) continue;
+        const daughters = event.alternativeDaughters ?? event.daughters;
+        if (source && source !== daughters) { ambiguous = true; break; }
+        source = daughters;
+      }
+      // Transport the selected native occurrence, not equality of option values:
+      // its phase-local count may differ while the authored choice stays shared.
+      if (!ambiguous && source) state.eventAlternativeSource = source;
+    }
   }
 
   const unresolvedClinicalRanges = sign.synsem.cont.clinicalAdjunct

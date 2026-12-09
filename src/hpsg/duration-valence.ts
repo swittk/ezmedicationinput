@@ -1,4 +1,5 @@
 import { AdviceRelation, EventTiming, FhirPeriodUnit } from "../types";
+import type { HpsgEventSelection } from "./event-constituents";
 import { licensesAdministrationDuration } from "../instruction-action-terminology";
 import { elapsedDurationInUnit } from "./rule-context";
 import { hasRecurringAdministrationSchedule } from "./schedule-recurrence";
@@ -190,7 +191,25 @@ function composeOccurrenceSchedule(sign: HpsgSign): HpsgScheduleFeature | undefi
 export function selectClauseDurationValence(sign: HpsgSign): HpsgSign {
   const schedule = composeOccurrenceSchedule(sign);
   if (schedule === sign.synsem.head.schedule) return sign;
-  const synsem = { ...sign.synsem, head: { ...sign.synsem.head, schedule } };
+  const previousOptions = sign.synsem.head.schedule?.eventAlternatives;
+  const currentOptions = schedule?.eventAlternatives;
+  let events: HpsgEventSelection[] | undefined;
+  if (previousOptions && currentOptions && currentOptions !== previousOptions) {
+    const selected = sign.synsem.cont.eventSelections;
+    for (let index = 0; index < (selected?.length ?? 0); index++) {
+      const event = selected![index];
+      if (event.representation !== "schedule" ||
+          event.timing?.schedule.eventAlternatives !== previousOptions) continue;
+      // This constructor refines the very option array selected by this Event.
+      // Keep its actual daughters/arguments/owner; only its option projection
+      // acquires the occurrence allowance already present on the current HEAD.
+      events ??= selected!.slice();
+      events[index] = { ...event, timing: { ...event.timing,
+        schedule: { ...event.timing.schedule, eventAlternatives: currentOptions } } };
+    }
+  }
+  const synsem = { ...sign.synsem, head: { ...sign.synsem.head, schedule },
+    ...(events ? { cont: { ...sign.synsem.cont, eventSelections: events } } : {}) };
   return { ...sign, synsem, fs: { ...sign.fs,
     features: { ...sign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }

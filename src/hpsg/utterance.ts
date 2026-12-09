@@ -998,7 +998,9 @@ function inheritedTimeOwner(synsem: HpsgSynsem): AdviceFrame | undefined {
   if (!binding || !actions?.length) return undefined;
   const actual = binding.administration ?? binding.frame, origin = selectedActionOrigin(actual);
   let owner: AdviceFrame | undefined;
-  for (const action of actions) {
+  // An exact selected binding wins over other readings of the same lexical head.
+  if (actions.indexOf(actual) >= 0) owner = actual;
+  else for (const action of actions) {
     if (selectedActionOrigin(action) !== origin) continue;
     if (owner && owner !== action) return undefined;
     owner = action;
@@ -1412,12 +1414,18 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
     for (const index of phases.get(members[link.to].phase)!) {
       const target = members[index], temporal = target.synsem.valence.temporal, schedule = target.synsem.head.schedule;
       const reference = schedule?.timingReference === "previous";
+      const sameImplicitDailyCount = dailyCount !== undefined && schedule?.frequency === dailyCount &&
+        schedule.frequencyMax === undefined && schedule.period === 1 &&
+        schedule.periodMax === undefined && schedule.periodUnit === FhirPeriodUnit.Day;
+      // NEXT's selected single-day occurrence limits its own allowance, not the
+      // Time domain of an independently recurring successor. An explicit one-off
+      // without that onset still cannot donate Time to an implicit continuation.
+      const recurringAfterDay = donor.synsem.valence.temporal?.singleDayOnset &&
+        temporal?.independentFrequency && sameImplicitDailyCount;
       if (target.choice || !reference && !temporal?.independentPhaseOrigin && !temporal?.independentFrequency ||
-          singleOccurrence && !reference || hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule)) continue;
+          singleOccurrence && !reference && !recurringAfterDay ||
+          hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule)) continue;
       if (temporal?.independentFrequency) {
-        const sameImplicitDailyCount = dailyCount !== undefined && schedule?.frequency === dailyCount &&
-          schedule.frequencyMax === undefined && schedule.period === 1 &&
-          schedule.periodMax === undefined && schedule.periodUnit === FhirPeriodUnit.Day;
         let sameCadence = true;
         if (!sameImplicitDailyCount) for (const key of CADENCE_VALUES)
           if (!equalStructuredValues(source[key], schedule?.[key])) { sameCadence = false; break; }

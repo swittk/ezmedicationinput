@@ -73,8 +73,10 @@ export class ParserState {
   relativeAdministrationInterval?: { value: number; unit: FhirPeriodUnit };
   /** Selected civil onset, lowered into the existing native boundary owner. */
   relativePhaseStart?: CanonicalBoundary;
-  /** Authored choice identity when inherited timing omits phase-local bounds. */
-  eventAlternativeSource?: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number];
+  /** Actual ordered Event daughters retain authored choice identity across
+   * phase-local allowance projections; independently authored daughters differ. */
+  eventAlternativeSource?: import("./hpsg/event-constituents").HpsgEventSelection["daughters"] |
+    NonNullable<import("./hpsg/event-constituents").HpsgEventSelection["alternativeDaughters"]>;
   /** Parse-only identity retained when a named target partitions event options. */
   eventAlternativeProjection?: {
     source: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number];
