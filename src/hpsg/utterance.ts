@@ -14,9 +14,9 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, temporalArgument } from "./action-directives";
-import { selectEventDaughters, selectedMethodScopePair } from "./action-scope";
+import { selectClockDaughters, selectEventDaughters, selectedMethodScopePair } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -129,6 +129,37 @@ function clockFragment(sign: HpsgSign): boolean {
   return !s.head.method && !s.head.dose && !s.valence.site &&
     !s.valence.instructionActions?.length && Boolean(s.head.schedule?.timeOfDay?.length) && closed(sign);
 }
+/** This is an open coordination body, not a closed administration. Its
+ * provisional lexical head is outside the actual Amount/Clock daughter and
+ * must be discharged by a selected calendar-day predicate on the left. */
+function pendingCalendarAmount(sign: HpsgSign): boolean {
+  const s = sign.synsem, dose = s.head.dose, binding = dose?.actionBinding;
+  if (!dose || !binding || binding.preparation || binding.administration || !dose.unit ||
+      typeof dose.value !== "number" || dose.range || dose.clinicalQuantity ||
+      dose.divisionCount !== undefined || dose.attachmentClass === "procedure" ||
+      s.nonlocal?.scopeRequirements?.length) return false;
+  const argument = binding.argument, range = argument.span;
+  const head = intrinsicActionDirective(binding.frame)?.head, actual = sourceRange(sign);
+  if (!head || !range || head.end > actual.start || range.start !== actual.start ||
+      range.end > actual.end || argument.role !== AdviceArgumentRole.Amount ||
+      argument.quantity?.value !== dose.value || argument.quantity.unit !== dose.unit ||
+      binding.frame.args.indexOf(argument) < 0 ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
+  for (const key of Object.keys(s.head))
+    if (s.head[key as keyof typeof s.head] !== undefined && key !== "dose" && key !== "schedule") return false;
+  for (const key of Object.keys(s.valence))
+    if (s.valence[key as keyof typeof s.valence] !== undefined && key !== "temporal" && key !== "instructionAmounts") return false;
+  for (const key of Object.keys(s.cont))
+    if (s.cont[key as keyof typeof s.cont] !== undefined && key !== "clauseKind") return false;
+  const temporal = s.valence.temporal, ranges = temporal?.doseRanges, clocks = temporal?.clocks;
+  return Boolean(ranges?.length === 1 && ranges[0].start === range.start && ranges[0].end === range.end &&
+    (!s.valence.instructionAmounts || s.valence.instructionAmounts.every(value => value.dose === dose && !value.method)) &&
+    clocks?.length && clocks.every(clock => !clock.owner && clock.selectedScope === "administration" &&
+      range.end <= clock.sourceRange.start && clock.sourceRange.end <= actual.end &&
+      clock.arguments?.length && clock.arguments.every(value => value.role === AdviceArgumentRole.Time &&
+        value.span && clock.sourceRange.start <= value.span.start && value.span.end <= clock.sourceRange.end)));
+}
+
 function cadenceFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
   return !s.cont.utterance && !s.head.method && !s.head.dose && !s.valence.site &&
@@ -1296,6 +1327,54 @@ function inheritHead(
   }
   return changedMember(target, synsem);
 }
+/** The selected day predicate owns the competing lexical head. The actual
+ * following Amount therefore closes as head ellipsis of this administration,
+ * with its own Clock arguments; no generic owned-Dose constraint is relaxed. */
+function closeCalendarAmountHead(
+  target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember,
+  connective: NonNullable<HpsgUtterance["pending"]>, context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const original = memberSigns.get(target)!, source = antecedent.synsem, next = target.synsem;
+  if (connective.kind !== "coordination" || connective.implicit || connective.condition ||
+      !pendingCalendarAmount(original)) return undefined;
+  const clinical = source.cont.clinicalAdjunct, method = source.head.method;
+  const donor = source.head.dose?.actionBinding, amount = next.head.dose!, provisional = amount.actionBinding!;
+  const lexicalHead = intrinsicActionDirective(provisional.frame)!.head;
+  if (!clinical?.calendarDayCondition || !clinical.condition ||
+      !equalStructuredValues(clinical.condition, clinical.calendarDayCondition) ||
+      !clinical.localRanges.some(range => range.start <= lexicalHead.start && lexicalHead.end <= range.end &&
+        antecedent.sourceRange.start <= range.start && range.end <= connective.sourceRange.start) ||
+      !method || method.headClass !== "administration" || !donor || donor.preparation ||
+      source.valence.prn || source.cont.guard || source.cont.condition ||
+      connective.sourceRange.end > target.sourceRange.start) return undefined;
+  const origin = selectedActionOrigin(donor.administration ?? donor.frame);
+  const head = source.valence.instructionActions?.find(value => selectedActionOrigin(value) === origin);
+  const previous = source.valence.temporal?.clocks?.filter(clock => clock.owner &&
+    selectedActionOrigin(clock.owner) === origin);
+  if (!head || !selectedActionOwnsMethod(head, method) || head.polarity === AdvicePolarity.Negate ||
+      head.modality || head.force === AdviceForce.Warning || head.force === AdviceForce.Caution ||
+      head.args.indexOf(donor.argument) < 0 ||
+      head.args.some(value => value !== donor.argument && !(value.role === AdviceArgumentRole.Time && value.span &&
+        previous?.some(clock => clock.arguments?.some(argument => argument.role === value.role && argument.span &&
+          argument.span.start === value.span!.start && argument.span.end === value.span!.end))))) return undefined;
+  const clocks = next.valence.temporal!.clocks!, argument = provisional.argument;
+  const args = clocks.reduce((values, clock) => values.concat(clock.arguments!), [] as AdviceArgument[]);
+  args.push(argument);
+  const span = { start: head.span.start, end: Math.max(argument.span!.end, ...clocks.map(clock => clock.sourceRange.end)) };
+  const frame = preserveSelectedActionOrigin(head, { ...head, args, span,
+    sourceText: context.state.input.slice(span.start, span.end) });
+  const dose = { ...amount, actionBinding: { frame, argument } };
+  let synsem: HpsgSynsem = { ...next, head: { ...next.head, dose, method, route: source.head.route },
+    valence: { ...next.valence, instructionActions: [frame], instructionAmounts: [{ dose, method }],
+      instructionDirectives: source.valence.instructionDirectives?.filter(value =>
+        selectedActionOrigin(value.frame) === origin).map(value => ({ ...value, frame })),
+      temporal: { ...next.valence.temporal, clocks: selectClockDaughters(clocks, [frame], dose, method) } } };
+  synsem = publishSelectedAdministrationAction(synsem, method, frame, [frame]);
+  const selected = clauseMother(memberSigns.get(antecedent)!, original, synsem,
+    "hpsg.cx.utterance.calendar-predicate-amount-head-ellipsis");
+  return selected && closed(selected) ? changedMember(target, synsem, selected) : undefined;
+}
+
 /** A disjunctive Time complement reuses the actual selected head and Amount.
  * Its own Clock or Event replaces the other branch's Time arguments. */
 function shareAlternativeTime(
@@ -4231,6 +4310,12 @@ function join(
       successor = changedMember(successor, selected.right);
     }
   }
+  if (hasOpenActionDose(successor.synsem)) {
+    if (b.members.length !== 1 || b.links.length || b.adjuncts?.length) return undefined;
+    const selected = closeCalendarAmountHead(successor, predecessor, connective, context);
+    if (!selected) return undefined;
+    successor = selected;
+  }
   // Headless Time disjunction coordinates temporal complements of this head.
   // A Course Duration alone supplies no antecedent for that ellipsis.
   const successorSign = memberSigns.get(successor)!;
@@ -5457,6 +5542,8 @@ function utteranceMemberRankBound(_context: HpsgClauseContext, signs: readonly H
   return 12;
 }
 function hasSplittingTrigger(sign: HpsgSign): boolean {
+  // Closing this pending body publishes the inherited Action and directive.
+  if (pendingCalendarAmount(sign)) return true;
   if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return true;
   const { head, valence, cont } = sign.synsem;
   if (valence.site?.coordination || (valence.site?.administrationTargetCount ?? 1) > 1) return true;
@@ -5515,7 +5602,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       administration: isAdministration, independentlyTimedAmount: independentlyTimedAmount(sign), connective,
       terminalBody: isAdministration || terminalInstruction(sign),
       acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
-        (lateralSiteFragment(sign) ? 1 : 0) |
+        (lateralSiteFragment(sign) || pendingCalendarAmount(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || additionSequenceFragment(sign) ? 4 : 0),
       adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
@@ -5649,7 +5736,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (connective?.implicit && right.synsem.cont.utterance?.pending?.condition)
       return makeMother(left, right, right.synsem.cont.utterance, context, this.id, acceptMother);
     if (connective && (administration(right) || eventFragment(right) ||
-        connective.kind === "coordination" && lateralSiteFragment(right) ||
+        connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
         connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || additionSequenceFragment(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
