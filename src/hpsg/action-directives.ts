@@ -187,6 +187,43 @@ function unresolvedWarningNominal(from: AdviceFrame, before: HpsgInstructionDire
   return unresolvedCoordinatedNominal(to, after);
 }
 
+/** Binary association may leave a bare middle head affirmative until its list
+ * closes. Follow only the selected implicit conjunctions back to the explicit
+ * directive; an argument-bearing, governed, or separately licensed head starts
+ * its own domain. Exact membership/constructor predecessors resolve each edge. */
+function implicitWarningOwner(
+  frame: AdviceFrame, actions: readonly AdviceFrame[],
+  directives: readonly HpsgInstructionDirective[], edges: readonly HpsgInstructionCoordination[]
+): { frame: AdviceFrame; directive: HpsgInstructionDirective } | undefined {
+  const occurrences = selectedActionOccurrences(actions);
+  const facts = new Map<AdviceFrame, HpsgInstructionDirective>();
+  for (const directive of directives) {
+    const current = occurrences.current(directive.frame);
+    if (current) facts.set(current, directive);
+  }
+  let current = occurrences.current(frame);
+  for (let depth = 0; current && depth < actions.length; depth++) {
+    const fact = facts.get(current);
+    if (!fact || fact.dependent || fact.complementRelation) return undefined;
+    if (fact.explicit) return current.polarity === AdvicePolarity.Negate
+      ? { frame: current, directive: fact } : undefined;
+    if (current.args.length || current.modality || fact.unresolvedCoordinationTail) return undefined;
+    let previous: AdviceFrame | undefined;
+    for (const edge of edges) {
+      if (!edge.implicit || edge.coordination !== "conjunction" ||
+          occurrences.current(edge.right) !== current) continue;
+      const candidate = occurrences.current(edge.left);
+      const before = candidate && facts.get(candidate);
+      if (!candidate || !before || before.head.start >= fact.head.start ||
+          before.head.end > edge.sourceRange.start || edge.sourceRange.end > fact.head.start) continue;
+      if (previous && previous !== candidate) return undefined;
+      previous = candidate;
+    }
+    current = previous;
+  }
+  return undefined;
+}
+
 /** An avoidance head with an unresolved Object has no proved Activity
  * interpretation to distribute to a following bare disjunct. */
 function unresolvedAvoidanceHead(from: AdviceFrame, before: HpsgInstructionDirective,
@@ -244,10 +281,11 @@ export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem
     if (action) { after = directive; to = action; }
   }
   if (!before || !after || !from || !to) return false;
-  if (unresolvedWarningNominal(from, before, to, after)) return true;
-  return from.polarity === AdvicePolarity.Negate && before.explicit === true &&
-    !before.dependent && !before.complementRelation && !after.explicit &&
-    to.polarity !== AdvicePolarity.Negate && hasOpaqueWarningChain(right, to);
+  const owner = implicitWarningOwner(from, left.valence.instructionActions ?? [],
+    left.valence.instructionDirectives ?? [], left.valence.instructionCoordinations ?? []);
+  if (!owner) return false;
+  if (unresolvedWarningNominal(owner.frame, owner.directive, to, after)) return true;
+  return !after.explicit && to.polarity !== AdvicePolarity.Negate && hasOpaqueWarningChain(right, to);
 }
 
 /** The selected explicit negative directive owns its bare disjunct. The
@@ -290,9 +328,17 @@ function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,
     const fromOrigin = selectedActionOrigin(edge.left), toOrigin = selectedActionOrigin(edge.right);
     const from = selected.get(fromOrigin), to = selected.get(toOrigin);
     const before = facts.get(fromOrigin), after = facts.get(toOrigin);
-    if (!from || !to || !before || !after || !(implicitList
-      ? unresolvedWarningNominal(from, before, to, after)
-      : unresolvedAvoidanceHead(from, before, to, after, edge.sourceRange))) continue;
+    if (!from || !to || !before || !after) continue;
+    if (implicitList) {
+      if (!unresolvedWarningNominal(from, before, to, after)) {
+        if (after.explicit || !unresolvedCoordinatedNominal(to, after)) continue;
+        const owner = implicitWarningOwner(edge.left,
+          (leftSynsem.valence.instructionActions ?? []).concat(rightSynsem.valence.instructionActions ?? []),
+          (leftSynsem.valence.instructionDirectives ?? []).concat(rightSynsem.valence.instructionDirectives ?? []),
+          edges);
+        if (!owner || !unresolvedWarningNominal(owner.frame, owner.directive, to, after)) continue;
+      }
+    } else if (!unresolvedAvoidanceHead(from, before, to, after, edge.sourceRange)) continue;
     // A shared warning cannot erase its known heads into one opaque row. The
     // complete nominal plus opaque-coordinate reading discharges that valence;
     // an internal compound nominal retains its independent Action instead.
@@ -650,6 +696,35 @@ function appendImplicitCommaCoordinations(
   return coordinations;
 }
 
+/** A selected opaque coordinate already closes its warning list. A separate
+ * comma-plus-conjunction after that exact row coordinates the next command;
+ * it does not reopen the closed tail's negative scope. A bare AND/OR and an
+ * ordinary known-action list retain the existing shared-directive treatment. */
+function closesOpaqueDirectiveScope(
+  edge: HpsgInstructionCoordination, before: HpsgInstructionDirective | undefined,
+  after: HpsgInstructionDirective, left: HpsgSynsem, right: HpsgSynsem, tokens: HpsgSign["tokens"]
+): boolean {
+  const tail = before?.unresolvedCoordinationTail, instruction = tail?.instruction;
+  if (edge.implicit || edge.coordination !== "conjunction" || !tail?.closed || !instruction ||
+      instruction.frames?.length || tail.sourceRange.end > edge.sourceRange.start ||
+      edge.sourceRange.end > after.head.start ||
+      (left.valence.instructions?.indexOf(instruction) ?? -1) < 0 &&
+      (right.valence.instructions?.indexOf(instruction) ?? -1) < 0) return false;
+  let comma = false, conjunction = false;
+  for (const token of tokens) {
+    if (token.sourceStart < edge.sourceRange.start || token.sourceEnd > edge.sourceRange.end) continue;
+    if (!comma) {
+      if (token.original !== "," || token.sourceStart !== edge.sourceRange.start) return false;
+      comma = true;
+    } else {
+      if (conjunction || coordinationConnectorKind(token.original) !== "conjunction" ||
+          token.sourceEnd !== edge.sourceRange.end) return false;
+      conjunction = true;
+    }
+  }
+  return comma && conjunction;
+}
+
 /** Only actual head/connective daughters establish a shared directive. Intrinsic
  * argument candidates cannot establish a relation to a neighboring command. */
 export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
@@ -816,6 +891,8 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     if (from.polarity !== AdvicePolarity.Negate) continue;
     const scope = directiveScope.get(fromOrigin);
     if (!scope) continue;
+    if (scope === "directive" && closesOpaqueDirectiveScope(
+      edge, facts.get(fromOrigin), directive, leftSynsem, rightSynsem, tokens)) continue;
     if (scope === "directive" && edge.implicit && !closed.has(toOrigin)) continue;
     if (scope === "without") {
       // A subordinate verbal form can share WITHOUT. A finite command retains
