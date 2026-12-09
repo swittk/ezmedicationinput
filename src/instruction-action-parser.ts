@@ -5584,10 +5584,10 @@ function withoutActivityRegimenTail(
     canonicalTokenRange(parts, index, index + event.length), options)?.role === AdviceArgumentRole.Time);
 }
 
-/** A declared MIX medium can contain an action-shaped modifier. Its actual
- * nominal/source identity licenses that alternative without retiring the
- * independent action candidate or changing an opaque material's meaning. */
-function governedMixNominalOwnsHead(
+/** A selected governed nominal can contain an action-shaped modifier. Its
+ * actual argument/source identity licenses the extent without retiring the
+ * independent action candidate or inventing a material concept. */
+function governedNominalOwnsHead(
   frame: AdviceFrame, definition: ActionDefinition, parts: Lexeme[],
   headStart: number, headEnd: number, input: string, options: ParseOptions | undefined,
   explicitDirective: boolean
@@ -5604,6 +5604,20 @@ function governedMixNominalOwnsHead(
         !relationHasSemanticClass(relation, "locative") &&
         !relationHasSemanticClass(relation, "accompaniment") &&
         !relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
+    if (!definition.argumentParser || definition.argumentParser === "default") {
+      // A direct Object followed by its accompaniment keeps the complete
+      // governed nominal. The bare internal head must have a nominal tail;
+      // an explicit directive or coordinator still starts its own command.
+      if (explicitDirective || actionAtDirectiveBoundary(parts, headStart) || headEnd >= end ||
+          !relationHasSemanticClass(relation, "accompaniment") &&
+          !relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
+      for (const primary of frame.args) {
+        if (!primary.relation && primary.span &&
+            (primary.role === AdviceArgumentRole.Object || primary.role === AdviceArgumentRole.Theme) &&
+            primary.span.end <= parts[start - 1].sourceStart) return true;
+      }
+      continue;
+    }
     // Complete configured nominals own their whole typed role, including
     // an instrument or Object that must not be recoded as a liquid.
     const whole = internalArgument(canonicalTokenRange(parts, start, end),
@@ -5688,6 +5702,7 @@ export function instructionActionLexicalCandidates(
     let governedNominal: ReturnType<typeof buildActionFrame>;
     let completedValence: ReturnType<typeof buildActionFrame>;
     let activityRelationStart: number | undefined;
+    let accompanimentRelationStart: number | undefined;
     let quantifiedActivity: ReturnType<typeof quantifiedWorkflowActivityAt>;
     const withholdingAlternative = !wholeNominal && definition.argumentParserConfig?.medicationConditionEffect === "withhold"
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
@@ -5773,30 +5788,32 @@ export function instructionActionLexicalCandidates(
       if (nextHead && nextHead.actionStart > actionStart && !governedAbility && !quantifiedActivityOwnsHead &&
           governedList?.role !== AdviceArgumentRole.Substance &&
           !actionCandidateIsNominalComplement(parts, index, definition, options, argumentStart)) {
-        // The same head may select a complete governed MIX nominal containing
-        // this bare word. Keep that actual argument alternative as well as the
-        // truncated head and every independent action candidate.
+        // Reuse the same head's actual governed argument construction. MIX
+        // retains its nominal alternative; a direct Object/accompaniment or
+        // Until Result keeps its selected extent. Independent heads remain.
         if (leadingCoordination === "unknown" &&
             (definition.argumentParser === "mix-substance" ||
+             accompanimentRelationStart !== undefined &&
+               (!definition.argumentParser || definition.argumentParser === "default") ||
              activityRelationStart !== undefined &&
-             actionArgumentRelation(key(parts[activityRelationStart])) === AdviceRelation.Until)) {
+               actionArgumentRelation(key(parts[activityRelationStart])) === AdviceRelation.Until)) {
           const complete = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
             options, prefix, undefined, undefined, elapsed, match);
           let ownsHeads = Boolean(complete);
           if (complete) for (const other of heads) {
             if (!other || other.actionStart <= actionStart || other.start >= end) continue;
-            const owned = definition.argumentParser === "mix-substance"
-              ? governedMixNominalOwnsHead(complete.frame, definition, parts,
-                  other.start, other.argumentStart, sourceText, options, Boolean(other.prefix))
-              : governedResultOwnsHead(complete.frame, parts, other.start, other.argumentStart, other.prefix);
+            const owned = governedResultOwnsHead(complete.frame, parts,
+                other.start, other.argumentStart, other.prefix) ||
+              (definition.argumentParser === "mix-substance" || accompanimentRelationStart !== undefined) &&
+                governedNominalOwnsHead(complete.frame, definition, parts,
+                  other.start, other.argumentStart, sourceText, options, Boolean(other.prefix));
             if (!owned) { ownsHeads = false; break; }
           }
           if (ownsHeads && complete) {
             if (definition.argumentParser === "mix-substance") governedNominal = complete;
             else {
-              // This overt Until governor has a complete Result daughter.
-              // Its lexical Action keeps that valence instead of also emitting
-              // the short reading made by treating the result as a new command.
+              // The overt governor has a complete argument daughter. Keep
+              // that valence instead of truncating it at an internal head.
               // Every independent head is still enumerated by the outer loop.
               completedValence = complete;
               break;
@@ -5813,6 +5830,9 @@ export function instructionActionLexicalCandidates(
       }
       const argumentRelation = actionArgumentRelation(key(parts[index]));
       if (relationHasSemanticClass(argumentRelation, "temporal")) activityRelationStart = index;
+      if (relationHasSemanticClass(argumentRelation, "accompaniment") ||
+          relationHasGrammarFeature(argumentRelation, "accompanimentComplement"))
+        accompanimentRelationStart = index;
       if (argumentRelation) quantifiedActivity = quantifiedWorkflowActivityAt(parts, index, end, options);
       // The complete measured nominal has closed this head's Object slot.
       // A registered PRN or marked count remains its own lexical daughter.

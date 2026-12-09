@@ -2,7 +2,8 @@ import { equalStructuredValues } from "../stable-structure";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
-import { relationHasSemanticClass } from "../relation-terminology";
+import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
+import { normalizeTokenLower } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, sameArgumentQuantity } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
@@ -1527,23 +1528,54 @@ export function opaqueInstructionDaughters(
       ...(right.synsem.valence.instructionDirectives ?? [])];
     const actions = [...(left.synsem.valence.instructionActions ?? []),
       ...(right.synsem.valence.instructionActions ?? [])];
-    const bindNominals = (synsem: HpsgSynsem): HpsgSynsem => {
-      const rows = synsem.valence.instructions;
+    const occurrences = selectedActionOccurrences(actions);
+    const bindNominals = (sign: HpsgSign): HpsgSynsem => {
+      const synsem = sign.synsem, rows = synsem.valence.instructions;
       if (!rows?.length || !directives.length) return synsem;
       const remaining = rows.filter(row => {
         if (row.coding?.code || row.i18n || row.frames?.length || row.attachment !== "administration" ||
-            row.evidence?.length !== 1 || row.evidence[0].spans.length !== 1) return true;
+            row.evidence?.length !== 1 || row.evidence[0].lexicalCategory !== "instruction" ||
+            row.evidence[0].spans.length !== 1) return true;
         const source = row.evidence[0].spans[0];
-        return !actions.some(action => ownsOpaqueNominal(action) && directives.some(directive =>
-          selectedActionOrigin(directive.frame) === selectedActionOrigin(action)) &&
-          action.args.some(argument => !argument.relation && argument.span &&
-            (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
-            argument.span.start === source.start && argument.span.end === source.end));
+        for (const directive of directives) {
+          // A lexical origin may have several current refinements. Only this
+          // selected occurrence (or its recorded constructor predecessor) owns
+          // the nominal; a candidate or same-origin sibling is not authority.
+          const action = occurrences.current(directive.frame);
+          if (!action || !ownsOpaqueNominal(action) || directive.head.end > source.start ||
+              !action.args.some(argument => !argument.relation && argument.span &&
+                (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+                argument.span.start === source.start && argument.span.end <= source.end)) continue;
+          let first: number | undefined, last: number | undefined, complete = true;
+          for (let index = 0; index < sign.tokens.length; index++) {
+            const token = sign.tokens[index];
+            if (token.sourceEnd <= source.start || token.sourceStart >= source.end) continue;
+            if (first === undefined) first = token.sourceStart;
+            last = token.sourceEnd;
+            let owned = false;
+            for (const argument of action.args) {
+              const span = argument.span;
+              if (!span || span.start < source.start || span.end > source.end) continue;
+              if (span.start <= token.sourceStart && token.sourceEnd <= span.end ||
+                  argument.relation && span.start === sign.tokens[index + 1]?.sourceStart &&
+                  argument.relation === resolveActionRelationSurface(normalizeTokenLower(token))) {
+                owned = true;
+                break;
+              }
+            }
+            // The frame envelope cannot fill a gap. An immediately adjacent,
+            // agreeing governor contributes grammar; every other token must
+            // belong to an actual selected argument of this same occurrence.
+            if (!owned) { complete = false; break; }
+          }
+          if (complete && first === source.start && last === source.end) return false;
+        }
+        return true;
       });
       return remaining.length === rows.length ? synsem : { ...synsem,
         valence: { ...synsem.valence, instructions: remaining.length ? remaining : undefined } };
     };
-    const selectedLeft = bindNominals(left.synsem), selectedRight = bindNominals(right.synsem);
+    const selectedLeft = bindNominals(left), selectedRight = bindNominals(right);
     if (selectedLeft !== left.synsem || selectedRight !== right.synsem)
       return { left: selectedLeft, right: selectedRight };
   }
