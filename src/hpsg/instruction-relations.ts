@@ -579,10 +579,20 @@ export function composeInstructionRelations(
     const owner = synsem.valence.instructionActions?.find(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(event.owner!));
     if (!owner) continue;
+    // The selected governor owns its actual tokens, not the whitespace up
+    // to its nominal. A Thai governor may be directly attached to its verb.
+    let first: HpsgSign["tokens"][number] | undefined, last: HpsgSign["tokens"][number] | undefined;
+    for (const sign of [left, right]) for (const token of sign.tokens) {
+      if (token.index < daughter.start || token.index >= daughter.nominal.start) continue;
+      if (!first || token.index < first.index) first = token;
+      if (!last || token.index > last.index) last = token;
+    }
+    const sourceRange = first && last
+      ? { start: first.sourceStart, end: last.sourceEnd }
+      : { start: event.source.start, end: nativeEndpointRange(action).start };
     appendRelation(relations, { kind: daughter.relation as AdviceRelation,
       from: { action: owner, sourceRange: selectedActionOrigin(owner).span },
-      to: materializeNativeEndpoint(action),
-      sourceRange: { start: event.source.start, end: nativeEndpointRange(action).start } });
+      to: materializeNativeEndpoint(action), sourceRange });
   }
   const selected = relations.filter(relation => permitted(relation, synsem));
   return Object.assign({}, synsem, { cont: Object.assign({}, synsem.cont, {
