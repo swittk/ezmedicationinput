@@ -2956,9 +2956,29 @@ function fuseUnmeasuredProcedureMembers(
       selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
       action.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
         argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration &&
-        argument !== selectedActionLocalDuration(action)) ||
-      b.valence.instructionActions!.some(frame => frame !== action &&
-        !a.valence.instructionActions?.some(previous => previous === frame))) return undefined;
+        argument !== selectedActionLocalDuration(action))) return undefined;
+  const localActions = b.valence.instructionActions!.filter(frame =>
+    frame === action || !a.valence.instructionActions?.some(previous => previous === frame));
+  // A complete selected procedure sequence already owns each local Site,
+  // Duration and authored Then. Its last Action precedes the medication.
+  if (localActions.length > 1) {
+    if (memberSigns.get(procedure)?.construction?.kind !== "procedure-sequence" ||
+        localActions[0] !== action) return undefined;
+    for (let index = 1; index < localActions.length; index++) {
+      const previous = localActions[index - 1], frame = localActions[index];
+      if (frame.force !== AdviceForce.Sequence || frame.polarity === AdvicePolarity.Negate || frame.modality ||
+          frame.predicate.semanticClass !== action.predicate.semanticClass ||
+          !frame.args.some(argument => argument.role === AdviceArgumentRole.Site) ||
+          frame.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
+            argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration &&
+            argument !== selectedActionLocalDuration(frame)) ||
+          !b.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then &&
+            !relation.implicit && relation.from.action === previous && relation.to.action === frame &&
+            previous.span.end <= relation.sourceRange.start && relation.sourceRange.end <= frame.span.start))
+        return undefined;
+    }
+  }
+  const sequenceEndpoint = fronted ? localActions[localActions.length - 1] : action;
   const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       !closed(first) || !closed(second)) return undefined;
@@ -2987,14 +3007,15 @@ function fuseUnmeasuredProcedureMembers(
           constraint.value === b.head.schedule && constraint.selectedScope === "procedure" &&
           constraint.owner && selected.synsem.valence.instructionActions?.indexOf(constraint.owner) !== -1 &&
           constraint.argument && constraint.owner.args.indexOf(constraint.argument) >= 0)) ||
-      selectedActionAttachment(action, selected.synsem.head.dose, selected.synsem.head.method) !== "procedure" ||
-      !selected.synsem.valence.instructionActions?.some(frame =>
-        selectedActionOrigin(frame) === selectedActionOrigin(action) &&
-        action.args.every(argument => frame.args.indexOf(argument) >= 0)) ||
+      localActions.some(action =>
+        selectedActionAttachment(action, selected.synsem.head.dose, selected.synsem.head.method) !== "procedure" ||
+        !selected.synsem.valence.instructionActions?.some(frame =>
+          selectedActionOrigin(frame) === selectedActionOrigin(action) &&
+          action.args.every(argument => frame.args.indexOf(argument) >= 0))) ||
       (sequence || comma) && !selected.synsem.cont.instructionRelations?.some(relation => {
         const endpoint = fronted ? relation.from.action : relation.to.action;
         return relation.kind === AdviceRelation.Then && Boolean(relation.implicit) === Boolean(comma) && endpoint &&
-          selectedActionOrigin(endpoint) === selectedActionOrigin(action) &&
+          selectedActionOrigin(endpoint) === selectedActionOrigin(sequenceEndpoint) &&
           link.sourceRange.start <= relation.sourceRange.start && relation.sourceRange.end <= link.sourceRange.end;
       })) return undefined;
   const result: HpsgUtteranceMember = { ...primary, synsem: selected.synsem,
