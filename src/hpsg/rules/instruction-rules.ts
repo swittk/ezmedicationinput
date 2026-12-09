@@ -7,7 +7,7 @@ import { isMedicationDosageFormConcept } from "../../instruction-concept-termino
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator } from "./advice-nominal-rules";
-import { extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective } from "../action-binding";
+import { extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
 import { preposedActionDaughters } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
@@ -356,10 +356,21 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
     coordinationMarker: marker.synsem.cont.coordinationMarker } };
   const markedFs = combineSignFeatureStructures(head.fs, marker.fs, "head-marker-phrase", "left", markedSynsem);
   if (!markedFs) return undefined;
-  const synsem: HpsgSynsem = { ...head.synsem, valence: { ...head.synsem.valence,
-    instructionDirectives: head.synsem.valence.instructionDirectives?.map(value => value === directive
-      ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true } } : value),
-    instructions: [...(head.synsem.valence.instructions ?? []), instruction]
+  // An explicit directive scopes this complete coordinate constituent. Its
+  // source remains available to the direct Action API, while the unknown
+  // nominal stays opaque rather than becoming an argument or another Action.
+  const original = actions[0];
+  const frame = directive.explicit ? preserveSelectedActionOrigin(original, { ...original,
+    span: { start: original.span.start, end: tail.sourceRange.end },
+    sourceText: context.state.input.slice(original.span.start, tail.sourceRange.end)
+  }) : original;
+  const selected = frame === original ? head.synsem
+    : publishSelectedActionOccurrences(head.synsem, head.synsem.head.method, [frame]);
+  const synsem: HpsgSynsem = { ...selected, valence: { ...selected.valence,
+    instructionDirectives: selected.valence.instructionDirectives?.map(value =>
+      value.frame === frame && value.unresolvedCoordinationTail === tail
+        ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true } } : value),
+    instructions: [...(selected.valence.instructions ?? []), instruction]
   } };
   const fs = combineSignFeatureStructures(markedFs, nominal.fs, "coordination-phrase", "left", synsem);
   if (!fs) return undefined;
