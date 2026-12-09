@@ -156,7 +156,7 @@ type CompleteInstructionExprFields = AssertNoMissingFields<
 >;
 type CompleteDurationComplementFields = AssertNoMissingFields<
   Exclude<keyof HpsgDurationComplement,
-    "kind" | "selectedScope" | "sourceRange" | "introducer" | "relation" | "pairedRange" | "treatmentOrigin" | "followsCourse">
+    "kind" | "selectedScope" | "sourceRange" | "introducer" | "relation" | "pairedRange" | "treatmentOrigin" | "phaseOrigin" | "followsCourse">
 >;
 type CompleteClockDaughterFields = AssertNoMissingFields<
   Exclude<keyof HpsgClockDaughter, "sourceRange" | "values" | "arguments" | "relation" | "owner" | "selectedScope">
@@ -377,6 +377,7 @@ const K_EVENT_ALTS = hashKey("eventAlternatives"), K_CYCLE_DAY = hashKey("cycleD
 const K_REPEAT_CYCLE = hashKey("repeatCycle"), K_REPEAT_COUNT = hashKey("repeatCount"), K_CLOCK_WINDOW = hashKey("clockWindow");
 const K_WEEKDAY_ORD = hashKey("weekdayOrdinal"), K_TIMING_REF = hashKey("timingReference");
 const K_TREAT_OFFSET = hashKey("treatmentStartOffsetDays"), K_PHASE_START_REF = hashKey("phaseStartReference");
+const K_PHASE_ORIGIN = hashKey("phaseOrigin");
 const K_TIMING_CODE = hashKey("timingCode"), K_COUNT = hashKey("count"), K_COUNT_MAX = hashKey("countMax");
 const K_DURATION = hashKey("duration"), K_DURATION_MAX = hashKey("durationMax"), K_DURATION_UNIT = hashKey("durationUnit");
 const K_DURATION_MAX_UNIT = hashKey("durationMaxUnit"), K_DURATION_COMP = hashKey("durationComparator");
@@ -722,7 +723,7 @@ function equalDurationComplement(a: HpsgDurationComplement, b: HpsgDurationCompl
   return a === b || (a.kind === b.kind && a.selectedScope === b.selectedScope &&
     a.introducer === b.introducer && a.relation === b.relation &&
     a.pairedRange === b.pairedRange && a.treatmentOrigin === b.treatmentOrigin &&
-    a.followsCourse === b.followsCourse &&
+    a.followsCourse === b.followsCourse && a.phaseOrigin === b.phaseOrigin &&
     a.sourceRange.start === b.sourceRange.start && a.sourceRange.end === b.sourceRange.end);
 }
 
@@ -1659,6 +1660,7 @@ export class NativeRelationAdmissionHash {
       if (d.pairedRange !== undefined) { dh = (dh + Math.imul(K_PAIRED_RANGE ^ hashBool(d.pairedRange), 0x01000193)) >>> 0; cnt++; }
       if (d.treatmentOrigin !== undefined) { dh = (dh + Math.imul(K_TREATMENT_ORIGIN ^ hashBool(d.treatmentOrigin), 0x01000193)) >>> 0; cnt++; }
       if (d.followsCourse !== undefined) { dh = (dh + Math.imul(K_FOLLOWS_COURSE ^ hashBool(d.followsCourse), 0x01000193)) >>> 0; cnt++; }
+      if (d.phaseOrigin !== undefined) { dh = (dh + Math.imul(K_PHASE_ORIGIN ^ hashStr(d.phaseOrigin), 0x01000193)) >>> 0; cnt++; }
       hash = Math.imul(hash ^ (Math.imul(dh ^ cnt, 0x01000193) >>> 0), 0x01000193);
     }
     return Math.imul(hash ^ list.length, 0x01000193) >>> 0;

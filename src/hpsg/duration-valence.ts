@@ -27,6 +27,19 @@ function singleComplement(
   return values?.length === 1 ? values[0] : undefined;
 }
 
+/** A civil interval carries its measure on the selected schedule and its origin
+ * on the actual temporal daughter. No elapsed-unit conversion supplies an origin. */
+export function selectedRelativePhaseInterval(synsem: HpsgSynsem): {
+  interval: NonNullable<HpsgScheduleFeature["relativeAdministrationInterval"]>;
+  daughter: HpsgDurationComplement;
+} | undefined {
+  const interval = synsem.head.schedule?.relativeAdministrationInterval;
+  if (!interval || interval.unit !== FhirPeriodUnit.Month ||
+      !Number.isInteger(interval.value) || interval.value <= 0 || !synsem.valence.temporal) return undefined;
+  const daughter = singleComplement(synsem.valence.temporal, "relative-interval");
+  return daughter?.phaseOrigin ? { interval, daughter } : undefined;
+}
+
 /** Bind the already selected temporal daughter to its local or inherited head.
  * Quantities stay on the selected schedule; lexical text and provenance rule
  * names play no part in this construction.

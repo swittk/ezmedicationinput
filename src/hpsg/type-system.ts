@@ -567,6 +567,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "temporal-valence-feature", parents: ["top"], features: {
     DAILY_FREQUENCY_DEFAULT: { valueType: "boolean" },
     SINGLE_DAY_DEFAULT: { valueType: "string" },
+    PHASE_ORIGINS: { valueType: "temporal-source-list" },
     WEEKLY_SELECTOR_FREQUENCY: { valueType: "boolean" },
     INDEPENDENT_CADENCE: { valueType: "boolean" },
     CONSTRAINTS: { valueType: "temporal-source-list" },

@@ -372,7 +372,8 @@ function instructionRelationsFeature(
 function hasTemporalDaughters(synsem: HpsgSynsem): boolean {
   const temporal = synsem.valence.temporal;
   return Boolean(temporal?.constraints?.length || temporal?.clocks?.length || temporal?.eventAnchors?.length ||
-    temporal?.countCadences?.length || temporal?.coordinationRanges?.length);
+    temporal?.countCadences?.length || temporal?.coordinationRanges?.length ||
+    temporal?.durations?.some(daughter => daughter.phaseOrigin !== undefined));
 }
 
 function temporalSourceDaughtersFeature(
@@ -401,6 +402,12 @@ function temporalDaughtersFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     ...(temporal.dailyFrequencyDefault ? { DAILY_FREQUENCY_DEFAULT: featureAtom(true, "boolean") } : {}),
     ...(temporal.weeklySelectorFrequency ? { WEEKLY_SELECTOR_FREQUENCY: featureAtom(true, "boolean") } : {}),
     ...(temporal.independentCadence ? { INDEPENDENT_CADENCE: featureAtom(true, "boolean") } : {}),
+    ...(temporal.durations?.some(daughter => daughter.phaseOrigin !== undefined) ? {
+      PHASE_ORIGINS: temporalSourceDaughtersFeature(temporal.durations.filter(daughter =>
+        daughter.phaseOrigin !== undefined).map(daughter => ({
+          sourceRange: daughter.sourceRange, value: daughter.phaseOrigin, selectedScope: daughter.selectedScope
+        })))
+    } : {}),
     ...(temporal.constraints?.length ? { CONSTRAINTS: temporalSourceDaughtersFeature(temporal.constraints) } : {}),
     ...(temporal.clocks?.length ? { CLOCKS: clockDaughtersFeature(temporal.clocks) } : {}),
     ...(temporal.eventAnchors?.length ? { EVENTS: temporalSourceDaughtersFeature(temporal.eventAnchors) } : {}),

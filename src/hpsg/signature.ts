@@ -153,6 +153,8 @@ export interface HpsgDurationComplement {
   relation?: AdviceRelation;
   pairedRange?: true;
   treatmentOrigin?: true;
+  /** A civil interval keeps its unresolved origin until an actual phase sequence selects it. */
+  phaseOrigin?: "treatment-start" | "unresolved";
   /** This selected duration starts after the preceding authored course. */
   followsCourse?: true;
 }

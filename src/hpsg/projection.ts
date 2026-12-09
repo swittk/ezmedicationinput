@@ -1,4 +1,5 @@
 import { selectedInstructionActions } from "./instruction-relations";
+import { selectedRelativePhaseInterval } from "./duration-valence";
 import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOccurrences } from "./action-binding";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
@@ -543,6 +544,14 @@ export function projectHpsgSignToState(
   }
   const method = sign.synsem.head.method;
   state.temporalValence = sign.synsem.valence.temporal;
+  const relativePhase = selectedRelativePhaseInterval(sign.synsem);
+  if (relativePhase && sign.synsem.head.dose?.attachmentClass !== "procedure") {
+    const interval = relativePhase.interval;
+    state.relativePhaseStart = {
+      anchor: relativePhase.daughter.phaseOrigin!,
+      displacement: { value: interval.value, unit: interval.unit, code: interval.unit, system: "http://unitsofmeasure.org" }
+    };
+  }
   state.selectedInstructionConditions = sign.synsem.valence.instructionConditionAntecedents;
   state.selectedEventConstituents = sign.synsem.cont.eventSelections;
   if (method && method.headClass !== "procedure") {

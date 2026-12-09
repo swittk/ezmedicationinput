@@ -22,7 +22,7 @@ import { selectClockDaughters, selectEventDaughters, selectScheduleConstraintDau
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
-import { bindAdministrationDuration, closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence } from "./duration-valence";
+import { bindAdministrationDuration, closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -5141,6 +5141,51 @@ function applyJoinRegimenAdjustment(
   return nextRight;
 }
 
+/** The selected fronted civil interval begins this medication phase. A prior
+ * measured administration supplies treatment origin; a standalone interval
+ * remains unresolved. This proof uses the actual daughter and Amount extents. */
+function frontedCivilPhaseInterval(
+  prior: HpsgUtteranceMember, next: HpsgUtteranceMember,
+  connective: NonNullable<HpsgUtterance["pending"]>
+): ReturnType<typeof selectedRelativePhaseInterval> {
+  if (connective.kind === "alternative" || connective.condition || prior.choice || next.choice ||
+      !prior.synsem.head.dose || prior.synsem.head.dose.attachmentClass === "procedure" ||
+      !next.synsem.head.dose || next.synsem.head.dose.attachmentClass === "procedure") return undefined;
+  const selected = selectedRelativePhaseInterval(next.synsem), amount = doseSource(memberSigns.get(next)!);
+  if (!selected || !amount || selected.daughter.relation !== AdviceRelation.After ||
+      selected.daughter.sourceRange.start !== next.sourceRange.start ||
+      selected.daughter.sourceRange.end > amount.start ||
+      prior.sourceRange.end > connective.sourceRange.start ||
+      connective.sourceRange.end > selected.daughter.sourceRange.start) return undefined;
+  return selected;
+}
+
+/** A shared phase header follows the selected same-phase coordination only.
+ * Independent later tracks never borrow this interval or its treatment origin. */
+function bindCivilPhaseInterval(
+  item: HpsgUtteranceMember, selected: NonNullable<ReturnType<typeof selectedRelativePhaseInterval>>,
+  origin: "treatment-start" | "unresolved"
+): HpsgUtteranceMember {
+  const own = selectedRelativePhaseInterval(item.synsem);
+  if (own && (own.interval.value !== selected.interval.value || own.interval.unit !== selected.interval.unit ||
+      own.daughter.sourceRange.start !== selected.daughter.sourceRange.start ||
+      own.daughter.sourceRange.end !== selected.daughter.sourceRange.end)) return item;
+  const temporal = item.synsem.valence.temporal;
+  const daughter = own?.daughter ?? selected.daughter;
+  const bound = daughter.phaseOrigin === origin && daughter.selectedScope === "administration"
+    ? daughter : { ...daughter, phaseOrigin: origin, selectedScope: "administration" as const };
+  const durations = temporal?.durations;
+  const nextDurations = own ? durations!.map(value => value === own.daughter ? bound : value)
+    : (durations ?? []).concat(bound);
+  const schedule = item.synsem.head.schedule;
+  const synsem: HpsgSynsem = { ...item.synsem,
+    head: { ...item.synsem.head, schedule: schedule?.relativeAdministrationInterval
+      ? schedule : { ...schedule, relativeAdministrationInterval: selected.interval } },
+    valence: { ...item.synsem.valence, temporal: { ...temporal, durations: nextDurations,
+      ...(origin === "treatment-start" ? { independentPhaseOrigin: true as const } : {}) } } };
+  return changedMember(item, synsem);
+}
+
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext
@@ -5169,6 +5214,7 @@ function join(
     const combinedActs = pActs && nActs ? pActs.concat(nActs) : (pActs ?? nActs ?? []);
     if (selectedMethodScopePair(nextMethod, prior.synsem.head.dose, undefined, combinedActs)?.headClass === "procedure") return undefined;
   }
+  const civilPhase = frontedCivilPhaseInterval(prior, next, connective);
   const pause = selectedTreatmentPause(prior), amount = doseSource(memberSigns.get(next)!);
   const pauseBoundary = Boolean(pause && amount && pause.range.end <= connective.sourceRange.start &&
     connective.sourceRange.end <= amount.start && (connective.kind === "sequence" ||
@@ -5201,7 +5247,7 @@ function join(
     !hasAnchors(nextSchedule) && !hasScheduleKeys(nextSchedule, CONTINUATION_TIME) &&
     priorSchedule && (priorSchedule.duration !== undefined || priorSchedule.durationMax !== undefined ||
       priorSchedule.boundsEnd !== undefined);
-  if ((pauseBoundary || followingCourse || adjustmentOrigin || onsetContinuation) && connective.kind !== "sequence") {
+  if ((civilPhase || pauseBoundary || followingCourse || adjustmentOrigin || onsetContinuation) && connective.kind !== "sequence") {
     const source = connectiveSigns.get(connective);
     connective = Object.assign({}, connective, { kind: "sequence" as const });
     if (source) connectiveSigns.set(connective, source);
@@ -5255,7 +5301,7 @@ function join(
     }
   }
   let predecessor = a.members[a.members.length - 1];
-  let successor = b.members[0];
+  let successor = civilPhase ? bindCivilPhaseInterval(b.members[0], civilPhase, "treatment-start") : b.members[0];
   const connector = connectiveSigns.get(connective);
   if (connector && !condition) {
     const first = memberSigns.get(predecessor)!, second = memberSigns.get(successor)!;
@@ -5328,6 +5374,18 @@ function join(
   for (let index = 0; index < b.members.length; index++) {
     const selected = index === 0 ? successor : b.members[index];
     rightMembers[index] = changedMember(selected, selected.synsem, undefined, selected.phase + phaseOffset);
+  }
+  const sharedCivilPhase = civilPhase ?? (!separate && connective.kind === "coordination" && !condition
+    ? selectedRelativePhaseInterval(predecessor.synsem) : undefined);
+  if (sharedCivilPhase) {
+    const origin = civilPhase ? "treatment-start" : sharedCivilPhase.daughter.phaseOrigin!;
+    for (let index = 0; index < rightMembers.length; index++) {
+      if (rightMembers[index].phase !== phaseOffset || rightMembers[index].choice) continue;
+      // Every later recipient must have an actual coordinating edge in this phase.
+      if (index > 0 && !b.links.some(edge => edge.to === index && edge.kind === "coordination" &&
+          !edge.phaseBoundary && b.members[edge.from].phase === b.members[0].phase)) continue;
+      rightMembers[index] = bindCivilPhaseInterval(rightMembers[index], sharedCivilPhase, origin);
+    }
   }
   // Head ellipsis is licensed by these actual connected clauses. The authored
   // Amount and Time remain the right daughter's values.

@@ -2054,6 +2054,7 @@ function relativeAdministrationIntervalSign(
           sourceRange: { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd },
           introducer: relationLower,
           relation,
+          ...(civilMonth ? { phaseOrigin: treatmentOrigin ? "treatment-start" : "unresolved" } : {}),
           ...(treatmentOrigin ? { treatmentOrigin: true } : {})
         }] }
       },
