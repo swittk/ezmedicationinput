@@ -8882,11 +8882,23 @@ describe("punctuated selected regimen boundaries", () => {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(2);
-      expect(members.map(member => member.amounts?.[0]?.quantity)).toEqual([
+      const quantities = members.map(member => member.amounts?.[0]?.quantity);
+      expect(quantities.map(quantity => ({ value: quantity?.value, unit: quantity?.unit }))).toEqual([
         { value: 1, unit: "tab" }, { value: 2, unit: "tab" }
       ]);
       const choices = members.map(member => member.choice);
-      expect(choices).toEqual(plan.selectedHpsgSign?.synsem.cont.utterance?.members.map(member => member.choice));
+      expect(choices.map(choice => ({ groupId: choice?.groupId, branchId: choice?.branchId }))).toEqual(
+        plan.selectedHpsgSign?.synsem.cont.utterance?.members.map(member => ({
+          groupId: member.choice?.groupId, branchId: member.choice?.branchId
+        }))
+      );
+      expect(choices.map(choice => choice?.nested)).toEqual([undefined, undefined]);
+      if (input !== parsed.meta.canonical.course) {
+        for (const quantity of quantities) expect(quantity).toMatchObject({
+          system: "http://standardterms.edqm.eu", code: "15054000"
+        });
+        for (const choice of choices) expect(choice).toMatchObject({ selectionBehavior: "exactly-one" });
+      }
       expect(choices[0]?.groupId).toBeTruthy();
       expect(choices[1]?.groupId).toBe(choices[0]?.groupId);
       expect(choices[0]?.branchId).toBeTruthy();
