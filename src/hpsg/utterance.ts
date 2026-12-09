@@ -1445,6 +1445,10 @@ function inheritHead(
   if (binding && source.head.method && !selectedActionOwnsMethod(
       selectedActionOrigin(binding.administration ?? binding.frame), source.head.method)) return target;
   const amount = targetSynsem.head.dose ?? source.head.dose;
+  // An inherited anonymous Amount retains the actual selected lexical source
+  // used by native administration endpoints; the new cadence stays local.
+  const inheritedDoseRanges = !targetSynsem.head.dose && !source.head.method && !amount?.actionBinding
+    ? source.valence.temporal?.doseRanges : undefined;
   const headCompatible = administrationHeadCompatible(targetSynsem, source);
   const synsem: HpsgSynsem = Object.assign({}, targetSynsem, {
     head: Object.assign({}, targetSynsem.head, {
@@ -1453,7 +1457,9 @@ function inheritHead(
       dose: amount?.unit || !source.head.dose?.unit ? amount : Object.assign({}, amount, { unit: source.head.dose.unit })
     }),
     valence: Object.assign({}, targetSynsem.valence, {
-      site: targetSynsem.valence.site ?? (headCompatible ? source.valence.site : undefined)
+      site: targetSynsem.valence.site ?? (headCompatible ? source.valence.site : undefined),
+      temporal: inheritedDoseRanges
+        ? { ...targetSynsem.valence.temporal, doseRanges: inheritedDoseRanges } : targetSynsem.valence.temporal
     })
   });
   const temporal = targetSynsem.valence.temporal;
