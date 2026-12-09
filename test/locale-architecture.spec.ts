@@ -9884,7 +9884,7 @@ describe("FULL625815 provider-owned clock and workflow facts", () => {
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[0].schedule?.recurrence?.clocks).toStrictEqual(["08:00:00", "20:00:00"]);
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z",
-        timeZone: "UTC", durationValue: 2, durationUnit: "d" }))
+        from: "2027-01-01T00:00:00Z", timeZone: "UTC", durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 4, unit: "tab" });
       expect(input).toStrictEqual(snapshot);
     }

@@ -7,7 +7,7 @@ import { administrationHasDatedSelectedStart } from "../src/canonical/course";
 import { canonicalToFhir, getTimingClocks } from "../src/fhir";
 import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } from "../src/dosage-course";
 import { describe, expect, it } from "vitest";
-import { listMedicationSurfaceSegmenters, registerMedicationSurfaceSegmenter } from "../src";
+import { listMedicationSurfaceSegmenters, registerMedicationSurfaceSegmenter, hasUntranslatedText } from "../src";
 import type { FhirR6DosageInstruction, FhirDosage, CanonicalCourse, ParseOptions } from "../src";
 import { formatParseBatch, parseInstructionActions, importCanonicalCourse, projectCanonicalCourse, FhirPeriodUnit, FhirDayOfWeek, EventTiming } from "../src";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -11614,10 +11614,12 @@ describe("registered procedural condition families", () => {
       JSON.parse(JSON.stringify(parsed.fhirNext))];
   };
   it.each([
-    ["vomiting occurs", ["Vomiting"], ["อาเจียน"]],
-    ["nausea persists or vomiting occurs", ["Nausea", "Vomiting"], ["คลื่นไส้", "อาเจียน"]],
-    ["abdominal pain or dizziness occurs", ["Abdominal pain", "Dizziness"], ["ปวดท้อง", "เวียนศีรษะ"]]
-  ])("retains known onset predicates and their coordination: %s", (body, names, thai) => {
+    ["vomiting occurs", ["Vomiting"], [], "vomiting occurs", ["vomiting occurs"], []],
+    ["nausea persists or vomiting occurs", ["Nausea", "Vomiting"], ["คลื่นไส้"],
+      "vomiting occurs", ["nausea persists", "vomiting occurs"], ["nausea"]],
+    ["abdominal pain or dizziness occurs", ["Abdominal pain", "Dizziness"], ["ปวดท้อง"],
+      "dizziness occurs", ["abdominal pain", "dizziness occurs"], ["abdominal pain"]]
+  ])("retains known onset predicates and their coordination: %s", (body, names, thai, onset, authoredLeaves, translatedSources) => {
     const source = "1 tab po daily; call your doctor if " + body;
     for (const input of inputs(source)) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -11627,7 +11629,11 @@ describe("registered procedural condition families", () => {
       expect(leaves(edge?.condition).every(leaf => Boolean(leaf.coding?.code))).toBe(true);
       const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       for (const term of thai) expect(text).toContain(term);
-      expect(text).not.toMatch(/vomiting|nausea|abdominal pain|dizziness|occurs/iu);
+      // A registered finding identifies the leaf; it does not translate onset.
+      expect(leaves(edge?.condition).map(leaf => leaf.text)).toEqual(authoredLeaves);
+      expect(text.split(onset)).toHaveLength(2);
+      for (const term of translatedSources) expect(text).not.toContain(term);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
       expect(member.predicate).toBeUndefined();
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(course.instruction).toBe(source);

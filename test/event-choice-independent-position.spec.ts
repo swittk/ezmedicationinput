@@ -1259,7 +1259,7 @@ import type {
 describe("FULL6258152420 continuation allowance ownership", () => {
   it("continues a NEXT event choice without copying the completed phase count", () => {
     const parsed = parseSig("Take 1 tablet the next day 30 minutes before or 1 hour after breakfast then add 1 tablet at bedtime for 7 days");
-    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+    for (const [formIndex, input] of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)].entries()) {
       const before = structuredClone(input), course = importCanonicalCourse(input);
       expect(course.stages).toHaveLength(2);
       const first = course.stages[0].administrations.filter(member => member.choice);
@@ -1272,7 +1272,7 @@ describe("FULL6258152420 continuation allowance ownership", () => {
       for (const member of continued) {
         expect(member.schedule?.recurrence?.count).toBeUndefined();
         expect(member.schedule?.recurrence?.countMax).toBeUndefined();
-        expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: 7, unit: "d" });
+        expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: 7, unit: formIndex === 0 ? "d" : "days" });
       }
       for (const [index, clock] of ["07:30", "09:00"].entries()) {
         const choice = first[index].choice!;

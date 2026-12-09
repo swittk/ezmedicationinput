@@ -1311,7 +1311,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       // only an identical unshifted schedule position, never arbitrary prose.
       const concept = getMedicationInstructionConcept(instruction.coding!.code!, instruction.coding!.system);
       const position = concept && EVENT_TIMING_TOKENS[concept.code];
-      if (position && schedule.when?.includes(position) &&
+      if (position && (schedule.when?.indexOf(position) ?? -1) >= 0 &&
           schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
         (qualifierPositions ??= []).push(position);
       continue;
@@ -1386,7 +1386,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (qualifierPositions) {
       const when: EventTiming[] = [];
       for (const event of schedule.when ?? [])
-        if (!qualifierPositions.includes(event)) when.push(event);
+        if (qualifierPositions.indexOf(event) < 0) when.push(event);
       eventSchedule = { ...schedule, when };
     }
     const eventParts = alternateEventCadence ? [] : collectWhenPhrases(eventSchedule, options);

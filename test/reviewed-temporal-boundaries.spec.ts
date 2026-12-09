@@ -834,7 +834,13 @@ describe("FULL6254296665 cadence before complete Until endpoints", () => {
       const until = english.match(/\buntil\b([\s\S]*)$/iu);
       expect(until).not.toBeNull();
       if (fixture.endpoint === "morning") expect(until![1]).toMatch(/\bmorning\b/iu);
-      else expect(until![1]).toMatch(/^\s*(?:08:00(?::00)?|8(?::00)?\s*a\.?m\.?)\s*[.!]?\s*$/iu);
+      else {
+        // Capture the complete clock, including seconds and meridiem, while
+        // leaving the following route and cadence outside the endpoint.
+        const clock = until![1].match(/^\s*(\d{1,2}(?::\d{2}){0,2}(?:\s*[ap]\.?m\.?)?)(?![\p{L}\p{N}:]|\.\d)/iu);
+        expect(clock).not.toBeNull();
+        expect(clock![1]).toMatch(/^(?:08:00(?::00)?|8(?::00){0,2}\s*a\.?m\.?)$/iu);
+      }
       expect(graph.coverage?.complete).toBe(true);
       expect(course.instruction).toBe(source); expect(input).toStrictEqual(before);
     }

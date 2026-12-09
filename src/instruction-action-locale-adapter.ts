@@ -728,18 +728,23 @@ export function conditionWordingCoversTime(
     CLOCK_LEAD_TOKENS.has(first)) ? 1 : 0;
   let completeTypedSource = selectedTimeAnchorEnd(
     ownContext, ownedWording, ownStart, selected, ownLocale, false) === ownContext.limit;
+  let measuredSourceCoversTime = false;
   if (selected.quantity) {
     const duration = clinicalDurationAt(ownContext, 0, true);
     if (duration && suppliedTimeDurationMatches(duration, selected.quantity)) {
-      completeTypedSource ||= duration.end === ownContext.limit ||
-        duration.end < ownContext.limit &&
-        resolveActionRelationSurface(normalizeTokenLower(ownContext.tokens[duration.end])) === selected.relation &&
-        selectedTimeAnchorEnd(ownContext, ownedWording, duration.end + 1, selected, ownLocale, false) === ownContext.limit;
+      const anchorEnd = duration.end < ownContext.limit &&
+        resolveActionRelationSurface(normalizeTokenLower(ownContext.tokens[duration.end])) === selected.relation
+        ? selectedTimeAnchorEnd(ownContext, ownedWording, duration.end + 1, selected, ownLocale, false)
+        : undefined;
+      measuredSourceCoversTime = anchorEnd !== undefined;
+      completeTypedSource ||= duration.end === ownContext.limit || anchorEnd === ownContext.limit;
     }
     const relative = eventRelativeTimeAt(ownContext, 0);
-    completeTypedSource ||= Boolean(relative && relative.timing === selected.normalized &&
-      relative.relation === selected.relation && relative.anchorEnd === relative.eventEnd &&
-      relative.end === ownContext.limit && suppliedTimeDurationMatches(relative.duration, selected.quantity));
+    if (relative && relative.timing === selected.normalized && relative.relation === selected.relation &&
+        suppliedTimeDurationMatches(relative.duration, selected.quantity)) {
+      measuredSourceCoversTime = true;
+      completeTypedSource ||= relative.anchorEnd === relative.eventEnd && relative.end === ownContext.limit;
+    }
   }
   if (!completeTypedSource) {
     // A normalized anchor cannot erase its independently retained qualifier.
@@ -755,6 +760,9 @@ export function conditionWordingCoversTime(
       }
     }
     if (!retained) return false;
+    // The whole qualified phrase is already present. Its own typed measure,
+    // relation and anchor do not depend on the adjoining condition's tokens.
+    if (measuredSourceCoversTime) return true;
   }
   for (let index = 0; index < limit; index++) {
     if (selected.quantity) {

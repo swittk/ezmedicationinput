@@ -3124,7 +3124,7 @@ function sameCountedInstructionConditionScope(
 }
 
 /** Only the same coded finding supplies the realizer's registered finite form. */
-export function codedInstructionConditionDefinition(condition: AdviceArgument) {
+export function codedInstructionConditionDefinition(condition: Extract<CanonicalInstructionCondition, { text: string }>) {
   const definition = condition.coding && resolveSymptomDefinition(condition.normalized ?? condition.text);
   if (!definition || !codingEquivalent(definition.coding, condition.coding)) return undefined;
   if (condition.aspect) return definition;

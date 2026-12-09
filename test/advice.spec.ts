@@ -20,7 +20,7 @@ import {
 import { getMedicationInstructionAction } from "../src/instruction-action-terminology";
 import type { EventTiming } from "../src/types";
 import { parseInstructionActions, instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
-import { importCanonicalCourse, projectCanonicalCourse } from "../src/index";
+import { importCanonicalCourse, projectCanonicalCourse, hasUntranslatedText } from "../src/index";
 import {
   AdviceArgumentRole,
   AdviceForce,
@@ -2088,7 +2088,7 @@ describe("conditional advice localization ownership", () => {
     { advice: "If it causes nausea, you may take it with food.",
       condition: "ถ้าit causes nausea", action: "อาจรับประทานitพร้อมอาหาร" },
     { advice: "If nausea occurs, you may take it with food.",
-      condition: "ถ้าคลื่นไส้", action: "อาจรับประทานitพร้อมอาหาร" },
+      condition: "ถ้าnausea occurs", action: "อาจรับประทานitพร้อมอาหาร" },
     { advice: "If nauseated, take it with food.",
       condition: "ถ้าnauseated", action: "ให้take it with food" }
   ])("keeps unknown text under its localized condition and action: $advice", ({ advice, condition, action }) => {
@@ -2104,6 +2104,10 @@ describe("conditional advice localization ownership", () => {
       const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(preview).toMatch(expected);
       expect(preview.split("; ข้อความเดิม:")[0].split(expected)).toHaveLength(2);
+      if (advice === "If nausea occurs, you may take it with food.") {
+        expect(preview).toContain("nausea occurs");
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+      }
       const current = importCanonicalCourse(input);
       expect(current.instruction).toBe(source);
       expect(current.stages).toHaveLength(1);

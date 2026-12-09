@@ -32,7 +32,7 @@ import { LexKind, LexToken } from "../token-types";
 import { registerIntlMedicationSurfaceSegmenter } from "../surface-segmenter";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
-  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower } from "../../hpsg/lexical-classes";
+  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
 
 registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u);
 
@@ -1195,7 +1195,7 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       let matched = true;
       for (let offset = 0; offset < suffix.length; offset++) {
         const member = normalized[index + offset], part = suffix[offset];
-        if (member.original.toLowerCase() !== part && normalizeTokenLower(member) !== part) {
+        if (member.original.toLowerCase() !== part && (member.canonical ?? member.lower) !== part) {
           matched = false;
           break;
         }

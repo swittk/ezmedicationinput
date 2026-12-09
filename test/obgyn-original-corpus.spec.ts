@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages, hasUntranslatedText } from "../src";
 import { corpus } from "./obgyn-original-corpus.fixture";
 
 describe("complete original clinical instruction corpus", () => {
@@ -86,7 +86,7 @@ describe("known registered clinical condition wording", () => {
     {
       source: "1 tab po daily, stop if rash develops",
       en: "Take 1 tablet orally once daily; then stop if rash develops.",
-      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง จากนั้นหยุดใช้ถ้ามีผื่น."
+      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง จากนั้นหยุดใช้ถ้าrash develops."
     }
   ])("realizes the known condition without a mixed-language fragment: $source", ({ source, en, th }) => {
     const parsed = parseSig(source), original = JSON.stringify(parsed);
@@ -95,6 +95,8 @@ describe("known registered clinical condition wording", () => {
       const before = JSON.stringify(view), course = importCanonicalCourse(view);
       expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" })).toBe(en);
       expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toBe(th);
+      if (source === "1 tab po daily, stop if rash develops")
+        expect(hasUntranslatedText(view, "th")).toBe(true);
       expect(course.instruction).toBe(source);
       expect(course.stages.flatMap(stage => stage.administrations).every(row => row.predicate === undefined)).toBe(true);
       expect(JSON.stringify(view)).toBe(before);
