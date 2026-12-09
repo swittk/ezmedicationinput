@@ -10,33 +10,81 @@ import type { HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstruc
 export function mergeInstructionDirectives(left: HpsgSynsem["valence"]["instructionDirectives"],
   right: HpsgSynsem["valence"]["instructionDirectives"]): HpsgSynsem["valence"]["instructionDirectives"] {
   if (!left?.length) return right;
-  if (!right?.length) return left;
-  const result = left.slice();
-  for (const item of right) if (!result.some(value => selectedActionOrigin(value.frame) === selectedActionOrigin(item.frame))) result.push(item);
-  return result;
+  if (!right?.length || left === right) return left;
+  let result: HpsgInstructionDirective[] | undefined;
+  for (let i = 0; i < right.length; i++) {
+    const item = right[i];
+    const itemOrigin = selectedActionOrigin(item.frame);
+    const list = result ?? left;
+    let found = false;
+    for (let j = 0; j < list.length; j++) {
+      const value = list[j];
+      if (value === item || value.frame === item.frame || selectedActionOrigin(value.frame) === itemOrigin) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      if (!result) result = left.slice();
+      result.push(item);
+    }
+  }
+  return result ?? left;
 }
 
 export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instructionCoordinations"],
   right: HpsgSynsem["valence"]["instructionCoordinations"]): HpsgSynsem["valence"]["instructionCoordinations"] {
   if (!left?.length) return right;
-  if (!right?.length) return left;
-  const result = left.slice();
-  for (const item of right) if (!result.some(value => value.coordination === item.coordination &&
-      selectedActionOrigin(value.left) === selectedActionOrigin(item.left) &&
-      selectedActionOrigin(value.right) === selectedActionOrigin(item.right))) result.push(item);
-  return result;
+  if (!right?.length || left === right) return left;
+  let result: HpsgInstructionCoordination[] | undefined;
+  for (let i = 0; i < right.length; i++) {
+    const item = right[i];
+    const leftOrigin = selectedActionOrigin(item.left);
+    const rightOrigin = selectedActionOrigin(item.right);
+    const list = result ?? left;
+    let found = false;
+    for (let j = 0; j < list.length; j++) {
+      const value = list[j];
+      if (value.coordination === item.coordination &&
+          (value.left === item.left || selectedActionOrigin(value.left) === leftOrigin) &&
+          (value.right === item.right || selectedActionOrigin(value.right) === rightOrigin)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      if (!result) result = left.slice();
+      result.push(item);
+    }
+  }
+  return result ?? left;
 }
 
 export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
-  return Boolean(synsem.valence.instructionDirectives?.some(directive =>
-    synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(directive.frame) &&
-      (directive.requiredPolarity && (action.polarity ?? AdvicePolarity.Affirm) !== directive.requiredPolarity ||
-        // A physical Amount cannot close a recipient nominal. This obligation
-        // follows the exact provisional Object; selected complement discharge
-        // removes that Object without hiding either actual nominal daughter.
-        directive.directObjectCategory === "recipient" && directive.directObjectCoordinations?.some(nominal =>
-          action.args.indexOf(nominal.argument) >= 0 &&
-          (nominal.left.role === AdviceArgumentRole.Amount || nominal.right.role === AdviceArgumentRole.Amount))))));
+  const directives = synsem.valence.instructionDirectives;
+  const actions = synsem.valence.instructionActions;
+  if (!directives?.length || !actions?.length) return false;
+  for (let i = 0; i < directives.length; i++) {
+    const directive = directives[i];
+    const reqPol = directive.requiredPolarity;
+    const isRecipient = directive.directObjectCategory === "recipient" && Boolean(directive.directObjectCoordinations?.length);
+    if (!reqPol && !isRecipient) continue;
+    const dirOrigin = selectedActionOrigin(directive.frame);
+    for (let j = 0; j < actions.length; j++) {
+      const action = actions[j];
+      if (action !== directive.frame && action !== dirOrigin && selectedActionOrigin(action) !== dirOrigin) continue;
+      if (reqPol && (action.polarity ?? AdvicePolarity.Affirm) !== reqPol) return true;
+      if (isRecipient) {
+        const coords = directive.directObjectCoordinations!;
+        for (let k = 0; k < coords.length; k++) {
+          const nominal = coords[k];
+          if (action.args.indexOf(nominal.argument) >= 0 &&
+              (nominal.left.role === AdviceArgumentRole.Amount || nominal.right.role === AdviceArgumentRole.Amount)) return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 /** An actual independent THEN closes the command boundary. Its right action
@@ -45,18 +93,22 @@ export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
 export function selectedInstructionDirectivesCompatible(
   synsem: HpsgSynsem, relationView?: HpsgInstructionRelationView
 ): boolean {
+  const directives = synsem.valence.instructionDirectives;
+  if (!directives?.length) return true;
   const relationSlots = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
   if (!relationSlots) return true;
-  for (const directive of synsem.valence.instructionDirectives ?? []) {
+  for (let d = 0; d < directives.length; d++) {
+    const directive = directives[d];
     if (!directive.requiredPolarity) continue;
     const origin = selectedActionOrigin(directive.frame);
-    const action = synsem.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === origin);
+    const action = synsem.valence.instructionActions?.find(frame => frame === directive.frame || selectedActionOrigin(frame) === origin);
     if (!action || (action.polarity ?? AdvicePolarity.Affirm) === directive.requiredPolarity) continue;
-    if (synsem.valence.instructionCoordinations?.some(edge => selectedActionOrigin(edge.right) === origin)) continue;
+    if (synsem.valence.instructionCoordinations?.some(edge => edge.right === origin || selectedActionOrigin(edge.right) === origin)) continue;
     for (let index = 0; index < relationSlots; index++) {
       const relation = relationView ? relationView.relationAtSlot(index) : synsem.cont.instructionRelations![index];
       if (relation?.kind === AdviceRelation.Then && !relation.implicit &&
-          relation.from.action && relation.to.action && selectedActionOrigin(relation.to.action) === origin) return false;
+          relation.from.action && relation.to.action &&
+          (relation.to.action === origin || selectedActionOrigin(relation.to.action) === origin)) return false;
     }
   }
   return true;
@@ -104,6 +156,20 @@ function unresolvedWarningNominal(from: AdviceFrame, before: HpsgInstructionDire
     value.right.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(value.right));
 }
 
+/** An avoidance head with an unresolved Object has no proved Activity
+ * interpretation to distribute to a following bare disjunct. */
+function unresolvedAvoidanceHead(from: AdviceFrame, before: HpsgInstructionDirective,
+  to: AdviceFrame, after: HpsgInstructionDirective, range: TextRange): boolean {
+  const nominal = from.args[0];
+  return from.force === AdviceForce.Warning && from.predicate.semanticClass === "avoidance" &&
+    before.explicit === true && !before.dependent && !before.complementRelation &&
+    from.args.length === 1 && nominal.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(nominal) &&
+    nominal.span !== undefined && before.head.end <= nominal.span.start && nominal.span.end === from.span.end &&
+    from.span.end <= range.start && range.end <= after.head.start &&
+    !after.explicit && !after.dependent && !to.modality && to.polarity !== AdvicePolarity.Negate &&
+    !to.args.length && after.head.start === to.span.start && after.head.end === to.span.end;
+}
+
 /** The same actual implicit directive boundary cannot partition an unclosed
  * warning into separate administrations under another binary association. */
 export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem, range: TextRange): boolean {
@@ -124,6 +190,33 @@ export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem
   return Boolean(before && after && from && to && unresolvedWarningNominal(from, before, to, after));
 }
 
+/** The selected explicit negative directive owns its bare disjunct. The
+ * ordinary action constructor must close that domain before a regimen choice. */
+export function requiresSharedNegativeDisjunction(
+  left: HpsgSynsem, right: HpsgSynsem, range: TextRange,
+  leftSource: TextRange, rightSource: TextRange
+): boolean {
+  let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
+  let from: AdviceFrame | undefined, to: AdviceFrame | undefined;
+  for (const directive of left.valence.instructionDirectives ?? []) {
+    if (directive.head.start < leftSource.start || directive.head.end > leftSource.end ||
+        directive.head.end > range.start || before && before.head.end >= directive.head.end) continue;
+    const action = left.valence.instructionActions?.find(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(directive.frame));
+    if (action) { before = directive; from = action; }
+  }
+  for (const directive of right.valence.instructionDirectives ?? []) {
+    if (directive.head.start < rightSource.start || directive.head.end > rightSource.end ||
+        directive.head.start < range.end || after && after.head.start <= directive.head.start) continue;
+    const action = right.valence.instructionActions?.find(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(directive.frame));
+    if (action) { after = directive; to = action; }
+  }
+  return Boolean(before?.explicit && !before.dependent && !before.complementRelation &&
+    from?.polarity === AdvicePolarity.Negate && after && !after.explicit &&
+    to && to.polarity !== AdvicePolarity.Negate);
+}
+
 /** An implicit negative list with an unproved final nominal keeps one source
  * domain. Neither an affirmative tail nor an invented negative action closes it. */
 function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,
@@ -132,11 +225,14 @@ function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,
   facts: ReadonlyMap<AdviceFrame, HpsgInstructionDirective>, sourceText: (start: number, end: number) => string
 ): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned: CanonicalSourceSpan } | null | undefined {
   for (const edge of edges) {
-    if (!edge.implicit || edge.coordination !== "conjunction") continue;
+    const implicitList = edge.implicit && edge.coordination === "conjunction";
+    if (!implicitList && edge.coordination !== "disjunction") continue;
     const fromOrigin = selectedActionOrigin(edge.left), toOrigin = selectedActionOrigin(edge.right);
     const from = selected.get(fromOrigin), to = selected.get(toOrigin);
     const before = facts.get(fromOrigin), after = facts.get(toOrigin);
-    if (!from || !to || !before || !after || !unresolvedWarningNominal(from, before, to, after)) continue;
+    if (!from || !to || !before || !after || !(implicitList
+      ? unresolvedWarningNominal(from, before, to, after)
+      : unresolvedAvoidanceHead(from, before, to, after, edge.sourceRange))) continue;
     // These exact selected heads and their complete source must close first.
     // A larger association cannot use an unfinished warning as a positive head.
     if (left.span.end !== right.span.start ||
@@ -187,141 +283,437 @@ function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,
   return undefined;
 }
 
+function hasActionWithOrigin(actions: readonly AdviceFrame[], frame: AdviceFrame, origin: AdviceFrame): boolean {
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    if (action === frame || action === origin || selectedActionOrigin(action) === origin) return true;
+  }
+  return false;
+}
+
+function findActionWithOrigin(actions: readonly AdviceFrame[], frame: AdviceFrame, origin: AdviceFrame): AdviceFrame | undefined {
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    if (action === frame || action === origin || selectedActionOrigin(action) === origin) return action;
+  }
+  return undefined;
+}
+
+function hasCommaTokenAt(tokens: HpsgSign["tokens"], start: number, end: number): boolean {
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.original === "," && token.sourceStart === start && token.sourceEnd === end) return true;
+  }
+  return false;
+}
+
+function findCommaMarker(
+  markers: readonly HpsgInstructionRelationMarker[] | undefined,
+  fromEnd: number | undefined, afterStart: number,
+  leftTokens: HpsgSign["tokens"], rightTokens: HpsgSign["tokens"]
+): HpsgInstructionRelationMarker | undefined {
+  if (!markers) return undefined;
+  for (let i = 0; i < markers.length; i++) {
+    const marker = markers[i];
+    if (marker.kind === AdviceRelation.Then && marker.implicit &&
+        marker.sourceRange.start === fromEnd && marker.sourceRange.end <= afterStart &&
+        (hasCommaTokenAt(leftTokens, marker.sourceRange.start, marker.sourceRange.end) ||
+          hasCommaTokenAt(rightTokens, marker.sourceRange.start, marker.sourceRange.end))) {
+      return marker;
+    }
+  }
+  return undefined;
+}
+
+function hasMarkerWithinGap(
+  synsem: HpsgSynsem, beforeEnd: number, afterStart: number
+): boolean {
+  const cm = synsem.cont.coordinationMarker?.sourceRange;
+  if (cm && beforeEnd <= cm.start && cm.end <= afterStart) return true;
+  const markers = synsem.cont.instructionRelationMarkers;
+  if (markers) {
+    for (let i = 0; i < markers.length; i++) {
+      const r = markers[i].sourceRange;
+      if (beforeEnd <= r.start && r.end <= afterStart) return true;
+    }
+  }
+  return false;
+}
+
+function hasWithholdingOrigin(
+  list: HpsgSynsem["valence"]["instructionWithholding"], origin: AdviceFrame
+): boolean {
+  if (!list) return false;
+  for (let i = 0; i < list.length; i++) {
+    if (selectedActionOrigin(list[i].frame) === origin) return true;
+  }
+  return false;
+}
+
+function isIndependentWithoutTarget(to: AdviceFrame, directive: HpsgInstructionDirective, coordination: string): boolean {
+  if (coordination !== "conjunction") return false;
+  if (directive.implicitComplement) return true;
+  for (let i = 0; i < to.args.length; i++) {
+    const argument = to.args[i];
+    const role = argument.role;
+    if ((role === AdviceArgumentRole.Object || role === AdviceArgumentRole.Theme ||
+        role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Site ||
+        role === AdviceArgumentRole.Container) &&
+        argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
+        argument.conceptId !== "medication-administration") return true;
+  }
+  return false;
+}
+
+function isFollowUpAction(to: AdviceFrame): boolean {
+  if (to.predicate.semanticClass === "medical_advice") return true;
+  if (to.predicate.semanticClass !== "communicate") return false;
+  for (let i = 0; i < to.args.length; i++) {
+    const argument = to.args[i];
+    const role = argument.role;
+    if ((role === AdviceArgumentRole.Object || role === AdviceArgumentRole.Theme ||
+        role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Site ||
+        role === AdviceArgumentRole.Container) &&
+        !isMedicationDosageFormConcept(argument.conceptId)) return true;
+  }
+  return false;
+}
+
+function hasAnchorBlockedByDirective(
+  daughter: HpsgSynsem, edgeEnd: number, headStart: number, to: AdviceFrame
+): boolean {
+  const anchors = daughter.valence.temporal?.eventAnchors;
+  if (!anchors) return false;
+  for (let i = 0; i < anchors.length; i++) {
+    const anchor = anchors[i];
+    if (edgeEnd <= anchor.sourceRange.start && anchor.sourceRange.end <= headStart) {
+      let covered = false;
+      for (let j = 0; j < to.args.length; j++) {
+        const argument = to.args[j];
+        if (argument.role === AdviceArgumentRole.Time && argument.span &&
+            argument.span.start <= anchor.sourceRange.start && anchor.sourceRange.end <= argument.span.end) {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered) return true;
+    }
+  }
+  return false;
+}
+
+function replaceSelectedAction(selected: ReadonlyMap<AdviceFrame, AdviceFrame>, frame: AdviceFrame): AdviceFrame {
+  return selected.get(selectedActionOrigin(frame)) ?? frame;
+}
+
+function isNegativeDoseReference(selected: ReadonlyMap<AdviceFrame, AdviceFrame>, dose: HpsgSynsem["head"]["dose"]): boolean {
+  const binding = dose?.actionBinding;
+  if (!binding?.administration) return false;
+  const adminOrigin = selectedActionOrigin(binding.administration);
+  const frameOrigin = selectedActionOrigin(binding.frame);
+  if (adminOrigin === frameOrigin) return false;
+  return (selected.get(adminOrigin) ?? binding.administration).polarity === AdvicePolarity.Negate &&
+    (selected.get(frameOrigin) ?? binding.frame).polarity !== AdvicePolarity.Negate;
+}
+
+function hasNegativeReferenceInSynsem(selected: ReadonlyMap<AdviceFrame, AdviceFrame>, synsem: HpsgSynsem): boolean {
+  if (isNegativeDoseReference(selected, synsem.head.dose)) return true;
+  const amounts = synsem.valence.instructionAmounts;
+  if (amounts) {
+    for (let i = 0; i < amounts.length; i++) {
+      if (isNegativeDoseReference(selected, amounts[i].dose)) return true;
+    }
+  }
+  return false;
+}
+
+function scopeDirectiveDose(selected: ReadonlyMap<AdviceFrame, AdviceFrame>, dose: HpsgSynsem["head"]["dose"]): HpsgSynsem["head"]["dose"] {
+  const binding = dose?.actionBinding;
+  if (!binding) return dose;
+  const owner = binding.administration ?? binding.frame;
+  if (replaceSelectedAction(selected, owner).polarity === AdvicePolarity.Negate) {
+    return Object.assign({}, dose, { attachmentClass: "procedure" as const });
+  }
+  return dose;
+}
+
+function scopeDirectiveSynsem(
+  synsem: HpsgSynsem,
+  keepCoordinations: boolean,
+  coordinations: readonly HpsgInstructionCoordination[],
+  selected: ReadonlyMap<AdviceFrame, AdviceFrame>
+): HpsgSynsem {
+  const origActions = synsem.valence.instructionActions;
+  let actions: AdviceFrame[] | undefined;
+  if (origActions) {
+    actions = new Array<AdviceFrame>(origActions.length);
+    for (let i = 0; i < origActions.length; i++) actions[i] = replaceSelectedAction(selected, origActions[i]);
+  }
+  let negativeMethod = false;
+  if (synsem.head.method && actions) {
+    for (let i = 0; i < actions.length; i++) {
+      if (actions[i].polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(actions[i], synsem.head.method)) {
+        negativeMethod = true;
+        break;
+      }
+    }
+  }
+  const origAmounts = synsem.valence.instructionAmounts;
+  let scopedAmounts: Array<NonNullable<HpsgSynsem["valence"]["instructionAmounts"]>[number]> | undefined;
+  if (origAmounts) {
+    scopedAmounts = new Array(origAmounts.length);
+    for (let i = 0; i < origAmounts.length; i++) {
+      const value = origAmounts[i];
+      scopedAmounts[i] = Object.assign({}, value, { dose: scopeDirectiveDose(selected, value.dose)! });
+    }
+  }
+  const origRows = synsem.valence.instructions;
+  let scopedRows: HpsgSynsem["valence"]["instructions"];
+  if (origRows) {
+    scopedRows = new Array(origRows.length);
+    for (let i = 0; i < origRows.length; i++) {
+      const row = origRows[i];
+      const rowFrames = row.frames;
+      let anyDiff = false;
+      if (rowFrames) {
+        for (let j = 0; j < rowFrames.length; j++) {
+          if (replaceSelectedAction(selected, rowFrames[j]) !== rowFrames[j]) { anyDiff = true; break; }
+        }
+      }
+      if (!anyDiff || !rowFrames) {
+        scopedRows[i] = row;
+        continue;
+      }
+      const frames = new Array<AdviceFrame>(rowFrames.length);
+      for (let j = 0; j < rowFrames.length; j++) {
+        const frame = rowFrames[j];
+        const rep = replaceSelectedAction(selected, frame);
+        frames[j] = rep === frame ? frame : preserveSelectedActionOrigin(frame, Object.assign({}, frame, {
+          polarity: rep.polarity, polaritySource: rep.polaritySource,
+          force: rep.force, modality: rep.modality
+        }));
+      }
+      const coding = row.coding;
+      let dropCoding = false;
+      if (coding?.code) {
+        const sys = coding.system ?? "http://snomed.info/sct";
+        if (composedAdviceCodingDefinition(sys, coding.code)) {
+          const matched = matchComposedAdviceCodings(frames);
+          dropCoding = true;
+          for (let j = 0; j < matched.length; j++) {
+            const def = matched[j];
+            if (def.coding?.code === coding.code && (def.coding?.system ?? "http://snomed.info/sct") === sys) {
+              dropCoding = false;
+              break;
+            }
+          }
+        }
+      }
+      scopedRows[i] = dropCoding
+        ? Object.assign({}, row, { frames, coding: undefined, i18n: undefined, text: realizeAdviceFramesText(frames) ?? row.text })
+        : Object.assign({}, row, { frames });
+    }
+  }
+  const head = Object.assign({}, synsem.head, {
+    method: negativeMethod ? Object.assign({}, synsem.head.method!, { headClass: "procedure" as const, doseReference: undefined }) : synsem.head.method,
+    dose: scopeDirectiveDose(selected, synsem.head.dose),
+    route: negativeMethod && synsem.head.route ? Object.assign({}, synsem.head.route, { attachmentClass: "procedure" as const }) : synsem.head.route
+  });
+  const valence = Object.assign({}, synsem.valence, {
+    instructionActions: actions,
+    instructionCoordinations: keepCoordinations ? coordinations : undefined,
+    instructionAmounts: scopedAmounts,
+    instructions: scopedRows
+  });
+  if (origRows && scopedRows && synsem.valence.instructionManners?.length) {
+    const manners = synsem.valence.instructionManners;
+    const nextManners = new Array(manners.length);
+    for (let i = 0; i < manners.length; i++) {
+      const manner = manners[i];
+      const index = origRows.indexOf(manner.instruction);
+      const instruction = index < 0 ? manner.instruction : scopedRows[index];
+      nextManners[i] = instruction === manner.instruction ? manner : Object.assign({}, manner, { instruction });
+    }
+    valence.instructionManners = nextManners;
+  }
+  return Object.assign({}, synsem, { head, valence });
+}
+
+function appendImplicitCommaCoordinations(
+  relations: HpsgSynsem["cont"]["instructionRelations"],
+  leftTokens: HpsgSign["tokens"], rightTokens: HpsgSign["tokens"],
+  coordinations: readonly HpsgInstructionCoordination[]
+): readonly HpsgInstructionCoordination[] {
+  if (!relations) return coordinations;
+  for (let i = 0; i < relations.length; i++) {
+    const relation = relations[i];
+    if (!relation.implicit || !relation.from.action || !relation.to.action) continue;
+    if (!hasCommaTokenAt(leftTokens, relation.sourceRange.start, relation.sourceRange.end) &&
+        !hasCommaTokenAt(rightTokens, relation.sourceRange.start, relation.sourceRange.end)) continue;
+    coordinations = mergeInstructionCoordinations(coordinations, [{
+      left: relation.from.action, right: relation.to.action, coordination: "conjunction",
+      sourceRange: relation.sourceRange, implicit: true
+    }])!;
+  }
+  return coordinations;
+}
+
 /** Only actual head/connective daughters establish a shared directive. Intrinsic
  * argument candidates cannot establish a relation to a neighboring command. */
 export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
   leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem, coordinate: boolean,
   sourceText?: (start: number, end: number) => string
 ): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned?: CanonicalSourceSpan } | null | undefined {
-  const directives = mergeInstructionDirectives(leftSynsem.valence.instructionDirectives, rightSynsem.valence.instructionDirectives);
-  let coordinations = mergeInstructionCoordinations(leftSynsem.valence.instructionCoordinations, rightSynsem.valence.instructionCoordinations);
+  const leftDirectives = leftSynsem.valence.instructionDirectives;
+  const rightDirectives = rightSynsem.valence.instructionDirectives;
+  if (!leftDirectives?.length && !rightDirectives?.length) return undefined;
+  const leftCoords = leftSynsem.valence.instructionCoordinations;
+  const rightCoords = rightSynsem.valence.instructionCoordinations;
+  const leftActions = leftSynsem.valence.instructionActions;
+  const rightActions = rightSynsem.valence.instructionActions;
   const adjacent = left.span.end === right.span.start &&
     left.consumedTokenIndices.length === left.span.end - left.span.start &&
     right.consumedTokenIndices.length === right.span.end - right.span.start;
-  if (coordinate && adjacent && directives?.length) {
+  if (!leftCoords?.length && !rightCoords?.length &&
+      (!adjacent || !leftActions?.length || !rightActions?.length)) return undefined;
+  const directives = mergeInstructionDirectives(leftDirectives, rightDirectives);
+  if (!directives?.length) return undefined;
+  let coordinations = mergeInstructionCoordinations(leftCoords, rightCoords);
+  if (coordinate && adjacent && leftActions?.length && rightActions?.length) {
     const marker = leftSynsem.cont.coordinationMarker ?? rightSynsem.cont.coordinationMarker;
     const range = marker?.sourceRange;
     if (range && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction")) {
       let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
-      for (const directive of directives) {
+      for (let i = 0; i < directives.length; i++) {
+        const directive = directives[i];
+        const canBeBefore = directive.head.end <= range.start && (!before || before.head.end < directive.head.end);
+        const canBeAfter = range.end <= directive.head.start && (!after || directive.head.start < after.head.start);
+        if (!canBeBefore && !canBeAfter) continue;
         const origin = selectedActionOrigin(directive.frame);
-        if (directive.head.end <= range.start && leftSynsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === origin) &&
-            (!before || before.head.end < directive.head.end)) before = directive;
-        if (range.end <= directive.head.start && rightSynsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === origin) &&
-            (!after || directive.head.start < after.head.start)) after = directive;
+        if (canBeBefore && hasActionWithOrigin(leftActions, directive.frame, origin)) before = directive;
+        if (canBeAfter && hasActionWithOrigin(rightActions, directive.frame, origin)) after = directive;
       }
-      if (before && after) coordinations = mergeInstructionCoordinations(coordinations, [{
-        left: before.frame, right: after.frame, coordination: marker.coordination, sourceRange: range, ...(marker.implicit ? { implicit: true as const } : {})
-      }]);
+      if (before && after) coordinations = mergeInstructionCoordinations(coordinations, [
+        marker.implicit
+          ? { left: before.frame, right: after.frame, coordination: marker.coordination, sourceRange: range, implicit: true as const }
+          : { left: before.frame, right: after.frame, coordination: marker.coordination, sourceRange: range }
+      ]);
     }
   }
   // Adjacent complete action daughters can form an asyndetic list. The
   // eventual closed coordination, not adjacency alone, licenses a directive.
-  if (adjacent && directives?.length) {
-    const leftActions = leftSynsem.valence.instructionActions ?? [], rightActions = rightSynsem.valence.instructionActions ?? [];
+  if (adjacent && leftActions?.length && rightActions?.length) {
     let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
-    for (const value of directives) {
+    for (let i = 0; i < directives.length; i++) {
+      const value = directives[i];
+      const canBeBefore = !before || value.head.start > before.head.start;
+      const canBeAfter = !after || value.head.start < after.head.start;
+      if (!canBeBefore && !canBeAfter) continue;
       const origin = selectedActionOrigin(value.frame);
-      if ((!before || value.head.start > before.head.start) &&
-          leftActions.some(action => selectedActionOrigin(action) === origin)) before = value;
-      if ((!after || value.head.start < after.head.start) &&
-          rightActions.some(action => selectedActionOrigin(action) === origin)) after = value;
+      if (canBeBefore && hasActionWithOrigin(leftActions, value.frame, origin)) before = value;
+      if (canBeAfter && hasActionWithOrigin(rightActions, value.frame, origin)) after = value;
     }
-    const beforeOrigin = before && selectedActionOrigin(before.frame);
-    const from = before && leftActions.find(action => selectedActionOrigin(action) === beforeOrigin);
-    const fromEnd = from && selectedActionOrigin(from).span.end;
-    let commaMarker: HpsgInstructionRelationMarker | undefined;
-    if (from && after && !after.explicit) {
-      const afterStart = after.head.start;
-      const matches = (marker: HpsgInstructionRelationMarker) => {
-        if (!(marker.kind === AdviceRelation.Then && marker.implicit &&
-            marker.sourceRange.start === fromEnd && marker.sourceRange.end <= afterStart)) return false;
-        const comma = (token: HpsgSign["tokens"][number]) => token.original === "," &&
-          token.sourceStart === marker.sourceRange.start && token.sourceEnd === marker.sourceRange.end;
-        return left.tokens.some(comma) || right.tokens.some(comma);
-      };
-      commaMarker = leftSynsem.cont.instructionRelationMarkers?.find(matches) ??
-        rightSynsem.cont.instructionRelationMarkers?.find(matches);
+    if (before && after && !after.explicit) {
+      const beforeOrigin = selectedActionOrigin(before.frame);
+      const from = findActionWithOrigin(leftActions, before.frame, beforeOrigin);
+      if (from) {
+        const fromEnd = selectedActionOrigin(from).span.end;
+        const afterStart = after.head.start;
+        const commaMarker = findCommaMarker(leftSynsem.cont.instructionRelationMarkers, fromEnd, afterStart, left.tokens, right.tokens) ??
+          findCommaMarker(rightSynsem.cont.instructionRelationMarkers, fromEnd, afterStart, left.tokens, right.tokens);
+        if (commaMarker) coordinations = mergeInstructionCoordinations(coordinations, [{
+          left: before.frame, right: after.frame, coordination: "conjunction", implicit: true,
+          sourceRange: commaMarker.sourceRange
+        }]);
+        const boundary = right.tokens[0]?.sourceStart;
+        if (boundary === afterStart) {
+          const last = left.tokens[left.tokens.length - 1];
+          const comma = last?.original === "," && last.sourceStart === fromEnd;
+          if ((last?.sourceEnd === fromEnd || comma) &&
+              !hasMarkerWithinGap(leftSynsem, before.head.end, afterStart) &&
+              !hasMarkerWithinGap(rightSynsem, before.head.end, afterStart)) {
+            coordinations = mergeInstructionCoordinations(coordinations, [{ left: before.frame, right: after.frame,
+              coordination: "conjunction", implicit: true, sourceRange: comma
+                ? { start: last.sourceStart, end: last.sourceEnd } : { start: boundary, end: boundary } }]);
+          }
+        }
+      }
     }
-    if (commaMarker) coordinations = mergeInstructionCoordinations(coordinations, [{
-      left: before!.frame, right: after!.frame, coordination: "conjunction", implicit: true,
-      sourceRange: commaMarker.sourceRange
-    }]);
-    const boundary = right.tokens[0]?.sourceStart;
-    let gapMarker = false;
-    if (before && after) {
-      const beforeEnd = before.head.end, afterStart = after.head.start;
-      const withinGap = (marker: { sourceRange?: { start: number; end: number } } | undefined) =>
-        Boolean(marker?.sourceRange && beforeEnd <= marker.sourceRange.start && marker.sourceRange.end <= afterStart);
-      gapMarker = withinGap(leftSynsem.cont.coordinationMarker) || withinGap(rightSynsem.cont.coordinationMarker) ||
-        Boolean(leftSynsem.cont.instructionRelationMarkers?.some(withinGap) ||
-          rightSynsem.cont.instructionRelationMarkers?.some(withinGap));
-    }
-    const last = left.tokens[left.tokens.length - 1];
-    const comma = from && last?.original === "," && last.sourceStart === fromEnd;
-    if (from && after && !after.explicit && !gapMarker && boundary === after.head.start &&
-        (last?.sourceEnd === fromEnd || comma))
-      coordinations = mergeInstructionCoordinations(coordinations, [{ left: before!.frame, right: after.frame,
-        coordination: "conjunction", implicit: true, sourceRange: comma
-          ? { start: last.sourceStart, end: last.sourceEnd } : { start: boundary, end: boundary } }]);
   }
-  if (!coordinations?.length || !directives?.length) return undefined;
+  if (!coordinations?.length) return undefined;
   const selected = new Map<AdviceFrame, AdviceFrame>();
-  for (const action of [...(leftSynsem.valence.instructionActions ?? []), ...(rightSynsem.valence.instructionActions ?? [])])
-    selected.set(selectedActionOrigin(action), action);
-  const facts = new Map(directives.map(value => [selectedActionOrigin(value.frame), value] as const));
-  const tokens = [...left.tokens, ...right.tokens];
-  const actual = directives.filter(value => selected.has(selectedActionOrigin(value.frame)));
+  if (leftActions) for (let i = 0; i < leftActions.length; i++) selected.set(selectedActionOrigin(leftActions[i]), leftActions[i]);
+  if (rightActions) for (let i = 0; i < rightActions.length; i++) selected.set(selectedActionOrigin(rightActions[i]), rightActions[i]);
+  const facts = new Map<AdviceFrame, HpsgInstructionDirective>();
+  const actual: HpsgInstructionDirective[] = [];
+  for (let i = 0; i < directives.length; i++) {
+    const value = directives[i];
+    const origin = selectedActionOrigin(value.frame);
+    facts.set(origin, value);
+    if (selected.has(origin)) actual.push(value);
+  }
   // A previously completed punctuation relation still supplies its actual
   // connective daughter when another action extends the selected list.
-  for (const relation of [...(leftSynsem.cont.instructionRelations ?? []),
-    ...(rightSynsem.cont.instructionRelations ?? [])]) {
-    if (!relation.implicit || !relation.from.action || !relation.to.action ||
-        !tokens.some(token => token.original === "," &&
-          token.sourceStart === relation.sourceRange.start && token.sourceEnd === relation.sourceRange.end)) continue;
-    coordinations = mergeInstructionCoordinations(coordinations, [{
-      left: relation.from.action, right: relation.to.action, coordination: "conjunction",
-      sourceRange: relation.sourceRange, implicit: true
-    }])!;
-  }
-  const edges = coordinations.map(edge => {
+  coordinations = appendImplicitCommaCoordinations(leftSynsem.cont.instructionRelations, left.tokens, right.tokens, coordinations);
+  coordinations = appendImplicitCommaCoordinations(rightSynsem.cont.instructionRelations, left.tokens, right.tokens, coordinations);
+  const edges = new Array<HpsgInstructionCoordination>(coordinations.length);
+  for (let i = 0; i < coordinations.length; i++) {
+    const edge = coordinations[i];
     let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
-    for (const fact of actual) {
-      if (fact.head.end <= edge.sourceRange.start && (!before || before.head.end < fact.head.end)) before = fact;
-      if (edge.sourceRange.end <= fact.head.start && (!after || fact.head.start < after.head.start)) after = fact;
+    const edgeStart = edge.sourceRange.start, edgeEnd = edge.sourceRange.end;
+    for (let j = 0; j < actual.length; j++) {
+      const fact = actual[j];
+      if (fact.head.end <= edgeStart && (!before || before.head.end < fact.head.end)) before = fact;
+      if (edgeEnd <= fact.head.start && (!after || fact.head.start < after.head.start)) after = fact;
     }
-    return before && after ? { ...edge, left: before.frame, right: after.frame } : edge;
-  }).sort((a, b) => a.sourceRange.start - b.sourceRange.start);
+    edges[i] = before && after ? Object.assign({}, edge, { left: before.frame, right: after.frame }) : edge;
+  }
+  if (edges.length > 1) edges.sort((a, b) => a.sourceRange.start - b.sourceRange.start);
   coordinations = edges;
   const unresolved = sourceText && unresolvedWarningDaughters(left, right, leftSynsem, rightSynsem,
     edges, selected, facts, sourceText);
   if (unresolved !== undefined) return unresolved;
-  const terminals = new Set<AdviceFrame>();
-  for (const fact of actual) {
-    const frame = selected.get(selectedActionOrigin(fact.frame))!;
-    if (opaqueDirectiveTerminal(frame, fact, tokens)) terminals.add(selectedActionOrigin(frame));
+  const tokens = left.tokens.concat(right.tokens);
+  const closed = new Set<AdviceFrame>();
+  for (let i = 0; i < actual.length; i++) {
+    const fact = actual[i];
+    const origin = selectedActionOrigin(fact.frame);
+    const frame = selected.get(origin)!;
+    if (opaqueDirectiveTerminal(frame, fact, tokens)) closed.add(origin);
   }
-  const closed = new Set<AdviceFrame>(terminals);
+  const edgeOriginsLeft = new Array<AdviceFrame>(edges.length);
+  const edgeOriginsRight = new Array<AdviceFrame>(edges.length);
   for (let index = edges.length - 1; index >= 0; index--) {
-    const edge = edges[index], from = selectedActionOrigin(edge.left), to = selectedActionOrigin(edge.right);
+    const edge = edges[index];
+    const from = selectedActionOrigin(edge.left), to = selectedActionOrigin(edge.right);
+    edgeOriginsLeft[index] = from;
+    edgeOriginsRight[index] = to;
     if (facts.get(to)?.explicit) continue;
     if (!edge.implicit || closed.has(to)) { closed.add(from); closed.add(to); }
   }
   const directiveScope = new Map<AdviceFrame, "directive" | "without">();
-  for (const fact of directives) if (selected.get(selectedActionOrigin(fact.frame))?.polarity === AdvicePolarity.Negate) {
-    if (fact.complementRelation === AdviceRelation.Without) directiveScope.set(selectedActionOrigin(fact.frame), "without");
-    else if (fact.explicit && !fact.dependent) directiveScope.set(selectedActionOrigin(fact.frame), "directive");
+  for (let i = 0; i < directives.length; i++) {
+    const fact = directives[i];
+    const origin = selectedActionOrigin(fact.frame);
+    if (selected.get(origin)?.polarity === AdvicePolarity.Negate) {
+      if (fact.complementRelation === AdviceRelation.Without) directiveScope.set(origin, "without");
+      else if (fact.explicit && !fact.dependent) directiveScope.set(origin, "directive");
+    }
   }
-  for (const edge of edges) {
-    const from = selected.get(selectedActionOrigin(edge.left)), to = selected.get(selectedActionOrigin(edge.right));
-    const directive = facts.get(selectedActionOrigin(edge.right));
-    if (from && to && directive && (from.args.some(argument => argument.relation === AdviceRelation.Without) ||
-        facts.get(selectedActionOrigin(from))?.complementRelation === AdviceRelation.Without)) {
-      const independent = edge.coordination === "conjunction" && (directive.implicitComplement ||
-        to.args.some(argument => [AdviceArgumentRole.Object, AdviceArgumentRole.Theme,
-          AdviceArgumentRole.Substance, AdviceArgumentRole.Site, AdviceArgumentRole.Container].indexOf(argument.role) >= 0 &&
-          argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
-          argument.conceptId !== "medication-administration"));
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i];
+    const fromOrigin = edgeOriginsLeft[i], toOrigin = edgeOriginsRight[i];
+    const from = selected.get(fromOrigin), to = selected.get(toOrigin);
+    const directive = facts.get(toOrigin);
+    if (!from || !to || !directive) continue;
+    let fromHasWithout = facts.get(fromOrigin)?.complementRelation === AdviceRelation.Without;
+    if (!fromHasWithout) {
+      for (let j = 0; j < from.args.length; j++) {
+        if (from.args[j].relation === AdviceRelation.Without) { fromHasWithout = true; break; }
+      }
+    }
+    if (fromHasWithout) {
+      const independent = isIndependentWithoutTarget(to, directive, edge.coordination);
       // A subordinate action closes the selected WITHOUT body's coordination.
       // It cannot also be an independent command coordinated with its governor.
       if (directive.activityForm === "nonfinite" || directive.activityForm === "dual-use" && !independent) return null;
@@ -329,108 +721,74 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
       // own polarity even when the governing command itself is negative.
       continue;
     }
-    if (!from || !to || from.polarity !== AdvicePolarity.Negate || !directive ||
-        !directiveScope.has(selectedActionOrigin(from))) continue;
-    const scope = directiveScope.get(selectedActionOrigin(from))!;
-    if (scope === "directive" && edge.implicit && !closed.has(selectedActionOrigin(to))) continue;
+    if (from.polarity !== AdvicePolarity.Negate) continue;
+    const scope = directiveScope.get(fromOrigin);
+    if (!scope) continue;
+    if (scope === "directive" && edge.implicit && !closed.has(toOrigin)) continue;
     if (scope === "without") {
       // A subordinate verbal form can share WITHOUT. A finite command retains
       // its own polarity, including an independently authored material object.
-      const independent = edge.coordination === "conjunction" && (directive.implicitComplement || to.args.some(argument =>
-        [AdviceArgumentRole.Object, AdviceArgumentRole.Theme, AdviceArgumentRole.Substance,
-          AdviceArgumentRole.Site, AdviceArgumentRole.Container].indexOf(argument.role) >= 0 &&
-        argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
-        argument.conceptId !== "medication-administration"));
+      const independent = isIndependentWithoutTarget(to, directive, edge.coordination);
       if (directive.activityForm !== "nonfinite" &&
           !(directive.activityForm === "dual-use" && !independent)) continue;
     }
     if (directive.explicit) {
-      if (to.polarity === AdvicePolarity.Negate) directiveScope.set(selectedActionOrigin(to), scope);
+      if (to.polarity === AdvicePolarity.Negate) directiveScope.set(toOrigin, scope);
       continue;
     }
-    const withholding = [...(leftSynsem.valence.instructionWithholding ?? []),
-      ...(rightSynsem.valence.instructionWithholding ?? [])].some(value =>
-      selectedActionOrigin(value.frame) === selectedActionOrigin(from));
-    const followUp = to.predicate.semanticClass === "medical_advice" ||
-      to.predicate.semanticClass === "communicate" && to.args.some(argument =>
-        [AdviceArgumentRole.Object, AdviceArgumentRole.Theme, AdviceArgumentRole.Substance,
-          AdviceArgumentRole.Site, AdviceArgumentRole.Container].indexOf(argument.role) >= 0 &&
-        !isMedicationDosageFormConcept(argument.conceptId));
-    if (scope === "directive" && edge.coordination === "conjunction" && withholding && followUp) continue;
-    directiveScope.set(selectedActionOrigin(to), scope);
+    const withholding = hasWithholdingOrigin(leftSynsem.valence.instructionWithholding, fromOrigin) ||
+      hasWithholdingOrigin(rightSynsem.valence.instructionWithholding, fromOrigin);
+    if (scope === "directive" && edge.coordination === "conjunction" && withholding && isFollowUpAction(to)) continue;
+    directiveScope.set(toOrigin, scope);
     if (to.polarity !== AdvicePolarity.Negate || to.polaritySource !== "shared" || !to.modality && from.modality)
-      selected.set(selectedActionOrigin(to), preserveSelectedActionOrigin(to, { ...to,
-        polarity: AdvicePolarity.Negate, polaritySource: "shared", force: AdviceForce.Warning,
-        modality: to.modality ?? from.modality }));
+      selected.set(toOrigin, preserveSelectedActionOrigin(to, Object.assign({}, to, {
+        polarity: AdvicePolarity.Negate, polaritySource: "shared" as const, force: AdviceForce.Warning,
+        modality: to.modality ?? from.modality
+      })));
     // A Time inside this actual closed warning-list member belongs to its
     // selected action. A shorter action cannot leave that complement as an
     // independent administration schedule. WITHOUT keeps its separate scope.
-    if (scope === "directive") for (const daughter of [leftSynsem, rightSynsem]) {
-      for (const anchor of daughter.valence.temporal?.eventAnchors ?? []) {
-        if (edge.sourceRange.end <= anchor.sourceRange.start &&
-            anchor.sourceRange.end <= directive.head.start &&
-            !to.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
-              argument.span.start <= anchor.sourceRange.start && anchor.sourceRange.end <= argument.span.end))
-          return null;
-      }
-    }
+    if (scope === "directive" && (
+        hasAnchorBlockedByDirective(leftSynsem, edge.sourceRange.end, directive.head.start, to) ||
+        hasAnchorBlockedByDirective(rightSynsem, edge.sourceRange.end, directive.head.start, to)))
+      return null;
   }
-  const replace = (frame: AdviceFrame) => selected.get(selectedActionOrigin(frame)) ?? frame;
   // Closing a negative directive cannot reuse a quantity already owned by a
   // distinct affirmative action. The compatible open directive daughter keeps
   // that earlier administration and its quantity separate.
-  const negativeReference = (dose: HpsgSynsem["head"]["dose"]) => {
-    const binding = dose?.actionBinding;
-    return binding?.administration &&
-      selectedActionOrigin(binding.administration) !== selectedActionOrigin(binding.frame) &&
-      replace(binding.administration).polarity === AdvicePolarity.Negate &&
-      replace(binding.frame).polarity !== AdvicePolarity.Negate;
+  if (hasNegativeReferenceInSynsem(selected, leftSynsem) ||
+      hasNegativeReferenceInSynsem(selected, rightSynsem)) return null;
+  return {
+    left: scopeDirectiveSynsem(leftSynsem, true, coordinations, selected),
+    right: scopeDirectiveSynsem(rightSynsem, false, coordinations, selected)
   };
-  if ([leftSynsem, rightSynsem].some(synsem => negativeReference(synsem.head.dose) ||
-      synsem.valence.instructionAmounts?.some(value => negativeReference(value.dose)))) return null;
-  const scope = (synsem: HpsgSynsem, keepCoordinations: boolean): HpsgSynsem => {
-    const actions = synsem.valence.instructionActions?.map(replace);
-    const negativeMethod = synsem.head.method && actions?.some(action => action.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(action, synsem.head.method!));
-    const scopeDose = (dose: HpsgSynsem["head"]["dose"]) => dose?.actionBinding &&
-      replace(dose.actionBinding.administration ?? dose.actionBinding.frame).polarity === AdvicePolarity.Negate
-      ? { ...dose, attachmentClass: "procedure" as const } : dose;
-    const scoped: HpsgSynsem = { ...synsem, head: { ...synsem.head,
-      method: negativeMethod ? { ...synsem.head.method!, headClass: "procedure", doseReference: undefined } : synsem.head.method,
-      dose: scopeDose(synsem.head.dose),
-      route: negativeMethod && synsem.head.route ? { ...synsem.head.route, attachmentClass: "procedure" } : synsem.head.route
-    }, valence: { ...synsem.valence, instructionActions: actions,
-      instructionCoordinations: keepCoordinations ? coordinations : undefined,
-      instructionAmounts: synsem.valence.instructionAmounts?.map(value => ({ ...value, dose: scopeDose(value.dose)! })),
-      instructions: synsem.valence.instructions?.map(row => {
-        if (!row.frames?.some(frame => replace(frame) !== frame)) return row;
-        const frames = row.frames.map(frame => {
-          const selected = replace(frame);
-          return selected === frame ? frame : preserveSelectedActionOrigin(frame, { ...frame,
-            polarity: selected.polarity, polaritySource: selected.polaritySource,
-            force: selected.force, modality: selected.modality });
-        });
-        const coding = row.coding;
-        if (coding?.code && composedAdviceCodingDefinition(coding.system ?? "http://snomed.info/sct", coding.code) &&
-            !matchComposedAdviceCodings(frames).some(definition => definition.coding?.code === coding.code &&
-              (definition.coding?.system ?? "http://snomed.info/sct") === (coding.system ?? "http://snomed.info/sct")))
-          return { ...row, frames, coding: undefined, i18n: undefined,
-            text: realizeAdviceFramesText(frames) ?? row.text };
-        return { ...row, frames };
-      })
-    } };
-    const originalRows = synsem.valence.instructions, scopedRows = scoped.valence.instructions;
-    if (originalRows && scopedRows && synsem.valence.instructionManners?.length) {
-      // A scoped row is the same lexical obligation's current carrier. Keep
-      // its actual Manner owner/argument while following this one-to-one map.
-      scoped.valence.instructionManners = synsem.valence.instructionManners.map(manner => {
-        const index = originalRows.indexOf(manner.instruction);
-        const instruction = index < 0 ? manner.instruction : scopedRows[index];
-        return instruction === manner.instruction ? manner : { ...manner, instruction };
-      });
+}
+
+function isConsumedSpan(
+  span: TextRange | undefined,
+  tokens: readonly HpsgSign["tokens"][number][],
+  consumed: ReadonlySet<number>
+): boolean {
+  if (!span) return false;
+  let firstStart = -1, lastEnd = -1;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (span.start <= token.sourceStart && token.sourceEnd <= span.end) {
+      if (!consumed.has(token.index)) return false;
+      if (firstStart < 0) firstStart = token.sourceStart;
+      lastEnd = token.sourceEnd;
     }
-    return scoped;
-  };
-  return { left: scope(leftSynsem, true), right: scope(rightSynsem, false) };
+  }
+  return firstStart === span.start && lastEnd === span.end;
+}
+
+function rowOwnedByOrigins(row: CanonicalAdditionalInstructionExpr, origins: readonly AdviceFrame[]): boolean {
+  const frames = row.frames;
+  if (!frames?.length) return false;
+  for (let i = 0; i < frames.length; i++) {
+    if (origins.indexOf(selectedActionOrigin(frames[i])) < 0) return false;
+  }
+  return true;
 }
 
 /** A complete trailing complement selects the already coordinated directive.
@@ -441,107 +799,178 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
   let directives = synsem.valence.instructionDirectives;
   const actions = synsem.valence.instructionActions;
   if (!directives?.length || !actions?.length) return synsem;
-  let references: { index: number; frame: AdviceFrame; argument: AdviceArgument }[] | undefined;
-  for (let index = 0; index < directives.length; index++) {
-    const frame = actions.find(action => selectedActionOrigin(action) === selectedActionOrigin(directives![index].frame));
-    if (!frame || frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass !== "ingest" ||
-        frame.args.some(argument => argument.quantity || argument.role === AdviceArgumentRole.Site ||
-          argument.role === AdviceArgumentRole.Amount)) continue;
-    const argument = frame.args.find(argument => !argument.relation &&
-      (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
-      (argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
-        isMedicationDosageFormConcept(argument.conceptId)));
-    if (argument) (references ??= []).push({ index, frame, argument });
+  let hasSharedNegate = false;
+  let hasIngestAction = false;
+  for (let i = 0; i < actions.length; i++) {
+    const a = actions[i];
+    if (a.polarity === AdvicePolarity.Negate && a.polaritySource === "shared") hasSharedNegate = true;
+    if (a.polarity !== AdvicePolarity.Negate && a.predicate.semanticClass === "ingest") hasIngestAction = true;
   }
-  if (!coordinations?.length && !references?.length) return synsem;
-  const consumed = new Set([...left.consumedTokenIndices, ...right.consumedTokenIndices]);
-  const tokens = [...left.tokens, ...right.tokens];
-  const actual = (argument: AdviceArgument) => {
-    const span = argument.span;
-    if (!span) return false;
-    const members = tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end);
-    return members.length > 0 && members[0].sourceStart === span.start &&
-      members[members.length - 1].sourceEnd === span.end && members.every(token => consumed.has(token.index));
-  };
+  let references: { index: number; frame: AdviceFrame; argument: AdviceArgument }[] | undefined;
+  if (hasIngestAction) {
+    for (let index = 0; index < directives.length; index++) {
+      const dirFrame = directives[index].frame;
+      const dirOrigin = selectedActionOrigin(dirFrame);
+      const frame = findActionWithOrigin(actions, dirFrame, dirOrigin);
+      if (!frame || frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass !== "ingest") continue;
+      let blocked = false;
+      let matchedArg: AdviceArgument | undefined;
+      for (let j = 0; j < frame.args.length; j++) {
+        const arg = frame.args[j];
+        if (arg.quantity || arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Amount) {
+          blocked = true;
+          break;
+        }
+        if (!matchedArg && !arg.relation &&
+            (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+            (arg.conceptId === "product" || arg.conceptId === "medication-dose" ||
+              isMedicationDosageFormConcept(arg.conceptId))) {
+          matchedArg = arg;
+        }
+      }
+      if (!blocked && matchedArg) (references ??= []).push({ index, frame, argument: matchedArg });
+    }
+  }
+  if ((!coordinations?.length || !hasSharedNegate) && !references?.length) return synsem;
+  const consumed = new Set<number>(left.consumedTokenIndices);
+  for (let i = 0; i < right.consumedTokenIndices.length; i++) consumed.add(right.consumedTokenIndices[i]);
+  const tokens = left.tokens.concat(right.tokens);
   // A selected medication nominal requires its own administration head. The
   // generic instruction and bare procedural head must retain the same pending
   // directive as the complete nominal alternative until that head is selected.
   let resolvedDirectives: HpsgInstructionDirective[] | undefined;
-  for (const reference of references ?? []) {
-    if (!actual(reference.argument)) continue;
+  if (references) {
     const method = synsem.head.method;
-    const requiredPolarity = method?.headClass === "administration" &&
-      selectedActionOwnsMethod(reference.frame, method) ? undefined : AdvicePolarity.Negate;
-    if (directives[reference.index].requiredPolarity === requiredPolarity) continue;
-    (resolvedDirectives ??= directives.slice())[reference.index] = { ...directives[reference.index], requiredPolarity };
+    for (let i = 0; i < references.length; i++) {
+      const reference = references[i];
+      if (!isConsumedSpan(reference.argument.span, tokens, consumed)) continue;
+      const requiredPolarity = method?.headClass === "administration" &&
+        selectedActionOwnsMethod(reference.frame, method) ? undefined : AdvicePolarity.Negate;
+      if (directives[reference.index].requiredPolarity === requiredPolarity) continue;
+      (resolvedDirectives ??= directives.slice())[reference.index] = Object.assign({}, directives[reference.index], { requiredPolarity });
+    }
   }
   if (resolvedDirectives) {
     directives = resolvedDirectives;
-    synsem = { ...synsem, valence: { ...synsem.valence, instructionDirectives: directives } };
+    synsem = Object.assign({}, synsem, { valence: Object.assign({}, synsem.valence, { instructionDirectives: directives }) });
   }
-  if (!coordinations?.length) return synsem;
-  const selected = new Map(actions.map(frame => [selectedActionOrigin(frame), frame] as const));
-  const facts = new Map(directives.map(value => [selectedActionOrigin(value.frame), value] as const));
+  if (!coordinations?.length || !hasSharedNegate) return synsem;
+  const selected = new Map<AdviceFrame, AdviceFrame>();
+  for (let i = 0; i < actions.length; i++) selected.set(selectedActionOrigin(actions[i]), actions[i]);
+  const facts = new Map<AdviceFrame, HpsgInstructionDirective>();
+  for (let i = 0; i < directives.length; i++) facts.set(selectedActionOrigin(directives[i].frame), directives[i]);
   let changed = false;
-  const edges = coordinations.slice().sort((a, b) => b.sourceRange.start - a.sourceRange.start);
-  for (const edge of edges) {
-    const to = selected.get(selectedActionOrigin(edge.right)), from = selected.get(selectedActionOrigin(edge.left));
-    const directive = facts.get(selectedActionOrigin(edge.right));
+  const edges = coordinations.length > 1
+    ? coordinations.slice().sort((a, b) => b.sourceRange.start - a.sourceRange.start)
+    : coordinations;
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i];
+    const toOrigin = selectedActionOrigin(edge.right), fromOrigin = selectedActionOrigin(edge.left);
+    const to = selected.get(toOrigin), from = selected.get(fromOrigin);
+    const directive = facts.get(toOrigin);
     if (!to || !from || !directive || directive.explicit || to.polaritySource !== "shared" ||
         to.polarity !== AdvicePolarity.Negate || from.polarity !== AdvicePolarity.Negate) continue;
-    const qualification = to.args.filter(argument => actual(argument) && directive.head.end <= argument.span!.start && temporalArgument(argument, to))
-      .map(argument => !argument.relation && argument.role !== AdviceArgumentRole.Duration &&
-        (relationHasSemanticClass(to.relation, "temporal") || argument.role === AdviceArgumentRole.Time && relationHasGrammarFeature(to.relation, "timeComplement"))
-        ? { ...argument, relation: to.relation } : argument);
-    const origin = selectedActionOrigin(from);
-    const ownTemporal = from.args.some(argument => actual(argument) && temporalArgument(argument, from) &&
-      argument.span!.start >= origin.span.start && argument.span!.end <= origin.span.end);
-    if (!qualification.length || ownTemporal) continue;
-    const missing = qualification.filter(argument => !from.args.some(existing => existing.role === argument.role &&
-      existing.span?.start === argument.span?.start && existing.span?.end === argument.span?.end &&
-      existing.relation === argument.relation));
+    const qualification: AdviceArgument[] = [];
+    for (let j = 0; j < to.args.length; j++) {
+      const argument = to.args[j];
+      if (!isConsumedSpan(argument.span, tokens, consumed) || directive.head.end > argument.span!.start || !temporalArgument(argument, to)) continue;
+      const needsRel = !argument.relation && argument.role !== AdviceArgumentRole.Duration &&
+        (relationHasSemanticClass(to.relation, "temporal") || argument.role === AdviceArgumentRole.Time && relationHasGrammarFeature(to.relation, "timeComplement"));
+      qualification.push(needsRel ? Object.assign({}, argument, { relation: to.relation }) : argument);
+    }
+    if (!qualification.length) continue;
+    let ownTemporal = false;
+    for (let j = 0; j < from.args.length; j++) {
+      const argument = from.args[j];
+      if (isConsumedSpan(argument.span, tokens, consumed) && temporalArgument(argument, from) &&
+          argument.span!.start >= fromOrigin.span.start && argument.span!.end <= fromOrigin.span.end) {
+        ownTemporal = true;
+        break;
+      }
+    }
+    if (ownTemporal) continue;
+    const missing: AdviceArgument[] = [];
+    for (let j = 0; j < qualification.length; j++) {
+      const argument = qualification[j];
+      let exists = false;
+      for (let k = 0; k < from.args.length; k++) {
+        const existing = from.args[k];
+        if (existing.role === argument.role &&
+            existing.span?.start === argument.span?.start && existing.span?.end === argument.span?.end &&
+            existing.relation === argument.relation) {
+          exists = true;
+          break;
+        }
+      }
+      if (!exists) missing.push(argument);
+    }
     if (!missing.length) continue;
-    selected.set(selectedActionOrigin(from), preserveSelectedActionOrigin(from, { ...from, args: [...from.args, ...missing] }));
+    selected.set(fromOrigin, preserveSelectedActionOrigin(from, Object.assign({}, from, { args: from.args.concat(missing) })));
     changed = true;
   }
   let instructions = synsem.valence.instructions;
   if (sourceText) {
     const groups: AdviceFrame[][] = [];
-    for (const edge of coordinations.slice().sort((a, b) => a.sourceRange.start - b.sourceRange.start)) {
+    const ascEdges = coordinations.length > 1
+      ? coordinations.slice().sort((a, b) => a.sourceRange.start - b.sourceRange.start)
+      : coordinations;
+    for (let i = 0; i < ascEdges.length; i++) {
+      const edge = ascEdges[i];
       const from = selected.get(selectedActionOrigin(edge.left)), to = selected.get(selectedActionOrigin(edge.right));
       if (!from || !to || from.polarity !== AdvicePolarity.Negate || to.polarity !== AdvicePolarity.Negate ||
           to.polaritySource !== "shared") continue;
-      let group = groups.find(values => values.indexOf(from) >= 0);
+      let group: AdviceFrame[] | undefined;
+      for (let g = 0; g < groups.length; g++) {
+        if (groups[g].indexOf(from) >= 0) { group = groups[g]; break; }
+      }
       if (!group) groups.push(group = [from]);
       if (group.indexOf(to) < 0) group.push(to);
     }
-    for (const group of groups) {
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g];
       const first = group[0], last = group[group.length - 1];
-      const root = facts.get(selectedActionOrigin(first));
+      const firstOrigin = selectedActionOrigin(first);
+      const root = facts.get(firstOrigin);
       if (!root?.explicit || root.dependent) continue;
-      const range = { start: selectedActionOrigin(first).span.start, end: selectedActionOrigin(last).span.end };
-      const members = tokens.filter(token => range.start <= token.sourceStart && token.sourceEnd <= range.end);
-      if (!members.length || members[0].sourceStart !== range.start ||
-          members[members.length - 1].sourceEnd !== range.end || members.some(token => !consumed.has(token.index))) continue;
-      const origins = group.map(selectedActionOrigin);
-      const owned = (row: CanonicalAdditionalInstructionExpr) => row.frames?.length && row.frames.every(frame =>
-        origins.indexOf(selectedActionOrigin(frame)) >= 0);
-      if (instructions?.some(row => owned(row) && row.frames!.length === group.length &&
-          row.frames!.every((frame, index) => frame === group[index]))) continue;
+      const range = { start: firstOrigin.span.start, end: selectedActionOrigin(last).span.end };
+      if (!isConsumedSpan(range, tokens, consumed)) continue;
+      const origins = new Array<AdviceFrame>(group.length);
+      for (let i = 0; i < group.length; i++) origins[i] = selectedActionOrigin(group[i]);
+      let alreadyHas = false;
+      if (instructions) {
+        for (let i = 0; i < instructions.length; i++) {
+          const row = instructions[i];
+          if (rowOwnedByOrigins(row, origins) && row.frames!.length === group.length) {
+            let exact = true;
+            for (let j = 0; j < group.length; j++) if (row.frames![j] !== group[j]) { exact = false; break; }
+            if (exact) { alreadyHas = true; break; }
+          }
+        }
+      }
+      if (alreadyHas) continue;
       // A selected compound instruction can already partition this group
       // across a larger actual Action scope. Its current rows own every frame;
       // rebuilding this subgroup would duplicate the shared occurrences.
       if (instructions?.some(row => row.frames?.some(frame => group.indexOf(frame) >= 0) &&
           row.frames.some(frame => origins.indexOf(selectedActionOrigin(frame)) < 0)) &&
           group.every(frame => instructions!.some(row => (row.frames?.indexOf(frame) ?? -1) >= 0))) continue;
-      const row: CanonicalAdditionalInstructionExpr = { text: sourceText(range.start, range.end), frames: group,
+      const text = sourceText(range.start, range.end);
+      const row: CanonicalAdditionalInstructionExpr = { text, frames: group,
         attachment: "independent", evidence: [{ rule: "hpsg.cx.action-directive", lexicalCategory: "instruction",
-          spans: [{ ...range, text: sourceText(range.start, range.end) }] }] };
-      instructions = [...instructions?.filter(value => !owned(value)) ?? [], row];
+          spans: [{ start: range.start, end: range.end, text }] }] };
+      const kept: CanonicalAdditionalInstructionExpr[] = [];
+      if (instructions) {
+        for (let i = 0; i < instructions.length; i++) {
+          if (!rowOwnedByOrigins(instructions[i], origins)) kept.push(instructions[i]);
+        }
+      }
+      kept.push(row);
+      instructions = kept;
       changed = true;
     }
   }
   if (!changed) return synsem;
-  return { ...synsem, valence: { ...synsem.valence, instructions,
-    instructionActions: actions.map(frame => selected.get(selectedActionOrigin(frame))!) } };
+  const nextActions = new Array<AdviceFrame>(actions.length);
+  for (let i = 0; i < actions.length; i++) nextActions[i] = selected.get(selectedActionOrigin(actions[i]))!;
+  return Object.assign({}, synsem, { valence: Object.assign({}, synsem.valence, { instructions, instructionActions: nextActions }) });
 }

@@ -50,7 +50,7 @@ function endpoints(sign: HpsgSign): HpsgInstructionRelationEndpoint[] {
 
 function sameEndpoint(left: HpsgInstructionRelationEndpoint, right: HpsgInstructionRelationEndpoint): boolean {
   return left.action && right.action
-    ? selectedActionOrigin(left.action) === selectedActionOrigin(right.action)
+    ? left.action === right.action || selectedActionOrigin(left.action) === selectedActionOrigin(right.action)
     : !left.action && !right.action && left.sourceRange.start === right.sourceRange.start &&
       left.sourceRange.end === right.sourceRange.end;
 }
@@ -66,8 +66,14 @@ function compareRelation(left: HpsgInstructionRelation, right: HpsgInstructionRe
 }
 
 function appendRelation(result: HpsgInstructionRelation[], relation: HpsgInstructionRelation): void {
-  let index = result.findIndex(item => item.kind === relation.kind &&
-    sameEndpoint(item.from, relation.from) && sameEndpoint(item.to, relation.to));
+  let index = -1;
+  for (let i = 0; i < result.length; i++) {
+    const item = result[i];
+    if (item.kind === relation.kind && sameEndpoint(item.from, relation.from) && sameEndpoint(item.to, relation.to)) {
+      index = i;
+      break;
+    }
+  }
   if (index < 0) {
     index = result.length;
     result.push(relation);
@@ -170,25 +176,64 @@ const EMPTY_RELATION_CONTENT: Pick<
 > = {};
 
 /** Merge only already selected constituents. No source lookup or lexical recognition. */
+function pushUniqueMarker(markers: HpsgInstructionRelationMarker[], marker: HpsgInstructionRelationMarker): void {
+  for (let i = 0; i < markers.length; i++) {
+    const item = markers[i];
+    if (item.kind === marker.kind &&
+        item.sourceRange.start === marker.sourceRange.start && item.sourceRange.end === marker.sourceRange.end) return;
+  }
+  markers.push(marker);
+}
+
 export function mergeInstructionRelationContent(left: HpsgSynsem, right: HpsgSynsem):
   Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers"> {
-  if (!left.cont.instructionRelations?.length && !right.cont.instructionRelations?.length &&
-      !left.cont.instructionRelationMarkers?.length && !right.cont.instructionRelationMarkers?.length)
+  const leftRels = left.cont.instructionRelations, rightRels = right.cont.instructionRelations;
+  const leftMarks = left.cont.instructionRelationMarkers, rightMarks = right.cont.instructionRelationMarkers;
+  if (!leftRels?.length && !rightRels?.length && !leftMarks?.length && !rightMarks?.length)
     return EMPTY_RELATION_CONTENT;
-  const relations: HpsgInstructionRelation[] = [];
-  for (const relation of left.cont.instructionRelations ?? []) appendRelation(relations, relation);
-  for (const relation of right.cont.instructionRelations ?? []) appendRelation(relations, relation);
-  const markers: HpsgInstructionRelationMarker[] = [];
-  for (const marker of left.cont.instructionRelationMarkers ?? [])
-    if (!markers.some(item => item.kind === marker.kind &&
-        item.sourceRange.start === marker.sourceRange.start && item.sourceRange.end === marker.sourceRange.end)) markers.push(marker);
-  for (const marker of right.cont.instructionRelationMarkers ?? [])
-    if (!markers.some(item => item.kind === marker.kind &&
-        item.sourceRange.start === marker.sourceRange.start && item.sourceRange.end === marker.sourceRange.end)) markers.push(marker);
-  return {
-    instructionRelations: relations.length ? relations : undefined,
-    instructionRelationMarkers: markers.length ? markers : undefined
-  };
+  let instructionRelations: readonly HpsgInstructionRelation[] | undefined;
+  if (leftRels?.length && rightRels?.length) {
+    const relations: HpsgInstructionRelation[] = [];
+    for (let i = 0; i < leftRels.length; i++) appendRelation(relations, leftRels[i]);
+    for (let i = 0; i < rightRels.length; i++) appendRelation(relations, rightRels[i]);
+    instructionRelations = relations;
+  } else if (leftRels?.length) {
+    if (leftRels.length === 1) instructionRelations = leftRels;
+    else {
+      const relations: HpsgInstructionRelation[] = [];
+      for (let i = 0; i < leftRels.length; i++) appendRelation(relations, leftRels[i]);
+      instructionRelations = relations;
+    }
+  } else if (rightRels?.length) {
+    if (rightRels.length === 1) instructionRelations = rightRels;
+    else {
+      const relations: HpsgInstructionRelation[] = [];
+      for (let i = 0; i < rightRels.length; i++) appendRelation(relations, rightRels[i]);
+      instructionRelations = relations;
+    }
+  }
+  let instructionRelationMarkers: readonly HpsgInstructionRelationMarker[] | undefined;
+  if (leftMarks?.length && rightMarks?.length) {
+    const markers: HpsgInstructionRelationMarker[] = [];
+    for (let i = 0; i < leftMarks.length; i++) pushUniqueMarker(markers, leftMarks[i]);
+    for (let i = 0; i < rightMarks.length; i++) pushUniqueMarker(markers, rightMarks[i]);
+    instructionRelationMarkers = markers;
+  } else if (leftMarks?.length) {
+    if (leftMarks.length === 1) instructionRelationMarkers = leftMarks;
+    else {
+      const markers: HpsgInstructionRelationMarker[] = [];
+      for (let i = 0; i < leftMarks.length; i++) pushUniqueMarker(markers, leftMarks[i]);
+      instructionRelationMarkers = markers;
+    }
+  } else if (rightMarks?.length) {
+    if (rightMarks.length === 1) instructionRelationMarkers = rightMarks;
+    else {
+      const markers: HpsgInstructionRelationMarker[] = [];
+      for (let i = 0; i < rightMarks.length; i++) pushUniqueMarker(markers, rightMarks[i]);
+      instructionRelationMarkers = markers;
+    }
+  }
+  return { instructionRelations, instructionRelationMarkers };
 }
 
 
@@ -200,13 +245,13 @@ function nativeEndpointRange(value: NativeRelationEndpoint): TextRange {
 
 function endpointNamesNative(endpoint: HpsgInstructionRelationEndpoint, value: NativeRelationEndpoint): boolean {
   return "span" in value
-    ? !!endpoint.action && selectedActionOrigin(endpoint.action) === selectedActionOrigin(value)
+    ? !!endpoint.action && (endpoint.action === value || selectedActionOrigin(endpoint.action) === selectedActionOrigin(value))
     : !endpoint.action && endpoint.sourceRange.start === value.start && endpoint.sourceRange.end === value.end;
 }
 
 function nativeEndpointsEqual(left: NativeRelationEndpoint, right: NativeRelationEndpoint): boolean {
   return "span" in left && "span" in right
-    ? selectedActionOrigin(left) === selectedActionOrigin(right)
+    ? left === right || selectedActionOrigin(left) === selectedActionOrigin(right)
     : !("span" in left) && !("span" in right) && left.start === right.start && left.end === right.end;
 }
 
@@ -227,7 +272,8 @@ function nativeBoundaryEndpoint(sign: HpsgSign, boundary: number, before: boolea
   let selected: NativeRelationEndpoint | undefined;
   let selectedBoundary = before ? -Infinity : Infinity;
   const actions = sign.synsem.valence.instructionActions;
-  if (actions) for (const action of actions) {
+  if (actions) for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
     const range = selectedActionOrigin(action).span;
     const value = before ? range.end : range.start;
     if (before ? value <= boundary && value > selectedBoundary : boundary <= value && value < selectedBoundary) {
@@ -235,25 +281,34 @@ function nativeBoundaryEndpoint(sign: HpsgSign, boundary: number, before: boolea
     }
   }
   const { method, dose } = sign.synsem.head;
-  const methodRange = method?.headClass !== "procedure" && method?.sourceRange &&
-    !actionCoversRange(sign, method.sourceRange) ? method.sourceRange : undefined;
-  if (methodRange) {
-    const value = before ? methodRange.end : methodRange.start;
+  let methodRange: TextRange | undefined;
+  let methodRangeChecked = false;
+  if (method?.headClass !== "procedure" && method?.sourceRange) {
+    const mr = method.sourceRange;
+    const value = before ? mr.end : mr.start;
     if (before ? value <= boundary && value > selectedBoundary : boundary <= value && value < selectedBoundary) {
-      selected = methodRange; selectedBoundary = value;
+      methodRangeChecked = true;
+      if (!actionCoversRange(sign, mr)) {
+        methodRange = mr;
+        selected = mr; selectedBoundary = value;
+      }
     }
   }
   const ranges = dose && dose.attachmentClass !== "procedure" ? sign.synsem.valence.temporal?.doseRanges : undefined;
   if (ranges) amount: for (let index = 0; index < ranges.length; index++) {
     const range = ranges[index];
+    const value = before ? range.end : range.start;
+    if (!(before ? value <= boundary && value > selectedBoundary : boundary <= value && value < selectedBoundary))
+      continue;
+    if (!methodRangeChecked && method?.headClass !== "procedure" && method?.sourceRange) {
+      methodRangeChecked = true;
+      if (!actionCoversRange(sign, method.sourceRange)) methodRange = method.sourceRange;
+    }
     if (actionCoversRange(sign, range) || methodRange && contains(methodRange, range)) continue;
     // A previously covered range has a covering predecessor of its own.
     // Transitivity therefore preserves the original endpoint-list condition.
     for (let prior = 0; prior < index; prior++) if (contains(ranges[prior], range)) continue amount;
-    const value = before ? range.end : range.start;
-    if (before ? value <= boundary && value > selectedBoundary : boundary <= value && value < selectedBoundary) {
-      selected = range; selectedBoundary = value;
-    }
+    selected = range; selectedBoundary = value;
   }
   return selected;
 }
@@ -332,16 +387,24 @@ export function prepareInstructionRelationView(
   const relations = inherited.instructionRelations, markers = inherited.instructionRelationMarkers;
   if (!relations?.length && !markers?.length) return undefined;
   const actions = synsem.valence.instructionActions;
+  let actionOrigins: AdviceFrame[] | undefined;
   // Existing endpoints remain the same actual current Action records. A
   // genuine rebinding continues through the existing complete operator.
-  if (relations && actions) for (const relation of relations) {
+  if (relations && actions?.length) for (let r = 0; r < relations.length; r++) {
+    const relation = relations[r];
     for (let side = 0; side < 2; side++) {
-      const endpoint = side ? relation.to : relation.from;
-      if (!endpoint.action) continue;
-      const origin = selectedActionOrigin(endpoint.action);
-      for (const action of actions) if (action === endpoint.action || selectedActionOrigin(action) === origin) {
-        if (action !== endpoint.action) return undefined;
-        break;
+      const endpointAction = side ? relation.to.action : relation.from.action;
+      if (!endpointAction) continue;
+      const origin = selectedActionOrigin(endpointAction);
+      for (let i = 0; i < actions.length; i++) {
+        // The full operator selects the first exact-or-origin match. Preserve
+        // that order if a refined reading precedes the original Action.
+        if (actions[i] === endpointAction) break;
+        if (!actionOrigins) {
+          actionOrigins = new Array<AdviceFrame>(actions.length);
+          for (let a = 0; a < actions.length; a++) actionOrigins[a] = selectedActionOrigin(actions[a]);
+        }
+        if (actionOrigins[i] === origin) return undefined;
       }
     }
   }
@@ -365,24 +428,43 @@ export function prepareInstructionRelationView(
     if (!marker.implicit && marker.kind === AdviceRelation.Then &&
         ownsAdministrationAmount(left, fromEndpoint) && ownsAdministrationAmount(right, toEndpoint)) return null;
     if (duplicate < 0 || relations![duplicate].implicit && !marker.implicit) {
-      edge = { kind: marker.kind, from: fromEndpoint, to: toEndpoint,
-        sourceRange: marker.sourceRange, ...(marker.implicit ? { implicit: true } : {}) };
+      edge = marker.implicit
+        ? { kind: marker.kind, from: fromEndpoint, to: toEndpoint, sourceRange: marker.sourceRange, implicit: true }
+        : { kind: marker.kind, from: fromEndpoint, to: toEndpoint, sourceRange: marker.sourceRange };
       replaced = duplicate;
     }
   }
   // A nested Event may already own this temporal edge. Only its original
   // no-change append is inherited; a new or stronger edge needs its full owner.
   const events = synsem.cont.eventSelections;
-  if (events) for (const event of events) {
+  if (events) for (let e = 0; e < events.length; e++) {
+    const event = events[e];
     if (!event.owner) continue;
-    for (const daughter of event.daughters) {
+    let owner: AdviceFrame | undefined;
+    let ownerChecked = false;
+    const daughters = event.daughters;
+    for (let d = 0; d < daughters.length; d++) {
+      const daughter = daughters[d];
       const action = daughter.nominal.action ?? daughter.nominal.administrationRange;
       if (!action || !daughter.relation || !relationHasSemanticClass(daughter.relation as AdviceRelation, "temporal")) continue;
-      let owner: AdviceFrame | undefined;
-      if (actions) for (const current of actions) if (selectedActionOrigin(current) === selectedActionOrigin(event.owner)) {
-        owner = current; break;
+      if (!ownerChecked) {
+        ownerChecked = true;
+        if (actions?.length) {
+          const eventOrigin = selectedActionOrigin(event.owner);
+          if (actionOrigins) {
+            for (let i = 0; i < actionOrigins.length; i++) {
+              if (actionOrigins[i] === eventOrigin) { owner = actions[i]; break; }
+            }
+          } else {
+            for (let i = 0; i < actions.length; i++) {
+              if (actions[i] === event.owner || selectedActionOrigin(actions[i]) === eventOrigin) {
+                owner = actions[i]; break;
+              }
+            }
+          }
+        }
       }
-      if (!owner) continue;
+      if (!owner) break;
       let present = false;
       if (relations) for (let index = 0; index < relations.length; index++) {
         if (index === replaced) continue;

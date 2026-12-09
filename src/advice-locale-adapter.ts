@@ -1,3 +1,4 @@
+import { stockLetterClass } from "./unicode-patterns";
 import { thaiNegatedModalityPrefix } from "./instruction-action-locale-adapter";
 import meaningVocabulary from "./lexer/meaning-terminology.json";
 import lexicalSource from "./hpsg/lexical-classes.json";
@@ -10,6 +11,30 @@ import {
   AdvicePolarity
 } from "./types";
 
+/** Compile the stock single-character left boundary on engines predating
+ * lookbehind. The fallback scans the same alternatives and returns the exact
+ * authored match and offset. Provider expressions keep their native behavior. */
+function weekdayPattern(pattern: { source: string; flags: string; excludedLeftClass?: string }): RegExp {
+  if (!pattern.excludedLeftClass) return new RegExp(pattern.source, pattern.flags);
+  try { return new RegExp(pattern.source, pattern.flags); } catch {
+    const boundary = "(?<!" + pattern.excludedLeftClass + ")";
+    const regex = new RegExp(pattern.source.replace(boundary, "()"), pattern.flags);
+    const excluded = new RegExp(pattern.excludedLeftClass + "$", "u");
+    regex.exec = function(source: string) {
+      let match: RegExpExecArray | null;
+      while ((match = RegExp.prototype.exec.call(this, source))) {
+        if (match[1] !== undefined && match.index && excluded.test(source.charAt(match.index - 1))) {
+          this.lastIndex = match.index + 1;
+          continue;
+        }
+        match.length = 1;
+        return match;
+      }
+      return null;
+    };
+    return regex;
+  }
+}
 // The existing unit grammar captures neutral symbols separately from authored words.
 // Whole-field matching preserves added qualifications as translation obligations.
 const MEASUREMENT_UNIT_WORDING = new RegExp(
@@ -238,8 +263,8 @@ const NUMERIC_IF_GUARD = new RegExp(
 // The caller supplies membership; this lexical constituent invents no dates.
 // Daily recurrence is not a named calendar-day condition. This applies
 // regardless of whether a PRN reason precedes the cadence ("if pain each day").
-const CONTEXT_DAY_IF_GUARD = new RegExp(conditionLexicon.contextDayGuard, "iu");
-const CONTEXT_DAY_NOMINAL = new RegExp(conditionLexicon.contextDayNominal, "iu");
+const CONTEXT_DAY_IF_GUARD = new RegExp(stockLetterClass(conditionLexicon.contextDayGuard), "iu");
+const CONTEXT_DAY_NOMINAL = new RegExp(stockLetterClass(conditionLexicon.contextDayNominal), "iu");
 const MEASUREMENT_UNIT = conditionLexicon.measurementUnit;
 const MEASUREMENT = new RegExp(`^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
 const HEADLESS_MEASUREMENT = new RegExp(`^(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
@@ -308,7 +333,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
       cue: new RegExp(lexicalSource.calendarExclusionCue, "iu"),
       weekdays: lexicalSource.calendarWeekdayLexemes.map(entry => ({
         day: entry.day as FhirDayOfWeek,
-        patterns: entry.exclusionPatterns.map(pattern => new RegExp(pattern.source, pattern.flags))
+        patterns: entry.exclusionPatterns.map(weekdayPattern)
       })),
       groups: (Object.keys(meaningVocabulary.dayGroups) as Array<keyof typeof meaningVocabulary.dayGroups>).map(form => ({
         pattern: new RegExp((/^[a-z]/iu.test(form) ? "\\b" : "") +

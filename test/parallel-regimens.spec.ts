@@ -1,3 +1,4 @@
+import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import { observeSelectedRegimen } from "./helpers/selected-regimen";
 import { projectCanonicalCourse, evaluateMedicationCondition, nextDueDosesDetailed } from "../src/index";
 import { describe, expect, it } from "vitest";
@@ -126,12 +127,29 @@ describe("concurrent independent treatment sequences", () => {
     expect(offset).toBeGreaterThanOrEqual(0);
     // ADD inheritance is already discharged by the selected utterance mother.
     // Its public daughter must still point at the actual predecessor quantity.
-    expect(target.dose?.evidence?.flatMap(evidence => evidence.spans)).toContainEqual(
+    expect(target.evidence.filter(evidence => evidence.lexicalCategory === "dose")
+      .flatMap(evidence => evidence.spans)).toContainEqual(
       expect.objectContaining({ start: offset, end: offset + phrase.length, text: phrase })
     );
-    expect(original.dose?.evidence?.flatMap(evidence => evidence.spans)).toContainEqual(
+    expect(original.evidence.filter(evidence => evidence.lexicalCategory === "dose")
+      .flatMap(evidence => evidence.spans)).toContainEqual(
       expect.objectContaining({ start: offset, end: offset + phrase.length, text: phrase })
     );
+    const donor = members[0].synsem.head.dose!.actionBinding!;
+    const added = members[targetIndex].synsem;
+    const binding = added.head.dose!.actionBinding!;
+    expect(selectedActionOrigin(binding.frame)).toBe(selectedActionOrigin(donor.frame));
+    expect(binding.argument).toBe(donor.argument);
+    expect(binding.argument.span).toEqual({ start: offset, end: offset + phrase.length });
+    expect(binding.argument.text).toBe(phrase);
+    expect(target.dose).toEqual(original.dose);
+    expect(added.valence.instructionActions).toContain(binding.frame);
+    expect(binding.frame.args).toContain(binding.argument);
+    expect(added.valence.instructionDirectives!.some(value => value.frame === binding.frame)).toBe(true);
+    for (const event of added.cont.eventSelections!) {
+      expect(event.owner).toBe(binding.frame);
+      for (const argument of event.timing!.arguments) expect(binding.frame.args).toContain(argument);
+    }
   });
 
   it("inherits previous recurrence even when anaphoric ParserState setter keys exist as undefined", () => {

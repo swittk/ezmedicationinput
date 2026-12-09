@@ -21,7 +21,7 @@ import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-r
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./rules/timing-rules";
 import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefore, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
 
-type InstructionCandidates = Pick<InstructionActionProgram, "frames" | "interleavedCadences">;
+type InstructionCandidates = Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals">;
 const INSTRUCTION_CANDIDATE_CACHE = new WeakMap<object, InstructionCandidates>();
 
 /** Retain intrinsic lexical alternatives once per clause. No candidate supplies
@@ -110,7 +110,7 @@ function hasMeasuredFirstAdministrationReference(frame: AdviceFrame): boolean {
 export type { HpsgAttachmentClass, ActionValenceSelection } from "./action-valence";
 
 interface ActionValenceState {
-  selection: InstructionValenceSelection;
+  selection: InstructionValenceSelection & Pick<InstructionCandidates, "governedElapsedNominals">;
   registered: boolean;
 }
 const ACTION_VALENCE_CACHE = new WeakMap<object, ActionValenceState>();
@@ -158,7 +158,7 @@ function actionDoseValence(
 function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState {
   const cached = ACTION_VALENCE_CACHE.get(context.state);
   if (cached) return cached;
-  const frames = getInstructionActionCandidates(context).frames;
+  const { frames, governedElapsedNominals } = getInstructionActionCandidates(context);
   const actions = frames.map((frame): ActionValenceSelection => {
     const definition = frameActionDefinition(frame, context.options);
     const attachment = lexicalActionAttachment(frame, definition);
@@ -174,14 +174,14 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
       dose: actionDoseValence(frame, definition) };
   });
   const state: ActionValenceState = { registered: false,
-    selection: { actions, opaque: [] } };
+    selection: { actions, opaque: [], governedElapsedNominals } };
   ACTION_VALENCE_CACHE.set(context.state, state);
   return state;
 }
 
 /** Retain only intrinsic lexical argument licenses for selected daughters.
  * Governing scope is established by chart composition, never by candidate intervals. */
-export function prepareInstructionCandidates(context: HpsgClauseContext): InstructionValenceSelection {
+export function prepareInstructionCandidates(context: HpsgClauseContext): ActionValenceState["selection"] {
   const state = actionValenceCandidates(context);
   if (state.registered) return state.selection;
   for (const action of state.selection.actions) {

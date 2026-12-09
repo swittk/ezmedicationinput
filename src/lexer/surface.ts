@@ -1,3 +1,4 @@
+import { HAS_DECIMAL } from "../unicode-patterns";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { isWhitespaceChar } from "../utils/text";
 import { LexKind, SurfaceToken, SurfaceTokenKind, type LexToken } from "./token-types";
@@ -143,10 +144,10 @@ export function isSentenceBoundaryChar(input: string, index: number): boolean {
   // or a directly prefixed '~.1mcg/kg/min' / '@.5 mL/h'). Breaking the prefix changes
   // 0.1 into 1, a tenfold dose error. This is a lexical boundary, not a
   // separate clinical grammar or a whole-input repair pass.
-  if (/\p{Decimal_Number}/u.test(after) &&
-      (/\p{Decimal_Number}/u.test(before) || isNumericTokenBoundary(input, index - 1) ||
+  if (HAS_DECIMAL.test(after) &&
+      (HAS_DECIMAL.test(before) || isNumericTokenBoundary(input, index - 1) ||
         (before === "-" || before === "+") && isNumericTokenBoundary(input, index - 2) ||
-        /[-–—]/u.test(before) && rangeLeft >= 0 && /\p{Decimal_Number}/u.test(input[rangeLeft]))) {
+        /[-–—]/u.test(before) && rangeLeft >= 0 && HAS_DECIMAL.test(input[rangeLeft]))) {
     return false;
   }
   // Keep clinical dotted abbreviations intact (O.D., I.U., b.i.d.). A period

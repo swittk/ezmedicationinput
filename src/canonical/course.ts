@@ -149,6 +149,8 @@ export interface CanonicalRecurrence {
   occurrenceDurationRange?: CanonicalRange;
   courseLength?: CanonicalMeasure;
   courseLengthRange?: CanonicalRange;
+  /** Upper horizon belongs to event source days; actual start/end fences remain independent. */
+  courseLengthReference?: "event-source-day";
   calendarWindow?: { start?: string; end?: string };
   dayOfWeek?: Weekday[];
   clocks?: string[];

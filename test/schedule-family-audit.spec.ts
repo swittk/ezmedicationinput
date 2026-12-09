@@ -1855,7 +1855,8 @@ describe("punctuation and typed treatment-phase sequencing", () => {
     expect(parsed.input).toBe(source);
     expect(parsed.fhirNext.step).toHaveLength(2);
     const plan = createBoundaryPlan(source, undefined, { trace: true });
-    expect(plan.relations.some(link => link.kind === "sequence")).toBe(true);
+    expect(plan.selectedHpsgSign?.synsem.cont.utterance?.links.some(link =>
+      link.kind === "sequence" && link.phaseBoundary)).toBe(true);
     for (const regimen of [parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
       expect(dueOn(regimen, "2026-11-02")).toEqual(["08:00", "13:00", "19:00"]);
       expect(dueOn(regimen, "2026-11-09")).toEqual(["08:00", "19:00"]);
@@ -10542,6 +10543,27 @@ describe("review cf056 track origins and pooled quotas", () => {
         timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: [prelude === "count" ? "08:00:00" : "12:00:00"],
           ...(finiteTrack ? { boundsDuration: { value: 1, unit: "d" } } : {}) } } }] }
     ] });
+  it.each([
+    ["monday-to-thursday", "2027-01-04", 31, true, "2027-01-11", "2027-02-15"],
+    ["sunday-to-monday", "2027-01-03", 29, true, "2027-01-11", "2027-02-08"],
+    ["unfiltered", "2027-01-04", 31, false, "2027-01-05", "2027-02-05"],
+  ] as const)("recomputes a finite calendar prelude at its moved origin: %s",
+      (_name, date, days, monday, firstCompletion, movedCompletion) => {
+    const input = trackAfterPrelude("count");
+    input.modifierExtension![0].extension![0].valueQuantity =
+      { value: days, unit: "d", code: "d", system: "http://unitsofmeasure.org" };
+    if (monday) input.step![0].component[0].timing!.repeat!.dayOfWeek = ["mon"];
+    input.step![1].component[0].timing!.repeat!.timeOfDay = ["12:00:00"];
+    const options = { ...query, orderedAt: date + "T00:00:00Z", from: date + "T00:00:00Z" };
+    const expected = ["2027-01-04T08:00:00+00:00", firstCompletion + "T08:00:00+00:00",
+      firstCompletion + "T12:00:00+00:00", movedCompletion + "T12:00:00+00:00"];
+    for (const dosage of variants(input)) {
+      const before = JSON.stringify(dosage);
+      expect(nextDueDoses(dosage, options)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 60, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(22);
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
   it.each(["duration", "count"] as const)("starts a local cycle after its finite %s prelude", prelude => {
     const input = trackAfterPrelude(prelude), clock = prelude === "count" ? "08:00:00" : "12:00:00";
     for (const dosage of variants(input)) {
@@ -10799,5 +10821,69 @@ describe("selected fronted course boundaries", () => {
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(dosage)).toBe(before);
     }
+  });
+});
+
+describe("declared event source-day execution", () => {
+  const markerUrl = "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference";
+  it.each(["r5", "r6"] as const)("edits the declared horizon while retaining unknown markers: %s", version => {
+    const unknown = { url: markerUrl, valueCode: "future-reference", id: "unknown-reference" };
+    const sibling = { url: "urn:example:source-note", valueString: "retain this supplied fact" };
+    const row: FhirDosage = {
+      timing: { repeat: {
+        frequency: 1, period: 1, periodUnit: "d", when: ["PCV"],
+        boundsDuration: { value: 1, unit: "d", code: "d" },
+        extension: [{ url: markerUrl, valueCode: "event-source-day" }, unknown, sibling]
+      } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    };
+    const input = version === "r5" ? [row] : { step: [{ component: [row] }] } as FhirR6DosageInstruction;
+    const before = JSON.stringify(input);
+    const course = importCanonicalCourse(input), recurrence = course.stages[0].administrations[0].schedule!.recurrence!;
+    expect(recurrence.courseLengthReference).toBe("event-source-day");
+    delete recurrence.courseLengthReference;
+    const projected = projectCanonicalCourse(course);
+    for (const wire of [projected.fhir, projected.fhirNext]) {
+      const reopened = importCanonicalCourse(wire);
+      expect(reopened.stages[0].administrations[0].schedule!.recurrence!.courseLengthReference).toBeUndefined();
+      const extension = Array.isArray(wire)
+        ? wire[0].timing!.repeat!.extension
+        : wire.step[0].component[0].timing!.repeat!.extension;
+      expect(extension).toContainEqual(unknown);
+      expect(extension).toContainEqual(sibling);
+      expect(extension?.some(value => value.url === markerUrl && value.valueCode === "event-source-day")).toBe(false);
+    }
+    recurrence.courseLengthReference = "event-source-day";
+    const restored = projectCanonicalCourse(course);
+    for (const wire of [restored.fhir, restored.fhirNext])
+      expect(importCanonicalCourse(wire).stages[0].administrations[0].schedule!.recurrence!.courseLengthReference)
+        .toBe("event-source-day");
+    expect(JSON.stringify(input)).toBe(before);
+  });
+
+  it("retains accepted occupancy when a supplied native source-day event crosses midnight", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        schedule: { explicitEvents: ["2027-01-02"], recurrence: {
+          frequency: 1, period: 1, periodUnit: "d", anchors: [EventTiming["After Dinner"]],
+          courseLength: { value: 1, unit: "d" }, courseLengthReference: "event-source-day",
+          occurrenceDuration: 2, occurrenceDurationUnit: "h"
+        } } }] },
+      { start: { anchor: "previous-phase-end" }, administrations: [
+        { kind: "administration", amounts: [{ quantity: { value: 2, unit: "tab" } }],
+          schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["01:30:00"] } } }
+      ] }
+    ] };
+    const options = { orderedAt: "2027-01-02T00:00:00Z", from: "2027-01-02T00:00:00Z",
+      timeZone: "UTC", limit: 4, eventClock: { CV: "23:30" }, mealOffsets: { PCV: 60 } };
+    const before = JSON.stringify(course), projection = projectCanonicalCourse(course);
+    for (const input of [course, projection.fhir, projection.fhirNext]) {
+      expect(nextDueDoses(input, options)).toEqual([
+        "2027-01-03T00:30:00+00:00", "2027-01-04T01:30:00+00:00",
+        "2027-01-05T01:30:00+00:00", "2027-01-06T01:30:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }).totalUnits).toBe(3);
+    }
+    expect(JSON.stringify(course)).toBe(before);
   });
 });

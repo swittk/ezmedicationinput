@@ -75,26 +75,37 @@ export function hashStructuredValue(value: unknown, immutableHashes?: WeakMap<ob
     case "number": return hashText(String(value), 0x811c9dc5);
     case "string": return hashText(value, 0x9e3779b9);
     case "object": {
-      const cached = immutableHashes?.get(value);
-      if (cached !== undefined) return cached;
       if (Array.isArray(value)) {
+        const len = value.length;
+        if (len === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+        const cached = immutableHashes?.get(value);
+        if (cached !== undefined) return cached;
         let hash = 0x517cc1b7;
-        for (const part of value) hash = Math.imul(hash ^ hashStructuredValue(part, immutableHashes), 0x01000193);
-        const result = Math.imul(hash ^ value.length, 0x01000193) >>> 0;
-        immutableHashes?.set(value, result);
+        let nested = len > 4;
+        for (let index = 0; index < len; index++) {
+          const item = value[index];
+          if (!nested && item !== null && typeof item === "object") nested = true;
+          hash = Math.imul(hash ^ hashStructuredValue(item, immutableHashes), 0x01000193);
+        }
+        const result = Math.imul(hash ^ len, 0x01000193) >>> 0;
+        if (nested && immutableHashes) immutableHashes.set(value, result);
         return result;
       }
+      const cached = immutableHashes?.get(value);
+      if (cached !== undefined) return cached;
       let hash = 0x6a09e667;
       let count = 0;
+      let nested = false;
       const record = value as Record<string, unknown>;
       for (const key in record) {
         const part = record[key];
         if (part === undefined) continue;
+        if (!nested && part !== null && typeof part === "object") nested = true;
         hash = (hash + Math.imul(hashText(key, 0x85ebca6b) ^ hashStructuredValue(part, immutableHashes), 0x01000193)) >>> 0;
         count++;
       }
       const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
-      immutableHashes?.set(value, result);
+      if ((nested || count > 4) && immutableHashes) immutableHashes.set(value, result);
       return result;
     }
     // Non-data values are unequal unless they share identity; the mandatory

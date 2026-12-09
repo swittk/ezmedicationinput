@@ -624,6 +624,17 @@ function* iterateCoordinatedSegmentStates(
     const state = projectSelectedClauseSign(input, whole.tokens, selected[index], options,
       { start: segment.start, end: segment.end }, sourceTokens[index]);
     const member = members[index];
+    const selectedSite = member.synsem.valence.site, selectedDose = member.synsem.head.dose;
+    // Distinct recipients of one actual bound Amount retain the same authored
+    // Site range. Its complete source cannot stand for either individual row.
+    if (selectedDose?.actionBinding && selectedSite?.coding?.code && selectedSite.range &&
+        members.some(other => other !== member && other.synsem.head.dose === selectedDose &&
+          other.synsem.valence.site?.range?.start === selectedSite.range!.start &&
+          other.synsem.valence.site?.range?.end === selectedSite.range!.end &&
+          other.synsem.valence.site?.coding?.system === selectedSite.coding!.system &&
+          other.synsem.valence.site?.coding?.code &&
+          other.synsem.valence.site.coding.code !== selectedSite.coding!.code))
+      for (const clause of state.clauses) clause.sourceProjectionVerified = false;
     if (member.allowance) for (const clause of state.clauses) {
       (clause.schedule ??= {}).sharedCount = member.allowance;
       // One selected view of a shared Clock daughter cannot replay the
@@ -1181,16 +1192,19 @@ export function formatSig(
   // Other format modes need that proof only when the live dose was removed.
   markOriginalGraphSource(dosage,clause,options);
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
-  const rendered = formatCanonicalClause(clause, style, localization, options);
-  let displayed = displayCondition && style !== "long"
-    ? appendMedicationConditionText(rendered, displayCondition, options)
-    : rendered;
-  if (style !== "long" && displayExcludedDates.length) {
-    displayed = appendMedicationExcludedDatesText(displayed, displayExcludedDates, options);
-  }
-  if (style !== "long" && displayExcludedWeekdays.length) {
-    displayed = appendMedicationExcludedWeekdaysText(displayed, displayExcludedWeekdays, options);
-  }
+  const nativeDefault = displayCondition || displayExcludedDates.length || displayExcludedWeekdays.length
+    ? (target: "short" | "long") => {
+      let body = formatNativeCanonicalClause(clause, target, localization, options);
+      if (target === "short") {
+        if (displayCondition) body = appendMedicationConditionText(body, displayCondition, options);
+        if (displayExcludedDates.length)
+          body = appendMedicationExcludedDatesText(body, displayExcludedDates, options);
+        if (displayExcludedWeekdays.length)
+          body = appendMedicationExcludedWeekdaysText(body, displayExcludedWeekdays, options);
+      }
+      return body;
+    } : undefined;
+  const displayed = formatCanonicalClause(clause, style, localization, options, nativeDefault);
   return appendSourceLessRateRanges(displayed, dosage,
     resolveCourseLanguage(options?.locale,options?.i18n,localization),
       localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");

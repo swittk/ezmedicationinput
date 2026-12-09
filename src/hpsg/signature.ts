@@ -81,6 +81,7 @@ export type HpsgType =
   | "dose-sign"
   | "schedule-sign"
   | "prn-sign"
+  | "procedure-duration-sign"
   | "instruction-sign"
   | "conditional-sign"
   | "clinical-adjunct-sign"
@@ -185,6 +186,10 @@ export interface HpsgTemporalValence {
   clocks?: HpsgClockDaughter[];
   weeklySelectorFrequency?: true;
   independentFrequency?: true;
+  /** The uncounted daily cadence licenses a later explicit cardinal frequency. */
+  dailyFrequencyDefault?: true;
+  /** Authored cadence, including a period-only daughter, independent of a weekday selector. */
+  independentCadence?: true;
   /** Uncounted cadence daughters that admit a preceding cardinal frequency. */
   countCadences?: TextRange[];
   /** Exact event values selected by lexical or phrase daughters, with their source owner. */
@@ -883,6 +888,10 @@ export interface HpsgRestrictedProduction<TContext> {
     memberFeatures(context: TContext, signs: readonly HpsgSign[]): number | undefined;
     memberCount(active: HpsgActiveConstraint): number;
     featureBound?(active: HpsgActiveConstraint): number;
+    /** Optional per-node sound upper bound on ownedClinicalSourceLength. */
+    ownedSourceBound?(active: HpsgActiveConstraint): number | undefined;
+    /** Whether this active constraint represents a pending/open utterance that cannot win complete selection. */
+    isPending?(active: HpsgActiveConstraint): boolean;
     scoreIncrement: number;
     evidenceIncrement: number;
   };
@@ -941,13 +950,15 @@ export function lexicalSign(args: {
   siteTokenIndices?: number[];
   warnings?: string[];
   score?: number;
-  scheduleDefault?: HpsgEvidence["scheduleDefault"];
   scheduleFields?: CanonicalScheduleSemanticField[];
 }): HpsgSign {
   const tokenIndices: number[] = [];
   let start = Infinity;
   let last = -Infinity;
   const scheduleContribution = args.synsem.head.schedule;
+  // A real weekday producer declares its inferred frequency before the generic
+  // constructor records any other lexical frequency contribution.
+  const weekdayCadenceDefault = args.synsem.valence.temporal?.weeklySelectorFrequency;
   const independentRecurrence = scheduleContribution &&
     !scheduleContribution.dayOfWeek?.length &&
     hasRecurringSchedule(scheduleContribution, false);
@@ -1033,19 +1044,29 @@ export function lexicalSign(args: {
   // default never reads diagnostic evidence to count weekday occurrences.
   const frequencyContribution = scheduleContribution?.frequency !== undefined &&
     (!args.scheduleFields || args.scheduleFields.indexOf("frequency") >= 0);
-  if (frequencyContribution) {
+  const cadenceContribution = args.scheduleFields?.length
+    ? args.scheduleFields.some(field => field === "frequency" || field === "frequencyMax" ||
+        field === "period" || field === "periodMax" || field === "periodUnit" || field === "timingCode")
+    : Boolean(scheduleContribution && (scheduleContribution.frequency !== undefined ||
+        scheduleContribution.frequencyMax !== undefined || scheduleContribution.period !== undefined ||
+        scheduleContribution.periodMax !== undefined || scheduleContribution.periodUnit !== undefined ||
+        scheduleContribution.timingCode !== undefined));
+  if (frequencyContribution || cadenceContribution && !weekdayCadenceDefault) {
     const weekdayContribution = args.scheduleFields
       ? args.scheduleFields.indexOf("dayOfWeek") >= 0 : scheduleContribution?.dayOfWeek !== undefined;
     args.synsem.valence.temporal = {
       ...args.synsem.valence.temporal,
-      ...(weekdayContribution ? { weeklySelectorFrequency: true as const } : { independentFrequency: true as const })
+      ...(frequencyContribution ? weekdayContribution
+        ? { weeklySelectorFrequency: true as const } : { independentFrequency: true as const } : {}),
+      ...(cadenceContribution && !weekdayCadenceDefault ? { independentCadence: true as const } : {})
     };
   }
   const evidence: HpsgEvidence = {
     rule: args.rule,
     tokenIndices,
     lexicalCategory: args.lexicalCategory,
-    scheduleDefault: args.scheduleDefault
+    scheduleDefault: args.synsem.valence.temporal?.dailyFrequencyDefault ? "daily-frequency"
+      : weekdayCadenceDefault ? "weekday-recurrence" : undefined
   };
   switch (args.type) {
     case "dose-sign": evidence.lexicalCategory = "dose"; break;

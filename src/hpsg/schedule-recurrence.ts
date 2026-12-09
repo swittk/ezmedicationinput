@@ -6,13 +6,17 @@ export function hasEventScheduleAnchor(schedule: HpsgScheduleFeature | undefined
   return Boolean(schedule && (schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length));
 }
 
-export function hasRecurringSchedule(schedule: HpsgScheduleFeature | undefined, positionsRepeat = true): boolean {
+/** Read the selected schedule directly; calendar restriction can ignore only
+ * its derived weekday field without copying the native schedule. */
+export function hasRecurringSchedule(
+  schedule: HpsgScheduleFeature | undefined, positionsRepeat = true, includeWeekdays = true
+): boolean {
   return Boolean(schedule && (
     schedule.frequency !== undefined ||
     schedule.frequencyMax !== undefined ||
     schedule.period !== undefined ||
     schedule.periodMax !== undefined ||
-    schedule.dayOfWeek?.length ||
+    includeWeekdays && schedule.dayOfWeek?.length ||
     positionsRepeat && hasEventScheduleAnchor(schedule) ||
     schedule.dayOfMonth?.length ||
     schedule.calendarEvents?.length && (positionsRepeat || schedule.calendarEvents.length !== 1) ||

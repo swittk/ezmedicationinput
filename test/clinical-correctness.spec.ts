@@ -8875,15 +8875,39 @@ describe("punctuated selected regimen boundaries", () => {
     "รับประทาน 1 เม็ด วันละครั้ง; ห้ามบดหรือเคี้ยว 1 เม็ด; หรือรับประทาน 2 เม็ด วันละครั้ง"
   ])("lets the explicit disjunction own its punctuated boundary: %s", source => {
     const plan = createBoundaryPlan(source), parsed = parseBatch(source), saved = JSON.stringify(parsed);
-    expect(plan.relations.filter(relation => relation.kind === "alternative")).toHaveLength(1);
-    expect(plan.relations.some(relation => relation.kind === "independent")).toBe(false);
+    const links = plan.selectedHpsgSign?.synsem.cont.utterance?.links ?? [];
+    expect(links.filter(relation => relation.kind === "alternative")).toHaveLength(1);
+    expect(links.some(relation => relation.kind === "independent")).toBe(false);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(2);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      const quantities = members.map(member => member.amounts?.[0]?.quantity);
+      expect(quantities.map(quantity => ({ value: quantity?.value, unit: quantity?.unit }))).toEqual([
+        { value: 1, unit: "tab" }, { value: 2, unit: "tab" }
+      ]);
+      const choices = members.map(member => member.choice);
+      expect(choices.map(choice => ({ groupId: choice?.groupId, branchId: choice?.branchId }))).toEqual(
+        plan.selectedHpsgSign?.synsem.cont.utterance?.members.map(member => ({
+          groupId: member.choice?.groupId, branchId: member.choice?.branchId
+        }))
+      );
+      expect(choices.map(choice => choice?.nested)).toEqual([undefined, undefined]);
+      if (input !== parsed.meta.canonical.course) {
+        for (const quantity of quantities) expect(quantity).toMatchObject({
+          system: "http://standardterms.edqm.eu", code: "15054000"
+        });
+        for (const choice of choices) expect(choice).toMatchObject({ selectionBehavior: "exactly-one" });
+      }
+      expect(choices[0]?.groupId).toBeTruthy();
+      expect(choices[1]?.groupId).toBe(choices[0]?.groupId);
+      expect(choices[0]?.branchId).toBeTruthy();
+      expect(choices[1]?.branchId).toBeTruthy();
+      expect(choices[0]?.branchId).not.toBe(choices[1]?.branchId);
       expect(() => nextDueDoses(input, { ...timing, limit: 2 })).toThrow(/alternativeChoices/);
       expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" })).toThrow(/alternativeChoices/);
-      for (const [branch, total] of [["branch-1", 2], ["branch-2", 4]] as const) {
-        const selected = { ...timing, alternativeChoices: { "choice-1": branch } };
+      for (const [choice, total] of [[choices[0]!, 2], [choices[1]!, 4]] as const) {
+        const selected = { ...timing, alternativeChoices: { [choice.groupId]: choice.branchId } };
         expect(nextDueDoses(input, { ...selected, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
         expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit: "tab" });
       }
@@ -8900,7 +8924,8 @@ describe("punctuated selected regimen boundaries", () => {
     { source: "Take 1 tablet daily x2d; then take 2 tablets daily x2d", days: 4, relation: "sequence" }
   ])("retains independently selected conjunction and sequence: $source", ({ source, days, relation }) => {
     const parsed = parseBatch(source);
-    expect(createBoundaryPlan(source).relations).toContainEqual(expect.objectContaining({ kind: relation }));
+    expect(createBoundaryPlan(source).selectedHpsgSign?.synsem.cont.utterance?.links)
+      .toContainEqual(expect.objectContaining({ kind: relation }));
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: days, durationUnit: "d" })).toMatchObject({ totalUnits: 6, unit: "tab" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toContain("Choose one");

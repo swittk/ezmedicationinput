@@ -1,6 +1,6 @@
 import { compareAgendaOrder, pairAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import type { HpsgActiveConstraint, HpsgGrammar, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
-import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
+import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 
 interface ConstraintNode {
@@ -11,10 +11,11 @@ interface ConstraintNode {
 interface LiveValue { sign: HpsgSign; node: ConstraintNode; live: boolean; slot: number }
 interface Work { left: LiveValue; right: LiveValue; node: ConstraintNode; order: AgendaOrder }
 export interface HpsgUnpackBound {
+  ownedSource?: number;
   features: number; maximumFeatures: number; score: number; evidence: number; first: AgendaOrder;
 }
-type Prefer = (type: HpsgType, synsem: HpsgSynsem, consumed: number,
-  score: number, evidence: number, incumbent: HpsgSign) => boolean;
+type CompareDerivation = (type: HpsgType, synsem: HpsgSynsem, consumed: number,
+  score: number, evidence: number, incumbent: HpsgSign) => number;
 function push(queue: Work[], value: Work) {
   let index = queue.length; queue.push(value);
   while (index) {
@@ -45,21 +46,41 @@ function pop(queue: Work[]): Work {
  * is dominated; diagnostic forest access resumes this same agenda. */
 export function constraintForest<TContext>(context: TContext, grammar: HpsgGrammar<TContext>,
   stagedRules: ReadonlySet<HpsgPhraseRule<TContext>>, native: HpsgSign[], limit: number,
-  prefer: Prefer, orders: WeakMap<HpsgSign, SignAgendaOrder>) {
+  compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>) {
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
     resumptions: 0, deferredConstructions: 0, releasedConstructions: 0, releasedLeaves: 0, retainedValuesAtRelease: 0 };
-  const hashes = new WeakMap<object, number>();
+  const meaningHashes = new NativeRelationAdmissionHash();
   const families: ReturnType<typeof buildFamily>[] = [];
 
   function buildFamily(rule: HpsgPhraseRule<TContext>, ruleIndex: number) {
     const production = rule.restricted!;
     const output: HpsgSign[] = [];
     const features = production.ranking?.memberFeatures(context, native);
-    const nodes: ConstraintNode[] = [], byStart: ConstraintNode[][] = [], byEnd: ConstraintNode[][] = [];
-    const cells = new Map<string, ConstraintNode>(), leaves: ConstraintNode[] = [];
-    const keyOf = (start: number, end: number, active: HpsgActiveConstraint) => start + ":" + end + ":" + active.key;
+    const spanStride = limit + 1;
+    const nodes: ConstraintNode[] = [];
+    const byStart: (ConstraintNode[] | undefined)[] = new Array<ConstraintNode[] | undefined>(spanStride);
+    const byEnd: (ConstraintNode[] | undefined)[] = new Array<ConstraintNode[] | undefined>(spanStride);
+    const cellsBySpan: (Map<string, ConstraintNode> | undefined)[] | undefined =
+      limit <= 256 ? new Array<Map<string, ConstraintNode> | undefined>(spanStride * spanStride) : undefined;
+    const cellsBySpanMap = cellsBySpan ? undefined : new Map<number, Map<string, ConstraintNode>>();
+    const leaves: ConstraintNode[] = [];
+    const getCell = (start: number, end: number, activeKey: string): ConstraintNode | undefined => {
+      const span = start * spanStride + end;
+      const map = cellsBySpan ? cellsBySpan[span] : cellsBySpanMap!.get(span);
+      return map?.get(activeKey);
+    };
+    const setCell = (start: number, end: number, activeKey: string, node: ConstraintNode): void => {
+      const span = start * spanStride + end;
+      let map = cellsBySpan ? cellsBySpan[span] : cellsBySpanMap!.get(span);
+      if (!map) {
+        map = new Map<string, ConstraintNode>();
+        if (cellsBySpan) cellsBySpan[span] = map;
+        else cellsBySpanMap!.set(span, map);
+      }
+      map.set(activeKey, node);
+    };
     const index = (node: ConstraintNode) => {
       nodes.push(node); (byStart[node.start] ??= []).push(node); (byEnd[node.end] ??= []).push(node);
     };
@@ -73,11 +94,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       stats.filteringPairs++;
       const active = production.compose(context, left.active, right.active, left.start, left.end, right.end);
       if (!active) return;
-      const key = keyOf(left.start, right.end, active);
-      let node = cells.get(key);
+      let node = getCell(left.start, right.end, active.key);
       if (!node) {
         node = { id: nodes.length, start: left.start, end: right.end, active, edges: [] };
-        cells.set(key, node); index(node); stats.nodes++;
+        setCell(left.start, right.end, active.key, node); index(node); stats.nodes++;
       }
       node.edges.push({ left, right }); stats.edges++;
     };
@@ -91,11 +111,19 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     const featureBound = (node: ConstraintNode) => production.ranking!.featureBound?.(node.active) ??
       production.ranking!.memberCount(node.active) * features!;
+    const ownedSourceBound = production.ranking?.ownedSourceBound;
+    const isPending = production.ranking?.isPending;
     const roots: ConstraintNode[] = [];
+    const closedRoots: ConstraintNode[] = [];
     let maximumFeatures = 0;
     for (const node of nodes) if (!node.leaf && node.start === 0 && node.end === limit) {
       roots.push(node);
-      if (features !== undefined) maximumFeatures = Math.max(maximumFeatures, featureBound(node));
+      if (isPending?.(node.active)) continue;
+      closedRoots.push(node);
+      if (features !== undefined) {
+        const fb = featureBound(node);
+        if (fb > maximumFeatures) maximumFeatures = fb;
+      }
     }
     if (features !== undefined) { stats.rankEligible++; stats.maximumFeatures = Math.max(stats.maximumFeatures, maximumFeatures); }
     function bound(node: ConstraintNode): { score: number; evidence: number } {
@@ -110,50 +138,148 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       return node.bound = { score, evidence };
     }
-    // Demand the complete alternatives with the greatest semantic feature
-    // bound first. Every derivation edge feeding those roots remains live;
-    // this does not choose a bracketing or discard a lower-scoring proof.
-    let preferred: Set<ConstraintNode> | undefined;
-    const pending: ConstraintNode[] = [];
-    let lowerBoundExists = false;
-    if (features !== undefined) for (const root of roots) {
-      if (featureBound(root) === maximumFeatures) pending.push(root);
-      else lowerBoundExists = true;
+    // Demand the highest-bound complete root tier first, following only
+    // score-optimal edges. Every deferred root and skipped non-optimal edge
+    // remains live for exact release if the top tier does not certify best.
+    interface RootTier { own: number; feat: number; score: number; evidence: number; roots: ConstraintNode[] }
+    const tiers: RootTier[] = [];
+    if (features !== undefined && closedRoots.length) {
+      const scored = closedRoots.map(root => {
+        const b = bound(root);
+        const own = ownedSourceBound?.(root.active);
+        return { root, own: own ?? Infinity, feat: featureBound(root), score: b.score, evidence: b.evidence };
+      });
+      scored.sort((a, b) =>
+        (b.own === a.own ? 0 : b.own > a.own ? 1 : -1) ||
+        (b.feat === a.feat ? 0 : b.feat > a.feat ? 1 : -1) ||
+        (b.score - a.score) ||
+        (a.evidence - b.evidence));
+      for (const item of scored) {
+        const prev = tiers.length ? tiers[tiers.length - 1] : undefined;
+        if (prev && prev.own === item.own && prev.feat === item.feat &&
+            prev.score === item.score && prev.evidence === item.evidence) {
+          prev.roots.push(item.root);
+        } else {
+          tiers.push({ own: item.own, feat: item.feat, score: item.score, evidence: item.evidence, roots: [item.root] });
+        }
+      }
     }
-    if (lowerBoundExists) {
-      preferred = new Set<ConstraintNode>();
+    let preferred: Set<ConstraintNode> | undefined;
+    let skippedOptimalEdge = false;
+    const scoreInc = production.ranking?.scoreIncrement ?? 0;
+    function collectTierNodes(tierRoots: readonly ConstraintNode[], target: Set<ConstraintNode>, optimalEdgesOnly: boolean): void {
+      const pending: ConstraintNode[] = tierRoots.slice();
       while (pending.length) {
         const node = pending.pop()!;
-        if (preferred.has(node)) continue;
-        preferred.add(node);
-        for (const edge of node.edges) { pending.push(edge.left); pending.push(edge.right); }
+        if (target.has(node)) continue;
+        target.add(node);
+        const nodeScore = optimalEdgesOnly ? bound(node).score : -Infinity;
+        for (const edge of node.edges) {
+          if (optimalEdgesOnly && bound(edge.left).score + bound(edge.right).score + scoreInc < nodeScore) {
+            skippedOptimalEdge = true;
+            continue;
+          }
+          pending.push(edge.left);
+          pending.push(edge.right);
+        }
       }
-      stats.goalNodes += preferred.size;
+    }
+    if (features !== undefined && tiers.length) {
+      preferred = new Set<ConstraintNode>();
+      collectTierNodes(tiers[0].roots, preferred, true);
+      if (preferred.size === nodes.length && !skippedOptimalEdge && tiers.length === 1 && closedRoots.length === roots.length) {
+        preferred = undefined;
+      } else {
+        stats.goalNodes += preferred.size;
+      }
     }
     let earliestNative: AgendaOrder | undefined;
     if (features !== undefined) for (const node of leaves) {
       const order = orders.get(node.leaf!)!.first;
       if (!earliestNative || compareAgendaOrder(order, earliestNative) < 0) earliestNative = order;
     }
-    function execute(wanted?: ReadonlySet<ConstraintNode>) {
+    function execute(initialWanted?: Set<ConstraintNode>) {
+      let wanted: Set<ConstraintNode> | undefined = initialWanted;
       const queue: Work[] = [], deferred: Work[] = [];
-      const actualStarts: LiveValue[][] = [], actualEnds: LiveValue[][] = [];
+      const actualStarts: (LiveValue[] | undefined)[] = new Array<LiveValue[] | undefined>(spanStride);
+      const actualEnds: (LiveValue[] | undefined)[] = new Array<LiveValue[] | undefined>(spanStride);
       const deferredLeaves: ConstraintNode[] = [];
-      const meanings = new Map<string, LiveValue[]>();
+      const phraseMeaningCells: (Map<number, LiveValue[]> | undefined)[] | undefined =
+        limit <= 256 ? new Array<Map<number, LiveValue[]> | undefined>(spanStride * spanStride) : undefined;
+      const phraseMeaningMap = phraseMeaningCells ? undefined : new Map<number, Map<number, LiveValue[]>>();
+      const otherMeanings = new Map<string, Map<number, LiveValue[]>>();
       const demanded = new Set<ConstraintNode>(), completed: LiveValue[] = [];
       let lastEvent: AgendaOrder | undefined;
+      interface PendingAcceptState {
+        called: boolean;
+        bucket?: LiveValue[];
+        cell?: Map<number, LiveValue[]>;
+        hash: number;
+        replacement?: LiveValue;
+        replacementIndex: number;
+        order: AgendaOrder | undefined;
+      }
+      const pendingAccept: PendingAcceptState = { called: false, hash: 0, replacementIndex: -1, order: undefined };
+      function resetPendingAccept(state: PendingAcceptState, order: AgendaOrder): void {
+        state.order = order;
+        state.called = false;
+        state.bucket = undefined;
+        state.cell = undefined;
+        state.replacement = undefined;
+        state.replacementIndex = -1;
+      }
+      const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence) => {
+        stats.admissionRequests++;
+        pendingAccept.called = true;
+        const isPhrase = type === "phrase-sign" || HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign");
+        let cell: Map<number, LiveValue[]> | undefined;
+        if (isPhrase) {
+          const spanKey = start * spanStride + end;
+          if (phraseMeaningCells) {
+            cell = phraseMeaningCells[spanKey];
+            if (!cell) phraseMeaningCells[spanKey] = cell = new Map<number, LiveValue[]>();
+          } else {
+            cell = phraseMeaningMap!.get(spanKey);
+            if (!cell) { cell = new Map<number, LiveValue[]>(); phraseMeaningMap!.set(spanKey, cell); }
+          }
+        } else {
+          const cellKey = `${type}:${start}:${end}`;
+          cell = otherMeanings.get(cellKey);
+          if (!cell) { cell = new Map<number, LiveValue[]>(); otherMeanings.set(cellKey, cell); }
+        }
+        const hash = meaningHashes.hash(synsem);
+        const bucket = cell.get(hash);
+        pendingAccept.cell = cell;
+        pendingAccept.hash = hash;
+        pendingAccept.bucket = bucket;
+        pendingAccept.replacement = undefined;
+        pendingAccept.replacementIndex = -1;
+        if (bucket) for (let index = 0; index < bucket.length; index++) {
+          const prior = bucket[index];
+          if (!prior.live || !equalSynsemMeaning(prior.sign.synsem, synsem)) continue;
+          const cmp = compare(type, synsem, consumed, score, evidence, prior.sign);
+          const priorOrder = orders.get(prior.sign);
+          const order = pendingAccept.order!;
+          if (cmp < 0 || cmp === 0 && (!priorOrder || compareAgendaOrder(order, priorOrder.created) >= 0)) {
+            if (priorOrder && compareAgendaOrder(order, priorOrder.first) < 0) priorOrder.first = order;
+            stats.duplicateRefusals++;
+            return false;
+          }
+          pendingAccept.replacement = prior; pendingAccept.replacementIndex = index; break;
+        }
+        return true;
+      };
       function offer(left: LiveValue, right: LiveValue) {
         if (!left.live || !right.live) return;
         stats.actualFilteringPairs++;
         const active = production.compose(context, left.node.active, right.node.active,
           left.sign.span.start, left.sign.span.end, right.sign.span.end);
         if (!active) return;
-        const key = keyOf(left.sign.span.start, right.sign.span.end, active);
-        let node = cells.get(key);
+        let node = getCell(left.sign.span.start, right.sign.span.end, active.key);
         if (!node) {
           if (features !== undefined) throw new Error("Constructive input escaped its declared partial constraint domain");
           node = { id: nodes.length, start: left.sign.span.start, end: right.sign.span.end, active, edges: [] };
-          cells.set(key, node); nodes.push(node); stats.nodes++;
+          setCell(left.sign.span.start, right.sign.span.end, active.key, node); nodes.push(node); stats.nodes++;
         }
         const order = pairAgendaOrder(orders.get(left.sign)!.created, orders.get(right.sign)!.created, ruleIndex);
         if (wanted && !wanted.has(node)) {
@@ -166,17 +292,52 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       function admit(value: LiveValue) {
         const { start, end } = value.sign.span;
-        for (const prior of actualEnds[start] ?? []) offer(prior, value);
-        for (const following of actualStarts[end] ?? []) offer(value, following);
-        (actualStarts[start] ??= []).push(value); (actualEnds[end] ??= []).push(value);
+        const priors = actualEnds[start];
+        if (priors) for (let i = 0; i < priors.length; i++) offer(priors[i], value);
+        const followings = actualStarts[end];
+        if (followings) for (let i = 0; i < followings.length; i++) offer(value, followings[i]);
+        const startsBucket = actualStarts[start];
+        if (startsBucket) startsBucket.push(value); else actualStarts[start] = [value];
+        const endsBucket = actualEnds[end];
+        if (endsBucket) endsBucket.push(value); else actualEnds[end] = [value];
       }
       for (const node of leaves) {
         if (wanted && !wanted.has(node)) deferredLeaves.push(node);
         else admit({ sign: node.leaf!, node, live: true, slot: -1 });
       }
+      function expand(nextRoots: readonly ConstraintNode[], optimalEdgesOnly: boolean) {
+        if (!wanted) return;
+        const priorSize = wanted.size;
+        collectTierNodes(nextRoots, wanted, optimalEdgesOnly);
+        if (wanted.size === priorSize) return;
+        stats.resumptions++; stats.retainedValuesAtRelease += output.length;
+        lastEvent = undefined;
+        let keptWork = 0;
+        for (let i = 0; i < deferred.length; i++) {
+          const work = deferred[i];
+          if (wanted.has(work.node)) {
+            push(queue, work); stats.queuedConstructions++; stats.releasedConstructions++;
+          } else {
+            deferred[keptWork++] = work;
+          }
+        }
+        deferred.length = keptWork;
+        let keptLeaves = 0;
+        const toAdmit: ConstraintNode[] = [];
+        for (let i = 0; i < deferredLeaves.length; i++) {
+          const leaf = deferredLeaves[i];
+          if (wanted.has(leaf)) toAdmit.push(leaf);
+          else deferredLeaves[keptLeaves++] = leaf;
+        }
+        deferredLeaves.length = keptLeaves;
+        for (const leaf of toAdmit) {
+          admit({ sign: leaf.leaf!, node: leaf, live: true, slot: -1 }); stats.releasedLeaves++;
+        }
+      }
       function release() {
         if (!wanted) return;
         wanted = undefined;
+        skippedOptimalEdge = false;
         stats.resumptions++; stats.retainedValuesAtRelease += output.length;
         // Release the retained original obligations, including those before the
         // demanded frontier. Accepted values and their actual daughter objects
@@ -199,39 +360,30 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         lastEvent = work.order;
         if (!demanded.has(work.node)) { demanded.add(work.node); stats.demandedNodes++; }
         stats.constructivePairs++;
-        let bucket: LiveValue[] | undefined, key = "", replacement: LiveValue | undefined, replacementIndex = -1;
-        const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence) => {
-          stats.admissionRequests++;
-          const packed = HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign") ? "phrase-sign" : type;
-          key = packed + ":" + start + ":" + end + ":" + hashStructuredValue(synsem, hashes);
-          bucket = meanings.get(key); replacement = undefined; replacementIndex = -1;
-          if (bucket) for (let index = 0; index < bucket.length; index++) {
-            const prior = bucket[index];
-            if (!prior.live || !equalStructuredValues(prior.sign.synsem, synsem)) continue;
-            if (!prefer(type, synsem, consumed, score, evidence, prior.sign)) { stats.duplicateRefusals++; return false; }
-            replacement = prior; replacementIndex = index; break;
-          }
-          return true;
-        };
+        resetPendingAccept(pendingAccept, work.order);
         const sign = rule.combine(context, work.left.sign, work.right.sign, accept);
         if (!sign) { stats.rejected++; return undefined; }
-        if (!key && !accept(sign.type, sign.span.start, sign.span.end, sign.synsem,
+        if (!pendingAccept.called && !accept(sign.type, sign.span.start, sign.span.end, sign.synsem,
             sign.consumedTokenIndices.length, sign.score, sign.evidence.length)) return undefined;
-        const value = { sign, node: work.node, live: true, slot: replacement ? replacement.slot : output.length };
-        orders.set(sign, { created: work.order, first: replacement ? orders.get(replacement.sign)!.first : work.order });
+        const replacement = pendingAccept.replacement;
+        const value: LiveValue = { sign, node: work.node, live: true, slot: replacement ? replacement.slot : output.length };
+        const priorFirst = replacement ? orders.get(replacement.sign)!.first : undefined;
+        const firstOrder = priorFirst && compareAgendaOrder(priorFirst, work.order) <= 0 ? priorFirst : work.order;
+        orders.set(sign, { created: work.order, first: firstOrder });
         if (replacement) {
           replacement.live = false;
           output[value.slot] = sign;
-          bucket![replacementIndex] = value;
+          pendingAccept.bucket![pendingAccept.replacementIndex] = value;
         } else {
           output.push(sign); stats.accepted++;
-          if (bucket) bucket.push(value); else meanings.set(key, [value]);
+          if (pendingAccept.bucket) pendingAccept.bucket.push(value); else pendingAccept.cell!.set(pendingAccept.hash, [value]);
         }
         if (sign.span.start === 0 && sign.span.end === limit) completed.push(value);
         admit(value);
         return value;
       }
-      function certified(dominates: (upper: HpsgUnpackBound) => boolean): boolean {
+      function certified(dominates: (upper: HpsgUnpackBound) => boolean,
+        canStop?: (ownedSourceUpper: number | undefined) => boolean): boolean {
         if (features === undefined) return !queue.length && !wanted;
         let first = queue[0]?.order ?? earliestNative!;
         // An earlier full semantic slot may still receive a better derivation.
@@ -243,37 +395,74 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           const earlier = orders.get(sign)!.first;
           if (compareAgendaOrder(earlier, first) < 0) first = earlier;
         }
-        for (const node of roots) {
-          // Once this demanded domain is exhausted it has no unseen values.
-          // Excluded roots retain a conservative priority before every phrase.
-          if (!queue.length && (!wanted || wanted.has(node))) continue;
-          const priority = wanted && !wanted.has(node) ? earliestNative! : first;
-          if (!dominates({ features: featureBound(node), maximumFeatures, ...bound(node), first: priority })) return false;
+        for (const node of closedRoots) {
+          const own = ownedSourceBound?.(node.active);
+          const feat = featureBound(node);
+          const b = bound(node);
+          const isDemanded = !wanted || wanted.has(node);
+          // Once this demanded domain is exhausted it has no unseen optimal-edge values.
+          // Any skipped non-optimal edge inside wanted has score <= b.score - 1.
+          if (isDemanded) {
+            if (queue.length && !dominates({ ownedSource: own, features: feat, maximumFeatures, ...b, first }))
+              return false;
+            if (skippedOptimalEdge && wanted && !dominates({
+              ownedSource: own, features: feat, maximumFeatures, score: b.score - 1, evidence: 0, first: earliestNative!
+            })) return false;
+            continue;
+          }
+          if (!dominates({ ownedSource: own, features: feat, maximumFeatures, ...b, first: earliestNative! })) return false;
+        }
+        if (maximumFeatures === Infinity) {
+          // A general-family certificate must hold for the final original-order
+          // fold, after every requested construction has settled. Include all
+          // undemanded roots and any demanded root still owing skipped edges.
+          if (queue.length) return false;
+          let remaining = false, sourceUpper: number | undefined = -Infinity;
+          if (wanted) for (const node of closedRoots) {
+            if (wanted.has(node) && !skippedOptimalEdge) continue;
+            remaining = true;
+            const own = ownedSourceBound?.(node.active);
+            if (sourceUpper !== undefined)
+              sourceUpper = own === undefined ? undefined : Math.max(sourceUpper, own);
+          }
+          if (remaining && !canStop?.(sourceUpper)) return false;
         }
         stats.skippedRootDomains += roots.length;
         return true;
       }
       return {
-        selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean) {
+        selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean,
+        canStop?: (ownedSourceUpper: number | undefined) => boolean) {
           let check = true;
           while (queue.length) {
-            if (check && certified(dominates)) return true;
+            if (check && certified(dominates, canStop)) return true;
             check = false;
             const value = step();
             if (value && value.sign.span.start === 0 && value.sign.span.end === limit) { visit(value.sign); check = true; }
           }
-          return certified(dominates);
+          return certified(dominates, canStop);
         },
+        expand,
         release,
         all() { while (queue.length) step(); }
       };
     }
     const agenda = execute(preferred);
     return { output,
-      selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean) {
-        if (!agenda.selectComplete(visit, dominates)) {
-          agenda.release(); agenda.selectComplete(visit, dominates);
+      selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean,
+        canStop?: (ownedSourceUpper: number | undefined) => boolean) {
+        if (agenda.selectComplete(visit, dominates, canStop)) return;
+        // Incrementally expand remaining tiers before falling back to full release.
+        for (let t = 1; t < tiers.length; t++) {
+          const tier = tiers[t];
+          const own = tier.own === Infinity ? undefined : tier.own;
+          if (dominates({ ownedSource: own, features: tier.feat, maximumFeatures,
+              score: tier.score, evidence: tier.evidence, first: earliestNative! })) break;
+          agenda.expand(tier.roots, true);
+          if (agenda.selectComplete(visit, dominates, canStop)) return;
         }
+        agenda.release();
+        agenda.selectComplete(visit, dominates, canStop);
       },
       all() { agenda.release(); agenda.all(); }
     };
@@ -288,8 +477,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       for (const family of families) for (const sign of family.output) values.push(sign);
       return values;
     },
-    selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean) {
-      for (const family of families) family.selectComplete(visit, dominates);
+    selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean,
+        canStop?: (ownedSourceUpper: number | undefined) => boolean) {
+      for (const family of families) family.selectComplete(visit, dominates,
+        upper => families.length === 1 && Boolean(canStop?.(upper)));
     },
     all() { for (const family of families) family.all(); }
   };

@@ -848,6 +848,57 @@ for (const sourceRule of ADVICE_RULES.rules) {
   }
 }
 
+// A successful matcher must see at least one of these predicate lemmas.
+// An unrestricted branch keeps its rule available for every composed program.
+function requiredAdviceLemmas(matcher: AdviceMatcher): readonly string[] | undefined {
+  if ("frame" in matcher) return matcher.frame.predicateLemmas;
+  if ("normalizedTexts" in matcher) return matcher.normalizedTexts.indexOf("") >= 0 ? undefined : [];
+  if ("allOf" in matcher) {
+    let required: readonly string[] | undefined;
+    for (const child of matcher.allOf) {
+      const keys = requiredAdviceLemmas(child);
+      if (keys && (!required || keys.length < required.length)) required = keys;
+    }
+    return required;
+  }
+  if ("anyOf" in matcher) {
+    const keys = new Set<string>();
+    for (const child of matcher.anyOf) {
+      const branch = requiredAdviceLemmas(child);
+      if (!branch) return undefined;
+      for (const key of branch) keys.add(key);
+    }
+    return [...keys];
+  }
+  return undefined;
+}
+
+interface ComposedAdviceRuleGroup {
+  rules: AdviceCodingRule[];
+  byLemma: Map<string, number>;
+  fallback: number;
+}
+
+function compileComposedAdviceRules(rules: readonly AdviceCodingRule[]): ComposedAdviceRuleGroup[] {
+  const groups: ComposedAdviceRuleGroup[] = [];
+  for (const rule of rules) {
+    if (!adviceMatcherRequiresComposedFrames(rule.matcher)) continue;
+    let group = groups[groups.length - 1];
+    if (!group || group.rules.length === 32) {
+      group = { rules: [], byLemma: new Map(), fallback: 0 };
+      groups.push(group);
+    }
+    const bit = 1 << group.rules.length;
+    group.rules.push(rule);
+    const keys = requiredAdviceLemmas(rule.matcher);
+    if (!keys) group.fallback |= bit;
+    else for (const key of keys) group.byLemma.set(key, (group.byLemma.get(key) ?? 0) | bit);
+  }
+  return groups;
+}
+
+const COMPOSED_ADVICE_GROUPS = compileComposedAdviceRules(ADDITIONAL_INSTRUCTION_RULES);
+
 function frameHasArgConcept(frame: AdviceFrame, matcher: AdviceArgConceptMatcher): boolean {
   for (const arg of frame.args) {
     if (matcher.role && arg.role !== matcher.role) {
@@ -1150,15 +1201,24 @@ function adviceMatcherRequiresComposedFrames(matcher: AdviceMatcher): boolean {
 export function matchComposedAdviceCodings(
   frames: readonly AdviceFrame[], locale?: string
 ): AdditionalInstructionDefinition[] {
-  if (!frames.length) return [];
-  return ADDITIONAL_INSTRUCTION_RULES
-    .filter((rule) => adviceMatcherRequiresComposedFrames(rule.matcher) &&
-      matchesAdviceMatcher(frames, "", rule.matcher, undefined, locale))
-    .map((rule) => ({
-      ...rule.definition,
-      coding: rule.definition.coding ? { ...rule.definition.coding } : undefined,
-      i18n: rule.definition.i18n ? { ...rule.definition.i18n } : undefined
-    }));
+  const result: AdditionalInstructionDefinition[] = [];
+  if (!frames.length) return result;
+  for (const group of COMPOSED_ADVICE_GROUPS) {
+    let mask = group.fallback;
+    for (const frame of frames) mask |= group.byLemma.get(frame.predicate.lemma) ?? 0;
+    while (mask) {
+      const bit = mask & -mask;
+      mask ^= bit;
+      const rule = group.rules[31 - Math.clz32(bit)];
+      if (!matchesAdviceMatcher(frames, "", rule.matcher, undefined, locale)) continue;
+      result.push({
+        ...rule.definition,
+        coding: rule.definition.coding ? { ...rule.definition.coding } : undefined,
+        i18n: rule.definition.i18n ? { ...rule.definition.i18n } : undefined
+      });
+    }
+  }
+  return result;
 }
 
 /** A rule may be licensed by an exact lexical constituent OR composed frames.

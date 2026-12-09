@@ -7,7 +7,7 @@ import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenActionDose } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { equalStructuredValues } from "../stable-structure";
-import { equalNativeRelationMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
+import { equalNativeRelationMeaning, equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { Token } from "../parser-state";
 import {
@@ -24,6 +24,19 @@ export interface HpsgChartContext {
   tokens: Token[];
 }
 
+interface LiveDaughter {
+  agendaIndex: number;
+  sign?: HpsgSign;
+}
+
+export interface HpsgLexicalClosure<TContext> {
+  rule: HpsgPhraseRule<TContext>;
+  apply(modifiers: readonly LiveDaughter[], lexicalEnd: number,
+    starting: (start: number) => readonly LiveDaughter[] | undefined,
+    ending: (end: number) => readonly LiveDaughter[] | undefined,
+    offer: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined): void;
+}
+
 export interface HpsgChartOptions {
   limit?: number;
 }
@@ -37,7 +50,9 @@ function tokenSpanLength(sign: HpsgSign): number {
   return Math.max(0, sign.span.end - sign.span.start);
 }
 
-function ownedClinicalSourceRanges(sign: HpsgSign): Array<{ start: number; end: number }> {
+export function ownedClinicalSourceRanges(
+  sign: HpsgSign, includeIntrinsicHeads = true
+): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
   const collect = (synsem: HpsgSynsem) => {
     const scheduleRanges = synsem.head.schedule?.sourceRanges;
@@ -59,7 +74,7 @@ function ownedClinicalSourceRanges(sign: HpsgSign): Array<{ start: number; end: 
     // administration supplies the primary slots. Lexical Site tokens alone do
     // not prove that their meaning survived in this selected constituent.
     for (const action of valence.instructionActions ?? []) {
-      const headRange = intrinsicActionDirective(action)?.head;
+      const headRange = includeIntrinsicHeads ? intrinsicActionDirective(action)?.head : undefined;
       if (headRange) ranges.push(headRange);
       for (const argument of action.args) {
         if (argument.role === AdviceArgumentRole.Site && argument.span)
@@ -103,7 +118,7 @@ function ownedClinicalSourceRanges(sign: HpsgSign): Array<{ start: number; end: 
   return ranges;
 }
 
-function sourceLength(ranges: Array<{ start: number; end: number }>, tokens: readonly Token[]): number {
+export function sourceLength(ranges: Array<{ start: number; end: number }>, tokens: readonly Token[]): number {
   if (!ranges.length) return 0;
   // Compare owned lexical source, excluding spaces between daughter tokens.
   // A compound alias cannot gain meaning merely by spanning their whitespace.
@@ -212,6 +227,49 @@ function completesCompetingActivity(sign: HpsgSign, other: HpsgSign): boolean {
     competing(event.source, event.daughters[0].relation, event.owner, event.daughters[0])));
 }
 
+/** A binary procedural conjunction can realize the same verb at both heads.
+ * Prefer the reading that binds both actual Method and WITH daughters when
+ * its rival has those same lexical occurrences and leaves a binding open. */
+function groundsCoordinatedDaughters(sign: HpsgSign, other: HpsgSign): boolean {
+  const a = sign.synsem, b = other.synsem;
+  const method = a.head.method, rivalMethod = b.head.method;
+  if (method?.headClass !== "procedure" || method.sourceRanges?.length !== 2 ||
+      rivalMethod && (rivalMethod.verb !== method.verb || rivalMethod.headClass !== method.headClass) ||
+      a.head.dose !== b.head.dose || a.head.route !== b.head.route || a.head.schedule !== b.head.schedule ||
+      a.valence.site !== b.valence.site || a.valence.prn !== b.valence.prn ||
+      a.cont.condition !== b.cont.condition || a.cont.clinicalAdjunct !== b.cont.clinicalAdjunct) return false;
+
+  const frames = a.valence.instructionActions, rivals = b.valence.instructionActions;
+  const links = a.valence.instructionCoordinations, otherLinks = b.valence.instructionCoordinations;
+  const events = a.cont.eventSelections, otherEvents = b.cont.eventSelections;
+  if (frames?.length !== 2 || rivals?.length !== 2 || links?.length !== 1 || otherLinks?.length !== 1 ||
+      events?.length !== 2 || otherEvents?.length !== 2) return false;
+  const link = links[0], rivalLink = otherLinks[0];
+  if (link.coordination !== "conjunction" || rivalLink.coordination !== link.coordination ||
+      link.implicit !== rivalLink.implicit || link.sourceRange.start !== rivalLink.sourceRange.start ||
+      link.sourceRange.end !== rivalLink.sourceRange.end) return false;
+
+  let improves = false;
+  for (let i = 0; i < frames.length; i++) {
+    const origin = selectedActionOrigin(frames[i]), head = intrinsicActionDirective(origin)?.head;
+    const range = method.sourceRanges[i], side = i === 0 ? "left" : "right";
+    if (!head || range.start !== head.start || range.end !== head.end ||
+        origin !== selectedActionOrigin(rivals[i]) || origin !== selectedActionOrigin(link[side]) ||
+        origin !== selectedActionOrigin(rivalLink[side])) return false;
+    const event = events[i], rival = otherEvents[i], daughter = event.daughters[0];
+    if (event.owner !== frames[i] || event.daughters.length !== 1 || rival.daughters.length !== 1 ||
+        daughter !== rival.daughters[0] || daughter.relation !== "with" ||
+        (daughter.nominal.kind !== "substance" && daughter.nominal.kind !== "material" &&
+         daughter.nominal.kind !== "opaque") ||
+        event.representation !== "instruction" || rival.representation !== event.representation ||
+        event.arguments?.length !== 1 || rival.arguments?.length !== 1 ||
+        event.arguments[0] !== rival.arguments[0] || frames[i].args.indexOf(event.arguments[0]) < 0 ||
+        rival.owner && selectedActionOrigin(rival.owner) !== origin) return false;
+    if (!rival.owner || !rivalMethod || !selectedActionOwnsMethod(rivals[i], rivalMethod)) improves = true;
+  }
+  return improves;
+}
+
 function openSelection(sign: HpsgSign): boolean {
   return Boolean(sign.synsem.cont.coordinationMarker || sign.synsem.cont.utterance?.pending || hasOpenInstructionDirective(sign.synsem) || hasOpenInstructionRelation(sign.synsem) || sign.synsem.valence.opaqueInstruction || sign.synsem.valence.instructionCondition || sign.synsem.valence.instructionSiteEllipsis || sign.synsem.valence.site?.lateralComplementRequired ||
     sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
@@ -284,6 +342,11 @@ function isBetterSign(
   const candidateBoundDose = Boolean(candidate.synsem.head.dose?.actionBinding);
   const bestBoundDose = Boolean(best.synsem.head.dose?.actionBinding);
   if (candidateBoundDose !== bestBoundDose) return candidateBoundDose;
+  if (candidate.synsem.head.method?.sourceRanges || best.synsem.head.method?.sourceRanges) {
+    const closes = groundsCoordinatedDaughters(candidate, best);
+    const otherCloses = groundsCoordinatedDaughters(best, candidate);
+    if (closes !== otherCloses) return closes;
+  }
   if (candidate.score !== best.score) {
     return candidate.score > best.score;
   }
@@ -321,6 +384,30 @@ function isBetterDerivation(
   return candidateSpecific && !existingSpecific;
 }
 
+function compareDerivation(
+  type: HpsgType, synsem: HpsgSynsem, consumedTokenCount: number,
+  score: number, evidenceCount: number, existing: HpsgSign
+): number {
+  const candidateOpenDose = hasOpenActionDose(synsem), existingOpenDose = hasOpenActionDose(existing.synsem);
+  if (candidateOpenDose !== existingOpenDose) return candidateOpenDose ? -1 : 1;
+  const candidateScopes = synsem.nonlocal?.scopeRequirements?.length ?? 0;
+  const existingScopes = existing.synsem.nonlocal?.scopeRequirements?.length ?? 0;
+  if (candidateScopes !== existingScopes) return candidateScopes < existingScopes ? 1 : -1;
+  if (consumedTokenCount !== existing.consumedTokenIndices.length) {
+    return consumedTokenCount > existing.consumedTokenIndices.length ? 1 : -1;
+  }
+  if (score !== existing.score) {
+    return score > existing.score ? 1 : -1;
+  }
+  if (evidenceCount !== existing.evidence.length) {
+    return evidenceCount < existing.evidence.length ? 1 : -1;
+  }
+  const candidateSpecific = type !== "clause-sign" && type !== "phrase-sign";
+  const existingSpecific = existing.type !== "clause-sign" && existing.type !== "phrase-sign";
+  if (candidateSpecific !== existingSpecific) return candidateSpecific ? 1 : -1;
+  return 0;
+}
+
 interface ChartEntry {
   /** Replaced entries remain lightweight index tombstones, without retaining a feature DAG. */
   sign?: HpsgSign;
@@ -335,13 +422,14 @@ interface DaughterRetrieval<TContext> {
   position: number;
   left?: (sign: HpsgSign) => boolean;
   right?: (sign: HpsgSign) => boolean;
-  byStart: Map<number, ChartEntry[]>;
-  byEnd: Map<number, ChartEntry[]>;
+  byStart: (ChartEntry[] | undefined)[];
+  byEnd: (ChartEntry[] | undefined)[];
 }
 
 type ChartCell = ChartEntry[] | Map<number, ChartEntry[]>;
 
 interface ChartAdmission {
+  phraseSpan: number;
   key: string;
   flat: boolean;
   indexed?: Map<number, ChartEntry[]>;
@@ -351,10 +439,254 @@ interface ChartAdmission {
   replacement: number;
 }
 
+function promoteBucketToHash(
+  bucket: ChartEntry[],
+  meaningHashes: NativeRelationAdmissionHash,
+  phraseSpan: number,
+  flatPhraseCells: (ChartEntry[] | Map<number, ChartEntry[]> | undefined)[] | undefined,
+  phraseCellsMap: Map<number, ChartEntry[] | Map<number, ChartEntry[]>> | undefined,
+  cells: Map<string, ChartEntry[] | Map<number, ChartEntry[]>>,
+  key: string
+): void {
+  const byMeaning = new Map<number, ChartEntry[]>();
+  for (const member of bucket) {
+    addToIndex(byMeaning, meaningHashes.hash(member.sign!.synsem), member);
+  }
+  if (phraseSpan >= 0) {
+    if (flatPhraseCells) flatPhraseCells[phraseSpan] = byMeaning;
+    else phraseCellsMap!.set(phraseSpan, byMeaning);
+  } else cells.set(key, byMeaning);
+}
+
+function populateUnparsedGaps(
+  lexicalCoverage: Uint8Array,
+  limit: number,
+  nextAfterUnparsed: Map<number, number>,
+  beforeUnparsed: Map<number, number>
+): void {
+  for (let index = 0; index < limit;) {
+    if (lexicalCoverage[index]) { index++; continue; }
+    const start = index;
+    while (index < limit && !lexicalCoverage[index]) index++;
+    if (start > 0 && index < limit) {
+      nextAfterUnparsed.set(start, index);
+      beforeUnparsed.set(index, start);
+    }
+  }
+}
+
+function applyChartLexicalClosure<TContext extends HpsgChartContext>(
+  modifiers: ChartEntry[],
+  lexicalClosure: HpsgLexicalClosure<TContext>,
+  daughterRetrievals: DaughterRetrieval<TContext>[],
+  agenda: ChartEntry[],
+  byStart: (ChartEntry[] | undefined)[],
+  byEnd: (ChartEntry[] | undefined)[],
+  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
+): void {
+  const rule = lexicalClosure.rule;
+  const retrievals = daughterRetrievals.filter(retrieval => retrieval.rule === rule);
+  if (!retrievals.length) return;
+  let visited: WeakMap<HpsgSign, Set<HpsgSign>> | undefined;
+  lexicalClosure.apply(modifiers, agenda.length, pos => byStart[pos], pos => byEnd[pos], (left, right) => {
+    const partners = visited?.get(left);
+    if (partners?.has(right)) return undefined;
+    if (partners) partners.add(right);
+    else (visited ??= new WeakMap()).set(left, new Set([right]));
+    const prior = agenda.length;
+    combineRule(rule, left, right);
+    return agenda.length > prior ? agenda[prior].sign : undefined;
+  });
+  const advancedPairs = visited;
+  if (advancedPairs) {
+    // Only this parse's registered Event retrieval advances these pairs.
+    // A replacement is a new daughter and receives its normal visit.
+    const advanced: HpsgPhraseRule<TContext> = { ...rule, combine(ctx, left, right, accept) {
+      if (!advancedPairs.get(left)?.has(right)) return rule.combine(ctx, left, right, accept);
+      return undefined;
+    } };
+    for (const retrieval of retrievals) retrieval.rule = advanced;
+  }
+}
+
+function fulfillSelectedDaughterRequests<TContext extends HpsgChartContext>(
+  current: ChartEntry,
+  currentSign: HpsgSign,
+  requests: readonly { owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number }[],
+  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
+): void {
+  for (let i = 0; i < requests.length; i++) {
+    const request = requests[i];
+    if (request.owner.sign && request.owner.slot >= 0 && request.owner.agendaIndex < current.agendaIndex &&
+        request.end === currentSign.span.end)
+      combineRule(request.rule, request.owner.sign, currentSign);
+  }
+}
+
+function registerSelectedDaughterRequests<TContext extends HpsgChartContext>(
+  context: TContext,
+  current: ChartEntry,
+  currentSign: HpsgSign,
+  selectedRules: readonly HpsgPhraseRule<TContext>[],
+  requestedDaughters: Map<number, { owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number }[]>,
+  byStart: (ChartEntry[] | undefined)[],
+  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
+): void {
+  for (let r = 0; r < selectedRules.length; r++) {
+    const rule = selectedRules[r];
+    if (!typeMatches(currentSign.type, rule.left)) continue;
+    const spans = rule.selectedDaughters!(context, currentSign);
+    for (let s = 0; s < spans.length; s++) {
+      const span = spans[s];
+      const earlier = byStart[span.start];
+      if (earlier) for (let d = 0; d < earlier.length; d++) {
+        const daughter = earlier[d];
+        if (daughter.sign && daughter.slot >= 0 && daughter.agendaIndex < current.agendaIndex &&
+            daughter.sign.span.end === span.end)
+          combineRule(rule, currentSign, daughter.sign);
+      }
+      const request = { owner: current, rule, end: span.end };
+      const bucket = requestedDaughters.get(span.start);
+      if (bucket) bucket.push(request);
+      else requestedDaughters.set(span.start, [request]);
+    }
+  }
+}
+
+function addToIndex(index: Map<number, ChartEntry[]>, key: number, entry: ChartEntry): void {
+  const bucket = index.get(key);
+  if (bucket) bucket.push(entry);
+  else index.set(key, [entry]);
+}
+
+function addToSpanIndex(index: (ChartEntry[] | undefined)[], pos: number, entry: ChartEntry): void {
+  const bucket = index[pos];
+  if (bucket) bucket.push(entry);
+  else index[pos] = [entry];
+}
+
+function combineAdjacentMulti<TContext extends HpsgChartContext>(
+  cursors: { retrieval: DaughterRetrieval<TContext>; entries: ChartEntry[]; index: number; limit: number }[],
+  currentAgenda: number,
+  currentSign: HpsgSign,
+  neighborsOnLeft: boolean,
+  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
+): void {
+  for (;;) {
+    let next: ChartEntry | undefined;
+    for (const cursor of cursors) {
+      while (cursor.index < cursor.limit) {
+        const entry = cursor.entries[cursor.index];
+        if (entry.sign && entry.slot >= 0 &&
+            (neighborsOnLeft ? entry.rightVisitedUntil : entry.leftVisitedUntil) <= currentAgenda) break;
+        cursor.index++;
+      }
+      const entry = cursor.index < cursor.limit ? cursor.entries[cursor.index] : undefined;
+      if (entry && (!next || entry.agendaIndex < next.agendaIndex)) next = entry;
+    }
+    if (!next) break;
+    const neighbor = next.sign!;
+    let priorRule = -1;
+    // Cursors retain declaration order. Union alternatives offer a given
+    // pair only once per rule, without changing neighbor or rule priority.
+    for (const cursor of cursors) {
+      if (cursor.index >= cursor.limit || cursor.entries[cursor.index] !== next) continue;
+      cursor.index++;
+      if (cursor.retrieval.position === priorRule) continue;
+      priorRule = cursor.retrieval.position;
+      if (neighborsOnLeft) combineRule(cursor.retrieval.rule, neighbor, currentSign);
+      else combineRule(cursor.retrieval.rule, currentSign, neighbor);
+    }
+  }
+}
+
+function selectStagedBest<TContext extends HpsgChartContext>(
+  context: TContext,
+  grammar: HpsgGrammar<TContext>,
+  stagedRules: ReadonlySet<HpsgPhraseRule<TContext>>,
+  signs: HpsgSign[],
+  limit: number,
+  orders: WeakMap<HpsgSign, SignAgendaOrder>,
+  ownedSource: (sign: HpsgSign) => number
+): HpsgChartParseResult {
+  let best: HpsgSign | undefined;
+  const visited: HpsgSign[] = [];
+  const visit = (sign: HpsgSign) => {
+    visited.push(sign);
+    if (isBetterSign(sign, best, ownedSource) || best && !isBetterSign(best, sign, ownedSource) &&
+        compareAgendaOrder(orders.get(sign)!.first, orders.get(best)!.first) < 0) best = sign;
+  };
+  for (const sign of signs) visit(sign);
+  const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders);
+  let sourceUpper: number | undefined;
+  const complete = (sign: HpsgSign) => sign.span.start === 0 && sign.span.end === limit &&
+    sign.consumedTokenIndices.length === limit && !openSelection(sign) &&
+    !hasOpenActionDose(sign.synsem) && !sign.synsem.nonlocal?.scopeRequirements?.length;
+  forest.selectComplete(visit, upper => {
+    if (!best || !complete(best) || !best.synsem.cont.utterance ||
+        best.synsem.cont.eventSelections?.length) return false;
+    const bestOwned = ownedSource(best);
+    if (upper.ownedSource !== undefined) {
+      if (bestOwned > upper.ownedSource) return true;
+      if (bestOwned < upper.ownedSource) return false;
+    } else {
+      if (sourceUpper === undefined) {
+        // A later native condition can own the hull of several selected daughters.
+        // Unknown primitive ownership is bounded by the actual context tokens,
+        // independently of which ranges are already owned before construction.
+        const first = context.tokens[0], last = context.tokens[limit - 1];
+        sourceUpper = first && last ? sourceLength([
+          { start: first.sourceStart, end: last.sourceEnd }
+        ], context.tokens) : 0;
+      }
+      if (bestOwned !== sourceUpper) return false;
+    }
+    if (best.synsem.head.method || best.synsem.head.dose) return false;
+    const features = countSynsemFeatures(best);
+    if (features > upper.maximumFeatures) return false;
+    if (features !== upper.features) return features > upper.features;
+    if (best.score !== upper.score) return best.score > upper.score;
+    if (best.evidence.length !== upper.evidence) return best.evidence.length < upper.evidence;
+    return compareAgendaOrder(orders.get(best)!.first, upper.first) <= 0;
+  }, unseenOwnedSource => {
+    if (unseenOwnedSource === undefined) return false;
+    // In the general family, the original-order fold must depend only on
+    // retained signs that beat every unseen domain. The earlier Activity
+    // exception cannot defeat a higher sign with no selected Events.
+    let higher = false;
+    for (const sign of visited) if (complete(sign) && ownedSource(sign) > unseenOwnedSource) {
+      higher = true;
+      if (sign.synsem.cont.eventSelections?.length) return false;
+      // Packing may move an equal SYNSEM to an earlier semantic slot. Only
+      // ranges present in that SYNSEM prove the equal derivation also exceeds
+      // the unseen bound; private intrinsic Action heads cannot supply this proof.
+      if (!(sourceLength(ownedClinicalSourceRanges(sign, false), sign.tokens) > unseenOwnedSource)) return false;
+    }
+    return higher;
+  });
+  if (!best || !complete(best)) {
+    forest.all();
+    for (const sign of forest.output) visit(sign);
+  }
+
+  // Packing can discover an earlier equal-meaning derivation while a later
+  // domain is demanded. Apply the original rank in semantic-slot order once
+  // the requested domains have settled.
+  visited.sort((a, b) => compareAgendaOrder(orders.get(a)!.first, orders.get(b)!.first));
+  best = undefined;
+  for (const sign of visited) if (isBetterSign(sign, best, ownedSource)) best = sign;
+  const result: HpsgChartParseResult = {
+    get signs() { forest.all(); return signs.concat(forest.output)
+      .sort((a, b) => compareAgendaOrder(orders.get(a)!.first, orders.get(b)!.first)); }, best
+  };
+  return result;
+}
+
 export function parseHpsgChart<TContext extends HpsgChartContext>(
   context: TContext,
   grammar: HpsgGrammar<TContext>,
-  options: HpsgChartOptions = {}
+  options: HpsgChartOptions = {},
+  lexicalClosure?: HpsgLexicalClosure<TContext>
 ): HpsgChartParseResult {
   const limit = options.limit ?? context.tokens.length;
   const signs: HpsgSign[] = [];
@@ -364,20 +696,26 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   let recordingOrder = true;
   let lexicalOrder = 0, processing: HpsgSign | undefined, processingPhase = 0, processingSerial = 0;
   let lastOrder: AgendaOrder | undefined;
+  const spanStride = limit + 1;
+  const flatPhraseCells: (ChartCell | undefined)[] | undefined =
+    limit <= 256 ? new Array<ChartCell | undefined>(spanStride * spanStride) : undefined;
+  const phraseCellsMap = flatPhraseCells ? undefined : new Map<number, ChartCell>();
   const cells = new Map<string, ChartCell>();
   // Selected typed daughters are immutable; their hashes live only for this parse.
   const meaningHashes = new NativeRelationAdmissionHash();
   const agenda: ChartEntry[] = [];
   let agendaCursor = 0;
-  const byStart = new Map<number, ChartEntry[]>();
-  const byEnd = new Map<number, ChartEntry[]>();
+  let modifiers: ChartEntry[] | undefined;
+  const byStart: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
+  const byEnd: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
   const adjacentRules = grammar.phraseRules.filter(rule => !rule.selectedDaughters && !rule.acrossUnparsed);
   const daughterRetrievals: DaughterRetrieval<TContext>[] = [];
   for (let position = 0; position < adjacentRules.length; position++) {
     const rule = adjacentRules[position];
     for (const keys of rule.daughterKeys ?? [{}]) daughterRetrievals.push({
       rule, position, left: keys.left, right: keys.right,
-      byStart: new Map(), byEnd: new Map()
+      byStart: new Array<ChartEntry[] | undefined>(spanStride),
+      byEnd: new Array<ChartEntry[] | undefined>(spanStride)
     });
   }
   const selectedRules = grammar.phraseRules.filter(rule => rule.selectedDaughters);
@@ -389,25 +727,18 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number;
   }[]>();
 
-  function chartKey(type: HpsgType, start: number, end: number): string {
-    const packedType = HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign") ? "phrase-sign" : type;
-    return `${packedType}|${start}|${end}`;
-  }
-
-  const addToIndex = (index: Map<number, ChartEntry[]>, key: number, entry: ChartEntry) => {
-    const bucket = index.get(key);
-    if (bucket) bucket.push(entry);
-    else index.set(key, [entry]);
-  };
-
   const prepareEnqueue = (
     type: HpsgType, start: number, end: number, synsem: HpsgSynsem,
     consumedTokenCount: number, score: number, evidenceCount: number,
     nativeRelations?: HpsgInstructionRelationView
   ): ChartAdmission | undefined => {
     if (end > limit || start < 0 || end <= start) return undefined;
-    const key = chartKey(type, start, end);
-    const cell = cells.get(key);
+    const isPhrase = type === "phrase-sign" || HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign");
+    const phraseSpan = isPhrase ? start * spanStride + end : -1;
+    const key = isPhrase ? "" : `${type}|${start}|${end}`;
+    const cell = isPhrase
+      ? (flatPhraseCells ? flatPhraseCells[phraseSpan] : phraseCellsMap!.get(phraseSpan))
+      : cells.get(key);
     const flat = Array.isArray(cell);
     const indexed = flat ? undefined : cell;
     const hash = indexed ? meaningHashes.hash(synsem) : 0;
@@ -421,7 +752,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         const existing = bucket[index], existingSign = existing.sign;
         if (!existingSign || !(nativeRelations
           ? equalNativeRelationMeaning(existingSign.synsem, synsem, nativeRelations)
-          : equalStructuredValues(existingSign.synsem, synsem))) continue;
+          : equalSynsemMeaning(existingSign.synsem, synsem))) continue;
         if (!isBetterDerivation(type, synsem, consumedTokenCount, score, evidenceCount, existingSign)) return undefined;
         slot = existing.slot;
         replacement = index;
@@ -429,14 +760,14 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       }
     }
 
-    return { key, flat, indexed, hash, bucket, slot, replacement };
+    return { phraseSpan, key, flat, indexed, hash, bucket, slot, replacement };
   };
 
   const enqueue = (sign: HpsgSign, prepared?: ChartAdmission, created?: AgendaOrder): void => {
     const admission = prepared ?? prepareEnqueue(sign.type, sign.span.start, sign.span.end, sign.synsem,
       sign.consumedTokenIndices.length, sign.score, sign.evidence.length);
     if (!admission) return;
-    const { key, flat, indexed, hash, bucket, slot, replacement } = admission;
+    const { phraseSpan, key, flat, indexed, hash, bucket, slot, replacement } = admission;
     if (recordingOrder) {
       created ??= { kind: "lexical", index: lexicalOrder++ };
       if (lastOrder && compareAgendaOrder(created, lastOrder) < 0)
@@ -457,7 +788,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     signs[slot] = sign;
     if (!bucket) {
       if (indexed) indexed.set(hash, [entry]);
-      else cells.set(key, [entry]);
+      else if (phraseSpan >= 0) {
+        if (flatPhraseCells) flatPhraseCells[phraseSpan] = [entry];
+        else phraseCellsMap!.set(phraseSpan, [entry]);
+      } else cells.set(key, [entry]);
     } else if (replacement >= 0) {
       bucket[replacement] = entry;
     } else {
@@ -465,24 +799,20 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       // Small cells are cheaper to compare directly than to recursively hash.
       // Keep at most seven meanings flat; wider cells use exact hash buckets.
       if (flat && bucket.length === 8) {
-        const byMeaning = new Map<number, ChartEntry[]>();
-        for (const member of bucket) {
-          addToIndex(byMeaning, meaningHashes.hash(member.sign!.synsem), member);
-        }
-        cells.set(key, byMeaning);
+        promoteBucketToHash(bucket, meaningHashes, phraseSpan, flatPhraseCells, phraseCellsMap, cells, key);
       }
     }
     agenda.push(entry);
-    addToIndex(byStart, sign.span.start, entry);
-    addToIndex(byEnd, sign.span.end, entry);
+    addToSpanIndex(byStart, sign.span.start, entry);
+    addToSpanIndex(byEnd, sign.span.end, entry);
     // These lists index actual live daughter references, not constructed
     // meanings or semantic decisions. Replacements leave the same tombstones
     // as the ordinary boundary index; unknown rule keys remain unrestricted.
     for (const retrieval of daughterRetrievals) {
       if (typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
-        addToIndex(retrieval.byEnd, sign.span.end, entry);
+        addToSpanIndex(retrieval.byEnd, sign.span.end, entry);
       if (typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
-        addToIndex(retrieval.byStart, sign.span.start, entry);
+        addToSpanIndex(retrieval.byStart, sign.span.start, entry);
     }
   };
 
@@ -495,6 +825,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         const sign = matches[matchIndex];
         enqueue(sign);
         const syntax = sign.synsem.cont.eventSyntax;
+        if (syntax?.kind === "modifier" && !syntax.article && lexicalClosure &&
+            agenda.length && agenda[agenda.length - 1].sign === sign)
+          (modifiers ??= []).push(agenda[agenda.length - 1]);
         const openCandidate = hasOpenInstructionDirective(sign.synsem) || sign.synsem.valence.site?.lateralComplementRequired || syntax?.kind === "modifier" ||
           syntax?.kind === "nominal" && syntax.nominal.kind === "opaque";
         if (lexicalCoverage && !openCandidate)
@@ -514,15 +847,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // An open directive or opaque nominal/modifier has no selected governor yet
   // and does not close its source. The partial construction may retain that
   // source as unconsumed evidence; a closed lexical daughter prevents a gap.
-  if (lexicalCoverage) for (let index = 0; index < limit;) {
-    if (lexicalCoverage[index]) { index++; continue; }
-    const start = index;
-    while (index < limit && !lexicalCoverage[index]) index++;
-    if (start > 0 && index < limit) {
-      nextAfterUnparsed.set(start, index);
-      beforeUnparsed.set(index, start);
-    }
-  }
+  if (lexicalCoverage) populateUnparsedGaps(lexicalCoverage, limit, nextAfterUnparsed, beforeUnparsed);
 
   // One synchronous pending insertion reuses the exact packing decision. It
   // holds no second meaning index and is discarded if materialization fails.
@@ -562,44 +887,42 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     const cursors: { retrieval: DaughterRetrieval<TContext>; entries: ChartEntry[]; index: number; limit: number }[] = [];
     // Snapshot each eligible boundary bucket before constructing a mother,
     // exactly as the original neighbor traversal snapshots its length.
-    for (const retrieval of daughterRetrievals) {
+    const boundary = neighborsOnLeft ? currentSign.span.start : currentSign.span.end;
+    for (let i = 0; i < daughterRetrievals.length; i++) {
+      const retrieval = daughterRetrievals[i];
       const requiredType = neighborsOnLeft ? retrieval.rule.right : retrieval.rule.left;
       const requiredKey = neighborsOnLeft ? retrieval.right : retrieval.left;
       if (!typeMatches(currentSign.type, requiredType) || requiredKey && !requiredKey(currentSign)) continue;
-      const entries = neighborsOnLeft ? retrieval.byEnd.get(currentSign.span.start)
-        : retrieval.byStart.get(currentSign.span.end);
+      const entries = neighborsOnLeft ? retrieval.byEnd[boundary] : retrieval.byStart[boundary];
       if (entries?.length) cursors.push({ retrieval, entries, index: 0, limit: entries.length });
     }
-    for (;;) {
-      let next: ChartEntry | undefined;
-      for (const cursor of cursors) {
-        while (cursor.index < cursor.limit) {
-          const entry = cursor.entries[cursor.index];
-          if (entry.sign && entry.slot >= 0 &&
-              (neighborsOnLeft ? entry.rightVisitedUntil : entry.leftVisitedUntil) <= current.agendaIndex) break;
-          cursor.index++;
-        }
-        const entry = cursor.index < cursor.limit ? cursor.entries[cursor.index] : undefined;
-        if (entry && (!next || entry.agendaIndex < next.agendaIndex)) next = entry;
+    if (!cursors.length) return;
+    if (cursors.length === 1) {
+      const { retrieval, entries, limit: entryLimit } = cursors[0];
+      const rule = retrieval.rule;
+      const currentAgenda = current.agendaIndex;
+      for (let i = 0; i < entryLimit; i++) {
+        const entry = entries[i];
+        const neighbor = entry.sign;
+        if (!neighbor || entry.slot < 0 ||
+            (neighborsOnLeft ? entry.rightVisitedUntil : entry.leftVisitedUntil) > currentAgenda) continue;
+        if (neighborsOnLeft) combineRule(rule, neighbor, currentSign);
+        else combineRule(rule, currentSign, neighbor);
       }
-      if (!next) break;
-      const neighbor = next.sign!;
-      let priorRule = -1;
-      // Cursors retain declaration order. Union alternatives offer a given
-      // pair only once per rule, without changing neighbor or rule priority.
-      for (const cursor of cursors) {
-        if (cursor.index >= cursor.limit || cursor.entries[cursor.index] !== next) continue;
-        cursor.index++;
-        if (cursor.retrieval.position === priorRule) continue;
-        priorRule = cursor.retrieval.position;
-        if (neighborsOnLeft) combineRule(cursor.retrieval.rule, neighbor, currentSign);
-        else combineRule(cursor.retrieval.rule, currentSign, neighbor);
-      }
+      return;
     }
+    combineAdjacentMulti(cursors, current.agendaIndex, currentSign, neighborsOnLeft, combineRule);
   };
+
+  if (modifiers && lexicalClosure && !recordingOrder) {
+    applyChartLexicalClosure(modifiers, lexicalClosure, daughterRetrievals, agenda, byStart, byEnd, combineRule);
+  }
 
   // Every admitted live mother must be visited. Exact semantic packing handles
   // repeated derivations; pending distinct meanings cannot be discarded.
+  const hasSelectedRules = selectedRules.length > 0;
+  const hasPriorGaps = beforeUnparsed.size > 0;
+  const hasFollowingGaps = nextAfterUnparsed.size > 0;
   while (agendaCursor < agenda.length) {
     const current = agenda[agendaCursor++], currentSign = current.sign;
     if (current.slot < 0 || !currentSign) continue;
@@ -608,27 +931,13 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     // A selected head requests an exact daughter span once. Later daughters
     // satisfy the indexed request; earlier daughters are already in the chart.
     // All licensed mothers re-enter this same agenda and compete normally.
-    const requests = requestedDaughters.get(currentSign.span.start);
-    if (requests) for (const request of requests) {
-      if (request.owner.sign && request.owner.slot >= 0 && request.owner.agendaIndex < current.agendaIndex &&
-          request.end === currentSign.span.end)
-        combineRule(request.rule, request.owner.sign, currentSign);
+    if (requestedDaughters.size) {
+      const requests = requestedDaughters.get(currentSign.span.start);
+      if (requests) fulfillSelectedDaughterRequests(current, currentSign, requests, combineRule);
     }
     processingPhase = 1;
-    for (const rule of selectedRules) {
-      if (!typeMatches(currentSign.type, rule.left)) continue;
-      for (const span of rule.selectedDaughters!(context, currentSign)) {
-        const earlier = byStart.get(span.start);
-        if (earlier) for (const daughter of earlier) {
-          if (daughter.sign && daughter.slot >= 0 && daughter.agendaIndex < current.agendaIndex &&
-              daughter.sign.span.end === span.end)
-            combineRule(rule, currentSign, daughter.sign);
-        }
-        const request = { owner: current, rule, end: span.end };
-        const bucket = requestedDaughters.get(span.start);
-        if (bucket) bucket.push(request);
-        else requestedDaughters.set(span.start, [request]);
-      }
+    if (hasSelectedRules) {
+      registerSelectedDaughterRequests(context, current, currentSign, selectedRules, requestedDaughters, byStart, combineRule);
     }
 
     // Both directions see pairs. Keep the first visit, including its order.
@@ -639,24 +948,28 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     combineAdjacent(current, currentSign, true);
 
     processingPhase = 3;
-    const priorBoundary = beforeUnparsed.get(currentSign.span.start);
-    const prior = priorBoundary === undefined ? undefined : byEnd.get(priorBoundary);
-    if (prior) for (let index = 0, count = prior.length; index < count; index++) {
-      const neighbor = prior[index];
-      if (neighbor.sign && neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
-        combinePair(neighbor.sign, currentSign, partialRules);
+    if (hasPriorGaps) {
+      const priorBoundary = beforeUnparsed.get(currentSign.span.start);
+      const prior = priorBoundary === undefined ? undefined : byEnd[priorBoundary];
+      if (prior) for (let index = 0, count = prior.length; index < count; index++) {
+        const neighbor = prior[index];
+        if (neighbor.sign && neighbor.slot >= 0 && neighbor.rightVisitedUntil <= current.agendaIndex)
+          combinePair(neighbor.sign, currentSign, partialRules);
+      }
     }
 
     processingPhase = 4;
     current.rightVisitedUntil = agenda.length;
     combineAdjacent(current, currentSign, false);
     processingPhase = 5;
-    const followingBoundary = nextAfterUnparsed.get(currentSign.span.end);
-    const following = followingBoundary === undefined ? undefined : byStart.get(followingBoundary);
-    if (following) for (let index = 0, count = following.length; index < count; index++) {
-      const neighbor = following[index];
-      if (neighbor.sign && neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
-        combinePair(currentSign, neighbor.sign, partialRules);
+    if (hasFollowingGaps) {
+      const followingBoundary = nextAfterUnparsed.get(currentSign.span.end);
+      const following = followingBoundary === undefined ? undefined : byStart[followingBoundary];
+      if (following) for (let index = 0, count = following.length; index < count; index++) {
+        const neighbor = following[index];
+        if (neighbor.sign && neighbor.slot >= 0 && neighbor.leftVisitedUntil <= current.agendaIndex)
+          combinePair(currentSign, neighbor.sign, partialRules);
+      }
     }
   }
 
@@ -675,57 +988,5 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     for (const sign of signs) if (isBetterSign(sign, best, ownedSource)) best = sign;
     return { signs, best };
   }
-  const visited: HpsgSign[] = [];
-  const visit = (sign: HpsgSign) => {
-    visited.push(sign);
-    if (isBetterSign(sign, best, ownedSource) || best && !isBetterSign(best, sign, ownedSource) &&
-        compareAgendaOrder(orders.get(sign)!.first, orders.get(best)!.first) < 0) best = sign;
-  };
-  for (const sign of signs) visit(sign);
-  const forest = constraintForest(context, grammar, stagedRules, signs, limit, isBetterDerivation, orders);
-  let sourceUpper: number | undefined;
-  const complete = (sign: HpsgSign) => sign.span.start === 0 && sign.span.end === limit &&
-    sign.consumedTokenIndices.length === limit && !openSelection(sign) &&
-    !hasOpenActionDose(sign.synsem) && !sign.synsem.nonlocal?.scopeRequirements?.length;
-  forest.selectComplete(visit, upper => {
-    if (!best || !complete(best) || !best.synsem.cont.utterance ||
-        best.synsem.cont.eventSelections?.length || best.synsem.head.method || best.synsem.head.dose) return false;
-    if (sourceUpper === undefined) {
-      const sourceEnvelope: Array<{ start: number; end: number }> = [];
-      for (const sign of signs) {
-        sourceEnvelope.push(...ownedClinicalSourceRanges(sign));
-        // The elementary family can share existing lexical Schedule evidence.
-        for (const evidence of sign.evidence) if (evidence.scheduleFields?.length) {
-          let first = Infinity, last = -1;
-          for (const index of evidence.tokenIndices) { first = Math.min(first, index); last = Math.max(last, index); }
-          if (context.tokens[first] && context.tokens[last]) sourceEnvelope.push({
-            start: context.tokens[first].sourceStart, end: context.tokens[last].sourceEnd });
-        }
-      }
-      sourceUpper = sourceLength(sourceEnvelope, context.tokens);
-    }
-    if (ownedSource(best) !== sourceUpper) return false;
-    const features = countSynsemFeatures(best);
-    if (features > upper.maximumFeatures) return false;
-    if (features !== upper.features) return features > upper.features;
-    if (best.score !== upper.score) return best.score > upper.score;
-    if (best.evidence.length !== upper.evidence) return best.evidence.length < upper.evidence;
-    return compareAgendaOrder(orders.get(best)!.first, upper.first) <= 0;
-  });
-  if (!best || !complete(best)) {
-    forest.all();
-    for (const sign of forest.output) visit(sign);
-  }
-
-  // Packing can discover an earlier equal-meaning derivation while a later
-  // domain is demanded. Apply the original rank in semantic-slot order once
-  // the requested domains have settled.
-  visited.sort((a, b) => compareAgendaOrder(orders.get(a)!.first, orders.get(b)!.first));
-  best = undefined;
-  for (const sign of visited) if (isBetterSign(sign, best, ownedSource)) best = sign;
-  const result: HpsgChartParseResult = {
-    get signs() { forest.all(); return signs.concat(forest.output)
-      .sort((a, b) => compareAgendaOrder(orders.get(a)!.first, orders.get(b)!.first)); }, best
-  };
-  return result;
+  return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource);
 }

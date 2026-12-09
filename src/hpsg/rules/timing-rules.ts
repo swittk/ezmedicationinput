@@ -1,3 +1,4 @@
+import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
   eventOffsetQuantityAt, isEventOffsetBoundLead, eventOffsetMinutes, type EventOffsetQuantity } from "../event-lexicon";
@@ -531,7 +532,7 @@ interface CadenceNominal {
   schedule: HpsgScheduleFeature;
   rule: string;
   score: number;
-  scheduleDefault?: HpsgSign["evidence"][number]["scheduleDefault"];
+  dailyFrequencyDefault?: true;
   countedIntervalStart?: number;
   /** The cadence head still selects its actual event nominal in the chart. */
   eventStart?: number;
@@ -553,7 +554,7 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
       schedule: buildPeriodScheduleFeature(1, directUnit, DAYPART_INTERVAL_TOKENS.get(quantityLower)),
       rule: "hpsg.lex.schedule.separatedInterval",
       score: 9,
-      scheduleDefault: directUnit === FhirPeriodUnit.Day ? "daily-frequency" : undefined
+      dailyFrequencyDefault: directUnit === FhirPeriodUnit.Day ? true : undefined
     };
   }
   const unitSurface = quantityTokenAvailable(context, start + 2)
@@ -628,8 +629,10 @@ function cadenceSigns(tokens: readonly Token[], start: number, nominal: CadenceN
   if (!nominal) return [];
   const sign = lexicalSign({
     type: "schedule-sign", rule: nominal.rule, tokens: tokens.slice(start, nominal.end),
-    synsem: { head: { schedule: nominal.schedule }, valence: {}, cont: { clauseKind: "administration" } },
-    scheduleDefault: nominal.scheduleDefault, score: nominal.score
+    synsem: { head: { schedule: nominal.schedule },
+      valence: nominal.dailyFrequencyDefault ? { temporal: { dailyFrequencyDefault: true } } : {},
+      cont: { clauseKind: "administration" } },
+    score: nominal.score
   });
   if (nominal.countedIntervalStart !== undefined) sign.ownedScheduleDaughterStart = nominal.countedIntervalStart;
   return [sign];
@@ -1400,10 +1403,9 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
                 dayOfWeek: [weeklyWeekday]
               }
             },
-            valence: {},
+            valence: { temporal: { weeklySelectorFrequency: true } },
             cont: { clauseKind: "administration" }
           },
-          scheduleDefault: "weekday-recurrence",
           score: 18
         })
       ];
@@ -1844,8 +1846,11 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
       end: start + 2, dayOfWeek: [nextDay], rule: "hpsg.lex.schedule.distributiveWeekday", score: 16
     };
   }
-  const hyphenParts = firstLower.split("-");
-  let listParts = hyphenParts.length > 2 ? hyphenParts : undefined;
+  const dash = firstLower.indexOf("-");
+  let listParts: string[] | undefined;
+  if (dash >= 0) {
+    if (firstLower.indexOf("-", dash + 1) >= 0) listParts = firstLower.split("-");
+  }
   if (!listParts) {
     for (const separator of COMPACT_LIST_SEPARATORS) {
       if (separator && firstLower.indexOf(separator) >= 0) {
@@ -1855,15 +1860,23 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
     }
   }
   if (listParts && listParts.length > 1) {
-    const days = listParts.map(dayFromSurface);
-    if (days.every(Boolean)) return { end: start + 1, dayOfWeek: days as FhirDayOfWeek[],
+    const days: FhirDayOfWeek[] = [];
+    let allDays = true;
+    for (let i = 0; i < listParts.length; i++) {
+      const day = dayFromSurface(listParts[i]);
+      if (!day) { allDays = false; break; }
+      days.push(day);
+    }
+    if (allDays) return { end: start + 1, dayOfWeek: days,
       rule: "hpsg.lex.schedule.dayList.compact", score: 13 };
   }
-  const compactRange = firstLower.match(/^(.+)-(.+)$/);
-  if (compactRange) {
-    const firstDay = dayFromSurface(compactRange[1]), lastDay = dayFromSurface(compactRange[2]);
-    if (firstDay && lastDay) return { end: start + 1, dayOfWeek: expandDayRange(firstDay, lastDay),
-      rule: "hpsg.lex.schedule.dayRange.compact", score: 20 };
+  if (dash > 0 && dash < firstLower.length - 1) {
+    const lastDash = firstLower.lastIndexOf("-");
+    if (lastDash > 0 && lastDash < firstLower.length - 1) {
+      const firstDay = dayFromSurface(firstLower.slice(0, lastDash)), lastDay = dayFromSurface(firstLower.slice(lastDash + 1));
+      if (firstDay && lastDay) return { end: start + 1, dayOfWeek: expandDayRange(firstDay, lastDay),
+        rule: "hpsg.lex.schedule.dayRange.compact", score: 20 };
+    }
   }
   const firstDay = dayFromSurface(firstLower);
   const second = quantityTokenAvailable(context, start + 2) ? context.tokens[start + 2] : undefined;
@@ -2215,6 +2228,8 @@ function nextDayScheduleSign(context: HpsgClauseContext, start: number): HpsgSig
   });
 }
 
+const COMPACT_DURATION = new RegExp(stockLetterClass(String.raw`^[x*]([0-9]+(?:\.[0-9]+)?)([\p{L}-]+)$`), "u");
+
 function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const header = treatmentRelativePeriodHeaderAt(context.tokens, start);
   if (!header) return undefined;
@@ -2287,7 +2302,7 @@ export function durationNominalAt(
     start + 1, compactPrefixed.value, courseDurationUnit(compactPrefixed.unitSurface),
     "hpsg.lex.schedule.duration.compactQuantity", 20
   );
-  const compact = lower.match(/^[x*]([0-9]+(?:\.[0-9]+)?)([\p{L}-]+)$/u);
+  const compact = lower.match(COMPACT_DURATION);
   if (compact) return make(
     start + 1, Number(compact[1]), courseDurationUnit(compact[2]),
     "hpsg.lex.schedule.duration.compact", 8

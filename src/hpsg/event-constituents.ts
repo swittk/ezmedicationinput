@@ -1,3 +1,5 @@
+import type { HpsgLexicalClosure } from "./chart";
+import { equalStructuredValues } from "../stable-structure";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirPeriodUnit,
   type AdviceArgument, type AdviceFrame, type CanonicalAdditionalInstructionExpr, type CanonicalActivityTimingExpr,
@@ -99,6 +101,8 @@ export interface HpsgEventSelection {
   start: number;
   end: number;
   source: TextRange;
+  /** Authored text of this actual Event daughter, independent of diagnostic evidence. */
+  sourceText: string;
   daughters: readonly HpsgEventComplement[];
   /** Each alternative head selects the whole conjunctive nominal daughter. */
   alternativeDaughters?: readonly (readonly HpsgEventComplement[])[];
@@ -166,12 +170,56 @@ function nominalSpecificity(context: HpsgClauseContext, start: number, end: numb
   return selected && selected !== resolveMedicationInstructionConcept(canonical) ? 4 : fallback;
 }
 
+/** A governed registered material has one authored argument at its exact
+ * source. Bind that selected argument only after the actual WITH daughter
+ * licenses the relation; open lexical nominal alternatives remain untouched. */
+function governedMaterialNominal(
+  context: HpsgClauseContext, nominal: HpsgEventNominal
+): HpsgEventNominal {
+  const argument = nominal.argument;
+  if (context.options?.instructionConceptMap || context.options?.instructionActionMap ||
+      (nominal.kind !== "substance" && nominal.kind !== "material") ||
+      !argument?.conceptId || argument.quantity || nominal.event || nominal.temporalActivity ||
+      nominal.action || nominal.actionSynsem || nominal.adjuncts || nominal.locations ||
+      nominal.administrationRange || nominal.siteValence ||
+      argument.relation !== undefined && argument.relation !== AdviceRelation.With) return nominal;
+  const range = sourceRange(context, nominal.start, nominal.end);
+  if (argument.span && (argument.span.start !== range.start || argument.span.end !== range.end)) return nominal;
+  let selected: AdviceArgument | undefined;
+  const fields = Object.keys(argument) as (keyof AdviceArgument)[];
+  for (const frame of getProceduralFrames(context)) for (const candidate of frame.args) {
+    if (candidate.role !== argument.role || candidate.conceptId !== argument.conceptId ||
+        candidate.relation !== AdviceRelation.With ||
+        candidate.span?.start !== range.start || candidate.span.end !== range.end) continue;
+    let equal = true;
+    const candidateFields = Object.keys(candidate) as (keyof AdviceArgument)[];
+    for (const field of fields) {
+      if (field !== "relation" && field !== "span" &&
+          (!Object.prototype.hasOwnProperty.call(candidate, field) ||
+           !equalStructuredValues(argument[field], candidate[field]))) { equal = false; break; }
+    }
+    if (!equal) continue;
+    for (const field of candidateFields) {
+      if (field !== "relation" && field !== "span" &&
+          !Object.prototype.hasOwnProperty.call(argument, field)) { equal = false; break; }
+    }
+    if (!equal) continue;
+    if (selected && selected !== candidate) return nominal;
+    selected = candidate;
+  }
+  if (!selected) return nominal;
+  const specificity = nominalSpecificity(context, nominal.start, nominal.end, 3);
+  return argument === selected && nominal.specificity === specificity
+    ? nominal : { ...nominal, argument: selected, specificity };
+}
+
 /** WITHOUT licenses the advice lexicon's negative meal nominal, while a
  * positive event keeps its ordinary scheduling/material interpretation. This
  * headed construction retains the entire selected compound and caller entry. */
 function governedEventNominal(
   context: HpsgClauseContext, nominal: HpsgEventNominal, relation: EventRelation | undefined
 ): HpsgEventNominal {
+  if (relation === "with") return governedMaterialNominal(context, nominal);
   if (relation !== "without" || nominal.kind !== "event" ||
       nominalSpecificity(context, nominal.start, nominal.end, 2) === 4) return nominal;
   const text = source(context, nominal.start, nominal.end);
@@ -498,7 +546,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
           daughter.nominal.adjuncts?.length) ||
         daughter.nominal.kind === "opaque" && daughter.nominal.adjuncts?.length) &&
       (daughter.relation === "before" || daughter.relation === "after"))) return [{
-    role: AdviceArgumentRole.Time, text: source(context, selection.start, selection.end),
+    role: AdviceArgumentRole.Time, text: selection.sourceText,
     authoredPhrase: true, span: selection.source
   }];
   if (daughters.some(daughter => !daughter.nominal.argument)) {
@@ -538,7 +586,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
       }
       // Unlike a shared nominal, independently authored alternatives cannot be
       // flattened into simultaneous action arguments. Keep the complete phrase.
-      return [{ role: AdviceArgumentRole.Time, text: source(context, selection.start, selection.end),
+      return [{ role: AdviceArgumentRole.Time, text: selection.sourceText,
         authoredPhrase: true, span: selection.source }];
     }
     const materialRelations = daughters.every(daughter => daughter.relation === "with" || daughter.relation === "without");
@@ -575,7 +623,7 @@ function instructionForSelectedNominal(
 }
 
 function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSelection): CanonicalAdditionalInstructionExpr {
-  const text = source(context, selection.start, selection.end);
+  const text = selection.sourceText;
   const registered = registeredRelationInstruction(context, selection);
   if (registered) return registered;
   const daughters = selection.daughters;
@@ -641,7 +689,7 @@ function localTimingArguments(context: HpsgClauseContext, selection: HpsgEventSe
   if (selection.daughters.some(daughter => daughter.quantity) ||
       selection.coordination === "disjunction" &&
       !selection.daughters.every(daughter => daughter.relation === first.relation)) {
-    return [{ role: AdviceArgumentRole.Time, text: source(context, selection.start, selection.end),
+    return [{ role: AdviceArgumentRole.Time, text: selection.sourceText,
       authoredPhrase: true, span: selection.source }];
   }
   if (selection.coordination === "disjunction") return [{
@@ -667,7 +715,7 @@ function eventInstruction(context: HpsgClauseContext, selection: HpsgEventSelect
   const instruction = registered ?? nominalInstruction(context, { ...selection, arguments: arguments_ });
   return { ...instruction, evidence: [{
     rule: "hpsg.cx.event." + selection.kind, lexicalCategory: "instruction",
-    spans: [{ ...selection.source, text: source(context, selection.start, selection.end) }]
+    spans: [{ ...selection.source, text: selection.sourceText }]
   }] };
 }
 
@@ -809,7 +857,20 @@ function selection(context: HpsgClauseContext, start: number, end: number,
     };
   }
   return { kind, start, end, daughters: selected, source: sourceRange(context, start, end),
+    sourceText: source(context, start, end),
     ...(coordination ? { coordination } : {}) };
+}
+/** An actual regimen Time slot selects a complete registered Event nominal.
+ * This closes only that lexical operand; it does not admit a free bare Event. */
+export function selectedRegimenEventNominal(
+  context: HpsgClauseContext, start: number, end: number, timing: EventTiming
+): HpsgSynsem | undefined {
+  const nominal = eventNominalCandidates(context, start).find(value =>
+    value.end === end && value.event?.timing === timing);
+  if (!nominal) return undefined;
+  return selectionSynsem(context, selection(context, start, end,
+    [{ start, end, nominal, connector: "", ...eventTimingNominalFacts(timing).bare ? { bare: true as const } : {} }],
+    "complement"));
 }
 function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean {
   // A registered action may fill a temporal activity argument. WITHOUT keeps
@@ -863,17 +924,17 @@ function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEvent
       span: sourceRange(context, nominal.start, end), components } };
 }
 
-/** All alternatives live in the main chart. Head/complement, coordinator/tail,
- * and shared-relation constructions produce actual typed daughter graphs. */
-export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
-  id: "hpsg.cx.event.constituents",
-  daughterKeys: [{ left: sign => Boolean(sign.synsem.cont.eventSyntax) }],
-  combine(context, left, right, acceptMother) {
-    const l = left.synsem.cont.eventSyntax, r = right.synsem.cont.eventSyntax;
+function combineEventLeftWithClinicalRight(
+  context: HpsgClauseContext,
+  left: HpsgSign,
+  right: HpsgSign,
+  l: HpsgEventSyntax,
+  acceptMother?: HpsgMotherAcceptance
+): HpsgSign | undefined {
     // A selected procedural location completes its activity nominal. Anatomical
     // administration sites retain their independent site valence.
     const site = right.synsem.valence.site;
-    if (l && !r && site?.range &&
+    if (site?.range &&
         site.range.end === context.tokens[right.span.end - 1].sourceEnd &&
         !right.synsem.valence.instructions?.length && !right.synsem.valence.patientInstruction &&
         !right.synsem.valence.instructionActions?.length &&
@@ -940,7 +1001,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     }
     // A selected unheaded Amount is an administration endpoint, not an opaque
     // Activity name. Retain that actual constituent; do not invent an Action.
-    if (!r && l?.kind === "head" && l.heads.length === 1 &&
+    if (l.kind === "head" && l.heads.length === 1 &&
         (l.heads[0].relation === "before" || l.heads[0].relation === "after") &&
         !l.heads[0].quantity && !l.heads[0].recurring && !l.heads[0].cadence &&
         right.synsem.head.dose && !right.synsem.head.dose.actionBinding &&
@@ -984,9 +1045,9 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     // BEFORE/AFTER can select an already completed action constituent. Its
     // method, Amount, Site and Time remain inside that actual event daughter;
     // only the governing event phrase participates in the outer administration.
-    if (!r && (l?.kind === "head" && l.heads.length === 1 &&
+    if ((l.kind === "head" && l.heads.length === 1 &&
         (l.heads[0].relation === "before" || l.heads[0].relation === "after" || l.heads[0].relation === "without") ||
-        l?.kind === "connector") &&
+        l.kind === "connector") &&
         right.synsem.valence.instructionActions?.length === 1 &&
         !right.synsem.cont.utterance?.pending &&
         !right.synsem.valence.instructionCondition && !right.synsem.valence.opaqueInstruction &&
@@ -1077,8 +1138,16 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       const activity = directive?.activityForm === "nonfinite" ||
         directive?.activityForm === "dual-use" && !independent;
       const without = l.kind === "head" && l.heads[0].relation === "without";
+      // A bare Activity's selected external Event cannot prove that this
+      // nominal already owns the following regimen tail. Its lexical head
+      // remains complete; measured or locally qualified Actions keep their
+      // actual argument licenses and the independent Event stays available.
+      const externalActivityEvent = activity && !measured && !targeted && !origin.args.length &&
+        origin.span.end < range.end && right.synsem.cont.eventSelections?.some(event =>
+          event.owner === action && origin.span.end <= event.source.start && event.source.end === range.end &&
+          event.arguments?.length && event.arguments.every(argument => action.args.indexOf(argument) >= 0));
       if ((without || l.kind === "connector" ? activity : action.polarity !== AdvicePolarity.Negate) &&
-          (!coordination || clockCoordination) &&
+          (!coordination || clockCoordination) && !(externalActivityEvent && (without || l.kind === "connector")) &&
           action.span.start === range.start && completeEnd && completeSource && ownsAuthoredSite) {
         const text = source(context, right.span.start, right.span.end);
         let args = action.args;
@@ -1124,13 +1193,18 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         const directive = intrinsicActionDirective(completed), lexicalHead = directive?.head;
         const declared = directive?.activityForm
           ? frameActionDefinition(completed, context.options)?.argumentParserConfig?.implicitMatchedConcept : undefined;
-        const concept = lexicalHead && lexicalHead.start === range.start &&
+        // The complete selected Action can also be an exact registered Activity
+        // nominal. Retain that declared concept alongside its actual inner valence.
+        const registered = resolveMedicationInstructionConcept(text, context.options);
+        const registeredActivity = registered?.role === AdviceArgumentRole.Activity ? registered : undefined;
+        const concept = registeredActivity ?? (lexicalHead && lexicalHead.start === range.start &&
           args.every(argument => argument.role === AdviceArgumentRole.Time)
           ? resolveMedicationInstructionConcept(declared ??
-            context.state.input.slice(lexicalHead.start, lexicalHead.end), context.options) : undefined;
-        const argument: AdviceArgument = concept?.role === AdviceArgumentRole.Activity && lexicalHead
+            context.state.input.slice(lexicalHead.start, lexicalHead.end), context.options) : undefined);
+        const conceptRange = registeredActivity ? range : lexicalHead;
+        const argument: AdviceArgument = concept?.role === AdviceArgumentRole.Activity && conceptRange
           ? { ...argumentFromConceptDefinition(concept,
-              context.state.input.slice(lexicalHead.start, lexicalHead.end)), span: lexicalHead }
+              context.state.input.slice(conceptRange.start, conceptRange.end)), span: conceptRange }
           : { role: AdviceArgumentRole.Activity, text, span: range };
         // A registered head retains its identity with complete selected Time
         // daughters. Those arguments remain advice, not a bare Activity schedule.
@@ -1139,7 +1213,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           right.tokens.every(token => token.sourceEnd <= lexicalHead.end || args.some(argument =>
             argument.span && argument.span.start <= token.sourceStart && token.sourceEnd <= argument.span.end));
         const temporalActivity = concept?.role === AdviceArgumentRole.Activity &&
-          (lexicalHead?.end === range.end && !args.length || completeLocalTimes)
+          (registeredActivity || lexicalHead?.end === range.end && !args.length || completeLocalTimes)
           ? { text: concept.display, i18n: concept.i18n,
               coding: concept.coding ?? concept.externalCodings?.[0] ?? medicationInstructionConceptCodings(concept)[0] }
           : undefined;
@@ -1159,7 +1233,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     // A neutral temporal governor selects the actual weekday Calendar. Keep
     // the Calendar SYNSEM; the complete daughter then fills an Action's Time.
     const calendar = right.synsem, calendarConstraints = calendar.valence.temporal?.constraints;
-    if (l?.kind === "head" && l.heads.length === 1 && !r &&
+    if (l.kind === "head" && l.heads.length === 1 &&
         l.heads[0].argumentRelation === AdviceRelation.On && !l.heads[0].relation &&
         !l.heads[0].quantity && !l.heads[0].cadence && !l.heads[0].recurring &&
         !l.heads[0].nominalRelation && !l.heads[0].unresolved &&
@@ -1195,7 +1269,17 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
           rule: "hpsg.cx.calendar.governor", tokenIndices: consumedTokenIndices
         }], score: left.score + right.score + 1 };
     }
-    if (!l || !r) return undefined;
+    return undefined;
+}
+
+function combineEventNonHeadNominal(
+  context: HpsgClauseContext,
+  left: HpsgSign,
+  right: HpsgSign,
+  l: HpsgEventSyntax,
+  r: HpsgEventSyntax,
+  acceptMother?: HpsgMotherAcceptance
+): HpsgSign | undefined {
     // A registered Activity noun selects a complete registered product nominal.
     // The noun daughter owns internal anatomy/route words before the temporal
     // governor closes the Activity; they are not outer medication complements.
@@ -1323,24 +1407,6 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         selection: { ...r.selection, start: left.span.start,
           source: sourceRange(context, left.span.start, right.span.end) } }, "right");
     }
-    if (l.kind === "head" && r.kind === "nominal") {
-      if (!l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
-      // A registered headed nominal (for example AFTER + the first dose)
-      // already has a lexical owner. Its separate material adjunct must not
-      // make that known Time eligible for the unresolved activity construction.
-      if ((r.nominal.kind === "opaque" || r.nominal.kind === "activity") && r.nominal.adjuncts?.length &&
-          l.heads.some(head => nominalArgument(context, head.end - 1, r.nominal.adjuncts![0].start)?.role === AdviceArgumentRole.Time))
-        return undefined;
-      const daughters = l.heads.map((head, index) => ({
-        ...head, end: r.nominal.end, nominal: l.coordination === "disjunction" && l.heads.length > 1
-          ? r.nominal : governedEventNominal(context, r.nominal, head.relation),
-        connector: index ? (l.coordination === "conjunction" ? "and" : "or") : ""
-      }));
-      const selected = selection(context, left.span.start, right.span.end, daughters,
-        l.heads.length > 1 ? "relation-coordination" : "complement", l.coordination);
-      return eventMother(context, acceptMother, left, right, l.heads.length > 1
-        ? "event-coordination-phrase" : "event-complement-phrase", { kind: "phrase", selection: selected });
-    }
     // A bounded measure beside an event nominal with no licensed directional
     // head remains one complete authored Time; its known suffix cannot donate
     // an executable event independently.
@@ -1431,7 +1497,17 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
             })), "daypart-relation", "conjunction") }, "right");
       }
     }
-    if (r.kind !== "tail") return undefined;
+    return undefined;
+}
+
+function combineEventTail(
+  context: HpsgClauseContext,
+  left: HpsgSign,
+  right: HpsgSign,
+  l: HpsgEventSyntax,
+  r: Extract<HpsgEventSyntax, { kind: "tail" }>,
+  acceptMother?: HpsgMotherAcceptance
+): HpsgSign | undefined {
     // A closed choice of temporal heads retains its shared nominal scope.
     // A separately headed Event forms an outer utterance choice; unpacking the
     // closed head choice here would erase its nested branch ownership.
@@ -1495,9 +1571,109 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     const selected = selection(context, left.span.start, right.span.end, daughters,
       "coordination", r.coordination);
     return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
+}
+
+/** All alternatives live in the main chart. Head/complement, coordinator/tail,
+ * and shared-relation constructions produce actual typed daughter graphs. */
+export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+  id: "hpsg.cx.event.constituents",
+  daughterKeys: [{ left: sign => Boolean(sign.synsem.cont.eventSyntax) }],
+  combine(context, left, right, acceptMother) {
+    const l = left.synsem.cont.eventSyntax;
+    if (!l) return undefined;
+    const r = right.synsem.cont.eventSyntax;
+    if (!r) {
+      const rs = right.synsem;
+      if (rs.valence.site?.range && !rs.head.method && !rs.head.dose && !rs.head.schedule) {
+        return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
+      }
+      if (l.kind === "head" && l.heads.length === 1) {
+        const h = l.heads[0];
+        if ((h.relation === "before" || h.relation === "after") && !h.quantity && !h.recurring && !h.cadence &&
+            rs.head.dose && !rs.head.method &&
+            rs.valence.temporal?.doseRanges?.length === 1 &&
+            rs.valence.temporal.doseRanges[0].start === context.tokens[right.span.start].sourceStart ||
+            h.argumentRelation === AdviceRelation.On && !h.relation && rs.valence.temporal?.constraints?.length ||
+            (h.relation === "before" || h.relation === "after" || h.relation === "without") &&
+            rs.valence.instructionActions?.length === 1) {
+          return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
+        }
+      } else if (l.kind === "connector" && rs.valence.instructionActions?.length === 1) {
+        return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
+      }
+      return undefined;
+    }
+    if (l.kind === "head" && r.kind === "nominal") {
+      if (!l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
+      // A registered headed nominal (for example AFTER + the first dose)
+      // already has a lexical owner. Its separate material adjunct must not
+      // make that known Time eligible for the unresolved activity construction.
+      if ((r.nominal.kind === "opaque" || r.nominal.kind === "activity") && r.nominal.adjuncts?.length &&
+          l.heads.some(head => nominalArgument(context, head.end - 1, r.nominal.adjuncts![0].start)?.role === AdviceArgumentRole.Time))
+        return undefined;
+      const daughters = l.heads.map((head, index) => ({
+        ...head, end: r.nominal.end, nominal: l.coordination === "disjunction" && l.heads.length > 1
+          ? r.nominal : governedEventNominal(context, r.nominal, head.relation),
+        connector: index ? (l.coordination === "conjunction" ? "and" : "or") : ""
+      }));
+      const selected = selection(context, left.span.start, right.span.end, daughters,
+        l.heads.length > 1 ? "relation-coordination" : "complement", l.coordination);
+      return eventMother(context, acceptMother, left, right, l.heads.length > 1
+        ? "event-coordination-phrase" : "event-complement-phrase", { kind: "phrase", selection: selected });
+    }
+    if (r.kind === "tail" && r.daughter.kind !== "head") {
+      return combineEventTail(context, left, right, l, r, acceptMother);
+    }
+    if (l.kind === "modifier" && r.kind !== "nominal") return undefined;
+    if (l.kind === "nominal" && r.kind !== "nominal" && r.kind !== "phrase") return undefined;
+    if (l.kind === "phrase" && r.kind === "measure" &&
+        !r.quantity.bound && r.quantity.unit === FhirPeriodUnit.Day &&
+        Number.isInteger(r.quantity.value) && r.quantity.value >= 1) {
+      return undefined;
+    }
+    return combineEventNonHeadNominal(context, left, right, l, r, acceptMother);
   }
 };
 
+
+/** Settle an actual lexical ambiguity before its Event is used by the
+ * procedure grammar. All ordinary later lexical and phrasal alternatives
+ * still enter the chart. The phrases and their witnesses come from the
+ * registered construction on the same live native daughter objects. */
+export const lexicalSubstanceClosure: HpsgLexicalClosure<HpsgClauseContext> = {
+  rule: EVENT_CONSTITUENT_PHRASE_RULE,
+  apply(modifiers, lexicalEnd, starting, ending, offer) {
+    for (const entry of modifiers) {
+      const modifier = entry.sign;
+      if (!modifier) continue;
+      const adjacent = starting(modifier.span.end);
+      const atModifier = starting(modifier.span.start);
+      const governors = ending(modifier.span.start);
+      if (!adjacent || !atModifier || !governors) continue;
+      for (let i = 0, n = adjacent.length; i < n; i++) {
+        if (adjacent[i].agendaIndex >= lexicalEnd) break;
+        const noun = adjacent[i].sign, syntax = noun?.synsem.cont.eventSyntax;
+        if (!noun || syntax?.kind !== "nominal" || syntax.nominal.kind !== "substance") continue;
+        if (!atModifier.some(({ sign, agendaIndex }) => agendaIndex < lexicalEnd && sign?.span.end === noun.span.end &&
+            sign.synsem.cont.eventSyntax?.kind === "nominal" &&
+            sign.synsem.cont.eventSyntax.nominal.kind === "substance")) continue;
+        let nominal: HpsgSign | undefined;
+        for (let j = 0, count = governors.length; j < count; j++) {
+          if (governors[j].agendaIndex >= lexicalEnd) break;
+          const head = governors[j].sign;
+          if (head?.synsem.cont.eventSyntax?.kind !== "head" ||
+              !starting(head.span.start)?.some(({ sign, agendaIndex }) => agendaIndex < lexicalEnd && sign?.span.end === noun.span.end &&
+                sign.synsem.cont.eventSyntax?.kind === "phrase")) continue;
+          if (!nominal) {
+            nominal = offer(modifier, noun);
+            if (nominal?.synsem.cont.eventSyntax?.kind !== "nominal") break;
+          }
+          offer(head, nominal);
+        }
+      }
+    }
+  }
+};
 
 /** A bounded lexical lookahead may request all one-head/complement derivations.
  * It uses the same phrase rule and returns every candidate; it does not select

@@ -6,18 +6,47 @@ import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding
 import type { HpsgAdministrationTechnique, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 
 function sameHead(left: AdviceFrame, right: AdviceFrame): boolean {
-  return selectedActionOrigin(left) === selectedActionOrigin(right);
+  return left === right || selectedActionOrigin(left) === selectedActionOrigin(right);
 }
 
 function selectedFrame(synsem: HpsgSynsem, head: AdviceFrame): AdviceFrame | undefined {
-  for (const frame of synsem.valence.instructionActions ?? []) if (sameHead(frame, head)) return frame;
+  const actions = synsem.valence.instructionActions;
+  if (!actions?.length) return undefined;
+  const origin = selectedActionOrigin(head);
+  for (let i = 0; i < actions.length; i++) {
+    const frame = actions[i];
+    if (frame === head || frame === origin || selectedActionOrigin(frame) === origin) return frame;
+  }
   return undefined;
 }
 
-function owns(sign: HpsgSign, head: AdviceFrame): boolean {
-  for (const directive of sign.synsem.valence.instructionDirectives ?? [])
-    if (sameHead(directive.frame, head)) return true;
+function owns(sign: HpsgSign, head: AdviceFrame, headOrigin: AdviceFrame): boolean {
+  const directives = sign.synsem.valence.instructionDirectives;
+  if (!directives?.length) return false;
+  for (let i = 0; i < directives.length; i++) {
+    const frame = directives[i].frame;
+    if (frame === head || frame === headOrigin || selectedActionOrigin(frame) === headOrigin) return true;
+  }
   return false;
+}
+
+function relationCrossed(left: HpsgSign, right: HpsgSign, first: AdviceFrame, last: AdviceFrame): boolean {
+  const firstOrigin = selectedActionOrigin(first);
+  const leftHasFirst = owns(left, first, firstOrigin);
+  if (leftHasFirst) {
+    const lastOrigin = selectedActionOrigin(last);
+    if (owns(right, last, lastOrigin)) return true;
+    return owns(right, first, firstOrigin) && owns(left, last, lastOrigin);
+  }
+  if (!owns(right, first, firstOrigin)) return false;
+  return owns(left, last, selectedActionOrigin(last));
+}
+
+function mayCloseTechniqueWithoutPath(first: AdviceFrame, last: AdviceFrame): boolean {
+  const fl = first.predicate.lemma, ll = last.predicate.lemma;
+  if (fl === "apply") return ll === "cover";
+  if (fl !== "swish" && fl !== "hold" && fl !== "wait" && fl !== "spit" && fl !== "swallow") return false;
+  return ll === "hold" || ll === "wait" || ll === "spit" || ll === "swallow";
 }
 
 function unqualified(frame: AdviceFrame, synsem: HpsgSynsem, mandatory = false): boolean {
@@ -148,8 +177,9 @@ function closeTechnique(
   const complement = next === "pending" && prior !== "pending" ? prefix?.complement ?? first :
     suffix?.complement ?? last;
   const end = suffix?.continuation ?? suffix?.complement ?? last;
-  const value: HpsgAdministrationTechnique = { kind, head, complement,
-    ...(sameHead(end, complement) ? {} : { continuation: end }) };
+  const value: HpsgAdministrationTechnique = sameHead(end, complement)
+    ? { kind, head, complement }
+    : { kind, head, complement, continuation: end };
   return compatible(value, synsem) ? value : undefined;
 }
 
@@ -159,10 +189,10 @@ export function composeAdministrationTechnique(
   const leftPath = left.synsem.cont.administrationTechnique, rightPath = right.synsem.cont.administrationTechnique;
   const previous = leftPath ?? rightPath;
   const relationSlots = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
-  if (!previous && !relationSlots && !synsem.valence.instructionCoordinations?.length) return synsem;
+  const coordinations = synsem.valence.instructionCoordinations;
+  if (!previous && !relationSlots && !coordinations?.length) return synsem;
   let value = previous && compatible(previous, synsem) ? previous : undefined;
-  const crossed = (first: AdviceFrame, last: AdviceFrame) =>
-    owns(left, first) && owns(right, last) || owns(right, first) && owns(left, last);
+  const hasPath = Boolean(previous);
   for (let index = 0; index < relationSlots; index++) {
     const relation = relationView ? relationView.relationAtSlot(index) : synsem.cont.instructionRelations![index];
     if (!relation) continue;
@@ -170,12 +200,18 @@ export function composeAdministrationTechnique(
         relation.kind !== AdviceRelation.Then && relation.kind !== AdviceRelation.Before && relation.kind !== AdviceRelation.After) continue;
     const first = relation.kind === AdviceRelation.After ? relation.to.action : relation.from.action;
     const last = relation.kind === AdviceRelation.After ? relation.from.action : relation.to.action;
-    if (crossed(first, last)) value = closeTechnique(first, last, synsem, leftPath, rightPath) ?? value;
+    if (!hasPath && !mayCloseTechniqueWithoutPath(first, last)) continue;
+    if (relationCrossed(left, right, first, last)) value = closeTechnique(first, last, synsem, leftPath, rightPath) ?? value;
   }
-  for (const coordination of synsem.valence.instructionCoordinations ?? []) {
-    if (coordination.coordination !== "conjunction" || !crossed(coordination.left, coordination.right)) continue;
-    value = closeTechnique(coordination.left, coordination.right, synsem, leftPath, rightPath) ?? value;
+  if (coordinations) {
+    for (let i = 0; i < coordinations.length; i++) {
+      const coordination = coordinations[i];
+      if (coordination.coordination !== "conjunction") continue;
+      if (!hasPath && !mayCloseTechniqueWithoutPath(coordination.left, coordination.right)) continue;
+      if (relationCrossed(left, right, coordination.left, coordination.right))
+        value = closeTechnique(coordination.left, coordination.right, synsem, leftPath, rightPath) ?? value;
+    }
   }
   if (value === synsem.cont.administrationTechnique) return synsem;
-  return { ...synsem, cont: { ...synsem.cont, administrationTechnique: value } };
+  return Object.assign({}, synsem, { cont: Object.assign({}, synsem.cont, { administrationTechnique: value }) });
 }

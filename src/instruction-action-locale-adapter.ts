@@ -18,7 +18,7 @@ import {
   localizeAdviceRelation,
   relationHasGrammarFeature,
   relationHasSemanticClass,
-  resolveActionRelationSurfaceByGrammarFeature, resolveActionRelationSurface
+  resolveActionRelationSurfaceByGrammarFeature, resolveActionRelationSurface, resolveEventOffsetRelationSurface
 } from "./relation-terminology";
 import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
 import { getQuantityDurationUnit } from "./unit-lexicon";
@@ -102,7 +102,9 @@ export interface InstructionActionLocaleAdapter {
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
-  renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>, normalized?: string): string;
+  /** False suppresses authored source already covered by the selected condition translation. */
+  renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>,
+    normalized?: string, preserveAuthoredWording?: boolean): string;
   parseConditionWorsening?(body: string): string | undefined;
   renderConditionWorsening?(body: string): string;
   /** Selected symptom subject and its resolution, without assigning a composite code. */
@@ -142,6 +144,16 @@ export interface InstructionActionLocaleAdapter {
 
 /** A typed measurement supplies its live operator, value and unit. The
  * language provider owns only the registered observation name. */
+export function retainedMedicationMeasurementWording(
+  text: string, canonical: string, comparison: string, normalized?: string
+): string | undefined {
+  const authored = text.trim();
+  if (!authored) return undefined;
+  const wording = authored.toLowerCase();
+  return normalized === canonical || wording === comparison.toLowerCase() || wording === canonical.toLowerCase()
+    ? undefined : authored;
+}
+
 export function realizeMedicationMeasurement(
   condition: Extract<MedicationCondition, { kind: "measurement" }>,
   words?: Pick<CourseLanguage, "measurementName">,
@@ -152,14 +164,9 @@ export function realizeMedicationMeasurement(
   const value = " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
   const canonical = condition.name + value;
   const comparison = (words?.measurementName(condition.name) ?? condition.name) + value;
-  const authored = preserveAuthoredWording && condition.text.trim();
-  if (!authored) return comparison;
-  const wording = authored.toLowerCase();
-  // A selected complete comparison may retain its canonical normalization.
-  // It covers authored grammar only while the current typed comparison agrees.
-  // Independently supplied qualifications remain complete beside that comparison.
-  return normalized === canonical || wording === comparison.toLowerCase() || wording === canonical.toLowerCase()
-    ? comparison : comparison + " (" + authored + ")";
+  const authored = preserveAuthoredWording &&
+    retainedMedicationMeasurementWording(condition.text, canonical, comparison, normalized);
+  return authored ? comparison + " (" + authored + ")" : comparison;
 }
 
 /** A complete registered governor can introduce the same selected Time head.
@@ -464,22 +471,27 @@ function suppliedTimeAnchor(
       return localizedTimeArgument(normalized, locale) ?? (CLOCK_ARGUMENT.test(normalized) ? normalized : undefined);
   }
   if (!CLOCK_ARGUMENT.test(normalized)) {
-    const event = eventTimingExpressionAt(tokens, 0);
+    const start = (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      resolveActionRelationSurface(normalizeTokenLower(tokens[0])) === relation ? 1 : 0;
+    const event = eventTimingExpressionAt(tokens, start);
     if (!event || event.timing !== normalized) return undefined;
-    if (event.length === limit) return label;
-    if (eventRelativeTimeAt({ tokens, limit }, 0)?.timing === normalized) return undefined;
+    const end = start + event.length;
+    const anchorLabel = start ? label.slice(tokens[start].sourceStart) : label;
+    if (end === limit) return anchorLabel;
+    if (eventRelativeTimeAt({ tokens, limit }, start, true)?.timing === normalized) return undefined;
     // A nominal's registered locative or accompaniment remains part of its
     // anchor. Other supplied wording can already express the complete Time.
-    const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[event.length]));
-    return event.length + 1 < limit &&
+    const qualifierStart = tokens[end]?.lower === "," ? end + 1 : end;
+    const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
+    return qualifierStart + 1 < limit &&
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
-      ? label : undefined;
+      ? anchorLabel : undefined;
   }
   const lead = tokens[0] && normalizeTokenLower(tokens[0]);
   const start = lead && (CLOCK_LEAD_TOKENS.has(lead) ||
     (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
       resolveActionRelationSurface(lead) === relation) ? 1 : 0;
-  const clock = parseClockAt(tokens, start);
+  const clock = parseClockAt(tokens, start, limit);
   if (!clock && !start && lead &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     // Only a registered compact governor matching the selected relation may
@@ -487,10 +499,25 @@ function suppliedTimeAnchor(
     for (const prefix of getRelationSplitPrefixes(locale)) {
       if (lead.length > prefix.length && lead.startsWith(prefix) &&
           resolveActionRelationSurface(prefix) === relation)
-        return suppliedTimeAnchor(label.slice(tokens[0].sourceStart + prefix.length), normalized, locale);
+        return suppliedTimeAnchor(label.slice(tokens[0].sourceStart + prefix.length), normalized, locale, quantity, relation);
     }
   }
-  if (!clock || start + clock.tokens.length !== limit) return undefined;
+  if (!clock) return undefined;
+  const clockEnd = start + clock.tokens.length;
+  if (clockEnd !== limit) {
+    const qualifierStart = tokens[clockEnd]?.lower === "," ? clockEnd + 1 : clockEnd;
+    const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
+    if (!quantity || qualifierStart + 1 >= limit ||
+        !relationHasSemanticClass(qualifier, "locative") && !relationHasSemanticClass(qualifier, "accompaniment"))
+      return undefined;
+    // A later displacement retains complete authored Time wording. This reader
+    // only distinguishes an already selected clock's independent qualifier.
+    for (let index = qualifierStart + 1; index < limit; index++) {
+      const surface = normalizeTokenLower(tokens[index]);
+      const offset = resolveEventOffsetRelationSurface(surface) ?? resolveActionRelationSurface(surface);
+      if (offset === AdviceRelation.Before || offset === AdviceRelation.After) return undefined;
+    }
+  }
   // Equivalent clock precision does not turn an anchor into complete Time wording.
   const expected = normalized.split(":");
   const same = clock.value === normalized || clock.value === normalized + ":00" ||
@@ -502,7 +529,8 @@ function suppliedTimeAnchor(
   // The existing clock reader owns precision across its licensed spellings.
   return !clock.secondsSpecified && Number(actual[2] ?? 0) === 0 && expected.length > 2 &&
     Number(actual[0]) === Number(expected[0]) && Number(actual[1]) === Number(expected[1])
-    ? normalized : undefined;
+    ? normalized + (clockEnd < limit ? label.slice(clock.tokens[clock.tokens.length - 1].sourceEnd) : "")
+    : undefined;
 }
 
 /** Internal selection metadata; public locale inputs and callbacks stay unchanged. */
@@ -1431,8 +1459,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   renderConditionBody(base, conditionForm, persists) {
     return persists ? `${lowerInitial(base)} persists` : lowerInitial(conditionForm ?? base);
   },
-  renderConditionMeasurement(condition, normalized) {
-    return realizeMedicationMeasurement(condition, ENGLISH_COURSE, true, normalized);
+  renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
+    return realizeMedicationMeasurement(condition, ENGLISH_COURSE, preserveAuthoredWording, normalized);
   },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
@@ -1644,8 +1672,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const body = conditionForm ?? base;
     return persists ? `ยัง${body}` : body;
   },
-  renderConditionMeasurement(condition, normalized) {
-    return realizeMedicationMeasurement(condition, THAI_COURSE, true, normalized);
+  renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
+    return realizeMedicationMeasurement(condition, THAI_COURSE, preserveAuthoredWording, normalized);
   },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();

@@ -50,109 +50,243 @@ export function recurringProcedureDaughters(
 
 /** An unmeasured selected head cannot acquire another head's measured daughter.
  * An explicit preparation/reference construction names the consuming head. */
-export function selectedMethodScope(
-  method: HpsgMethodFeature | undefined, doses: readonly (HpsgDoseFeature | undefined)[],
+export function selectedMethodScopePair(
+  method: HpsgMethodFeature | undefined,
+  leftDose: HpsgDoseFeature | undefined,
+  rightDose: HpsgDoseFeature | undefined,
   actions: readonly AdviceFrame[] | undefined
 ): HpsgMethodFeature | undefined {
-  if (!method?.sourceRange) return method;
-  const action = actions?.find(frame => selectedActionOwnsMethod(selectedActionOrigin(frame), method));
-  if (!action) {
-    const sources = method.sourceRanges ?? [method.sourceRange];
-    const governed = actions?.some(frame => frame.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
-      argument.span && sources.every(source => source && argument.span!.start <= source.start && source.end <= argument.span!.end)));
-    return governed ? { ...method, headClass: "procedure" } : method;
+  if (!method?.sourceRange || !actions?.length) return method;
+  let action: AdviceFrame | undefined;
+  let actionOrigin: AdviceFrame | undefined;
+  for (let i = 0; i < actions.length; i++) {
+    const frame = actions[i];
+    const origin = selectedActionOrigin(frame);
+    if (selectedActionOwnsMethod(origin, method)) {
+      action = frame;
+      actionOrigin = origin;
+      break;
+    }
   }
+  if (!action) {
+    const ranges = method.sourceRanges;
+    const single = method.sourceRange;
+    for (let i = 0; i < actions.length; i++) {
+      const args = actions[i].args;
+      for (let j = 0; j < args.length; j++) {
+        const argument = args[j];
+        if (argument.role !== AdviceArgumentRole.Activity || !argument.span) continue;
+        const aStart = argument.span.start, aEnd = argument.span.end;
+        if (ranges) {
+          let allCovered = true;
+          for (let k = 0; k < ranges.length; k++) {
+            const s = ranges[k];
+            if (!s || !(aStart <= s.start && s.end <= aEnd)) { allCovered = false; break; }
+          }
+          if (allCovered) return { ...method, headClass: "procedure" };
+        } else if (aStart <= single.start && single.end <= aEnd) {
+          return { ...method, headClass: "procedure" };
+        }
+      }
+    }
+    return method;
+  }
+  const b0 = leftDose?.actionBinding;
+  const b1 = rightDose?.actionBinding;
   // The selected directive owns polarity. A lexical Amount binding may still
   // name the original affirmative head beneath that completed warning.
   if (action.polarity === AdvicePolarity.Negate || action.force === AdviceForce.Warning ||
       action.force === AdviceForce.Caution) {
     // A completed warning keeps its own method on the action. It cannot occupy
     // the primary slot of a different selected affirmative Amount owner.
-    if (doses.some(dose => {
-      const binding = dose?.actionBinding;
-      if (!binding) return false;
+    for (let bi = 0; bi < 2; bi++) {
+      const binding = bi === 0 ? b0 : b1;
+      if (!binding) continue;
       const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-      return owner !== selectedActionOrigin(action) && actions?.some(frame =>
-        selectedActionOrigin(frame) === owner && frame.polarity !== AdvicePolarity.Negate &&
-        frame.force !== AdviceForce.Warning && frame.force !== AdviceForce.Caution);
-    })) return undefined;
+      if (owner === actionOrigin) continue;
+      for (let i = 0; i < actions.length; i++) {
+        const frame = actions[i];
+        if (selectedActionOrigin(frame) === owner && frame.polarity !== AdvicePolarity.Negate &&
+            frame.force !== AdviceForce.Warning && frame.force !== AdviceForce.Caution) return undefined;
+      }
+    }
     return method.headClass === "procedure" ? method : { ...method, headClass: "procedure" };
   }
-  const bindings = doses.map(dose => dose?.actionBinding).filter((binding): binding is NonNullable<typeof binding> => Boolean(binding));
+  const hasBinding = Boolean(b0 || b1);
   if (action.predicate.semanticClass === "ingest") {
     // A registered manner modifies the sole selected ingestion head. An
     // unbound Amount has no competing authored head from which to take it.
-    if (!bindings.length && doses.some(dose => dose && dose.attachmentClass !== "procedure") &&
-        action.args.length && action.args.every(argument => argument.role === AdviceArgumentRole.Manner &&
-          Boolean(argument.coding?.code || argument.conceptId)) &&
-        actions?.every(frame => selectedActionOrigin(frame) === selectedActionOrigin(action)))
-      return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
+    if (!hasBinding &&
+        ((leftDose && leftDose.attachmentClass !== "procedure") ||
+         (rightDose && rightDose.attachmentClass !== "procedure")) &&
+        action.args.length) {
+      let allManner = true;
+      for (let i = 0; i < action.args.length; i++) {
+        const argument = action.args[i];
+        if (argument.role !== AdviceArgumentRole.Manner || !(argument.coding?.code || argument.conceptId)) {
+          allManner = false;
+          break;
+        }
+      }
+      if (allManner) {
+        let sameOwner = true;
+        for (let i = 0; i < actions.length; i++) {
+          if (selectedActionOrigin(actions[i]) !== actionOrigin) { sameOwner = false; break; }
+        }
+        if (sameOwner)
+          return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
+      }
+    }
     // An uncoded registered reference is bound only by the actual selected
     // earlier medication Amount, with no intervening distinct material.
-    const reference = !method.doseReference && action.args.find(argument => registeredMedicationMaterialReference(argument));
-    const binding = bindings[0], owner = binding && (binding.administration ?? binding.frame);
-    if (reference && owner && (!binding.preparation || binding.administration) &&
+    let reference: AdviceArgument | undefined;
+    if (!method.doseReference) {
+      for (let i = 0; i < action.args.length; i++) {
+        if (registeredMedicationMaterialReference(action.args[i])) { reference = action.args[i]; break; }
+      }
+    }
+    const firstBinding = b0 || b1;
+    const owner = firstBinding && (firstBinding.administration ?? firstBinding.frame);
+    if (reference && owner && (!firstBinding.preparation || firstBinding.administration) &&
         owner.polarity !== AdvicePolarity.Negate && owner.force !== AdviceForce.Warning &&
-        owner.force !== AdviceForce.Caution && owner.span.end <= action.span.start &&
-        bindings.every(value => selectedActionOrigin(value.administration ?? value.frame) === selectedActionOrigin(owner)) &&
-        actions?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(owner)) &&
-        action.args.every(argument => argument === reference || argument.role === AdviceArgumentRole.Time ||
-          argument.role === AdviceArgumentRole.Manner) &&
-        !actions.some(frame => frame !== action && selectedActionOrigin(frame) !== selectedActionOrigin(owner) &&
-          owner.span.end <= frame.span.start && frame.span.end <= action.span.start &&
-          frame.args.some(argument => [AdviceArgumentRole.Object, AdviceArgumentRole.Theme,
-            AdviceArgumentRole.Material, AdviceArgumentRole.Substance, AdviceArgumentRole.Site,
-            AdviceArgumentRole.Amount].indexOf(argument.role) >= 0 && !registeredMedicationMaterialReference(argument))))
-      return { ...method, headClass: "administration", doseReference: { frame: action, argument: reference } };
+        owner.force !== AdviceForce.Caution && owner.span.end <= action.span.start) {
+      const ownerOrigin = selectedActionOrigin(owner);
+      const secondMatches = !b0 || !b1 || selectedActionOrigin(b1.administration ?? b1.frame) === ownerOrigin;
+      if (secondMatches) {
+        let ownerInActions = false;
+        for (let i = 0; i < actions.length; i++) {
+          if (selectedActionOrigin(actions[i]) === ownerOrigin) { ownerInActions = true; break; }
+        }
+        if (ownerInActions) {
+          let argsValid = true;
+          for (let i = 0; i < action.args.length; i++) {
+            const argument = action.args[i];
+            if (argument !== reference && argument.role !== AdviceArgumentRole.Time &&
+                argument.role !== AdviceArgumentRole.Manner) { argsValid = false; break; }
+          }
+          if (argsValid) {
+            let blocked = false;
+            for (let i = 0; i < actions.length && !blocked; i++) {
+              const frame = actions[i];
+              if (frame === action || selectedActionOrigin(frame) === ownerOrigin ||
+                  !(owner.span.end <= frame.span.start && frame.span.end <= action.span.start)) continue;
+              const fArgs = frame.args;
+              for (let j = 0; j < fArgs.length; j++) {
+                const role = fArgs[j].role;
+                if ((role === AdviceArgumentRole.Object || role === AdviceArgumentRole.Theme ||
+                     role === AdviceArgumentRole.Material || role === AdviceArgumentRole.Substance ||
+                     role === AdviceArgumentRole.Site || role === AdviceArgumentRole.Amount) &&
+                    !registeredMedicationMaterialReference(fArgs[j])) {
+                  blocked = true;
+                  break;
+                }
+              }
+            }
+            if (!blocked) {
+              return { ...method,
+                headClass: "administration",
+                doseReference: { frame: action, argument: reference }
+              };
+            }
+          }
+        }
+      }
+    }
   }
-  if (bindings.some(binding => selectedActionOwnsMethod(selectedActionOrigin(binding.administration ?? binding.frame), method)))
+  if ((b0 && selectedActionOwnsMethod(selectedActionOrigin(b0.administration ?? b0.frame), method)) ||
+      (b1 && selectedActionOwnsMethod(selectedActionOrigin(b1.administration ?? b1.frame), method)))
     return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
   // An actual affirmative administration keeps its method even when a
   // different selected procedure owns the only measured Amount.
   if (method.headClass === "administration" && action.predicate.semanticClass === "administration") return method;
   const repeatedAdministration = action.predicate.semanticClass === "administration" &&
-    bindings.some(binding => binding.frame.predicate.lemma === action.predicate.lemma &&
-      binding.frame.predicate.semanticClass === action.predicate.semanticClass);
-  if (repeatedAdministration || method.doseReference || action.args.some(argument =>
-      argument.role === AdviceArgumentRole.Amount && argument.quantity)) return method;
-  if (doses.some(Boolean) && !bindings.length && action.predicate.semanticClass !== "administration" ||
-      bindings.some(binding => actions?.some(candidate =>
-      selectedActionOrigin(candidate) === selectedActionOrigin(binding.frame)) &&
-      selectedActionOrigin(binding.frame) !== selectedActionOrigin(action)))
+    ((b0 && b0.frame.predicate.lemma === action.predicate.lemma &&
+      b0.frame.predicate.semanticClass === action.predicate.semanticClass) ||
+     (b1 && b1.frame.predicate.lemma === action.predicate.lemma &&
+      b1.frame.predicate.semanticClass === action.predicate.semanticClass));
+  if (repeatedAdministration || method.doseReference) return method;
+  for (let i = 0; i < action.args.length; i++) {
+    if (action.args[i].role === AdviceArgumentRole.Amount && action.args[i].quantity) return method;
+  }
+  if ((leftDose || rightDose) && !hasBinding && action.predicate.semanticClass !== "administration")
     return method.headClass === "procedure" ? method : { ...method, headClass: "procedure" };
+  for (let bi = 0; bi < 2; bi++) {
+    const binding = bi === 0 ? b0 : b1;
+    if (!binding) continue;
+    const bOrigin = selectedActionOrigin(binding.frame);
+    if (bOrigin === actionOrigin) continue;
+    for (let i = 0; i < actions.length; i++) {
+      if (selectedActionOrigin(actions[i]) === bOrigin) {
+        return method.headClass === "procedure" ? method : { ...method, headClass: "procedure" };
+      }
+    }
+  }
   return method;
 }
 
 /** Preserve actual measured daughters across association; never rebuild a dose
  * from action arguments after a competing head has occupied the canonical slot. */
 export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem): readonly HpsgInstructionAmount[] | undefined {
+  const leftAmounts = left.valence.instructionAmounts, rightAmounts = right.valence.instructionAmounts;
+  const leftDose = left.head.dose, rightDose = right.head.dose;
+  if (!leftAmounts?.length && !rightAmounts?.length && !leftDose?.actionBinding && !rightDose?.actionBinding)
+    return undefined;
   const result: HpsgInstructionAmount[] = [];
   const add = (member: HpsgInstructionAmount) => {
     const binding = member.dose.actionBinding;
     if (!binding) return;
-    const index = result.findIndex(prior => prior.dose.actionBinding &&
-      selectedActionOrigin(prior.dose.actionBinding.frame) === selectedActionOrigin(binding.frame) &&
-      prior.dose.actionBinding.argument === binding.argument);
+    const bindingOrigin = selectedActionOrigin(binding.frame);
+    let index = -1;
+    for (let i = 0; i < result.length; i++) {
+      const priorBinding = result[i].dose.actionBinding;
+      if (priorBinding && priorBinding.argument === binding.argument &&
+          selectedActionOrigin(priorBinding.frame) === bindingOrigin) {
+        index = i;
+        break;
+      }
+    }
     if (index < 0) result.push(member);
     else if (member.dose !== result[index].dose) result[index] = {
       dose: binding.administration || !result[index].dose.actionBinding?.administration ? member.dose : result[index].dose,
       method: member.method ?? result[index].method
     };
   };
-  for (const member of left.valence.instructionAmounts ?? []) add(member);
-  for (const member of right.valence.instructionAmounts ?? []) add(member);
-  if (left.head.dose?.actionBinding) add({ dose: left.head.dose });
-  if (right.head.dose?.actionBinding) add({ dose: right.head.dose });
+  if (leftAmounts) for (let i = 0; i < leftAmounts.length; i++) add(leftAmounts[i]);
+  if (rightAmounts) for (let i = 0; i < rightAmounts.length; i++) add(rightAmounts[i]);
+  if (leftDose?.actionBinding) add({ dose: leftDose });
+  if (rightDose?.actionBinding) add({ dose: rightDose });
   if (!result.length) return undefined;
-  return result.map(member => {
+  const leftMethod = left.head.method, rightMethod = right.head.method;
+  if (!leftMethod && !rightMethod) return result;
+  for (let i = 0; i < result.length; i++) {
+    const member = result[i];
     const binding = member.dose.actionBinding!;
     const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-    const method = [left.head.method, right.head.method].find(value => value && selectedActionOwnsMethod(owner, value));
-    if (!method || method === member.method) return member;
-    const sources = (method.sourceRanges ?? (method.sourceRange ? [method.sourceRange] : []))
-      .filter(range => owner.span.start <= range.start && range.end <= owner.span.end);
-    return { ...member, method: sources.length ? { ...method, sourceRange: sources[0], sourceRanges: sources } : method };
-  });
+    const method = leftMethod && selectedActionOwnsMethod(owner, leftMethod)
+      ? leftMethod
+      : rightMethod && selectedActionOwnsMethod(owner, rightMethod)
+        ? rightMethod
+        : undefined;
+    if (!method || method === member.method) continue;
+    let sources: TextRange[] | undefined;
+    const methodSources = method.sourceRanges;
+    if (methodSources) {
+      for (let s = 0; s < methodSources.length; s++) {
+        const range = methodSources[s];
+        if (owner.span.start <= range.start && range.end <= owner.span.end) {
+          (sources ??= []).push(range);
+        }
+      }
+    } else if (method.sourceRange && owner.span.start <= method.sourceRange.start &&
+        method.sourceRange.end <= owner.span.end) {
+      sources = [method.sourceRange];
+    }
+    const nextMethod = sources?.length
+      ? Object.assign({}, method, { sourceRange: sources[0], sourceRanges: sources })
+      : method;
+    result[i] = Object.assign({}, member, { method: nextMethod });
+  }
+  return result;
 }
 
 export function mergeInstructionReferences(
@@ -221,10 +355,15 @@ export function selectedActionScope(
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
   expectedOwner?: AdviceFrame, role?: AdviceArgumentRole
 ): SelectedActionScope {
+  if (!actions?.length) return { attachmentClass: expectedOwner ? "procedure" : "administration" };
   let owner: AdviceFrame | undefined, argument: AdviceArgument | undefined;
-  for (const action of actions ?? []) {
-    if (expectedOwner && selectedActionOrigin(action) !== selectedActionOrigin(expectedOwner)) continue;
-    for (const candidate of action.args) {
+  const expectedOrigin = expectedOwner ? selectedActionOrigin(expectedOwner) : undefined;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    if (expectedOwner && action !== expectedOwner && action !== expectedOrigin && selectedActionOrigin(action) !== expectedOrigin) continue;
+    const args = action.args;
+    for (let j = 0; j < args.length; j++) {
+      const candidate = args[j];
       if (role && candidate.role !== role) continue;
       const span = candidate.span;
       if (!span || span.start >= sourceRange.end || sourceRange.start >= span.end) continue;
@@ -244,7 +383,8 @@ export function selectScheduleConstraintDaughters(
   constraints: HpsgScheduleConstraintDaughter[] | undefined, actions: readonly AdviceFrame[] | undefined,
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
 ): HpsgScheduleConstraintDaughter[] | undefined {
-  return constraints?.map(constraint => {
+  if (!constraints) return undefined;
+  return mapEventValues(constraints, constraint => {
     const scope = selectedActionScope(constraint.sourceRange, actions, dose, method, constraint.owner);
     const argument = scope.argument?.span, source = constraint.sourceRange;
     const completeArgument = argument && (argument.start <= source.start && source.end <= argument.end ||
@@ -261,6 +401,14 @@ export function scopeScheduleConstraints(
   schedule: HpsgScheduleFeature | undefined, constraints: readonly HpsgScheduleConstraintDaughter[] | undefined
 ): HpsgScheduleFeature | undefined {
   if (!schedule || !constraints?.length) return schedule;
+  // Procedure constraints can only remove these schedule values. Source ranges
+  // are adjusted only after a value was removed, so an unrelated schedule is
+  // already the exact result and needs no partition arrays.
+  const sourceCadence = schedule.frequency !== undefined && schedule.period !== undefined &&
+    schedule.periodUnit !== undefined && Boolean(schedule.sourceRanges?.length);
+  if (!schedule.dayOfWeek?.length && schedule.count === undefined &&
+      schedule.countMax === undefined && schedule.occurrenceCap === undefined &&
+      schedule.maxDosePerPeriod === undefined && !sourceCadence) return schedule;
   const local = constraints.filter(value => value.selectedScope === "procedure");
   if (!local.length) return schedule;
   const admitted = constraints.filter(value => value.selectedScope !== "procedure");
@@ -269,20 +417,44 @@ export function scopeScheduleConstraints(
     const days = schedule.dayOfWeek.filter(day =>
       !local.some(value => value.value.dayOfWeek?.indexOf(day) !== undefined && value.value.dayOfWeek.indexOf(day) >= 0) ||
       admitted.some(value => value.value.dayOfWeek?.indexOf(day) !== undefined && value.value.dayOfWeek.indexOf(day) >= 0));
-    if (days.length !== schedule.dayOfWeek.length)
-      selected = { ...selected, dayOfWeek: days.length ? days : undefined };
+    if (days.length !== schedule.dayOfWeek.length) {
+      selected = { ...schedule };
+      selected.dayOfWeek = days.length ? days : undefined;
+    }
+  }
+  // A recurring calendar nominal owns its complete cadence contribution.
+  // Independently authored cadence has its own source or admitted daughter.
+  const calendarCadence = sourceCadence &&
+    schedule.sourceRanges!.every(range => local.some(member =>
+      member.value.dayOfWeek?.length && sameRange(member.sourceRange, range))) &&
+    local.find(member => member.value.dayOfWeek?.length &&
+      member.value.frequency === schedule.frequency && member.value.frequencyMax === schedule.frequencyMax &&
+      member.value.period === schedule.period && member.value.periodMax === schedule.periodMax &&
+      member.value.periodUnit === schedule.periodUnit);
+  if (calendarCadence && !admitted.some(member =>
+      member.value.frequency === schedule.frequency && member.value.frequencyMax === schedule.frequencyMax &&
+      member.value.period === schedule.period && member.value.periodMax === schedule.periodMax &&
+      member.value.periodUnit === schedule.periodUnit)) {
+    if (selected === schedule) selected = { ...schedule };
+    selected.frequency = undefined;
+    selected.frequencyMax = undefined;
+    selected.period = undefined;
+    selected.periodMax = undefined;
+    selected.periodUnit = undefined;
   }
   for (const field of ["count", "countMax", "occurrenceCap", "maxDosePerPeriod"] as const) {
     const value = schedule[field];
     if (value !== undefined && local.some(member => equalStructuredValues(member.value[field], value)) &&
-        !admitted.some(member => equalStructuredValues(member.value[field], value)))
-      selected = { ...selected, [field]: undefined };
+        !admitted.some(member => equalStructuredValues(member.value[field], value))) {
+      if (selected === schedule) selected = { ...schedule };
+      selected[field] = undefined;
+    }
   }
   if (selected === schedule) return schedule;
   const ranges = schedule.sourceRanges?.filter(range =>
     !local.some(member => sameRange(member.sourceRange, range)) ||
     admitted.some(member => sameRange(member.sourceRange, range)));
-  selected = { ...selected, sourceRanges: ranges?.length ? ranges : undefined };
+  selected.sourceRanges = ranges?.length ? ranges : undefined;
   return Object.keys(selected).some(key => ["sourceRanges", "attachmentClass", "timingCode"].indexOf(key) < 0 &&
     selected[key as keyof HpsgScheduleFeature] !== undefined) ? selected : undefined;
 }
@@ -339,19 +511,43 @@ export function bindSelectedRelativeClockDaughters(
   return selected;
 }
 
+/** A Clock inside the selected withholding Object is a target, not a new
+ * administration time. Keep its actual Clock arguments and current Action. */
+function selectedWithholdingClockOwner(
+  clock: HpsgClockDaughter, actions: readonly AdviceFrame[] | undefined,
+  withholding: HpsgSynsem["valence"]["instructionWithholding"]
+): AdviceFrame | undefined {
+  if (!withholding?.length || !actions?.length) return undefined;
+  let selected: AdviceFrame | undefined;
+  for (const daughter of withholding) {
+    if (daughter.adviceOnly || !daughter.target.timeOfDay?.length ||
+        !clock.values.every(value => daughter.target.timeOfDay!.indexOf(value) >= 0)) continue;
+    const owner = actions.find(action => selectedActionOrigin(action) === selectedActionOrigin(daughter.frame));
+    if (owner?.predicate.semanticClass !== "withhold-administration" || !owner.args.some(argument =>
+        argument.role === AdviceArgumentRole.Object && argument.span &&
+        argument.span.start <= clock.sourceRange.start && clock.sourceRange.end <= argument.span.end)) continue;
+    if (selected && selected !== owner) return undefined;
+    selected = owner;
+  }
+  return selected;
+}
+
 /** Scope is selected from actual daughters, never from other lexical candidates. */
 export function selectClockDaughters(
   clocks: HpsgClockDaughter[] | undefined, actions: readonly AdviceFrame[] | undefined,
-  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
+  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
+  withholding?: HpsgSynsem["valence"]["instructionWithholding"]
 ): HpsgClockDaughter[] | undefined {
   if (!clocks?.length) return clocks;
-  return clocks.map(clock => {
+  return mapEventValues(clocks, clock => {
     const selected = selectedActionScope(clock.sourceRange, actions, dose, method, undefined, AdviceArgumentRole.Time);
+    const targetOwner = !selected.owner ? selectedWithholdingClockOwner(clock, actions, withholding) : undefined;
+    const owner = targetOwner ?? selected.owner;
     const relative = (clock.relation === "before" || clock.relation === "after") &&
       selected.argument?.role === AdviceArgumentRole.Time && selected.argument.relation === clock.relation;
-    const selectedScope = relative ? "procedure" : selected.attachmentClass;
-    if (clock.owner === selected.owner && clock.selectedScope === selectedScope) return clock;
-    return { ...clock, owner: selected.owner, selectedScope };
+    const selectedScope = targetOwner || relative ? "procedure" : selected.attachmentClass;
+    if (clock.owner === owner && clock.selectedScope === selectedScope) return clock;
+    return { ...clock, owner, selectedScope };
   });
 }
 
@@ -389,7 +585,7 @@ export function scopeSelectedSite(
   if (!site.actionOwner && site.range) {
     const recipient = selectedActionScope(site.range, actions, dose, method, undefined, AdviceArgumentRole.Site);
     if (recipient.owner && recipient.argument?.span)
-      site = { ...site, actionOwner: recipient.owner };
+      site = Object.assign({}, site, { actionOwner: recipient.owner });
   }
   // A selected Material or an intrinsically declared Object owns this nominal.
   // A provisional raw Object does not discharge a complete lexical Site.
@@ -412,21 +608,26 @@ export function scopeSelectedSite(
     if (destination.owner && argument?.span && argument.span.start <= site.range.start &&
         site.range.end === argument.span.end && argument.coding?.code === site.coding.code &&
         argument.coding.system === site.coding.system)
-      site = { ...site, actionOwner: destination.owner };
+      site = Object.assign({}, site, { actionOwner: destination.owner });
   }
-  if (!site.actionOwner) {
-    // Route and site from the same lexical daughter share its selected scope.
-    // An already admitted site needs no redundant administration record.
-    const attachmentClass = route?.attachmentClass;
-    if (!attachmentClass || attachmentClass === site.attachmentClass ||
-        attachmentClass === "administration" && site.attachmentClass !== "procedure" ||
-        !site.range || !route?.sourceRange || !sameRange(site.range, route.sourceRange)) return site;
-    return { ...site, attachmentClass };
-  }
+  if (!site.actionOwner) return scopeSelectedSiteRoute(site, route);
   const sourceRange = site.range ?? site.actionOwner.args.find(argument =>
     argument.role === AdviceArgumentRole.Site)?.span ?? site.actionOwner.span;
   const scope = selectedActionScope(sourceRange, actions, dose, method, site.administrationOwner ?? site.actionOwner);
-  return site.attachmentClass === scope.attachmentClass ? site : { ...site, attachmentClass: scope.attachmentClass };
+  return site.attachmentClass === scope.attachmentClass ? site : Object.assign({}, site, { attachmentClass: scope.attachmentClass });
+}
+
+/** Route and Site from one lexical daughter share its selected scope. The
+ * Action/Amount owner selection is already complete before this final tail. */
+export function scopeSelectedSiteRoute(
+  site: HpsgSiteFeature | undefined, route: HpsgRouteFeature | undefined
+): HpsgSiteFeature | undefined {
+  if (!site || site.actionOwner) return site;
+  const attachmentClass = route?.attachmentClass;
+  if (!attachmentClass || attachmentClass === site.attachmentClass ||
+      attachmentClass === "administration" && site.attachmentClass !== "procedure" ||
+      !site.range || !route?.sourceRange || !sameRange(site.range, route.sourceRange)) return site;
+  return Object.assign({}, site, { attachmentClass });
 }
 
 /** A route supplied by a lexical method or Site keeps that daughter's scope. */
@@ -458,7 +659,7 @@ export function scopeSelectedRoute(
     overlaps(method?.sourceRange) ? method?.headClass :
     site?.actionOwner && overlaps(site.range) ? site.attachmentClass :
     nominalOwns ? nominal.attachmentClass : undefined;
-  return attachmentClass && route.attachmentClass !== attachmentClass ? { ...route, attachmentClass } : route;
+  return attachmentClass && route.attachmentClass !== attachmentClass ? Object.assign({}, route, { attachmentClass }) : route;
 }
 
 
@@ -593,116 +794,290 @@ function eventScheduleAtMother(
 
 /** Exact event alternatives are selected by the actual action/dose mother,
  * including the actual condition mother. There is no source-program lookup. */
+function daughterHasAdministration(daughter: HpsgSynsem | undefined, eventSource: TextRange): boolean {
+  if (!daughter) return false;
+  if (daughter.head.route && daughter.head.route.attachmentClass !== "procedure") return true;
+  const temporal = daughter.valence.temporal;
+  if (temporal?.recurrenceRanges?.length) return true;
+  const clocks = temporal?.clocks;
+  if (clocks) for (let i = 0; i < clocks.length; i++) {
+    const clock = clocks[i];
+    if (clock.selectedScope !== "procedure" &&
+        !(eventSource.start <= clock.sourceRange.start && clock.sourceRange.end <= eventSource.end)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function daughterHasPrecedingRecurrence(
+  daughter: HpsgSynsem | undefined, ownerStart: number, eventStart: number
+): boolean {
+  const ranges = daughter?.valence.temporal?.recurrenceRanges;
+  if (!ranges) return false;
+  for (let i = 0; i < ranges.length; i++) {
+    const range = ranges[i];
+    if (ownerStart <= range.start && range.end <= eventStart) return true;
+  }
+  return false;
+}
+
 export function selectEventDaughters(
   source: HpsgSynsem, actions: readonly AdviceFrame[] | undefined,
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
   condition?: HpsgConditionFeature, sibling?: HpsgSynsem
 ): HpsgSynsem {
   const events = source.cont.eventSelections;
-  if (!events?.some(event => event.timing)) return source;
-  let changed = false;
-  const selected = mapEventValues(events, event => {
-    if (!event.timing) return event;
+  if (!events?.length) return source;
+  let hasTiming = false;
+  for (let i = 0; i < events.length; i++) {
+    if (events[i].timing) { hasTiming = true; break; }
+  }
+  if (!hasTiming) return source;
+  let selected: HpsgEventSelection[] | undefined;
+  const binding = dose?.actionBinding;
+  for (let idx = 0; idx < events.length; idx++) {
+    const event = events[idx];
+    if (!event.timing) {
+      if (selected) selected[idx] = event;
+      continue;
+    }
     const scope = selectedActionScope(event.source, actions, dose, method, event.owner);
-    const selectedCondition = condition ?? event.condition;
-    const conditional = scope.owner && selectedCondition?.frames.some(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(scope.owner!));
-    const binding = dose?.actionBinding;
-    const preparedActivity = scope.owner && binding?.preparation && binding.administration &&
-      selectedActionOrigin(scope.owner) === selectedActionOrigin(binding.administration) &&
-      event.daughters.some(daughter => daughter.quantity && daughter.nominal.temporalActivity);
-    const availableAdministration = event.inheritedAdministration ||
-      dose?.attachmentClass !== "procedure" && Boolean(dose) ||
-      method?.headClass !== "procedure" && Boolean(method) ||
-      [source, sibling].some(daughter => daughter && (
-        daughter.head.route && daughter.head.route.attachmentClass !== "procedure" ||
-        daughter.valence.temporal?.recurrenceRanges?.length ||
-        daughter.valence.temporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
-          !(event.source.start <= clock.sourceRange.start && clock.sourceRange.end <= event.source.end))));
-    const unboundActivity = event.timing.schedule.activityTiming?.length && !scope.owner && !availableAdministration;
-    // A complete Activity of an unmeasured procedure remains local to that
-    // selected head. A lexical method/route alone is not a medication dose.
-    const localActivity = event.timing.schedule.activityTiming?.length &&
-      scope.argument?.role === AdviceArgumentRole.Activity && scope.owner &&
-      method?.procedureHead && !method.doseReference &&
-      selectedActionOwnsMethod(selectedActionOrigin(scope.owner), method) &&
-      !(binding && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(scope.owner)) &&
-      !scope.owner.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity);
-    // A selected locative Time remains the unmeasured procedure's complement.
-    // A method's administration capability alone does not donate that Time to
-    // a regimen; its actual Amount, Site or independent cadence supplies that license.
-    const localProcedureTime = scope.owner && scope.argument?.role === AdviceArgumentRole.Time &&
-      scope.argument.relation === AdviceRelation.In && scope.argument.span && !scope.argument.quantity &&
-      method?.procedureHead && !method.doseReference && !dose &&
-      selectedActionOwnsMethod(selectedActionOrigin(scope.owner), method) &&
-      event.daughters.length === 1 && !event.daughters[0].quantity &&
-      event.timing.arguments.some(argument => argument.role === AdviceArgumentRole.Time &&
-        argument.relation === AdviceRelation.In && argument.span && sameRange(argument.span, scope.argument!.span!)) &&
-      !scope.owner.args.some(argument => argument.role === AdviceArgumentRole.Site ||
-        argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
-      ![source, sibling].some(daughter => daughter && (
-        daughter.valence.site?.actionOwner &&
-          selectedActionOrigin(daughter.valence.site.actionOwner) === selectedActionOrigin(scope.owner!) ||
-        daughter.valence.temporal?.recurrenceRanges?.some(range => !sameRange(range, event.source))));
-    const elapsedOwner = scope.owner && selectedActionLocalDuration(scope.owner)
-      ? selectedActionOrigin(scope.owner) : undefined;
-    // An elapsed procedure keeps its local Time unless an actual preceding
-    // cadence of that same head licenses the event as medication timing.
-    const localElapsedTime = elapsedOwner && ![source, sibling].some(daughter =>
-      daughter?.valence.temporal?.recurrenceRanges?.some(range =>
-        elapsedOwner.span.start <= range.start && range.end <= event.source.start));
-    const representation = conditional || preparedActivity || unboundActivity || localActivity || localProcedureTime || localElapsedTime ||
-      scope.attachmentClass === "procedure" ? "instruction" : "schedule";
     const owner = scope.owner;
-    const administrationSelected = representation === "schedule" && owner
-      ? Boolean(event.administration && sameRange(event.administration.head, selectedActionOrigin(owner).span)) : !event.administration;
+    const ownerOrigin = owner ? selectedActionOrigin(owner) : undefined;
+    const selectedCondition = condition ?? event.condition;
+    let conditional = false;
+    if (ownerOrigin && selectedCondition?.frames.length) {
+      for (let i = 0; i < selectedCondition.frames.length; i++) {
+        if (selectedActionOrigin(selectedCondition.frames[i]) === ownerOrigin) {
+          conditional = true;
+          break;
+        }
+      }
+    }
+    let isInstruction = conditional || scope.attachmentClass === "procedure";
+    if (!isInstruction && ownerOrigin && binding?.preparation && binding.administration &&
+        ownerOrigin === selectedActionOrigin(binding.administration)) {
+      for (let i = 0; i < event.daughters.length; i++) {
+        const d = event.daughters[i];
+        if (d.quantity && d.nominal.temporalActivity) { isInstruction = true; break; }
+      }
+    }
+    if (!isInstruction && event.timing.schedule.activityTiming?.length) {
+      if (!owner) {
+        const availableAdministration = Boolean(
+          event.inheritedAdministration ||
+          dose && dose.attachmentClass !== "procedure" ||
+          method && method.headClass !== "procedure" ||
+          daughterHasAdministration(source, event.source) ||
+          daughterHasAdministration(sibling, event.source)
+        );
+        if (!availableAdministration) isInstruction = true;
+      } else if (scope.argument?.role === AdviceArgumentRole.Activity &&
+          method?.procedureHead && !method.doseReference &&
+          selectedActionOwnsMethod(ownerOrigin!, method) &&
+          !(binding && selectedActionOrigin(binding.administration ?? binding.frame) === ownerOrigin)) {
+        let hasAmount = false;
+        for (let i = 0; i < owner.args.length; i++) {
+          const arg = owner.args[i];
+          if (arg.role === AdviceArgumentRole.Amount && arg.quantity) { hasAmount = true; break; }
+        }
+        // A complete Activity of an unmeasured procedure remains local to that
+        // selected head. A lexical method/route alone is not a medication dose.
+        if (!hasAmount) isInstruction = true;
+      }
+    }
+    // A selected locative Time remains the unmeasured procedure's complement.
+    // Actual Amount, Site or independent cadence supplies a regimen license;
+    // a lexical method's administration capability alone does not.
+    const localArgument = scope.argument;
+    if (!isInstruction && owner && localArgument?.role === AdviceArgumentRole.Time &&
+        localArgument.relation === AdviceRelation.In && localArgument.span && !localArgument.quantity &&
+        method?.procedureHead && !method.doseReference && !dose &&
+        selectedActionOwnsMethod(ownerOrigin!, method) &&
+        event.daughters.length === 1 && !event.daughters[0].quantity) {
+      let selectedTime = false;
+      for (let i = 0; i < event.timing.arguments.length; i++) {
+        const argument = event.timing.arguments[i];
+        if (argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.In &&
+            argument.span && sameRange(argument.span, localArgument.span)) {
+          selectedTime = true;
+          break;
+        }
+      }
+      let hasRegimenLicense = false;
+      if (selectedTime) {
+        for (let i = 0; i < owner.args.length; i++) {
+          const argument = owner.args[i];
+          if (argument.role === AdviceArgumentRole.Site ||
+              argument.role === AdviceArgumentRole.Amount && argument.quantity) {
+            hasRegimenLicense = true;
+            break;
+          }
+        }
+        for (let i = 0; i < 2 && !hasRegimenLicense; i++) {
+          const daughter = i === 0 ? source : sibling;
+          if (daughter?.valence.site?.actionOwner &&
+              selectedActionOrigin(daughter.valence.site.actionOwner) === ownerOrigin) {
+            hasRegimenLicense = true;
+            break;
+          }
+          const ranges = daughter?.valence.temporal?.recurrenceRanges;
+          for (let j = 0; ranges && j < ranges.length; j++) {
+            if (!sameRange(ranges[j], event.source)) { hasRegimenLicense = true; break; }
+          }
+        }
+        if (!hasRegimenLicense) isInstruction = true;
+      }
+    }
+    if (!isInstruction && owner && selectedActionLocalDuration(owner)) {
+      // An elapsed procedure keeps its local Time unless an actual preceding
+      // cadence of that same head licenses the event as medication timing.
+      if (!daughterHasPrecedingRecurrence(source, ownerOrigin!.span.start, event.source.start) &&
+          !daughterHasPrecedingRecurrence(sibling, ownerOrigin!.span.start, event.source.start)) {
+        isInstruction = true;
+      }
+    }
+    const representation = isInstruction ? "instruction" : "schedule";
+    const administrationSelected = representation === "schedule" && ownerOrigin
+      ? Boolean(event.administration && sameRange(event.administration.head, ownerOrigin.span)) : !event.administration;
     if (event.representation === representation && administrationSelected &&
         (!conditional || event.condition === selectedCondition) &&
-        (!owner && !event.owner || owner && event.owner &&
-          selectedActionOrigin(owner) === selectedActionOrigin(event.owner))) return event;
-    changed = true;
-    return { ...event, owner, representation, ...(conditional ? { condition: selectedCondition } : {}),
+        (!ownerOrigin && !event.owner || ownerOrigin && event.owner &&
+          (ownerOrigin === event.owner || ownerOrigin === selectedActionOrigin(event.owner)))) {
+      if (selected) selected[idx] = event;
+      continue;
+    }
+    if (!selected) {
+      selected = new Array<HpsgEventSelection>(events.length);
+      for (let k = 0; k < idx; k++) selected[k] = events[k];
+    }
+    const next = Object.assign({}, event, {
+      owner,
+      representation,
       arguments: representation === "instruction" ? event.timing.arguments : undefined,
       instruction: representation === "instruction" ? event.instruction ?? event.timing.instruction : undefined,
-      administration: representation === "schedule" && owner ? { head: selectedActionOrigin(owner).span } : undefined
-    } as HpsgEventSelection;
-  })!;
-  if (!changed) return source;
-  let instructions = source.valence.instructions?.filter(row =>
-    !events.some((event, index) => selected[index] !== event && event.instruction === row));
+      administration: representation === "schedule" && ownerOrigin ? { head: ownerOrigin.span } : undefined
+    });
+    if (conditional) next.condition = selectedCondition;
+    selected[idx] = next as HpsgEventSelection;
+  }
+  if (!selected) return source;
+  let instructions: NonNullable<HpsgSynsem["valence"]["instructions"]> | undefined;
+  const origInstructions = source.valence.instructions;
+  if (origInstructions) {
+    instructions = [];
+    for (let i = 0; i < origInstructions.length; i++) {
+      const row = origInstructions[i];
+      let removed = false;
+      for (let j = 0; j < events.length; j++) {
+        if (selected[j] !== events[j] && events[j].instruction === row) { removed = true; break; }
+      }
+      if (!removed) instructions.push(row);
+    }
+  }
   for (let index = 0; index < selected.length; index++) {
     const instruction = selected[index].instruction;
-    if (selected[index] !== events[index] && instruction && instructions?.indexOf(instruction) === -1)
-      instructions.push(instruction);
-    else if (selected[index] !== events[index] && instruction && !instructions) instructions = [instruction];
+    if (selected[index] !== events[index] && instruction) {
+      if (!instructions) instructions = [instruction];
+      else if (instructions.indexOf(instruction) === -1) instructions.push(instruction);
+    }
   }
   const temporal = source.valence.temporal;
-  let anchors = mapEventValues(temporal?.eventAnchors, anchor => {
-    const index = events.findIndex(event => sameEventAdministration(event.administration, anchor.administration) &&
-      event.timing?.anchors?.some(value => value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange)));
-    if (index < 0) return anchor;
-    const event = selected[index];
-    if (event.representation !== "schedule") return undefined;
-    return sameEventAdministration(anchor.administration, event.administration)
-      ? anchor : { ...anchor, administration: event.administration };
-  });
-  for (const event of selected) if (event.representation === "schedule") for (const anchor of event.timing?.anchors ?? []) {
-    if (anchors?.some(value => value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange) &&
-        sameEventAdministration(value.administration, event.administration))) continue;
-    if (anchors === temporal?.eventAnchors) anchors = anchors?.slice();
-    (anchors ??= []).push(event.administration ? { ...anchor, administration: event.administration } : anchor);
+  const origAnchors = temporal?.eventAnchors;
+  let anchors: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]> | undefined;
+  if (origAnchors?.length) {
+    let anchorsChanged = false;
+    const mapped: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]> = [];
+    for (let i = 0; i < origAnchors.length; i++) {
+      const anchor = origAnchors[i];
+      let matchIdx = -1;
+      for (let j = 0; j < events.length; j++) {
+        const ev = events[j];
+        if (!sameEventAdministration(ev.administration, anchor.administration)) continue;
+        const evAnchors = ev.timing?.anchors;
+        if (!evAnchors) continue;
+        for (let k = 0; k < evAnchors.length; k++) {
+          if (evAnchors[k].event === anchor.event && sameRange(evAnchors[k].sourceRange, anchor.sourceRange)) {
+            matchIdx = j;
+            break;
+          }
+        }
+        if (matchIdx >= 0) break;
+      }
+      if (matchIdx < 0) { mapped.push(anchor); continue; }
+      const ev = selected[matchIdx];
+      if (ev.representation !== "schedule") { anchorsChanged = true; continue; }
+      if (sameEventAdministration(anchor.administration, ev.administration)) {
+        mapped.push(anchor);
+      } else {
+        anchorsChanged = true;
+        mapped.push(Object.assign({}, anchor, { administration: ev.administration }));
+      }
+    }
+    anchors = anchorsChanged ? (mapped.length ? mapped : undefined) : origAnchors;
   }
-  const recurrenceRanges = mapEventValues(temporal?.recurrenceRanges, range =>
-    selected.some(event => event.representation === "instruction" && event.timing && sameRange(event.source, range)) ? undefined : range);
+  for (let i = 0; i < selected.length; i++) {
+    const event = selected[i];
+    if (event.representation !== "schedule" || !event.timing?.anchors?.length) continue;
+    const evAnchors = event.timing.anchors;
+    for (let j = 0; j < evAnchors.length; j++) {
+      const anchor = evAnchors[j];
+      let exists = false;
+      if (anchors) {
+        for (let k = 0; k < anchors.length; k++) {
+          const val = anchors[k];
+          if (val.event === anchor.event && sameRange(val.sourceRange, anchor.sourceRange) &&
+              sameEventAdministration(val.administration, event.administration)) {
+            exists = true;
+            break;
+          }
+        }
+      }
+      if (exists) continue;
+      if (anchors === origAnchors) anchors = anchors?.slice();
+      (anchors ??= []).push(event.administration ? Object.assign({}, anchor, { administration: event.administration }) : anchor);
+    }
+  }
+  let recurrenceRanges = temporal?.recurrenceRanges;
+  if (recurrenceRanges?.length) {
+    let recChanged = false;
+    const keptRec: TextRange[] = [];
+    for (let i = 0; i < recurrenceRanges.length; i++) {
+      const range = recurrenceRanges[i];
+      let drop = false;
+      for (let j = 0; j < selected.length; j++) {
+        const ev = selected[j];
+        if (ev.representation === "instruction" && ev.timing && sameRange(ev.source, range)) { drop = true; break; }
+      }
+      if (drop) recChanged = true;
+      else keptRec.push(range);
+    }
+    if (recChanged) recurrenceRanges = keptRec;
+  }
   const syntax = source.cont.eventSyntax;
-  return { ...source, head: { ...source.head, schedule: eventScheduleAtMother(source, events, selected) },
-    valence: { ...source.valence, instructions: instructions?.length ? instructions : undefined,
-      ...(temporal || anchors?.length ? { temporal: { ...temporal,
-        eventAnchors: anchors?.length ? anchors : undefined, recurrenceRanges } } : {}) },
-    cont: { ...source.cont, eventSelections: selected,
-      ...(syntax?.kind === "phrase" ? { eventSyntax: { ...syntax,
-        selection: selected.find(event => event.source === syntax.selection.source) ?? syntax.selection } } : {}) }
-  };
+  const valence = Object.assign({}, source.valence, {
+    instructions: instructions?.length ? instructions : undefined
+  });
+  if (temporal || anchors?.length) {
+    valence.temporal = Object.assign({}, temporal, {
+      eventAnchors: anchors?.length ? anchors : undefined,
+      recurrenceRanges
+    });
+  }
+  const cont = Object.assign({}, source.cont, { eventSelections: selected });
+  if (syntax?.kind === "phrase") {
+    let matchedSel = syntax.selection;
+    for (let i = 0; i < selected.length; i++) {
+      if (selected[i].source === syntax.selection.source) { matchedSel = selected[i]; break; }
+    }
+    cont.eventSyntax = Object.assign({}, syntax, { selection: matchedSel });
+  }
+  return Object.assign({}, source, {
+    head: Object.assign({}, source.head, { schedule: eventScheduleAtMother(source, events, selected) }),
+    valence,
+    cont
+  });
 }
 
 /** A closed fronted Activity and its actual following procedural head form a
@@ -771,7 +1146,7 @@ export function selectDirectEventAnchors(
         value.event === anchor.event && sameRange(value.sourceRange, anchor.sourceRange)))) return anchor;
     const scope = selectedActionScope(anchor.sourceRange, actions, dose, method, anchor.owner);
     return anchor.owner === scope.owner && anchor.selectedScope === scope.attachmentClass ? anchor
-      : { ...anchor, owner: scope.owner, selectedScope: scope.attachmentClass };
+      : Object.assign({}, anchor, { owner: scope.owner, selectedScope: scope.attachmentClass });
   });
 }
 
@@ -811,7 +1186,7 @@ export function scopeDirectEventSchedule(
   const other = Object.keys(schedule).some(key =>
     ["when", "sourceRanges", "attachmentClass", "timingCode"].indexOf(key) < 0 &&
     schedule[key as keyof HpsgScheduleFeature] !== undefined);
-  return !when.length && !other ? undefined : { ...schedule, when: when.length ? when : undefined };
+  return !when.length && !other ? undefined : Object.assign({}, schedule, { when: when.length ? when : undefined });
 }
 
 /** The actual complete head determines whether this predicate is a dose guard
@@ -909,6 +1284,9 @@ export function selectedInstructionCondition(
   const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
   const first = members[0], last = members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
+  // An alternative marker introduces its following consequent. Its selected
+  // antecedent can precede it; that does not make an earlier dose its target.
+  if (daughter.alternative && daughter.sourceEnd > first.sourceStart) return undefined;
   // An explicit coordinator on the condition daughter still needs its other
   // conjunct. Neither postfix nor preposed scope discharges that operator.
   const conditionMarker = conditionSign.synsem.cont.coordinationMarker;

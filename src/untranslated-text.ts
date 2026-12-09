@@ -1,9 +1,10 @@
+import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { inheritedFrameTimeRelation } from "./instruction-graph-ownership";
 import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader } from "./canonical/format-course";
+import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, suppliedAmountRoleWording } from "./canonical/format-course";
 import { registeredMethodManner, selectedCycleDayOneWording } from "./format";
 import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -27,7 +28,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -242,8 +243,18 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
 function untranslatedGraphCondition(condition: CanonicalInstructionCondition, locale: string, sourceLocale?: string): boolean {
   if ("operator" in condition)
     return condition.operands.some(item => untranslatedGraphCondition(item, locale, sourceLocale));
+  if (condition.measurement) {
+    const supplied = suppliedTranslation(locale, undefined, condition.i18n, sourceLocale);
+    if (supplied && measurementConditionWordingCovered(condition, locale)) return false;
+    if (untranslatedCondition(condition.measurement, locale, sourceLocale)) return true;
+    if (compatibleLocale(sourceLocale, locale)) return false;
+    if (supplied && selectedConditionCoversMeasurementSource(condition) &&
+        getInstructionActionLocaleAdapter(locale).renderConditionMeasurement) return false;
+    const canonical = realizeMedicationMeasurement(condition.measurement);
+    const comparison = realizeMedicationMeasurement(condition.measurement, resolveCourseLanguage(locale));
+    return retainedMedicationMeasurementWording(condition.measurement.text, canonical, comparison, condition.normalized) !== undefined;
+  }
   if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
-  if (condition.measurement) return untranslatedCondition(condition.measurement, locale, sourceLocale);
   if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);
   const definition = codedInstructionConditionDefinition(condition);
   const finiteForm = condition.aspect !== "worsens" && localizedValue(definition?.conditionI18n, locale);
@@ -307,6 +318,7 @@ function untranslatedSafety(safety: CanonicalSafety | undefined, raw: unknown, l
 }
 
 function untranslatedAmountRole(role: Wording | undefined, locale: string): boolean {
+  if (suppliedAmountRoleWording(role, locale) !== undefined) return false;
   let source = role?.text?.trim() || undefined;
   for (const coding of role?.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);

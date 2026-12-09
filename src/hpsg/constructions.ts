@@ -15,7 +15,7 @@ import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning 
 import type { Token } from "../parser-state";
 import type { HpsgClauseContext } from "./rule-context";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
-import { actionActivityForm, actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
+import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
@@ -39,7 +39,7 @@ import { equalStructuredValues } from "../stable-structure";
 
 export interface HpsgConstructionSelection {
   motherType: HpsgType;
-  construction: HpsgConstruction;
+  construction: Pick<HpsgConstruction, "kind" | "operation" | "headSide">;
 }
 
 /** Intrinsic grammar facts fit in one compact mask; no source or scope is cached. */
@@ -85,59 +85,61 @@ interface ConstructionSchema {
 
 
 function signTraits(sign: HpsgSign): number {
+  const s = sign.synsem, head = s.head, valence = s.valence, cont = s.cont;
   let traits = SIGN_TRAIT_BITS.any;
-  if (sign.synsem.valence.instructionCondition || sign.synsem.cont.condition && !sign.synsem.cont.scopeClosed) traits |= SIGN_TRAIT_BITS["condition"];
+  if (valence.instructionCondition || cont.condition && !cont.scopeClosed) traits |= SIGN_TRAIT_BITS["condition"];
   if (sign.type === "connector-sign") traits |= SIGN_TRAIT_BITS["marker"];
-  if (sign.synsem.valence.instructionActions?.length) {
+  const actions = valence.instructionActions;
+  if (actions?.length) {
     traits |= SIGN_TRAIT_BITS["instruction-action"];
-    if (sign.synsem.cont.coordinationMarker) traits |= SIGN_TRAIT_BITS["marked-action"];
+    if (cont.coordinationMarker) traits |= SIGN_TRAIT_BITS["marked-action"];
+  } else if (cont.eventSelections?.length) {
+    traits |= SIGN_TRAIT_BITS["event-adjunct"];
   }
-  if (sign.synsem.cont.eventSelections?.length && !sign.synsem.valence.instructionActions?.length) traits |= SIGN_TRAIT_BITS["event-adjunct"];
-  if (sign.synsem.cont.regimenAdjustment && !sign.synsem.head.dose) traits |= SIGN_TRAIT_BITS["regimen-adjustment-head"];
-  if (sign.synsem.cont.siteRelativeMarker) traits |= SIGN_TRAIT_BITS["site-relative-marker"];
-  if (sign.synsem.cont.sitePredicate) {
-    traits |= SIGN_TRAIT_BITS["site-predicate"];
-  }
-  if (sign.synsem.cont.siteRestriction) {
-    traits |= SIGN_TRAIT_BITS["site-relative"];
-  }
-  if (sign.synsem.head.method) {
+  if (cont.regimenAdjustment && !head.dose) traits |= SIGN_TRAIT_BITS["regimen-adjustment-head"];
+  if (cont.siteRelativeMarker) traits |= SIGN_TRAIT_BITS["site-relative-marker"];
+  if (cont.sitePredicate) traits |= SIGN_TRAIT_BITS["site-predicate"];
+  if (cont.siteRestriction) traits |= SIGN_TRAIT_BITS["site-relative"];
+  const method = head.method;
+  if (method) {
     traits |= SIGN_TRAIT_BITS["administration-head"];
-    if (sign.synsem.head.method.productFormKey) traits |= SIGN_TRAIT_BITS["method-specialization"];
-    if (sign.synsem.head.method.headClass === "procedure") traits |= SIGN_TRAIT_BITS["procedure"];
+    if (method.productFormKey) traits |= SIGN_TRAIT_BITS["method-specialization"];
+    if (method.headClass === "procedure") traits |= SIGN_TRAIT_BITS["procedure"];
   }
-  if (sign.synsem.head.route || sign.synsem.head.dose || sign.synsem.valence.site) traits |= SIGN_TRAIT_BITS["complement"];
-  if (sign.synsem.head.dose) traits |= SIGN_TRAIT_BITS["dose"];
-  if (sign.synsem.valence.site) traits |= SIGN_TRAIT_BITS["site"];
+  const site = valence.site;
+  if (head.route || head.dose || site) traits |= SIGN_TRAIT_BITS["complement"];
+  if (head.dose) traits |= SIGN_TRAIT_BITS["dose"];
+  if (site) traits |= SIGN_TRAIT_BITS["site"];
   if (sign.type === "site-sign" || sign.type === "restricted-site-phrase") {
     traits |= SIGN_TRAIT_BITS["site-head"];
     if (sign.type === "site-sign" &&
-        (sign.synsem.valence.site?.locativeGovernor || sign.synsem.valence.site?.spatialRelation) &&
-        (sign.synsem.valence.site.coding?.code || sign.synsem.valence.site.spatialRelation?.targetCoding?.code))
+        (site?.locativeGovernor || site?.spatialRelation) &&
+        (site.coding?.code || site.spatialRelation?.targetCoding?.code))
       traits |= SIGN_TRAIT_BITS["site-location"];
   }
-  if (
-    sign.synsem.head.schedule ||
-    sign.synsem.valence.prn ||
-    sign.synsem.valence.instructions?.length ||
-    sign.type === "adjustment-sign"
-  ) traits |= SIGN_TRAIT_BITS["adjunct"];
-  if (sign.synsem.cont.clinicalAdjunct) {
+  if (head.schedule || valence.prn || valence.instructions?.length || sign.type === "adjustment-sign")
     traits |= SIGN_TRAIT_BITS["adjunct"];
-    traits |= SIGN_TRAIT_BITS["clinical-adjunct"];
+  if (cont.clinicalAdjunct) {
+    traits |= SIGN_TRAIT_BITS["adjunct"] | SIGN_TRAIT_BITS["clinical-adjunct"];
   }
   // Procedure composition is licensed by a complete selected action, not by
   // an optional duplicate of its source in the patient-instruction field.
-  const completeAction = sign.consumedTokenIndices.length === sign.span.end - sign.span.start &&
-    sign.synsem.valence.instructionActions?.some(frame =>
-      sign.tokens[0]?.sourceStart <= frame.span.start &&
-      frame.span.end <= sign.tokens[sign.tokens.length - 1]?.sourceEnd);
-  if (completeAction || sign.synsem.valence.patientInstruction || sign.construction?.kind === "procedure-sequence") {
-    traits |= SIGN_TRAIT_BITS["procedure"];
+  if (!(traits & SIGN_TRAIT_BITS["procedure"])) {
+    if (valence.patientInstruction || sign.construction?.kind === "procedure-sequence") {
+      traits |= SIGN_TRAIT_BITS["procedure"];
+    } else if (actions?.length && sign.consumedTokenIndices.length === sign.span.end - sign.span.start && sign.tokens.length) {
+      const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+      for (let i = 0; i < actions.length; i++) {
+        const span = actions[i].span;
+        if (start <= span.start && span.end <= end) {
+          traits |= SIGN_TRAIT_BITS["procedure"];
+          break;
+        }
+      }
+    }
   }
-  if (sign.synsem.valence.instructionActions?.length || sign.synsem.head.dose ||
-      sign.synsem.head.schedule?.sourceRanges?.length ||
-      sign.synsem.valence.patientInstruction || sign.synsem.valence.instructions?.length) {
+  if (actions?.length || head.dose || head.schedule?.sourceRanges?.length ||
+      valence.patientInstruction || valence.instructions?.length) {
     traits |= SIGN_TRAIT_BITS["scope-target"];
   }
   if (sign.construction?.kind === "head-marker" && sign.type !== "site-relative-clause") {
@@ -304,6 +306,8 @@ interface IndexedConstructionSchema {
   right: number;
   forbidLeft: number;
   forbidRight: number;
+  selectedHeadSide?: "left" | "right";
+  selections: readonly HpsgConstructionSelection[];
 }
 
 function traitMask(values: readonly SignTrait[] | undefined): number {
@@ -312,24 +316,69 @@ function traitMask(values: readonly SignTrait[] | undefined): number {
   return mask;
 }
 
+/** Compile the schema-owned head position once; daughter-dependent ambiguity
+ * remains a runtime constraint over the actual pair. */
+function schemaSelectedHeadSide(schema: ConstructionSchema): "left" | "right" | undefined {
+  const source = schema.headFrom;
+  if (!source || source === "none") return undefined;
+  if (source === "left" || source === "right") return source;
+  const trait = source === "non-marker" ? "marker" : source;
+  const left = schema.left.indexOf(trait) >= 0;
+  const right = schema.right.indexOf(trait) >= 0;
+  if (left === right) return undefined;
+  return source === "non-marker" ? left ? "right" : "left" : left ? "left" : "right";
+}
+
+/** These are grammar declarations, not selected daughter meanings. Materialize
+ * their daughter type fields only after the mother survives native admission. */
+function schemaSelections(schema: ConstructionSchema): readonly HpsgConstructionSelection[] {
+  const selections: HpsgConstructionSelection[] = [];
+  for (const headSide of [undefined, "left", "right"] as const) selections.push({
+    motherType: schema.motherType,
+    construction: { kind: schema.kind, operation: schema.operation ?? "unify", headSide }
+  });
+  return selections;
+}
+
 const INDEXED_CONSTRUCTION_SCHEMAS: readonly IndexedConstructionSchema[] = CONSTRUCTION_SCHEMAS.map(schema => ({
   schema, left: traitMask(schema.left), right: traitMask(schema.right),
-  forbidLeft: traitMask(schema.forbidLeft), forbidRight: traitMask(schema.forbidRight)
+  forbidLeft: traitMask(schema.forbidLeft), forbidRight: traitMask(schema.forbidRight),
+  selectedHeadSide: schemaSelectedHeadSide(schema),
+  selections: schemaSelections(schema)
 }));
-const CONSTRUCTIONS_BY_LEFT_TRAITS = new Map<number, readonly IndexedConstructionSchema[]>();
+const SCHEMA_WORD_COUNT = Math.ceil(INDEXED_CONSTRUCTION_SCHEMAS.length / 32);
+const SYMMETRIC_SCHEMA_BITS: readonly number[] = (() => {
+  const bits = new Array<number>(SCHEMA_WORD_COUNT).fill(0);
+  for (let index = 0; index < INDEXED_CONSTRUCTION_SCHEMAS.length; index++)
+    if (INDEXED_CONSTRUCTION_SCHEMAS[index].schema.symmetric)
+      bits[index >>> 5] |= 1 << (index & 31);
+  return bits;
+})();
+interface ConstructionTraitIndex {
+  readonly left: readonly number[];
+  readonly right: readonly number[];
+}
+const CONSTRUCTIONS_BY_TRAITS = new Map<number, ConstructionTraitIndex>();
 
 function acceptsTraits(actual: number, required: number, forbidden: number): boolean {
   return (actual & required) === required && !(actual & forbidden);
 }
 
-/** Preserve schema priority while indexing only daughters its declared valence admits. */
-function schemasForLeft(traits: number): readonly IndexedConstructionSchema[] {
-  let schemas = CONSTRUCTIONS_BY_LEFT_TRAITS.get(traits);
+/** Index only the immutable schema's declared daughter requirements. A pair
+ * intersects these indices before applying its actual scope and head constraints.
+ * Words preserve declaration order without limiting the grammar to 32 schemas. */
+function schemasForTraits(traits: number): ConstructionTraitIndex {
+  let schemas = CONSTRUCTIONS_BY_TRAITS.get(traits);
   if (!schemas) {
-    schemas = INDEXED_CONSTRUCTION_SCHEMAS.filter(entry =>
-      acceptsTraits(traits, entry.left, entry.forbidLeft) ||
-      entry.schema.symmetric && acceptsTraits(traits, entry.right, entry.forbidRight));
-    CONSTRUCTIONS_BY_LEFT_TRAITS.set(traits, schemas);
+    const left = new Array<number>(SCHEMA_WORD_COUNT).fill(0);
+    const right = new Array<number>(SCHEMA_WORD_COUNT).fill(0);
+    for (let index = 0; index < INDEXED_CONSTRUCTION_SCHEMAS.length; index++) {
+      const entry = INDEXED_CONSTRUCTION_SCHEMAS[index], word = index >>> 5, bit = 1 << (index & 31);
+      if (acceptsTraits(traits, entry.left, entry.forbidLeft)) left[word] |= bit;
+      if (acceptsTraits(traits, entry.right, entry.forbidRight)) right[word] |= bit;
+    }
+    schemas = { left, right };
+    CONSTRUCTIONS_BY_TRAITS.set(traits, schemas);
   }
   return schemas;
 }
@@ -372,15 +421,6 @@ function scopeRequirementSatisfied(left: HpsgSign, right: HpsgSign): boolean {
     end = Math.max(end, token.sourceEnd);
   }
   return start <= condition.targetStart && end >= condition.targetEnd;
-}
-
-/** Bit 1 is a direct match and bit 2 is a symmetric match. */
-function schemaMatches(entry: IndexedConstructionSchema, leftTraits: number, rightTraits: number): number {
-  const direct = acceptsTraits(leftTraits, entry.left, entry.forbidLeft) &&
-    acceptsTraits(rightTraits, entry.right, entry.forbidRight);
-  const swapped = entry.schema.symmetric && acceptsTraits(leftTraits, entry.right, entry.forbidRight) &&
-    acceptsTraits(rightTraits, entry.left, entry.forbidLeft);
-  return (direct ? 1 : 0) | (swapped ? 2 : 0);
 }
 
 function rawTraitHeadSide(
@@ -435,36 +475,14 @@ function headedMatchIsAmbiguous(
 }
 
 function schemaTraitHeadSide(
-  schema: ConstructionSchema,
+  entry: IndexedConstructionSchema,
   match: number,
-  source: HeadSource | undefined,
   leftTraits: number,
   rightTraits: number
 ): "left" | "right" | undefined {
-  if (!source || source === "none") return undefined;
-  if (match !== 3) {
-    const physicalSide = (schemaSide: "left" | "right"): "left" | "right" =>
-      match === 1 ? schemaSide : schemaSide === "left" ? "right" : "left";
-    if (source === "left" || source === "right") return physicalSide(source);
-    const trait: SignTrait | undefined = source === "administration-head"
-      ? "administration-head"
-      : source === "method-specialization"
-        ? "method-specialization"
-        : source === "scope-target"
-          ? "scope-target"
-          : source === "non-marker"
-            ? "marker"
-            : undefined;
-    if (trait) {
-      const leftRequires = schema.left.indexOf(trait) >= 0;
-      const rightRequires = schema.right.indexOf(trait) >= 0;
-      if (leftRequires !== rightRequires) {
-        if (source === "non-marker") return physicalSide(leftRequires ? "right" : "left");
-        return physicalSide(leftRequires ? "left" : "right");
-      }
-    }
-  }
-  return rawTraitHeadSide(source, leftTraits, rightTraits);
+  if (match !== 3 && entry.selectedHeadSide)
+    return match === 1 ? entry.selectedHeadSide : entry.selectedHeadSide === "left" ? "right" : "left";
+  return rawTraitHeadSide(entry.schema.headFrom, leftTraits, rightTraits);
 }
 
 /** A coordinator is discharged by two actual selected action daughters.
@@ -496,35 +514,32 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
   const leftTraits = signTraits(left);
   const rightTraits = signTraits(right);
   let ambiguousHeadedMatch = false;
-  const schemas = schemasForLeft(leftTraits);
-  for (let schemaIndex = 0; schemaIndex < schemas.length; schemaIndex++) {
-    const entry = schemas[schemaIndex];
-    const schema = entry.schema;
-    const match = schemaMatches(entry, leftTraits, rightTraits);
-    if (!match) continue;
-    if (schema.operation === "scope" && !scopeRequirementSatisfied(left, right)) continue;
-    if (schema.operation === "coordinate-actions" && !actionCoordinationSatisfied(left, right)) continue;
+  const leftSchemas = schemasForTraits(leftTraits), rightSchemas = schemasForTraits(rightTraits);
+  for (let word = 0; word < SCHEMA_WORD_COUNT; word++) {
+    const direct = leftSchemas.left[word] & rightSchemas.right[word];
+    const swapped = leftSchemas.right[word] & rightSchemas.left[word] & SYMMETRIC_SCHEMA_BITS[word];
+    let matching = direct | swapped;
+    while (matching) {
+      const bit = matching & -matching;
+      matching ^= bit;
+      const entry = INDEXED_CONSTRUCTION_SCHEMAS[(word << 5) + 31 - Math.clz32(bit)];
+      const schema = entry.schema;
+      const match = (direct & bit ? 1 : 0) | (swapped & bit ? 2 : 0);
+      if (schema.operation === "scope" && !scopeRequirementSatisfied(left, right)) continue;
+      if (schema.operation === "coordinate-actions" && !actionCoordinationSatisfied(left, right)) continue;
 
-    const headed = Boolean(schema.headFrom && schema.headFrom !== "none");
-    const headSide = schemaTraitHeadSide(schema, match, schema.headFrom, leftTraits, rightTraits);
-    if (headed && !headSide) {
-      if (headedMatchIsAmbiguous(schema.headFrom, match, leftTraits, rightTraits)) {
-        ambiguousHeadedMatch = true;
+      const headed = Boolean(schema.headFrom && schema.headFrom !== "none");
+      const headSide = schemaTraitHeadSide(entry, match, leftTraits, rightTraits);
+      if (headed && !headSide) {
+        if (headedMatchIsAmbiguous(schema.headFrom, match, leftTraits, rightTraits)) {
+          ambiguousHeadedMatch = true;
+        }
+        continue;
       }
-      continue;
+      if (schema.kind === "generic" && ambiguousHeadedMatch) return undefined;
+
+      return entry.selections[headSide === "left" ? 1 : headSide === "right" ? 2 : 0];
     }
-    if (schema.kind === "generic" && ambiguousHeadedMatch) return undefined;
-
-    return {
-      motherType: schema.motherType,
-      construction: {
-        kind: schema.kind,
-        operation: schema.operation ?? "unify",
-        headSide,
-        leftType: left.type,
-        rightType: right.type
-      }
-    };
   }
   return undefined;
 }
@@ -1397,7 +1412,9 @@ function intrinsicConditionSign(
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const markerTokens = tokens.filter(token => token.sourceStart < markerEnd);
   if (!markerTokens.length) return undefined;
-  const lead = medicationGuardLeadLexeme(context.state.input.slice(first.sourceStart, markerEnd), true, lexicon);
+  // Keep the actual registered marker witness. Its lexical lookahead may
+  // include the following predicate, outside the marker's own token extent.
+  const lead = intrinsicConditionMarkerAt(context, start)?.lexical;
   const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.condition.marker", tokens: markerTokens,
     synsem: { head: {}, valence: {}, cont: { guard: {
       marker: lead?.marker ?? (relation === AdviceRelation.Unless ? "unless" : "if"),
@@ -1442,6 +1459,7 @@ function intrinsicConditionSign(
 export interface IntrinsicConditionMarker {
   relation: AdviceRelation;
   markerEnd: number;
+  lexical?: MedicationGuardLeadLexeme;
 }
 
 /** Registered marker extent only; no predicate, consequent or branch is selected. */
@@ -1452,11 +1470,15 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
   if (!lead || context.state.consumed.has(lead.index)) { cache.set(start, undefined); return undefined; }
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const lexical = medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon);
+  const selectedRelation = resolveActionRelationSurface(normalizeTokenLower(lead));
   const relation = lexical?.start === 0
-    ? lexical.marker === "unless" ? AdviceRelation.Unless : AdviceRelation.If
-    : resolveActionRelationSurface(normalizeTokenLower(lead));
+    ? lexical.marker === "unless" ? AdviceRelation.Unless
+      : lexical.marker === "if" && selectedRelation && relationHasGrammarFeature(selectedRelation, "conditionalTail")
+        ? selectedRelation : AdviceRelation.If
+    : selectedRelation;
   const marker = relation && relationHasGrammarFeature(relation, "conditionalTail")
-    ? { relation, markerEnd: lexical?.start === 0 ? lead.sourceStart + lexical.end : lead.sourceEnd } : undefined;
+    ? { relation, markerEnd: lexical?.start === 0 ? lead.sourceStart + lexical.end : lead.sourceEnd,
+        ...(lexical?.start === 0 ? { lexical } : {}) } : undefined;
   cache.set(start, marker);
   return marker;
 }
@@ -1509,7 +1531,10 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     const delimiter = conditionDelimiterSourceStart(token);
     if (delimiter !== undefined) ends.add(delimiter);
     const action = actionMatchAt(context.tokens, cursor, context.options);
-    if (action && token.sourceStart > markerEnd) {
+    // A registered modal without its required directive boundary belongs to
+    // the predicate. It cannot license a shorter predicate plus a consequent.
+    if (action && token.sourceStart > markerEnd &&
+        actionDirectiveLicenseAt(context.tokens, cursor) !== false) {
       let boundary = cursor;
       let explicitConsequent = false;
       // The registered directive prefix is an intrinsic head daughter; its

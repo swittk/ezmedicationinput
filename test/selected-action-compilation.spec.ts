@@ -1,5 +1,6 @@
 import { selectedInstructionActions } from "../src/hpsg/instruction-relations";
 import { selectedActionOrigin } from "../src/hpsg/action-binding";
+import { selectedUtteranceClauseSigns } from "../src/hpsg/utterance-model";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { describe, expect, it } from "vitest";
 import { parseSig, formatSig, importCanonicalCourse, parseInstructionActions } from "../src/index";
@@ -62,9 +63,10 @@ describe("selected action compilation", () => {
   it("retains the selected shared negation when downstream evidence starts inside its daughter", () => {
     const source = "Do not crush or chew";
     const candidates = parseInstructionActionProgram(source);
-    expect(candidates.frames[1].polarity).not.toBe(AdvicePolarity.Negate);
+    expect(candidates.frames.map(frame => frame.polarity)).toEqual([AdvicePolarity.Negate, AdvicePolarity.Negate]);
     const sign = parseClauseSign(source)!;
     const program = { frames: selectedInstructionActions(sign.synsem) };
+    expect(selectedActionOrigin(program.frames[1]).polarity).toBeUndefined();
     const graph = buildInstructionGraph(source, sourceClause(source, source.indexOf("chew")),
       undefined, undefined, program, { relations: sign.synsem.cont.instructionRelations })!;
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["crush", "chew"]);
@@ -199,6 +201,15 @@ describe("selected action relation construction", () => {
 
 
 describe("selected complement mother ownership", () => {
+  function selectedMother(source: string) {
+    const root = parseClauseSign(source)!;
+    const clauses = selectedUtteranceClauseSigns(root) ?? [root];
+    expect(clauses).toHaveLength(1);
+    expect(root.tokens[0].sourceStart).toBe(0);
+    expect(root.tokens[root.tokens.length - 1].sourceEnd).toBe(source.length);
+    expect(validateFeatureStructure(root.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+    return clauses[0];
+  }
   function nodes(root: HpsgFeatureNode): HpsgFeatureNode[] {
     const result: HpsgFeatureNode[] = [], seen = new Set<HpsgFeatureNode>(), pending = [root];
     while (pending.length) {
@@ -223,7 +234,7 @@ describe("selected complement mother ownership", () => {
 
   it("binds an actual support head and condition to the selected measured administration", () => {
     const source = "Take 2 tablets orally three times daily. ใช้เฉพาะวันที่มีประจำเดือนมามาก";
-    const sign = parseClauseSign(source)!;
+    const sign = selectedMother(source);
     const support = sign.synsem.valence.instructionSupports![0];
     expect(support.frame.predicate.lemma).toBe("use");
     expect(support.condition?.predicate).toMatchObject({ kind: "state", finding: { code: "386692008" } });
@@ -240,12 +251,16 @@ describe("selected complement mother ownership", () => {
 
   it.each(["After 6 hours, take 1 tablet", "After 6 hours, take 1 tablet as needed for pain"])(
     "selects the relative interval in the mother feature graph without editing its authored action: %s", source => {
-      const sign = parseClauseSign(source)!;
+      const sign = selectedMother(source);
       const frame = sign.synsem.valence.instructionActions![0];
       expect(frame.args.map(argument => argument.role)).toEqual([AdviceArgumentRole.Amount]);
-      expect(selectedActionOrigin(frame).args).toContainEqual(expect.objectContaining({
-        role: AdviceArgumentRole.Activity, text: "6 hours", relation: AdviceRelation.After
-      }));
+      const origin = selectedActionOrigin(frame);
+      expect(origin.span).toEqual({ start: 15, end: 28 });
+      expect(origin.args).toEqual([expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" },
+        span: { start: 20, end: 28 }
+      })]);
+      expect(frame.args[0]).toBe(origin.args[0]);
       expect(sign.synsem.head.schedule).toMatchObject({ administrationOffsetMinutes: 360,
         relativeAdministrationInterval: { value: 6, unit: "h" } });
       expect(sign.synsem.valence.relativeInterval).toBeUndefined();
@@ -253,18 +268,22 @@ describe("selected complement mother ownership", () => {
         .filter(node => node.type === "action-argument-feature").map(node => atom(node, "ROLE")));
       expect(argumentsInMother).toEqual([[AdviceArgumentRole.Amount]]);
       expect(nodes(sign.fs).some(node => node.type === "instruction-complement-feature" &&
-        atom(node, "KIND") === "relative-interval")).toBe(true);
+        atom(node, "KIND") === "relative-interval" && atom(node, "RELATION") === AdviceRelation.After &&
+        atom(node, "SOURCE_START") === 0 && atom(node, "SOURCE_END") === 13)).toBe(true);
       expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
     }
   );
 
   it("records repeated-meal refinement in the selected mother before projection", () => {
     const source = "Take 1 tablet twice daily after breakfast and dinner. กินหลังอาหารทันที";
-    const sign = parseClauseSign(source)!;
+    const sign = selectedMother(source);
     const start = source.indexOf("กิน");
     const frame = sign.synsem.valence.instructionActions!.find(value => selectedActionOrigin(value).span.start === start)!;
     expect(frame.args).toEqual([]);
     expect(selectedActionOrigin(frame).args.map(argument => argument.role)).toEqual([AdviceArgumentRole.Time, AdviceArgumentRole.Time]);
+    expect(sign.synsem.cont.eventSelections!.find(event => event.administration?.refines)?.owner).toBe(frame);
+    expect(sign.synsem.valence.instructionDirectives!.find(directive =>
+      selectedActionOrigin(directive.frame) === selectedActionOrigin(frame))?.frame).toBe(frame);
     expect(sign.synsem.head.schedule).toMatchObject({ when: ["PCM", "PCV"], offset: 0 });
     const selected = selectedActions(sign).find(node => atom(node, "SOURCE_START") === start)!;
     expect(nodes(selected.features.ARGUMENTS as HpsgFeatureNode).filter(node => node.type === "action-argument-feature")).toEqual([]);
@@ -294,9 +313,10 @@ describe("selected directive and nested action API", () => {
   it("shares only the selected directive and keeps a preposed modifier local", () => {
     const source = "Do not chew or immediately swallow the tablet";
     const candidates = parseInstructionActionProgram(source).frames;
-    expect(candidates.map(frame => frame.polarity)).toEqual([AdvicePolarity.Negate, undefined]);
+    expect(candidates.map(frame => frame.polarity)).toEqual([AdvicePolarity.Negate, AdvicePolarity.Negate]);
     const sign = parseClauseSign(source)!;
     const actions = selectedInstructionActions(sign.synsem);
+    expect(actions.map(frame => selectedActionOrigin(frame).polarity)).toEqual([AdvicePolarity.Negate, undefined]);
     expect(actions.map(frame => frame.polarity)).toEqual([AdvicePolarity.Negate, AdvicePolarity.Negate]);
     expect(actions[0].args.some(argument => argument.conceptId === "immediacy")).toBe(false);
     expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "immediacy" }));

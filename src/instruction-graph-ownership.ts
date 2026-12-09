@@ -1,3 +1,4 @@
+import { LETTER_OR_NUMBER } from "./unicode-patterns";
 import { selectedActionSiteRelation, frameRelationNamesTemporalArgument } from "./hpsg/action-complements";
 import { equalStructuredValues } from "./stable-structure";
 import { selectedActionOrigin } from "./hpsg/action-binding";
@@ -836,8 +837,8 @@ export function primaryAmountConflicts(
 function sourceAmountLabelOffset(text: string, label: string): number {
   const at = label ? text.toLowerCase().indexOf(label.toLowerCase()) : -1;
   return at >= 0 &&
-    (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]) || shouldJoinAdjacentSourceTokens(text.slice(0, at), label)) &&
-    (at + label.length === text.length || !/[\p{L}\p{N}]/u.test(text[at + label.length]) || shouldJoinAdjacentSourceTokens(label, text.slice(at + label.length))) ? at : -1;
+    (at === 0 || !LETTER_OR_NUMBER.test(text[at - 1]) || shouldJoinAdjacentSourceTokens(text.slice(0, at), label)) &&
+    (at + label.length === text.length || !LETTER_OR_NUMBER.test(text[at + label.length]) || shouldJoinAdjacentSourceTokens(label, text.slice(at + label.length))) ? at : -1;
 }
 
 /** Remove only the selected Amount occurrence from its containing nominal. */
@@ -974,17 +975,23 @@ export function instructionGraphSourceConflictsWithDose(
   return primaryAmountConflicts(owner.argument, dose);
 }
 
+/** The selected consuming Action takes precedence over its preparation.
+ * A route does not supply a competing Action head: the actual dose-bound
+ * preparation can still express its own amount without changing its role. */
+function primaryInstructionActionIndex(
+  clause: CanonicalSigClause, ownership: PrimaryInstructionOwnership
+): number | undefined {
+  return ownership.administrationActionIndex ??
+    (!clause.method && ownership.dose?.preparation ? ownership.dose.actionIndex : undefined);
+}
+
 export function instructionGraphRichPrimaryAction(
   clause: CanonicalSigClause
 ): AdviceFrame | undefined {
   const graph = clause.instructionGraph;
   if (!graph?.actions.length) return undefined;
   const ownership = primaryInstructionOwnership(graph);
-  // A selected preparation can express its bound dose without a separate
-  // generic administration sentence. Its clinical role remains preparation.
-  const index = ownership.administrationActionIndex ??
-    (!clause.method && !clause.route && ownership.dose?.preparation
-      ? ownership.dose.actionIndex : undefined);
+  const index = primaryInstructionActionIndex(clause, ownership);
   const action = index === undefined ? undefined : graph.actions[index];
   if (!action || action.polarity === AdvicePolarity.Negate) return undefined;
   const hasCanonicalAdministration = Boolean(
@@ -1014,7 +1021,7 @@ export function instructionGraphRoundTripPrimaryAction(
   const graph = clause.instructionGraph;
   if (!graph) return undefined;
   const ownership = primaryInstructionOwnership(graph);
-  const index = ownership.administrationActionIndex;
+  const index = primaryInstructionActionIndex(clause, ownership);
   const action = index === undefined ? undefined : graph.actions[index];
   if (!action) return undefined;
   const hasLocalRelation = relationHasGrammarFeature(action.relation, "roundtripRichRelation");

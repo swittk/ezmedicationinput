@@ -39,7 +39,13 @@ export class HpsgTypeSystem {
   private readonly definitions = new Map<string, HpsgTypeDefinition>();
   private readonly ancestorTypes = new Map<string, ReadonlySet<string>>();
   private readonly appropriateCache = new Map<string, Record<string, HpsgAppropriateFeature>>();
+  private readonly requiredCache = new Map<string, readonly string[]>();
   private readonly compatibleTypeCache = new Map<string, string | null>();
+  private _revision = 0;
+
+  get revision(): number {
+    return this._revision;
+  }
 
   constructor(definitions: HpsgTypeDefinition[] = []) {
     for (const definition of definitions) this.addType(definition);
@@ -47,8 +53,10 @@ export class HpsgTypeSystem {
 
   addType(definition: HpsgTypeDefinition): void {
     if (!definition.name) throw new Error("HPSG type name cannot be empty.");
+    this._revision++;
     this.ancestorTypes.clear();
     this.appropriateCache.clear();
+    this.requiredCache.clear();
     this.compatibleTypeCache.clear();
     this.definitions.set(definition.name, {
       name: definition.name,
@@ -125,6 +133,18 @@ export class HpsgTypeSystem {
     this.appropriateCache.set(type, result);
     return result;
   }
+
+  requiredFeatures(type: string): readonly string[] {
+    const cached = this.requiredCache.get(type);
+    if (cached) return cached;
+    const appropriate = this.appropriateFeatures(type);
+    const required: string[] = [];
+    for (const key in appropriate) {
+      if (appropriate[key].required) required.push(key);
+    }
+    this.requiredCache.set(type, required);
+    return required;
+  }
 }
 
 export function featureNode(type: string, features: Record<string, HpsgFeatureValue> = {}): HpsgFeatureNode {
@@ -141,6 +161,25 @@ export function featureAtom(value: unknown, type?: HpsgFeatureAtom["type"]): Hps
   return { kind: "atom", type: inferred, value };
 }
 
+
+export function isValidFeatureStructureShallow(
+  value: HpsgFeatureNode,
+  typeSystem: HpsgTypeSystem
+): boolean {
+  if (!typeSystem.hasType(value.type)) return false;
+  const appropriate = typeSystem.appropriateFeatures(value.type);
+  const features = value.features;
+  for (const feature in features) {
+    const spec = appropriate[feature];
+    if (!spec) return false;
+    if (!typeSystem.isSubtype(features[feature].type, spec.valueType)) return false;
+  }
+  const required = typeSystem.requiredFeatures(value.type);
+  for (let i = 0; i < required.length; i++) {
+    if (features[required[i]] === undefined) return false;
+  }
+  return true;
+}
 
 export function validateFeatureStructureShallow(
   value: HpsgFeatureNode,
@@ -296,7 +335,7 @@ export function canonicalFeatureStructure(value: HpsgFeatureValue): CanonicalFea
 const SIGN_TYPES = [
   "event-nominal-sign", "event-modifier-sign", "event-head-sign", "event-measure-sign", "event-coordinator-sign",
   "method-sign", "route-sign", "site-sign", "dose-sign", "schedule-sign",
-  "prn-sign", "instruction-sign", "conditional-sign", "clinical-adjunct-sign",
+  "prn-sign", "procedure-duration-sign", "instruction-sign", "conditional-sign", "clinical-adjunct-sign",
   "guard-predicate-sign", "guard-operator-sign", "guard-marker-sign",
   "adjustment-sign", "connector-sign", "site-relative-marker-sign",
   "site-predicate-sign"
@@ -526,6 +565,9 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   } },
   { name: "prn-feature", parents: ["top"] },
   { name: "temporal-valence-feature", parents: ["top"], features: {
+    DAILY_FREQUENCY_DEFAULT: { valueType: "boolean" },
+    WEEKLY_SELECTOR_FREQUENCY: { valueType: "boolean" },
+    INDEPENDENT_CADENCE: { valueType: "boolean" },
     CONSTRAINTS: { valueType: "temporal-source-list" },
     CLOCKS: { valueType: "clock-daughter-list" },
     EVENTS: { valueType: "temporal-source-list" },
@@ -670,7 +712,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     OWNER: { valueType: "selected-action-feature" },
     CONDITION_START: { valueType: "number" }, CONDITION_END: { valueType: "number" },
     KIND: { valueType: "string", required: true }, SOURCE_START: { valueType: "number", required: true },
-    SOURCE_END: { valueType: "number", required: true }, DAUGHTERS: { valueType: "event-head-list", required: true },
+    SOURCE_END: { valueType: "number", required: true }, SOURCE_TEXT: { valueType: "string", required: true },
+    DAUGHTERS: { valueType: "event-head-list", required: true },
     COORDINATION: { valueType: "string" }, REPRESENTATION: { valueType: "string" },
     ADMINISTRATION_START: { valueType: "number" }, ADMINISTRATION_END: { valueType: "number" },
     INHERITED_ADMINISTRATION: { valueType: "boolean" },
