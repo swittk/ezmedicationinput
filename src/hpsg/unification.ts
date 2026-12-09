@@ -2085,8 +2085,13 @@ function selectedWithholdingCalendar(
     const days = Array.from(new Set(recurring.reduce<NonNullable<HpsgScheduleFeature["dayOfWeek"]>>(
       (values, constraint) => values.concat(constraint.value.dayOfWeek ?? []), [])));
     const ranges = recurring.map(constraint => constraint.sourceRange);
+    const target = Object.assign({}, member.target, { excludedWeekdays: days });
+    // The selected calendar scopes over every member of this actual target.
+    // Preserve each selector and its source owner when exposing recipient leaves.
+    if (target.members) target.members = target.members.map(selector =>
+      Object.assign({}, selector, { excludedWeekdays: days }));
     const value: HpsgClinicalAdjunctFeature = {
-      conditionTarget: Object.assign({}, member.target, { excludedWeekdays: days }), localRanges: ranges,
+      conditionTarget: target, localRanges: ranges,
       evidence: [{ rule: "hpsg.cx.medication-withholding-calendar-target", kind: "calendar-exclusion", ranges }]
     };
     adjunct = mergeClinicalAdjunct(adjunct, value);
