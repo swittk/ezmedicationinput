@@ -1449,7 +1449,7 @@ interface IndependentMaximumDaughter {
 
 function intrinsicConditionSign(
   context: HpsgClauseContext, start: number, markerEnd: number, end: number,
-  relation: AdviceRelation, requiredPredicate?: "measurement" | "known" | "known-or-guard",
+  relation: AdviceRelation, requiredPredicate?: "measurement" | "known" | "known-or-explicit-state",
   followingMaximum?: { start: number; value: Parameters<typeof isIndependentMaximum>[2] },
   independentMaxima?: readonly IndependentMaximumDaughter[]
 ): HpsgSign | undefined {
@@ -1490,7 +1490,7 @@ function intrinsicConditionSign(
   if (followingMaximum && !isIndependentMaximum(context, followingMaximum.start,
       followingMaximum.value, expression
         ? guardFinalPredicateScope(expression, lexicon, context.options) : "unresolved")) return undefined;
-  let requiresGuardHead = false;
+  let requiresExplicitStateGuard = false;
   if (requiredPredicate) {
     if (!expression) return undefined;
     const scope = guardFinalPredicateScope(expression, lexicon, context.options);
@@ -1498,14 +1498,17 @@ function intrinsicConditionSign(
     if (requiredPredicate !== "measurement" && scope === "unresolved" &&
         !(expression.kind === "predicate" && expression.instruction)) {
       if (requiredPredicate === "known") return undefined;
-      requiresGuardHead = true;
+      requiresExplicitStateGuard = true;
     }
   }
   // The registered marker composes with this exact predicate daughter through
   // the existing guard head, retaining UNLESS polarity and interval meaning.
   const guard = MEDICATION_GUARD_HEAD.combine({ source: context.state.input, lexicon, options: context.options,
     range: { start: first.sourceStart, end: sourceEnd } }, marker, selected.sign);
-  if (requiresGuardHead && !guard) return undefined;
+  // Generic UNLESS can own an opaque terminal predicate, but does not prove
+  // that its shorter prefix is complete before an ambiguous alternative cue.
+  // Only the explicit state-guard marker licenses that unresolved prefix.
+  if (requiresExplicitStateGuard && guard?.synsem.cont.guard?.marker !== "only-if") return undefined;
   const adjunct = guard?.synsem.cont.clinicalAdjunct;
   const clinicalCondition = adjunct?.condition ?? selected.clinicalCondition;
   const calendarDayCondition = adjunct?.calendarDayCondition ?? selected.calendarDayCondition;
@@ -1627,11 +1630,11 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       if (predicate) signs.push(predicate);
     }
     // The actual alternative marker can close a registered predicate or one
-    // licensed by its complete guard head. Explicit state guards need no
+    // licensed by its explicit state guard head. Explicit state guards need no
     // symptom code; bare IF keeps its existing eligibility. Longer predicate
     // readings remain available, including a condition's terminal adverb.
     if (otherwiseConditionMarkerAt(context, cursor)) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "known-or-guard",
+      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "known-or-explicit-state",
         undefined, independentMaxima);
       if (predicate) signs.push(predicate);
     }
