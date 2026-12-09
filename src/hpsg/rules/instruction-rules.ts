@@ -1685,6 +1685,27 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+/** A registered coordinator and complete bare head can remain members of
+ * an unresolved negative directive. They do not acquire affirmative force. */
+function opaqueDirectiveListTail(context: HpsgClauseContext, start: number): Token[] | undefined {
+  for (const marker of OPAQUE_COORDINATION_RULE.match(context, start)) {
+    if (!marker.synsem.cont.coordinationMarker) continue;
+    const token = context.tokens[marker.span.end];
+    if (!token) continue;
+    const frame = getProceduralFrames(context).find(value => value.span.start === token.sourceStart &&
+      !value.args.length && !value.modality && value.polarity !== AdvicePolarity.Negate);
+    const directive = frame && intrinsicActionDirective(frame);
+    if (!frame || !directive || directive.explicit || directive.dependent ||
+        directive.head.start !== frame.span.start || directive.head.end !== frame.span.end) continue;
+    const headTokens = frameTokens(context, frame);
+    if (!headTokens.length || headTokens[0].index !== marker.span.end ||
+        headTokens[headTokens.length - 1].sourceEnd !== frame.span.end ||
+        headTokens.some(value => context.state.consumed.has(value.index))) continue;
+    return marker.tokens.concat(headTokens);
+  }
+  return undefined;
+}
+
 /** An actual filled command is a separate daughter beside opaque advice. */
 function independentInstructionHeadAt(context: HpsgClauseContext, index: number): AdviceFrame | undefined {
   const token = context.tokens[index];
@@ -1886,6 +1907,9 @@ function matchLicensedInstructionBody(
     const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
     const opaqueBody = unresolvedSeparatedBody || !firstBodyAction && !selectedFrame && !bodyRelation &&
       FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower);
+    const opaqueNegative = opaqueBody && ACTION_COORDINATED_DIRECTIVE_PREFIXES.some(prefix =>
+      !prefix.requiresCoordination && !prefix.complement && prefix.polarity === AdvicePolarity.Negate &&
+      prefix.parts.every((part, index) => normalizeTokenLower(context.tokens[bodyStart + index]) === part));
     const bodyTokens: Token[] = [];
     let unresolvedNumericNominal = false;
     let opaqueDurationEnd = -1;
@@ -1896,6 +1920,15 @@ function matchLicensedInstructionBody(
       if (!token || context.state.consumed.has(token.index) ||
           selectedComplementEnd !== undefined && token.sourceEnd > selectedComplementEnd) {
         break;
+      }
+      // The unknown negative head owns this actual coordinated bare member.
+      // Filled or explicitly directed Actions keep their separate boundaries.
+      const opaqueListTail = opaqueNegative && bodyTokens.length
+        ? opaqueDirectiveListTail(context, cursor) : undefined;
+      if (opaqueListTail) {
+        bodyTokens.push(...opaqueListTail);
+        cursor = opaqueListTail[opaqueListTail.length - 1].index;
+        continue;
       }
       // The selected action already owns a complete argument boundary.
       // Leave a following coordinator to its ordinary chart daughter.
