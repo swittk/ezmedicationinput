@@ -9994,38 +9994,56 @@ describe("FULL626347 selected provider and sequence ownership", () => {
       .toMatchObject({ parts: ["while", "awake"], eventWindow: { start: "WAKE", end: "HS" } });
     expect(raw).toStrictEqual(rawBefore);
     expect(selected).toStrictEqual(selectedBefore);
-    const rows: Array<{ source: string; options: ParseOptions }> = [
+    const rows: Array<{ source: string; options: ParseOptions; lexerProvider?: { locale: string; canonical: Record<string, string> } }> = [
       { source: "Take 1 tablet every 4 hours while awake", options: { locale: "en" } },
       { source: "รับประทาน 1 เม็ด ทุก 4 ชั่วโมง ขณะตื่น", options: { locale: "th" } },
-      { source: "Take 1 tablet every 4 hours wakewindow awake",
-        options: { locale: "en", lexerProvider: { locale: "en", canonical: { wakewindow: "while" } } } }
+      { source: "Take 1 tablet every 4 hours wakewindow awake", options: { locale: "en" },
+        lexerProvider: { locale: "en", canonical: { wakewindow: "while" } } }
     ];
     for (const row of rows) {
-      const optionsBefore = structuredClone(row.options), parsed = parseSig(row.source, row.options);
-      expect(parsed.warnings).toStrictEqual([]);
-      const saved = structuredClone(parsed);
-      for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
-        const before = structuredClone(input), course = importCanonicalCourse(input);
-        expect(course.stages).toHaveLength(1);
-        expect(course.stages[0].administrations).toHaveLength(1);
-        const member = course.stages[0].administrations[0];
-        expect(member.schedule?.recurrence).toMatchObject({ period: 4, periodUnit: "h", eventWindow: { start: "WAKE", end: "HS" } });
-        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-          .toBe("Take 1 tablet orally every 4 hours between after waking and bedtime. While awake.");
-        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-          .toBe("รับประทานครั้งละ 1 เม็ด ทุก 4 ชั่วโมง ระหว่างหลังตื่นนอนถึงก่อนนอน. ขณะตื่น.");
-        const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
-          timeZone: "UTC", limit: 4, eventClock: { WAKE: "07:00", HS: "22:00" } };
-        const expected = ["07", "11", "15", "19"].map(hour => "2027-01-01T" + hour + ":00:00+00:00");
-        expect(q626Due(input, query)).toStrictEqual(expected);
-        expect(q626Detailed(input, query).map(dose => dose.time)).toStrictEqual(expected);
-        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
-          .toStrictEqual({ totalUnits: 8, unit: "tab", quantityKind: "scheduled" });
-        expect(input).toStrictEqual(before);
+      const provider = row.lexerProvider;
+      const previous = provider ? getMedicationLexerLocalePack(provider.locale) : undefined;
+      try {
+        if (provider) {
+          expect(previous).toBeDefined();
+          registerMedicationLexerLocalePack({ ...previous!, apply(tokens, source) {
+            const savedTokens = structuredClone(tokens), base = previous!.apply(tokens, source);
+            const output = base.map(token => {
+              const canonical = provider.canonical[token.lower];
+              return canonical === undefined ? token : { ...token, canonical };
+            });
+            expect(tokens).toStrictEqual(savedTokens);
+            return output;
+          } });
+        }
+        const optionsBefore = structuredClone(row.options), parsed = parseSig(row.source, row.options);
+        expect(parsed.warnings).toStrictEqual([]);
+        const saved = structuredClone(parsed);
+        for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+          const before = structuredClone(input), course = importCanonicalCourse(input);
+          expect(course.stages).toHaveLength(1);
+          expect(course.stages[0].administrations).toHaveLength(1);
+          const member = course.stages[0].administrations[0];
+          expect(member.schedule?.recurrence).toMatchObject({ period: 4, periodUnit: "h", eventWindow: { start: "WAKE", end: "HS" } });
+          expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+            .toBe("Take 1 tablet orally every 4 hours between after waking and bedtime. While awake.");
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+            .toBe("รับประทานครั้งละ 1 เม็ด ทุก 4 ชั่วโมง ระหว่างหลังตื่นนอนถึงก่อนนอน. ขณะตื่น.");
+          const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+            timeZone: "UTC", limit: 4, eventClock: { WAKE: "07:00", HS: "22:00" } };
+          const expected = ["07", "11", "15", "19"].map(hour => "2027-01-01T" + hour + ":00:00+00:00");
+          expect(q626Due(input, query)).toStrictEqual(expected);
+          expect(q626Detailed(input, query).map(dose => dose.time)).toStrictEqual(expected);
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+            .toStrictEqual({ totalUnits: 8, unit: "tab", quantityKind: "scheduled" });
+          expect(input).toStrictEqual(before);
+        }
+        expect(parsed).toStrictEqual(saved);
+        expect(row.options).toStrictEqual(optionsBefore);
+      } finally {
+        if (previous) registerMedicationLexerLocalePack(previous);
       }
-      expect(parsed).toStrictEqual(saved);
-      expect(row.options).toStrictEqual(optionsBefore);
     }
   });
 

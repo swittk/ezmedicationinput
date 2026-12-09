@@ -17,7 +17,7 @@ import { argumentEventTiming } from '../instruction-graph-ownership';
 import { relationHasGrammarFeature } from '../relation-terminology';
 import { ParserState } from '../parser-state';
 import { hasEventScheduleAnchor, hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, FhirDayOfWeek, FhirPeriodUnit } from '../types';
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit } from '../types';
 import { clockHourInRange, MEAL_TIMING_BY_RELATION } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
 import { EVENT_TIMING_TOKENS } from '../maps';
@@ -2430,6 +2430,75 @@ function scopeFrontedMedicationCondition(
   return true;
 }
 
+/** A cadence before a licensed conjunction belongs to its complete meal set.
+ * Each timing daughter keeps its own relation and offset, not the mother's BID/TID code. */
+function partitionCoordinatedDailyMealCadence(
+  members: readonly CoordinatedClauseState[], rule: string,
+  states: readonly CoordinatedClauseState[], applications: CoordinationScopeApplication[]
+): void {
+  const origin = members[0], owner = origin.state.primaryClause, schedule = owner.schedule;
+  if (!schedule || members.length < 2 || !Number.isInteger(schedule.frequency) ||
+      (schedule.frequency ?? 0) < 2 || schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
+      schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
+      schedule.frequencyWithinDay !== undefined || schedule.timingText) return;
+  const anchor = scheduleGroupEvidenceBounds(owner, 'eventAnchor');
+  if (!anchor) return;
+  const cadenceEvidence = owner.evidence.filter(item =>
+    item.scheduleFields?.indexOf('frequency') !== undefined &&
+    item.scheduleFields.indexOf('frequency') >= 0 && item.spans.length > 0 &&
+    item.spans.every(span => span.start >= 0 && span.end <= anchor.start));
+  if (!cadenceEvidence.length) return;
+  const events = new Set<NonNullable<CanonicalScheduleExpr['when']>[number]>();
+  let total = 0;
+  for (const member of members) {
+    const clause = member.state.primaryClause, local = clause.schedule;
+    if (!local?.when?.length || clause.prn?.enabled || local.timeOfDay?.length ||
+        local.clockWindow || local.eventWindow || local.activityTiming?.length || local.eventAlternatives ||
+        !sameAnchorScheduleContext(schedule, local)) return;
+    for (const event of local.when) {
+      let namedMeal = false;
+      for (const relation of MEAL_TIMING_BY_RELATION.values()) {
+        for (const [anchor, timing] of relation) {
+          if (anchor !== EventTiming.Meal && timing === event) {
+            namedMeal = true;
+            break;
+          }
+        }
+        if (namedMeal) break;
+      }
+      if (!namedMeal || events.has(event)) return;
+      events.add(event);
+      total++;
+    }
+  }
+  // A partial meal set cannot resolve the remaining authored administrations.
+  if (schedule.frequency !== total) return;
+  const fields: CanonicalScheduleSemanticField[] = ['frequency', 'period', 'periodUnit', 'timingCode'];
+  for (const member of members) {
+    const clause = member.state.primaryClause, local = clause.schedule!;
+    local.frequency = local.when!.length;
+    local.period = 1;
+    local.periodUnit = FhirPeriodUnit.Day;
+    delete local.timingCode;
+    clause.sourceProjectionVerified = false;
+    const evidence: CanonicalEvidence = {
+      rule,
+      spans: cadenceEvidence.flatMap(item => item.spans.map(span => ({
+        ...span, start: span.start + origin.start - member.start,
+        end: span.end + origin.start - member.start
+      }))),
+      scheduleFields: fields,
+      note: 'The exact daily cadence scopes over the complete conjunctive meal set; each timing daughter owns its selected share.'
+    };
+    local.evidence = [...(local.evidence ?? [])];
+    appendEvidence(local.evidence, cloneEvidence(evidence));
+    appendEvidence(clause.evidence, evidence);
+    if (member !== origin) applications.push({
+      rule, from: states.indexOf(origin), to: states.indexOf(member), fields
+    });
+  }
+}
+
 export function applyCoordinatedCadenceScopes(
   states: readonly CoordinatedClauseState[],
   plan: BoundaryPlan,
@@ -2447,6 +2516,8 @@ export function applyCoordinatedCadenceScopes(
   // An OTHERWISE predicate belongs to its licensed consequent, independently
   // of any daughter-local predicate or whether a daughter repeats the method.
   let alternateConditionOrigins: Map<number, BoundaryRelation> | undefined;
+  // Collect only already licensed event-ellipsis chains, never stage membership.
+  let eventCadencePartitions: Map<number, { members: CoordinatedClauseState[]; rule: string }> | undefined;
   const inheritedAdministrationSegments = new Set<number>();
   for (const relation of plan.relations) {
     if (relation.semanticLicense === 'dose-continuation' || relation.semanticLicense === 'event-timing-ellipsis') {
@@ -2555,6 +2626,25 @@ export function applyCoordinatedCadenceScopes(
       if (pass.direction === 'leading') {
         const donor = left.state.primaryClause;
         const recipient = right.state.primaryClause;
+        if (eventEllipsis && !additive && relation.kind === 'coordination' &&
+            relation.connectorKind === 'conjunction' && !relation.complementCondition) {
+          let partition = eventCadencePartitions?.get(relation.from);
+          if (partition) eventCadencePartitions!.delete(relation.from);
+          const local = recipient.schedule;
+          if (local && local.frequency === undefined && local.frequencyMax === undefined &&
+              local.frequencyWithinDay === undefined && local.period === undefined &&
+              local.periodMax === undefined && local.periodUnit === undefined &&
+              !local.timingCode && !local.timingText) {
+            if (!partition && (donor.schedule?.frequency ?? 0) > 1 &&
+                donor.schedule?.period === 1 && donor.schedule.periodUnit === FhirPeriodUnit.Day) {
+              partition = { members: [left], rule: selected.semantic.construction.id };
+            }
+            if (partition) {
+              partition.members.push(right);
+              (eventCadencePartitions ??= new Map()).set(relation.to, partition);
+            }
+          }
+        }
         // Only a licensed EVENT ellipsis inherits an omitted event relation.
         // A right daughter with its own dose inherits the administration head,
         // never the left daughter's event, offset, dose, or local predicate.
@@ -2799,6 +2889,9 @@ export function applyCoordinatedCadenceScopes(
       fields: [...scheduleMerge.fields, ...(copyPrn ? ['prn'] : []), ...clinicalFields]
     });
     }
+  }
+  if (eventCadencePartitions) for (const partition of eventCadencePartitions.values()) {
+    partitionCoordinatedDailyMealCadence(partition.members, partition.rule, states, applications);
   }
   return applications;
 }

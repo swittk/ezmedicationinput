@@ -63,7 +63,8 @@ import {
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_TOKENS,
   INSTRUCTION_QUANTITY_UNIT_LABELS,
-  MEAL_TIMING_BY_RELATION
+  MEAL_TIMING_BY_RELATION,
+  EVENT_ARTICLE_TOKENS
 } from "./hpsg/lexical-classes";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
@@ -3727,6 +3728,34 @@ function completeInstructionAdviceWordingBinding(
         }
       }
       if (range) break;
+    }
+    if (!range && instruction.text) {
+      // FHIR retains the typed Until result but need not retain lexical evidence.
+      // Match its complete source phrase, allowing only the same optional event
+      // article already omitted by the course-ending label producer.
+      const rowText = instruction.text.trim();
+      for (const action of graph.actions) {
+        for (const argument of action.args) {
+          if (argument.role !== AdviceArgumentRole.Result ||
+              (argument.relation ?? action.relation) !== AdviceRelation.Until || !argument.span ||
+              graph.sourceText.slice(argument.span.start, argument.span.end) !== argument.text) continue;
+          const articleEnd = argument.text.indexOf(" ");
+          if (articleEnd < 0 || !EVENT_ARTICLE_TOKENS.has(
+              argument.text.slice(0, articleEnd).toLocaleLowerCase("en"))) continue;
+          const resultText = argument.text.slice(articleEnd + 1);
+          const relationEnd = rowText.length - resultText.length;
+          if (relationEnd <= 0 || rowText.slice(relationEnd).toLocaleLowerCase("en") !==
+              resultText.toLocaleLowerCase("en")) continue;
+          const relationText = rowText.slice(0, relationEnd).trim();
+          if (resolveActionRelationSurface(relationText) !== AdviceRelation.Until) continue;
+          const ownedRange = instructionSourceRange(graph, relationText + " " + argument.text, source);
+          if (ownedRange && ownedRange.start < argument.span.start && ownedRange.end === argument.span.end) {
+            range = ownedRange;
+            break;
+          }
+        }
+        if (range) break;
+      }
     }
   }
   if (range && actionIndices.length && !actionIndices.some(index =>
