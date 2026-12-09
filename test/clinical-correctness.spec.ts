@@ -8880,11 +8880,22 @@ describe("punctuated selected regimen boundaries", () => {
     expect(links.some(relation => relation.kind === "independent")).toBe(false);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(2);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.amounts?.[0]?.quantity)).toEqual([
+        { value: 1, unit: "tab" }, { value: 2, unit: "tab" }
+      ]);
+      const choices = members.map(member => member.choice);
+      expect(choices).toEqual(plan.selectedHpsgSign?.synsem.cont.utterance?.members.map(member => member.choice));
+      expect(choices[0]?.groupId).toBeTruthy();
+      expect(choices[1]?.groupId).toBe(choices[0]?.groupId);
+      expect(choices[0]?.branchId).toBeTruthy();
+      expect(choices[1]?.branchId).toBeTruthy();
+      expect(choices[0]?.branchId).not.toBe(choices[1]?.branchId);
       expect(() => nextDueDoses(input, { ...timing, limit: 2 })).toThrow(/alternativeChoices/);
       expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" })).toThrow(/alternativeChoices/);
-      for (const [branch, total] of [["branch-1", 2], ["branch-2", 4]] as const) {
-        const selected = { ...timing, alternativeChoices: { "choice-1": branch } };
+      for (const [choice, total] of [[choices[0]!, 2], [choices[1]!, 4]] as const) {
+        const selected = { ...timing, alternativeChoices: { [choice.groupId]: choice.branchId } };
         expect(nextDueDoses(input, { ...selected, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
         expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit: "tab" });
       }
