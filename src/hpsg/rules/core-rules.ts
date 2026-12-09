@@ -315,18 +315,22 @@ export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
   return lexicalRule("hpsg.lex.directiveMarker", (context, start) => {
     const first = context.tokens[start];
     if (!first) return [];
-    const markerIndex = ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(first)) ? start + 1 : start;
+    const subject = ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(first));
+    const markerIndex = subject ? start + 1 : start;
     const marker = context.tokens[markerIndex];
-    if (!marker || !POSITIVE_DIRECTIVE_MARKERS.has(normalizeTokenLower(marker))) return [];
-    const available = tokensAvailable(context, start, markerIndex - start + 1);
-    const target = context.tokens[markerIndex + 1];
+    const positive = marker && POSITIVE_DIRECTIVE_MARKERS.has(normalizeTokenLower(marker));
+    if (!positive && !subject) return [];
+    const targetIndex = positive ? markerIndex + 1 : markerIndex;
+    const available = tokensAvailable(context, start, targetIndex - start);
+    const target = context.tokens[targetIndex];
     if (!available || !target || context.state.consumed.has(target.index)) return [];
     const action = selectedActionValenceAt(context, first.sourceStart, target.sourceEnd);
     const directive = action && intrinsicActionDirective(action.frame);
     if (!action || action.frame.span.start !== first.sourceStart || !directive ||
         directive.head.start !== target.sourceStart || action.definition?.procedural ||
-        !action.definition?.administrationMethod?.code) return [];
-    // The registered prefix and actual method head select one intrinsic modal
+        !action.definition?.administrationMethod?.code ||
+        !positive && directive.activityForm === "nonfinite") return [];
+    // The registered subject/prefix and actual method select the same intrinsic
     // action. An empty marker would discard its modality or leave its subject
     // outside the administration while selecting the shorter bare-verb reading.
     const prefix = lexicalSign({
@@ -335,7 +339,7 @@ export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
         cont: { clauseKind: "administration" } }, score: 6
     });
     const signs: HpsgSign[] = [];
-    for (const method of methodLexicalRule(action).match(context, markerIndex + 1)) {
+    for (const method of methodLexicalRule(action).match(context, targetIndex)) {
       const head = method.synsem.head.method?.sourceRange;
       if (!head || head.start !== directive.head.start || head.end !== directive.head.end) continue;
       const selected = combineSigns(prefix, method, context.deps, "hpsg.cx.directive-method");

@@ -884,7 +884,9 @@ function countedIntervalAt(context: QuantityLexicalContext, start: number): Cade
   const interval = alternate?.unresolved || alternate?.eventStart !== undefined
     ? alternate : separatedIntervalAt(context, start) ?? alternate;
   if (interval) {
-    if (interval.unresolved) return interval;
+    // A complete Event daughter already owns its full multiword extent.
+    // Count modification retains that selection rather than selecting its last word.
+    if (interval.unresolved || interval.eventStart !== undefined) return interval;
     // Keep the interval's period while completing its registered event daughter.
     const eventStart = interval.end - 1;
     const event = interval.schedule.when?.length === 1
@@ -2493,6 +2495,9 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (maximum?.headStart === maximumStart) {
       const { tokens: maximumTokens, count: countValue, period } = maximum;
       const matched = maximumStart === start ? maximumTokens : [token, ...maximumTokens];
+      const sourceRange = rangeFromTokens(matched)!;
+      const argument: AdviceArgument = { role: AdviceArgumentRole.Time, authoredPhrase: true,
+        text: context.state.input.slice(sourceRange.start, sourceRange.end), span: sourceRange };
       if (period && ("daypart" in period || "administration" in period || period.rolling &&
           period.periodUnit !== FhirPeriodUnit.Hour && period.periodUnit !== FhirPeriodUnit.Minute &&
           period.periodUnit !== FhirPeriodUnit.Second)) {
@@ -2512,7 +2517,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
           synsem: {
             head: {
               schedule: {
-                sourceRanges: [{ start: matched[0].sourceStart, end: matched[matched.length - 1].sourceEnd }],
+                sourceRanges: [sourceRange],
                 occurrenceCap: {
                   max: countValue,
                   period: period.period,
@@ -2520,7 +2525,8 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
                 }
               }
             },
-            valence: {},
+            valence: { temporal: { constraints: [{ sourceRange, argument,
+              value: { occurrenceCap: { max: countValue, period: period.period, periodUnit: period.periodUnit } } }] } },
             cont: { clauseKind: "administration" }
           },
           score: 25 + matched.length
@@ -2532,9 +2538,8 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         rule: "hpsg.lex.schedule.count.maximum",
         tokens: matched,
         synsem: {
-          head: { schedule: { countMax: countValue,
-            sourceRanges: [{ start: matched[0].sourceStart, end: matched[matched.length - 1].sourceEnd }] } },
-          valence: {},
+          head: { schedule: { countMax: countValue, sourceRanges: [sourceRange] } },
+          valence: { temporal: { constraints: [{ sourceRange, value: { countMax: countValue }, argument }] } },
           cont: { clauseKind: "administration" }
         },
         score: 18 + matched.length

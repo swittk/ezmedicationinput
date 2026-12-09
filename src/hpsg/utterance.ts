@@ -17,7 +17,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeDisjunction, temporalArgument } from "./action-directives";
-import { selectClockDaughters, selectEventDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { selectClockDaughters, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -5602,12 +5602,27 @@ function extend(
       if (!incompatible) break;
     }
   }
+  // A complete bound that fills the adjacent selected Action's actual
+  // argument is local to that occurrence. Equal values on another member
+  // cannot make it a shared limit; same-origin alternatives retain the owner.
+  const boundSchedule = adjunct.synsem.head.schedule;
+  const boundOnly = boundSchedule && Object.keys(boundSchedule).every(key =>
+    key === "sourceRanges" || key === "attachmentClass" ||
+    ["count", "countMax", "occurrenceCap", "maxDosePerPeriod"].indexOf(key) >= 0);
+  const adjacent = value.members[edge].synsem;
+  const selectedBounds = headSide === "left" && !entirePhrase && boundOnly
+    ? selectScheduleConstraintDaughters(adjunct.synsem.valence.temporal?.constraints,
+        adjacent.valence.instructionActions, adjacent.head.dose, adjacent.head.method) : undefined;
+  const boundOwners = selectedBounds?.length && selectedBounds.every(bound => bound.owner)
+    ? selectedBounds.map(bound => selectedActionOrigin(bound.owner!)) : undefined;
   let changed = false;
   const members = value.members.slice();
   const adjRange = sourceRange(adjunct);
   for (let index = 0; index < members.length; index++) {
     if (index !== edge && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
+    if (index !== edge && boundOwners?.some(owner =>
+        !members[index].synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner))) continue;
     if (index !== edge && headSide === "left" && !entirePhrase &&
         postposedAdjunctHasLocalRecurrence(members[index], members[edge], adjunct)) continue;
     if (index !== edge && calendarAmount) {

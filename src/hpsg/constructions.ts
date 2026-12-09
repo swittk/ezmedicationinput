@@ -18,7 +18,7 @@ import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, 
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { AS_NEEDED_LEAD_PHRASES, ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
@@ -705,7 +705,7 @@ function guardFinalPredicateScope(value: HpsgGuardExpression, lexicon: Medicatio
   if (value.kind === "negation") return guardFinalPredicateScope(value.operand, lexicon, options);
   if (value.kind !== "predicate") return "unresolved";
   if (value.value.kind === "measurement") return "measurement";
-  return value.value.kind === "state" && Boolean(resolveSymptomDefinition(
+  return value.instruction !== undefined || value.value.kind === "state" && Boolean(resolveSymptomDefinition(
       value.value.name, options?.prnReasonMap, options?.symptomMap)) ||
     value.dayInvariant === true || value.value.kind === "text" &&
       medicationConditionAtomLexeme(value.value.text, lexicon).licensesBareIf === true
@@ -971,12 +971,10 @@ function guardPredicateConstituent(
         const prefixEnd = from + marker.start;
         const preceding = atom(from, prefixEnd)?.synsem.cont.guard?.expression;
         const following = atom(from + marker.end, to)?.synsem.cont.guard?.expression;
-        const prnTokens = tokens.filter(token => context.range.start <= token.sourceStart && token.sourceEnd <= prefixEnd);
-        const explicitPrn = prnTokens.length === 2 && AS_NEEDED_LEAD_PHRASES.has(
-          normalizeTokenLower(prnTokens[0]) + " " + normalizeTokenLower(prnTokens[1]));
-        // A complete selected PRN/Condition and a second complete marked
-        // predicate are separate scopes, not one measurement variable.
-        if ((explicitPrn || preceding && guardFinalPredicateScope(preceding, context.lexicon, context.options) !== "unresolved") &&
+        // The selected registered Condition (including Needed) and the
+        // following marked predicate retain separate scope. No PRN phrase is
+        // recognized here; its ordinary lexical construction owns that reading.
+        if (preceding && guardFinalPredicateScope(preceding, context.lexicon, context.options) !== "unresolved" &&
             following && guardFinalPredicateScope(following, context.lexicon, context.options) !== "unresolved") return undefined;
       }
     }
@@ -1035,20 +1033,6 @@ function guardPredicateConstituent(
             guard.licensesBareIf = true;
           }
         }
-      }
-    }
-    // Unresolved prose cannot absorb a complete independent Maximum whose
-    // preceding predicate is already selected. Registered whole predicates,
-    // ability guards and condition-episode counts retain their own valence.
-    if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
-        guard.expression.value.kind === "state" && !guard.expression.instruction) {
-      const lexical = { tokens: members, options: context.options, limit: members.length };
-      for (let index = 1; index < members.length; index++) {
-        const maximum = maximumConstituentAt(lexical, index);
-        if (!maximum) continue;
-        const preceding = atom(from, members[index].sourceStart)?.synsem.cont.guard?.expression;
-        if (preceding && isIndependentMaximum(lexical, index, maximum,
-            guardFinalPredicateScope(preceding, context.lexicon, context.options))) return undefined;
       }
     }
     return lexicalSign({ type: "guard-predicate-sign", rule: "hpsg.lex.guard.predicate-atom", tokens: members,
@@ -1443,10 +1427,16 @@ export function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: nu
 
 
 /** Keep a predicate's actual typed derivation; target valence remains open. */
+interface IndependentMaximumDaughter {
+  maximum: NonNullable<ReturnType<typeof maximumConstituentAt>>;
+  predicate: HpsgSign;
+}
+
 function intrinsicConditionSign(
   context: HpsgClauseContext, start: number, markerEnd: number, end: number,
   relation: AdviceRelation, requiredPredicate?: "measurement" | "known",
-  followingMaximum?: { start: number; value: Parameters<typeof isIndependentMaximum>[2] }
+  followingMaximum?: { start: number; value: Parameters<typeof isIndependentMaximum>[2] },
+  independentMaxima?: readonly IndependentMaximumDaughter[]
 ): HpsgSign | undefined {
   const first = context.tokens[start];
   // Retain the original lexical token even when its terminal delimiter lies
@@ -1472,6 +1462,14 @@ function intrinsicConditionSign(
     lexicon, context.options, marker);
   if (!selected.sign || !selected.predicate) return undefined;
   const expression = selected.sign.synsem.cont.guard?.expression;
+  // Reuse the actual Maximum and preceding predicate daughters selected by
+  // this lexical driver. A longer unresolved atom cannot absorb that complete
+  // complement; registered predicates and genuine episode counts keep priority.
+  if (!selected.sign.synsem.cont.guard?.licensesBareIf && expression?.kind === "predicate" &&
+      expression.value.kind === "state" && !expression.instruction &&
+      independentMaxima?.some(daughter => daughter.predicate.synsem.valence.instructionCondition &&
+        markerEnd <= daughter.maximum.tokens[0].sourceStart &&
+        daughter.maximum.tokens[daughter.maximum.tokens.length - 1].sourceEnd <= sourceEnd)) return undefined;
   // A complete maximum licenses this boundary only against the actual final
   // predicate daughter. Generic episode counts retain their condition scope.
   if (followingMaximum && !isIndependentMaximum(context, followingMaximum.start,
@@ -1568,6 +1566,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   const { relation, markerEnd } = marker;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const ends = new Set<number>();
+  const independentMaxima: IndependentMaximumDaughter[] = [];
   const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
   if (counted) ends.add(markerEnd + counted.end);
   for (let cursor = start + 1; cursor < context.limit; cursor++) {
@@ -1581,31 +1580,37 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       ? clinicalDurationAt(context, header.valueIndex, true, courseDurationUnit)?.end ?? header.tokenEnd
       : courseContinuationDurationAt(context.tokens, cursor, context.limit)?.end;
     if (courseEnd !== undefined && courseEnd <= context.limit) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "measurement");
+      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "measurement",
+        undefined, independentMaxima);
       if (predicate) signs.push(predicate);
     }
     // A complete typed Maximum supplies another intrinsic predicate extent.
-    // The main chart still selects its own Maximum/Amount daughter and owns
-    // the limit; the longer predicate remains an independent alternative.
+    // The main chart selects its Maximum/Amount daughter. Retain this exact
+    // prefix proof so later candidates cannot absorb it as unresolved prose.
     const maximum = maximumConstituentAt(context, cursor);
     if (maximum) {
       const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation,
-        undefined, { start: cursor, value: maximum });
-      if (predicate) signs.push(predicate);
+        undefined, { start: cursor, value: maximum }, independentMaxima);
+      if (predicate) {
+        signs.push(predicate);
+        independentMaxima.push({ maximum, predicate });
+      }
     }
     // A registered coordinator beside an explicit Amount also licenses a
     // recognized predicate's complete prefix. Retain the longer predicate;
     // only actual chart daughters can make the Amount its successor.
     if (coordinationConnectorKind(normalizeTokenLower(token)) !== "unknown" &&
         medicationAmountAt(context, cursor + 1)) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, context.tokens[cursor - 1].sourceEnd, relation, "known");
+      const predicate = intrinsicConditionSign(context, start, markerEnd, context.tokens[cursor - 1].sourceEnd, relation, "known",
+        undefined, independentMaxima);
       if (predicate) signs.push(predicate);
     }
     // An ambiguous alternative surface can close a recognized predicate.
     // Opaque terminal wording retains its delimiter/action extents; the
     // selected mother still binds the actual alternative and consequent.
     if (otherwiseConditionMarkerAt(context, cursor)) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "known");
+      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "known",
+        undefined, independentMaxima);
       if (predicate) signs.push(predicate);
     }
     if (/^[.;!?]$/u.test(token.original)) { ends.add(token.sourceStart); break; }
@@ -1640,7 +1645,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   // Keep their intrinsic extents; the selected predicate and action daughters
   // determine whether they form a grammatical mother.
   for (const end of ends) {
-    const sign = intrinsicConditionSign(context, start, markerEnd, end, relation);
+    const sign = intrinsicConditionSign(context, start, markerEnd, end, relation, undefined, undefined, independentMaxima);
     const condition = sign?.synsem.valence.instructionCondition;
     if (sign && condition)
       signs.push(sign);

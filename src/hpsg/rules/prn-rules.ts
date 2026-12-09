@@ -68,6 +68,7 @@ import { ACTION_SEQUENCE_MARKERS } from "../../relation-terminology";
 import {
   HpsgClauseContext,
   maximumCountLeadAt,
+  maximumOccurrenceAt,
   hasLexicalSeparator,
   isPunctuation,
   joinTokenText,
@@ -888,6 +889,10 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // A complete following-course duration owns its modifier and quantity;
       // the prefix is not an incomplete PRN reason ("for next").
       if (followingCourseDurationHeaderAt(context.tokens, start)) return [];
+      // The same complete FOR occurrence complement selected by the timing
+      // grammar owns this governor; it is not an empty purpose/PRN constituent.
+      if (resolveActionRelationSurface(leadLower) === AdviceRelation.For &&
+          maximumOccurrenceAt(context, start + 1)) return [];
       // A spelled duration ("for five days") is not a PRN reason.
       // The timing construction owns both the cardinal and its time unit.
       const durationUnitToken = context.tokens[start + 2];
