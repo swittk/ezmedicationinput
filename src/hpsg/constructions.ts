@@ -974,8 +974,23 @@ function guardPredicateConstituent(
         // The selected registered Condition (including Needed) and the
         // following marked predicate retain separate scope. No PRN phrase is
         // recognized here; its ordinary lexical construction owns that reading.
-        if (preceding && guardFinalPredicateScope(preceding, context.lexicon, context.options) !== "unresolved" &&
-            following && guardFinalPredicateScope(following, context.lexicon, context.options) !== "unresolved") return undefined;
+        if (following && guardFinalPredicateScope(following, context.lexicon, context.options) !== "unresolved") {
+          if (preceding && guardFinalPredicateScope(preceding, context.lexicon, context.options) !== "unresolved")
+            return undefined;
+          // A complete predicate followed by a delimited Amount/Clock and a
+          // second guard is not one measurement variable. Reuse the ordinary
+          // typed operand; marker-shaped words inside an unresolved or
+          // registered nominal still keep their own lexical interpretation.
+          const markerIndex = members.findIndex(token => token.sourceStart === prefixEnd);
+          for (let index = 1; index < markerIndex; index++) {
+            const delimiter = conditionDelimiterSourceStart(members[index]);
+            if (delimiter === undefined ||
+                !completeGuardMedicationOperand(members.slice(index + 1, markerIndex), context.options)) continue;
+            const previous = atom(from, delimiter)?.synsem.cont.guard?.expression;
+            if (previous && guardFinalPredicateScope(previous, context.lexicon, context.options) !== "unresolved")
+              return undefined;
+          }
+        }
       }
     }
     // Known predicate coding and aspect are intrinsic lexical facts in both

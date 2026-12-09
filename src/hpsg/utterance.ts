@@ -1919,8 +1919,18 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
   const first = a ? memberSigns.get(a)! : left, second = b ? memberSigns.get(b)! : right;
   const from = doseSource(first), to = doseSource(second);
-  return Boolean(from && to && from.end <= to.start &&
-    independentlyTimedAmount(first) && independentlyTimedAmount(second));
+  if (!from || !to || from.end > to.start ||
+      !independentlyTimedAmount(first) || !independentlyTimedAmount(second)) return false;
+  // Unmarked Amount succession cannot move a preposed condition across the
+  // preceding complete administration. An actual connector selects that
+  // guarded clause through the ordinary pending-link construction instead.
+  for (const condition of second.synsem.valence.instructionConditionAntecedents ?? []) {
+    if (condition.clinicalGuard && condition.clinicalCondition &&
+        condition.targetStart !== undefined && condition.targetEnd !== undefined &&
+        condition.sourceEnd <= condition.targetStart && condition.sourceStart < to.start &&
+        condition.targetStart <= to.start && to.end <= condition.targetEnd) return false;
+  }
+  return true;
 }
 /** A binary mother retains the actual selected operands and their unified value. */
 function isStrictlyAscending(indices: readonly number[]): boolean {
@@ -5393,10 +5403,10 @@ function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): bo
   return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
     Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) && !s.head.dose && !s.head.method;
 }
-/** An unmarked postposed modifier closes its selected recurrence clause.
- * An earlier independently measured, locally recurring administration has
- * already closed that domain; inherited or still-open cadence remains shared. */
-function postposedAdjunctHasLocalRecurrence(
+/** An unmarked postposed modifier closes its selected administration.
+ * Actual local recurrence or Clock daughters distinguish two measured
+ * recipients; a borrowed timing range does not establish another local scope. */
+function postposedAdjunctHasLocalTiming(
   prior: HpsgUtteranceMember, adjacent: HpsgUtteranceMember, adjunct: HpsgSign
 ): boolean {
   const predicate = adjunct.synsem.valence.instructionCondition, prn = adjunct.synsem.valence.prn;
@@ -5404,14 +5414,21 @@ function postposedAdjunctHasLocalRecurrence(
   const clinicalPredicate = predicate?.predicate && predicate.clinicalGuard && predicate.clinicalCondition;
   if (!localPrn && !clinicalPredicate) return false;
   const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(adjacent)!);
-  if (!first || !last || first.end > last.start ||
-      !prior.synsem.valence.temporal?.recurrenceRanges?.some(range =>
-        first.end <= range.start && range.end <= last.start)) return false;
-  // A new authored Amount selects its own trailing PRN modifier. It does not
-  // reopen the standing recurrence already completed before that Amount.
-  if (localPrn && last.end <= prn.sourceRange!.start) return true;
-  return Boolean(clinicalPredicate && adjacent.synsem.valence.temporal?.recurrenceRanges?.some(range =>
-    last.end <= range.start && range.end <= predicate!.sourceStart));
+  if (!first || !last || first.end > last.start) return false;
+  const priorTemporal = prior.synsem.valence.temporal, adjacentTemporal = adjacent.synsem.valence.temporal;
+  const priorRecurrence = priorTemporal?.recurrenceRanges?.some(range =>
+    first.end <= range.start && range.end <= last.start);
+  // PRN retains its existing recurrence ownership. A conditional predicate
+  // also selects an actual independently authored administration Clock.
+  if (localPrn && priorRecurrence && last.end <= prn.sourceRange!.start) return true;
+  if (!clinicalPredicate) return false;
+  const priorClock = priorTemporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
+    first.end <= clock.sourceRange.start && clock.sourceRange.end <= last.start);
+  const adjacentRecurrence = adjacentTemporal?.recurrenceRanges?.some(range =>
+    last.end <= range.start && range.end <= predicate!.sourceStart);
+  const adjacentClock = adjacentTemporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
+    last.end <= clock.sourceRange.start && clock.sourceRange.end <= predicate!.sourceStart);
+  return Boolean((priorRecurrence || priorClock) && (adjacentRecurrence || adjacentClock));
 }
 /** A closed opaque instruction already declares its administration recipient.
  * Its actual source row selects the local comma, without creating an Action. */
@@ -5633,6 +5650,12 @@ function extend(
     if (!nextVal) return undefined;
     value = nextVal;
   }
+  // Timing fusion retained these actual authored daughters. A clinical guard
+  // selects them before its recipient scope closes, just as a conditional
+  // branch does; equal Dose values are not one authored occurrence.
+  const guard = adjunct.synsem.valence.instructionCondition;
+  if (guard?.predicate && guard.clinicalGuard && guard.clinicalCondition)
+    value = conditionalDaughters(value);
   const anatomical = anatomicalCalendarTargets(adjunct), eventTargets = eventCalendarTargets(adjunct);
   const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;
   const conditionalTargets = target && selectedClockTargetDomains(value, target);
@@ -5781,7 +5804,7 @@ function extend(
       if (!ownsBounds) continue;
     }
     if (index !== edge && headSide === "left" && !entirePhrase &&
-        postposedAdjunctHasLocalRecurrence(members[index], members[edge], adjunct)) continue;
+        postposedAdjunctHasLocalTiming(members[index], members[edge], adjunct)) continue;
     if (index !== edge && calendarAmount) {
       const amount = doseSource(memberSigns.get(members[index])!);
       if (!amount || amount.start !== calendarAmount.start || amount.end !== calendarAmount.end) continue;

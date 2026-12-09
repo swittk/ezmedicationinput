@@ -2589,6 +2589,31 @@ interface UnifiedPreChecks {
   instructionReferences: HpsgSynsem["valence"]["instructionReferences"];
 }
 
+/** A closed guard selects an actual Amount occurrence. Combining another
+ * authored Dose outside that target must use the utterance construction, not
+ * collapse both into one conditioned head. Inherited occurrences and a shared
+ * target spanning both actual Amounts remain compatible. */
+function selectedGuardDoseTargetsCompatible(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  if (!left.head.dose || !right.head.dose) return true;
+  const leftRanges = left.valence.temporal?.doseRanges;
+  const rightRanges = right.valence.temporal?.doseRanges;
+  if (!leftRanges?.length || !rightRanges?.length) return true;
+  const compatible = (owner: HpsgSynsem, own: readonly { start: number; end: number }[],
+    other: readonly { start: number; end: number }[]): boolean => {
+    if (!owner.cont.clinicalAdjunct?.condition) return true;
+    for (const condition of owner.valence.instructionConditionAntecedents ?? []) {
+      if (!condition.clinicalGuard || !condition.clinicalCondition ||
+          condition.targetStart === undefined || condition.targetEnd === undefined) continue;
+      const start = condition.targetStart, end = condition.targetEnd;
+      if (!own.some(range => start <= range.start && range.end <= end)) continue;
+      for (const range of other)
+        if (range.start < start || end < range.end) return false;
+    }
+    return true;
+  };
+  return compatible(left, leftRanges, rightRanges) && compatible(right, rightRanges, leftRanges);
+}
+
 function unifyPreChecksAndConditions(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -2598,6 +2623,7 @@ function unifyPreChecksAndConditions(
   const rightDay = selectedWithholdingActivityDay(left, right);
   left = leftDay ?? left;
   right = rightDay ?? right;
+  if (!selectedGuardDoseTargetsCompatible(left, right)) return undefined;
   if (left.valence.opaqueInstruction && right.valence.opaqueInstruction &&
       left.valence.opaqueInstruction !== right.valence.opaqueInstruction) return undefined;
   if (!selectedPrnTargetCompatible(left, right, context.sourceText) ||
