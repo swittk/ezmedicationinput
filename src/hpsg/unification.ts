@@ -4444,7 +4444,8 @@ function prepareComplexCombineDaughters(
 ): PreparedCombineDaughters | undefined {
   const operation = selectedConstruction.construction.operation;
   const opaque = left.synsem.valence.opaqueInstruction || right.synsem.valence.opaqueInstruction ||
-      left.synsem.valence.instructionActions?.length || right.synsem.valence.instructionActions?.length
+      left.synsem.valence.instructionActions?.length || right.synsem.valence.instructionActions?.length ||
+      left.synsem.valence.instructions?.length && right.synsem.head.dose?.actionBinding
     ? opaqueInstructionDaughters(left, right, context.sourceText) : undefined;
   const refinement = opaque ? Object.assign({}, opaque, { refined: false as const, qualifiedDaypartTokens: undefined })
     : hasScheduleRefinementOperands(left.synsem, right.synsem)
@@ -4554,7 +4555,8 @@ function prepareCombineDaughters(
     return prepareComplexCombineDaughters(left, right, selectedConstruction, leftHeads, requiresPreparationUse, context);
   }
   const hasActions = Boolean(ls.valence.instructionActions?.length || rs.valence.instructionActions?.length);
-  const opaque = hasActions ? opaqueInstructionDaughters(left, right, context.sourceText) : undefined;
+  const opaque = hasActions || ls.valence.instructions?.length && rs.head.dose?.actionBinding
+    ? opaqueInstructionDaughters(left, right, context.sourceText) : undefined;
   const eventLeft = opaque?.left ?? ls;
   const eventRight = opaque?.right ?? rs;
   const hasEvents = Boolean(eventLeft.cont.eventSelections?.length || eventRight.cont.eventSelections?.length);
@@ -4892,6 +4894,7 @@ export function combineSigns(
   const ls = left.synsem, rs = right.synsem;
   const needsPrepare = requiresPreparationUse || Boolean(
     ls.valence.opaqueInstruction || rs.valence.opaqueInstruction ||
+    ls.valence.instructions?.length && rs.head.dose?.actionBinding ||
     ls.head.schedule?.timeOfDay?.length || rs.head.schedule?.timeOfDay?.length ||
     ls.valence.relativeInterval && rs.cont.regimenAdjustment ||
     ls.valence.instructionActions?.length || rs.valence.instructionActions?.length ||

@@ -1315,6 +1315,36 @@ export function selectCoordinatedAdministrationComplements(
 export function opaqueInstructionDaughters(
   left: HpsgSign, right: HpsgSign, sourceText?: (start: number, end: number) => string
 ): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned?: CanonicalSourceSpan } | undefined {
+  // The selected opaque row owns a bare lexical head before its actual comma.
+  // That unselected head cannot keep an Amount on the comma's other side.
+  const ls = left.synsem, rs = right.synsem, dose = rs.head.dose, binding = dose?.actionBinding;
+  const marker = ls.cont.coordinationMarker, links = ls.cont.instructionRelationMarkers;
+  const row = ls.valence.instructions?.length === 1 ? ls.valence.instructions[0] : undefined;
+  const range = row?.evidence?.length === 1 && row.evidence[0].lexicalCategory === "instruction" &&
+    row.evidence[0].spans.length === 1 ? row.evidence[0].spans[0] : undefined;
+  const directive = binding && intrinsicActionDirective(binding.frame), argument = binding?.argument;
+  if (dose && binding && !binding.preparation && !binding.administration && directive &&
+      !directive.explicit && !directive.dependent && binding.frame.polarity !== AdvicePolarity.Negate &&
+      !binding.frame.modality && row?.attachment === "administration" && row.frames?.length === 0 &&
+      !row.coding && range && !ls.head.method && !ls.head.dose && !ls.head.schedule &&
+      !ls.valence.instructionActions?.length && !rs.valence.instructionActions?.length &&
+      !ls.cont.utterance && !rs.cont.utterance && !rs.head.method &&
+      !rs.valence.instructionAmounts?.length && !rs.valence.instructionDirectives?.length &&
+      marker?.implicit === true && marker.coordination === "conjunction" && marker.sourceRange &&
+      links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit === true &&
+      links[0].sourceRange.start === marker.sourceRange.start && links[0].sourceRange.end === marker.sourceRange.end &&
+      left.span.end === right.span.start && left.consumedTokenIndices.length === left.span.end - left.span.start &&
+      range.start === left.tokens[0]?.sourceStart && range.end === marker.sourceRange.start &&
+      marker.sourceRange.end === left.tokens[left.tokens.length - 1]?.sourceEnd &&
+      range.start <= directive.head.start && directive.head.end <= range.end &&
+      argument?.role === AdviceArgumentRole.Amount && argument.span && binding.frame.args.indexOf(argument) >= 0 &&
+      argument.span.start === right.tokens[0]?.sourceStart && marker.sourceRange.end <= argument.span.start &&
+      right.tokens.some(token => token.sourceEnd === argument.span!.end)) {
+    return {
+      left: { ...ls, cont: { ...ls.cont, coordinationMarker: undefined, instructionRelationMarkers: undefined } },
+      right: { ...rs, head: { ...rs.head, dose: { ...dose, actionBinding: undefined } } }
+    };
+  }
   if ((left.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "withhold-administration") ||
        right.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "withhold-administration")) &&
       (left.synsem.valence.instructionDirectives?.length || right.synsem.valence.instructionDirectives?.length) &&
