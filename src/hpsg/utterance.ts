@@ -494,6 +494,9 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
       selectedActionOrigin(directive.frame) === selectedActionOrigin(actions[0]));
   const anatomical = anatomicalCalendarTargets(right);
   const eventCalendar = eventCalendarTargets(right), conditional = pendingConditionalTarget(right.synsem);
+  // A selected target scopes an existing administration. Its actual conjunction
+  // or delimiter closes that attachment without creating another administration.
+  const selectedTarget = Boolean(anatomical || eventCalendar || conditional);
   const schedule = scheduleAdjunct(right);
   const limit = schedule && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
   const clinical = right.synsem.cont.clinicalAdjunct;
@@ -536,8 +539,8 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     !right.synsem.cont.scopedAdministrations?.length &&
     prn.sourceRange.start === sourceRange(right).start && prn.sourceRange.end === sourceRange(right).end;
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || clock || temporal || indication || limit || (course || instruction || exclusion || support) && connective.implicit)) ||
-      !negative && !withholding && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support || !closed(right)) return undefined;
+        (selectedTarget || clock || temporal || indication || limit || (course || instruction || exclusion || support) && connective.implicit)) ||
+      !negative && !withholding && !selectedTarget && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
