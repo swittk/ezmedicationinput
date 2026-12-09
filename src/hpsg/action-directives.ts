@@ -1,5 +1,5 @@
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, hasAdviceArgumentFacts, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
+import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
@@ -178,7 +178,7 @@ function unresolvedWarningNominal(from: AdviceFrame, before: HpsgInstructionDire
   if (from.polarity !== AdvicePolarity.Negate || from.args.length || !before.explicit ||
       before.dependent || before.complementRelation || after.explicit) return undefined;
   return after.directObjectCoordinations?.find(value => to.args.indexOf(value.argument) >= 0 &&
-    !value.argument.relation && hasAdviceArgumentFacts(value.left) &&
+    !value.argument.relation && hasAdviceArgumentFacts(value.left) && !hasMultipleAdviceArgumentHeads(value.left) &&
     value.right.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(value.right));
 }
 
@@ -259,6 +259,10 @@ function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,
     if (!from || !to || !before || !after || !(implicitList
       ? unresolvedWarningNominal(from, before, to, after)
       : unresolvedAvoidanceHead(from, before, to, after, edge.sourceRange))) continue;
+    // A shared warning cannot erase its known heads into one opaque row. The
+    // complete nominal plus opaque-coordinate reading discharges that valence;
+    // an internal compound nominal retains its independent Action instead.
+    if (implicitList) return null;
     // These exact selected heads and their complete source must close first.
     // A larger association cannot use an unfinished warning as a positive head.
     if (left.span.end !== right.span.start ||

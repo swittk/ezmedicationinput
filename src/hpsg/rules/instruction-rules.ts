@@ -328,11 +328,11 @@ function appendSelectedScheduleDaughterToken(
  * daughters. Keep the nominal opaque while closing only this local list tail. */
 function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): HpsgSign | undefined {
   const actions = head.synsem.valence.instructionActions;
-  if (actions?.length !== 1 || actions[0].args.length) return undefined;
+  if (actions?.length !== 1) return undefined;
   const directive = head.synsem.valence.instructionDirectives?.find(value => value.frame === actions[0]);
   const tail = directive?.unresolvedCoordinationTail, argument = tail?.argument;
   if (!directive || !tail || tail.closed || !argument?.span ||
-      head.tokens[head.tokens.length - 1].sourceEnd !== directive.head.end) return undefined;
+      head.tokens[head.tokens.length - 1].sourceEnd !== actions[0].span.end) return undefined;
   const marker = OPAQUE_COORDINATION_RULE.match(context, head.span.end).find(sign =>
     sign.synsem.cont.coordinationMarker?.coordination === tail.coordination &&
     sign.tokens[0].sourceStart === tail.sourceRange.start &&

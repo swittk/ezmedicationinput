@@ -8,7 +8,7 @@ import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
-import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
+import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   formBodySiteRestriction,
@@ -5945,7 +5945,9 @@ export function instructionActionLexicalCandidates(
     const built = completedValence ?? buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
       options, prefix, undefined, undefined, elapsed, match);
     if (!built) continue;
-    const candidates = governedNominal && governedNominal.frame.span.end > built.frame.span.end
+    const candidates: Array<NonNullable<typeof built> & {
+      unresolvedCoordinationTail?: HpsgInstructionDirective["unresolvedCoordinationTail"];
+    }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
       ? [built, governedNominal] : [built];
     const opaqueObject = built.frame.args[0];
     const directObjectCategory = definition.argumentParserConfig?.directObjectCategory;
@@ -5971,13 +5973,30 @@ export function instructionActionLexicalCandidates(
             const left = argumentFromParts(parts, argumentStart, boundary, sourceText, undefined, options);
             const right = argumentFromParts(parts, boundary + 1, nominalEnd, sourceText, undefined, options);
             if (left && hasAdviceArgumentFacts(left) && right?.role === AdviceArgumentRole.Object &&
-                !hasAdviceArgumentFacts(right))
+                !hasAdviceArgumentFacts(right)) {
+              const opaque = { ...right, span: rangeFor(parts, boundary + 1, nominalEnd, 0) };
               directObjectCoordinations = [...(directObjectCoordinations ?? []), {
                 argument: opaqueObject,
                 left: { ...left, span: rangeFor(parts, argumentStart, boundary, 0) },
-                right: { ...right, span: rangeFor(parts, boundary + 1, nominalEnd, 0) },
-                coordination, sourceRange: rangeFor(parts, boundary, boundary + 1, 0)
+                right: opaque, coordination, sourceRange: rangeFor(parts, boundary, boundary + 1, 0)
               }];
+              // A single complete nominal also licenses the head before this
+              // actual coordinator. Its opaque right daughter remains separate;
+              // an already compound Object keeps its own internal coordination.
+              if (!hasMultipleAdviceArgumentHeads(left)) {
+                let completeEnd = boundary;
+                while (completeEnd > argumentStart && key(parts[completeEnd - 1]) === ",") completeEnd--;
+                const complete = buildActionFrame(parts, start, completeEnd, argumentStart, sourceText, 0, 0,
+                  options, prefix, undefined, undefined, undefined, match);
+                const operand = complete?.frame.args[0];
+                if (complete && complete.frame.args.length === 1 && operand?.span &&
+                    hasAdviceArgumentFacts(operand) && operand.span.start === parts[argumentStart].sourceStart &&
+                    operand.span.end === parts[completeEnd - 1].sourceEnd)
+                  candidates.push({ ...complete, unresolvedCoordinationTail: {
+                    argument: opaque, coordination, sourceRange: rangeFor(parts, completeEnd, nominalEnd, 0)
+                  } });
+              }
+            }
           }
           continue;
         }
@@ -6010,7 +6029,7 @@ export function instructionActionLexicalCandidates(
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
     const directObjectRole = definition.argumentParserConfig?.directObjectRole;
-    for (const { frame, accompanimentAmounts } of candidates) {
+    for (const { frame, accompanimentAmounts, unresolvedCoordinationTail: nominalTail } of candidates) {
       registerIntrinsicActionDirective(frame, {
         head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },
         ...(prefix?.explicitDirective || definition.semanticClass === "avoidance" ? { explicit: true as const } : {}),
@@ -6021,7 +6040,8 @@ export function instructionActionLexicalCandidates(
         ...(directObjectRole ? { directObjectRole } : {}),
         ...(directObjectCategory ? { directObjectCategory } : {}),
         ...(frame === built.frame && directObjectCoordinations ? { directObjectCoordinations } : {}),
-        ...(frame === built.frame && unresolvedCoordinationTail ? { unresolvedCoordinationTail } : {}),
+        ...(nominalTail ? { unresolvedCoordinationTail: nominalTail }
+          : frame === built.frame && unresolvedCoordinationTail ? { unresolvedCoordinationTail } : {}),
         ...(accompanimentAmounts ? { accompanimentAmounts } : {})
       });
       frames.push(frame);

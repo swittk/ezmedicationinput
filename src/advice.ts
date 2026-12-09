@@ -92,6 +92,18 @@ export function hasAdviceArgumentFacts(argument: AdviceArgument): boolean {
     argument.codings?.length || argument.components?.length || argument.i18n || argument.sourceRelationCoding);
 }
 
+/** Several retained nominal heads form an internal compound, rather than one
+ * complete operand before a separate opaque coordinate. */
+export function hasMultipleAdviceArgumentHeads(argument: AdviceArgument): boolean {
+  let head = false;
+  for (const component of argument.components ?? []) {
+    if (component.role !== "head") continue;
+    if (head) return true;
+    head = true;
+  }
+  return false;
+}
+
 export function preservesAdviceArgumentFacts(selected: AdviceArgument, actual: AdviceArgument): boolean {
   if (selected.role !== actual.role ||
       selected.relation !== undefined && selected.relation !== actual.relation ||
