@@ -5788,7 +5788,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     // Punctuation delimits the actual following linker; it does not create
     // another regimen relation before that selected connector closes.
     if (punctuationDelimitsSelectedLinker(connective, right.synsem.cont.utterance?.pending))
-      return makeMother(left, right, right.synsem.cont.utterance, context, this.id, acceptMother);
+      return makeMother(left, right, right.synsem.cont.utterance!, context, this.id, acceptMother);
     if (connective && (administration(right) || eventFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
