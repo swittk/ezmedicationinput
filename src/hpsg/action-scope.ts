@@ -424,11 +424,13 @@ export function scopeScheduleConstraints(
   }
   // A recurring calendar nominal owns its complete cadence contribution.
   // Independently authored cadence has its own source or admitted daughter.
-  const calendarCadence = sourceCadence && local.find(member => member.value.dayOfWeek?.length &&
-    member.value.frequency === schedule.frequency && member.value.frequencyMax === schedule.frequencyMax &&
-    member.value.period === schedule.period && member.value.periodMax === schedule.periodMax &&
-    member.value.periodUnit === schedule.periodUnit &&
-    schedule.sourceRanges!.every(range => sameRange(member.sourceRange, range)));
+  const calendarCadence = sourceCadence &&
+    schedule.sourceRanges!.every(range => local.some(member =>
+      member.value.dayOfWeek?.length && sameRange(member.sourceRange, range))) &&
+    local.find(member => member.value.dayOfWeek?.length &&
+      member.value.frequency === schedule.frequency && member.value.frequencyMax === schedule.frequencyMax &&
+      member.value.period === schedule.period && member.value.periodMax === schedule.periodMax &&
+      member.value.periodUnit === schedule.periodUnit);
   if (calendarCadence && !admitted.some(member =>
       member.value.frequency === schedule.frequency && member.value.frequencyMax === schedule.frequencyMax &&
       member.value.period === schedule.period && member.value.periodMax === schedule.periodMax &&
