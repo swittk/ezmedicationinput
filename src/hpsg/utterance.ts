@@ -1457,10 +1457,10 @@ function inheritHead(
       dose: amount?.unit || !source.head.dose?.unit ? amount : Object.assign({}, amount, { unit: source.head.dose.unit })
     }),
     valence: Object.assign({}, targetSynsem.valence, {
-      site: targetSynsem.valence.site ?? (headCompatible ? source.valence.site : undefined),
-      temporal: inheritedDoseRanges
-        ? { ...targetSynsem.valence.temporal, doseRanges: inheritedDoseRanges } : targetSynsem.valence.temporal
-    })
+      site: targetSynsem.valence.site ?? (headCompatible ? source.valence.site : undefined)
+    }, inheritedDoseRanges ? {
+      temporal: { ...targetSynsem.valence.temporal, doseRanges: inheritedDoseRanges }
+    } : {})
   });
   const temporal = targetSynsem.valence.temporal;
   if (headCompatible && source.head.method?.headClass !== "procedure" &&
