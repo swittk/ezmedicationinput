@@ -26,7 +26,7 @@ import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
-import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
+import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
@@ -2967,15 +2967,17 @@ export function generateInstructionAdviceTranslations(
     const frame = instruction.frames[0];
     const labels: Array<Record<string, string> | undefined> = [frame.predicate.i18n];
     for (const arg of frame.args) labels.push(arg.i18n);
-    // The row already carries its authored source-language wording. A generated
-    // stock label must not replace that value only on a fresh wire roundtrip.
-    // Explicit row translations were retained above; other languages still use
-    // the selected provider and complete current frame below.
-    const rowLocale = graph?.sourceLocale
-      ? inferMedicationLocale(instruction.text, graph.sourceLocale) : undefined;
-    const sourceLanguage = rowLocale && (baseLanguageTag(rowLocale) ?? rowLocale.toLowerCase());
-    for (const locale of localeKeys(...labels)) {
-      if (sourceLanguage && sourceLanguage === (baseLanguageTag(locale) ?? locale.toLowerCase())) continue;
+    // Registered source-language wording is already a complete row label.
+    // Keep it on requested exports without invoking a stock realizer. A caller's
+    // foreign parse locale alone is not proof of this row's text language.
+    const sourceLabels = withMedicationSourceI18n(instruction.text, undefined);
+    const sourceLanguage = graph?.sourceLocale &&
+      (baseLanguageTag(graph.sourceLocale) ?? graph.sourceLocale.toLowerCase());
+    for (const locale of localeKeys(...labels, sourceLabels)) {
+      // Undetected default English keeps its authored row on a fresh wire;
+      // independently supplied row translations still win above.
+      if (!sourceLabels && sourceLanguage === "en" &&
+          (baseLanguageTag(locale) ?? locale.toLowerCase()) === "en") continue;
       // A retained binding excludes actual administration/dose. Older
       // unbound graphs keep existing labels rather than guessing primary.
       if (graph?.primaryOwnership) {
@@ -3013,8 +3015,9 @@ export function generateInstructionAdviceTranslations(
               selected.owners?.has(binding.actionIndices[0])) continue;
         }
       }
-      const translated = realizeSelectedInstructionAction(frame, locale, graph, true,
-        instruction.attachment === "administration" ? "adjunct" : undefined);
+      const translated = localizedValue(sourceLabels, locale) ??
+        realizeSelectedInstructionAction(frame, locale, graph, true,
+          instruction.attachment === "administration" ? "adjunct" : undefined);
       if (translated) {
         let i18n = translations.get(instruction);
         if (!i18n) translations.set(instruction, i18n = {});
