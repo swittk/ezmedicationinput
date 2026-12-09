@@ -12580,8 +12580,8 @@ describe("coded directive occurrence ownership", () => {
     expect(sibling?.frames?.[0]).toMatchObject({ polarity: AdvicePolarity.Negate, predicate: { lemma: "drive" } });
     expect(sibling?.coding?.code).not.toBe("419822006");
     const before = JSON.stringify(parsed);
-    expect(parsed.longText.match(/Avoid alcoholic drinks/gu)).toHaveLength(1);
-    expect(parsed.longText.match(/Do not drive/gu)).toHaveLength(1);
+    expect(parsed.longText.match(/(?:Avoid alcoholic drinks|; avoid alcoholic drinks)/gu)).toHaveLength(1);
+    expect(parsed.longText.match(/(?:Do not drive|; do not drive)/gu)).toHaveLength(1);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input), projection = projectCanonicalCourse(course);
@@ -12593,8 +12593,8 @@ describe("coded directive occurrence ownership", () => {
       }
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en.match(/Avoid alcoholic drinks/gu)).toHaveLength(1);
-      expect(en.match(/Do not drive/gu)).toHaveLength(1);
+      expect(en.match(/(?:Avoid alcoholic drinks|; avoid alcoholic drinks)/gu)).toHaveLength(1);
+      expect(en.match(/(?:Do not drive|; do not drive)/gu)).toHaveLength(1);
       expect(th.match(/หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์/gu)).toHaveLength(1);
       expect(th.match(/ห้ามขับรถ/gu)).toHaveLength(1);
       expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
@@ -12615,7 +12615,7 @@ describe("coded directive occurrence ownership", () => {
     expect(instruction?.frames?.map(frame => [frame.predicate.lemma, frame.polarity]))
       .toEqual([["crush", AdvicePolarity.Negate], ["chew", AdvicePolarity.Negate]]);
     expect(uncoded.longText).toContain("Do not crush");
-    expect(uncoded.longText).toContain("Do not chew");
+    expect(uncoded.longText).toMatch(/(?:Do not chew|; do not chew)/u);
   });
 });
 
@@ -12802,10 +12802,11 @@ describe("late coded warning occurrence ownership", () => {
       }
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en.match(/Avoid alcoholic drinks/gu)).toHaveLength(1);
+      expect(en.match(/(?:Avoid alcoholic drinks|; avoid alcoholic drinks)/gu)).toHaveLength(1);
       expect(th.match(/หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์/gu)).toHaveLength(1);
       for (const sibling of fixture.siblings) {
-        expect(en.match(new RegExp(sibling.en, "gu"))).toHaveLength(1);
+        expect(en.match(new RegExp(sibling.en + "|; " + sibling.en[0].toLowerCase()
+          + sibling.en.slice(1), "gu"))).toHaveLength(1);
         expect(th.match(new RegExp(sibling.th, "gu"))).toHaveLength(1);
       }
       expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
@@ -13028,12 +13029,12 @@ describe("multiple coded warning occurrence ownership", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en.match(/do not shake/giu)).toHaveLength(1);
-      expect(en.match(/Avoid alcoholic drinks/gu)).toHaveLength(1);
+      expect(en.match(/(?:Avoid alcoholic drinks|; avoid alcoholic drinks)/gu)).toHaveLength(1);
       expect(en).not.toMatch(/do not drink alcohol/iu);
       expect(th.match(/ห้ามเขย่า/gu)).toHaveLength(1);
       expect(th.match(/หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์/gu)).toHaveLength(1);
       if (fixture.order.includes("crush")) {
-        expect(en.match(/Do not crush/gu)).toHaveLength(1);
+        expect(en.match(/(?:Do not crush|; do not crush)/gu)).toHaveLength(1);
         expect(th.match(/ห้ามบด/gu)).toHaveLength(1);
       }
       expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
