@@ -594,9 +594,14 @@ function composeMaterialReferenceInstructions(
     left.valence.instructionCoordinations?.some(link => link.coordination === "conjunction") ||
     right.valence.instructionCoordinations?.some(link => link.coordination === "conjunction");
   if (!bindings?.length && !complement && !hasJoint) return undefined;
+  const selectedOccurrences = selectedActionOccurrences(selected);
   let rows = bindings?.length ? instructions?.map(row => {
     let changed = false;
     const frames = row.frames?.map(frame => {
+      // A full row follows the actual referent constructor once. Local argument
+      // projections are not predecessors of the selected whole Action.
+      const current = selectedOccurrences.current(frame);
+      if (current && current !== frame) { changed = true; return current; }
       const binding = bindings.find(value => selectedActionOrigin(value.original) === selectedActionOrigin(frame));
       if (!binding) return frame;
       let result = frame;
@@ -613,6 +618,19 @@ function composeMaterialReferenceInstructions(
     });
     return changed ? { ...row, frames } : row;
   }) : instructions;
+  // A selected Manner row deliberately keeps its local argument subset. Its
+  // existing daughter records the exact row, current Action and shared argument;
+  // it supports that occurrence without becoming a second full Action row.
+  const rowSupports = (row: HpsgInstructionFeature, frame: AdviceFrame): boolean => {
+    for (const value of row.frames ?? [])
+      if (selectedOccurrences.current(value) === frame) return true;
+    for (const daughter of [left, right]) for (const manner of daughter.valence.instructionManners ?? []) {
+      if (manner.instruction !== row || selectedOccurrences.current(manner.frame) !== frame ||
+          frame.args.indexOf(manner.argument) < 0) continue;
+      for (const value of row.frames ?? []) if (value.args.indexOf(manner.argument) >= 0) return true;
+    }
+    return false;
+  };
   // The witness is licensed before provider labels are installed. Neither
   // requested locale nor its translations can change its ownership or polarity.
   const codingFrames = selectedAdviceCodingFrames(actions, left, right) ?? actions;
@@ -660,14 +678,18 @@ function composeMaterialReferenceInstructions(
     const covered = rows?.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum &&
       instructionRefines(candidate, row));
     const codedSupport = codingFrames !== actions ? rows?.filter(row => row.coding && row.frames?.length &&
-      row.frames.every(frame => frames.indexOf(frame) >= 0) &&
+      row.frames.every(frame => {
+        const current = selectedOccurrences.current(frame);
+        return current !== undefined && frames.indexOf(current) >= 0;
+      }) &&
       // The component's registered exclusion belongs to that selected row,
       // not to the other complete instructions now joining it.
-      composedCodedAdviceActions(row.frames.map(frame => codingFrames[actions.indexOf(frame)]),
+      composedCodedAdviceActions(row.frames.map(frame =>
+        codingFrames[selected.indexOf(selectedOccurrences.current(frame)!)]),
         row.coding, locale).length > 0) : undefined;
     if (!covered?.length || covered.length + (codedSupport?.length ?? 0) < 2 ||
-        !frames.every(frame => covered.some(row => row.frames?.indexOf(frame)! >= 0) ||
-          codedSupport?.some(row => row.frames?.indexOf(frame)! >= 0))) continue;
+        !frames.every(frame => covered.some(row => rowSupports(row, frame)) ||
+          codedSupport?.some(row => rowSupports(row, frame)))) continue;
     if (codingFrames !== actions) {
       candidate.coding = { ...definition.coding, i18n: definition.i18n };
       if (definition.i18n) candidate.i18n = definition.i18n;
