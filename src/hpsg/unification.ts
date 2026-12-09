@@ -1,6 +1,7 @@
 import type { AdviceArgument } from "../types";
 import { composeAdministrationTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
+import { hasRecurringSchedule } from "./schedule-recurrence";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
@@ -4564,10 +4565,18 @@ function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): b
   }
   if (!hasImplicitThen) return false;
   const synsem = daughter.synsem;
-  // A delimiter retained by a completed constituent blocks backward Time
-  // attachment. Method, Dose and warning daughters still use their ordinary
-  // composition owners; the broader exclusions below belong to a bare linker.
-  if (carried) return !!synsem.head.schedule;
+  if (carried) {
+    // Only a completed administration guard/exclusion closes the earlier
+    // recipient to a later independent Time. A modifier's delimiter has no
+    // recipient of its own, and a complete next administration is not a Time.
+    const owner = marker.synsem, adjunct = owner.cont.clinicalAdjunct;
+    if (!owner.head.dose || !(owner.cont.scopeClosed ||
+        adjunct?.excludedWeekdays?.length || adjunct?.excludedDates?.length) ||
+        synsem.head.method || synsem.head.dose || synsem.valence.instructionActions?.length) return false;
+    // Maximum-only schedules carry constraints, not an occurrence position
+    // or cadence; their existing constraint construction still owns admission.
+    return hasRecurringSchedule(synsem.head.schedule);
+  }
   if (synsem.head.schedule && !marker.synsem.cont.coordinationMarker ||
       synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
       synsem.head.method?.headClass === "administration") return true;
