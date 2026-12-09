@@ -102,7 +102,9 @@ export interface InstructionActionLocaleAdapter {
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
-  renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>, normalized?: string): string;
+  /** False suppresses authored source already covered by the selected condition translation. */
+  renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>,
+    normalized?: string, preserveAuthoredWording?: boolean): string;
   parseConditionWorsening?(body: string): string | undefined;
   renderConditionWorsening?(body: string): string;
   /** Selected symptom subject and its resolution, without assigning a composite code. */
@@ -142,6 +144,16 @@ export interface InstructionActionLocaleAdapter {
 
 /** A typed measurement supplies its live operator, value and unit. The
  * language provider owns only the registered observation name. */
+export function retainedMedicationMeasurementWording(
+  text: string, canonical: string, comparison: string, normalized?: string
+): string | undefined {
+  const authored = text.trim();
+  if (!authored) return undefined;
+  const wording = authored.toLowerCase();
+  return normalized === canonical || wording === comparison.toLowerCase() || wording === canonical.toLowerCase()
+    ? undefined : authored;
+}
+
 export function realizeMedicationMeasurement(
   condition: Extract<MedicationCondition, { kind: "measurement" }>,
   words?: Pick<CourseLanguage, "measurementName">,
@@ -152,14 +164,9 @@ export function realizeMedicationMeasurement(
   const value = " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
   const canonical = condition.name + value;
   const comparison = (words?.measurementName(condition.name) ?? condition.name) + value;
-  const authored = preserveAuthoredWording && condition.text.trim();
-  if (!authored) return comparison;
-  const wording = authored.toLowerCase();
-  // A selected complete comparison may retain its canonical normalization.
-  // It covers authored grammar only while the current typed comparison agrees.
-  // Independently supplied qualifications remain complete beside that comparison.
-  return normalized === canonical || wording === comparison.toLowerCase() || wording === canonical.toLowerCase()
-    ? comparison : comparison + " (" + authored + ")";
+  const authored = preserveAuthoredWording &&
+    retainedMedicationMeasurementWording(condition.text, canonical, comparison, normalized);
+  return authored ? comparison + " (" + authored + ")" : comparison;
 }
 
 /** A complete registered governor can introduce the same selected Time head.
@@ -1452,8 +1459,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   renderConditionBody(base, conditionForm, persists) {
     return persists ? `${lowerInitial(base)} persists` : lowerInitial(conditionForm ?? base);
   },
-  renderConditionMeasurement(condition, normalized) {
-    return realizeMedicationMeasurement(condition, ENGLISH_COURSE, true, normalized);
+  renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
+    return realizeMedicationMeasurement(condition, ENGLISH_COURSE, preserveAuthoredWording, normalized);
   },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
@@ -1665,8 +1672,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const body = conditionForm ?? base;
     return persists ? `ยัง${body}` : body;
   },
-  renderConditionMeasurement(condition, normalized) {
-    return realizeMedicationMeasurement(condition, THAI_COURSE, true, normalized);
+  renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
+    return realizeMedicationMeasurement(condition, THAI_COURSE, preserveAuthoredWording, normalized);
   },
   parseConditionWorsening(body) {
     return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();

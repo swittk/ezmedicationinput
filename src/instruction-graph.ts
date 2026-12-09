@@ -26,6 +26,7 @@ import { PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
+import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
@@ -36,6 +37,7 @@ import {
   realizeTimeArgument,
   realizeArgumentRelationAlternatives,
   realizeDurationArgument,
+  realizeMedicationMeasurement,
   localizedWeekdayArgument,
   InstructionActionRealizationInput,
   type InstructionActionLocaleAdapter
@@ -2308,6 +2310,57 @@ export function codedInstructionConditionDefinition(condition: AdviceArgument) {
   return definition && codingEquivalent(definition.coding, condition.coding) ? definition : undefined;
 }
 
+/** The selected condition can own the complete authored measurement source
+ * without that source itself stating the typed comparison. */
+export function selectedConditionCoversMeasurementSource(condition: CanonicalInstructionCondition): boolean {
+  if ("operator" in condition || !condition.measurement) return false;
+  const source = condition.measurement.text?.trim();
+  return Boolean(source && selectedConditionCoversBody(condition, source));
+}
+
+/** Supplied condition wording covers a typed measurement through its complete
+ * typed source or a registered comparison with the same live meaning. */
+export function measurementConditionWordingCovered(condition: CanonicalInstructionCondition, locale: string): boolean {
+  if ("operator" in condition || !condition.measurement) return false;
+  const supplied = localizedValue(condition.i18n, locale)?.trim();
+  if (!supplied) return false;
+  const selected = condition.measurement;
+  const sameMeasurement = (value: typeof selected): boolean =>
+    value.name === selected.name.toLowerCase() && value.operation === selected.operation &&
+    value.value === selected.value && value.unit === selected.unit;
+  const measurementSource = selected.text?.trim();
+  if (measurementSource && selectedConditionCoversMeasurementSource(condition)) {
+    // The existing typed renderer also covers complete observation names and units
+    // outside the registered grammar, without retaining extra authored wording.
+    if (measurementSource === realizeMedicationMeasurement(selected)) return true;
+    // A complete source may retain a trailing qualifier. Its leading comparison
+    // still has to denote the selected measurement; a qualitative label cannot.
+    const sourceLexicon = medicationConditionLexicalFeatures(inferMedicationLocale(measurementSource));
+    let end = measurementSource.length;
+    while (end > 0) {
+      const prefix = measurementSource.slice(0, end);
+      const complete = sourceLexicon.measurement.exec(prefix);
+      if (complete?.index === 0 && complete[0].length === prefix.length) {
+        const expression = medicationConditionAtomLexeme(prefix, sourceLexicon).expression;
+        if (expression?.kind === "predicate" && expression.value.kind === "measurement") {
+          if (sameMeasurement(expression.value)) return true;
+          // Do not discard a mismatching unit or value by trying a shorter reading.
+          break;
+        }
+      }
+      const tail = /\s+\S+$/u.exec(prefix);
+      if (!tail) break;
+      end = tail.index;
+    }
+  }
+  const lexicon = medicationConditionLexicalFeatures(locale);
+  const complete = lexicon.measurement.exec(supplied);
+  if (complete?.index !== 0 || complete[0].length !== supplied.length) return false;
+  const expression = medicationConditionAtomLexeme(supplied, lexicon).expression;
+  return expression?.kind === "predicate" && expression.value.kind === "measurement" &&
+    sameMeasurement(expression.value);
+}
+
 export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage,
   retainSourceWording = false): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);
@@ -2323,9 +2376,16 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
       : parts.join(condition.operator === "all" ? words.allSeparator : words.anySeparator);
     return adapter.joinConditionOperands!(condition.operator, parts);
   }
-  if (condition.measurement) return localizedValue(condition.i18n, locale) ??
-    (adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized)?.trim() ||
-      condition.measurement.text?.trim() || condition.text?.trim() || condition.normalized?.trim());
+  if (condition.measurement) {
+    const supplied = localizedValue(condition.i18n, locale);
+    if (supplied && measurementConditionWordingCovered(condition, locale)) return supplied;
+    const measured = (supplied && selectedConditionCoversMeasurementSource(condition)
+      ? adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized, false)
+      : adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized))?.trim() ||
+      condition.measurement.text?.trim() || condition.text?.trim() || condition.normalized?.trim();
+    return supplied && measured && supplied !== measured
+      ? joinLocalizedTokens(locale, [supplied, "(" + measured + ")"]) : measured ?? supplied;
+  }
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;
   const selectedForm = localizedValue(condition.i18n, locale);
