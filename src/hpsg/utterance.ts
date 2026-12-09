@@ -5151,11 +5151,23 @@ function join(
   }
   const condition = connective.condition && selectAlternativeCondition(connective.condition, candidates);
   if (connective.condition && !condition) return undefined;
-  // The antecedent daughter is this predicate's own consequent. Earlier
-  // independent clauses compose outside the completed alternative mother.
+  const concurrentWithholding = condition && withholdingContinuation(condition, a.members);
+  // The antecedent daughter is this predicate's own consequent. A selected
+  // temporal partition can retain an unaffected position of that same Amount;
+  // it is not an earlier, independently authored administration.
   if (condition) {
-    for (let i = 0; i < a.members.length; i++) {
-      if (!ownsAntecedent(a.members[i], condition)) return undefined;
+    for (const item of a.members) {
+      if (ownsAntecedent(item, condition)) continue;
+      const binding = item.synsem.head.dose?.actionBinding;
+      if (!concurrentWithholding || !binding ||
+          (item.synsem.valence.instructionActions?.indexOf(binding.frame) ?? -1) < 0 ||
+          !a.members.some(recipient => {
+            if (recipient.phase !== item.phase || recipient.choice !== item.choice ||
+                !ownsAntecedent(recipient, condition)) return false;
+            const selected = recipient.synsem.head.dose?.actionBinding;
+            return selected?.frame === binding.frame && selected.argument === binding.argument &&
+              (recipient.synsem.valence.instructionActions?.indexOf(selected.frame) ?? -1) >= 0;
+          })) return undefined;
     }
   }
   let predecessor = a.members[a.members.length - 1];
@@ -5325,7 +5337,6 @@ function join(
   }
   let alternativeScope: HpsgUtteranceAdjunct | undefined;
   if (connective.kind === "alternative") {
-    const concurrentWithholding = condition && withholdingContinuation(condition, leftMembers);
     let flatLeft = !condition && a.kind === "alternative";
     if (flatLeft) {
       for (let i = 0; i < a.members.length; i++) if (!a.members[i].choice) { flatLeft = false; break; }
