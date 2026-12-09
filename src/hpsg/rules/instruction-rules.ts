@@ -1943,9 +1943,12 @@ function matchLicensedInstructionBody(
     const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
     const opaqueBody = unresolvedSeparatedBody || !firstBodyAction && !selectedFrame && !bodyRelation &&
       FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower);
-    const opaqueNegative = opaqueBody && ACTION_COORDINATED_DIRECTIVE_PREFIXES.some(prefix =>
-      !prefix.requiresCoordination && !prefix.complement && prefix.polarity === AdvicePolarity.Negate &&
-      prefix.parts.every((part, index) => normalizeTokenLower(context.tokens[bodyStart + index]) === part));
+    const opaqueNegative = opaqueBody && ACTION_COORDINATED_DIRECTIVE_PREFIXES.some(prefix => {
+      if (prefix.requiresCoordination || prefix.complement || prefix.polarity !== AdvicePolarity.Negate) return false;
+      const prefixTokens = tokensAvailable(context, bodyStart, prefix.parts.length);
+      return Boolean(prefixTokens &&
+        prefix.parts.every((part, index) => normalizeTokenLower(prefixTokens[index]) === part));
+    });
     const bodyTokens: Token[] = [];
     let unresolvedNumericNominal = false;
     let opaqueDurationEnd = -1;
