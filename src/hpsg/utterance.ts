@@ -1968,12 +1968,20 @@ function clauseMother(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem, rule:
   const consumedTokenIndices = areDisjointAscending(leftConsumed, rightConsumed)
     ? [...leftConsumed, ...rightConsumed]
     : [...new Set([...leftConsumed, ...rightConsumed])];
-  return { type, fs, synsem, tokens,
+  const mother: HpsgSign = { type, fs, synsem, tokens,
     span: { start: Math.min(left.span.start, right.span.start), end: Math.max(left.span.end, right.span.end) },
     construction: { kind: "utterance", operation: "compose-utterance", leftType: left.type, rightType: right.type },
     consumedTokenIndices,
     evidence: [...left.evidence, ...right.evidence, { rule, tokenIndices: tokens.map(token => token.index) }],
     score: left.score + right.score + 1 };
+  // This selected member is projected directly. Retain its daughters' existing
+  // diagnostics through scope and delimiter composition, without a source rescan.
+  if (left.warnings?.length || right.warnings?.length) {
+    mother.warnings = left.warnings?.length && right.warnings?.length
+      ? [...new Set([...left.warnings, ...right.warnings])]
+      : left.warnings?.length ? left.warnings : right.warnings;
+  }
+  return mother;
 }
 /** A matched administration resolves the reference of the selected warning
  * occurrence, including its independently retained advice copies. Its clinical
