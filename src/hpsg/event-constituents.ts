@@ -1093,8 +1093,16 @@ function combineEventLeftWithClinicalRight(
       const activity = directive?.activityForm === "nonfinite" ||
         directive?.activityForm === "dual-use" && !independent;
       const without = l.kind === "head" && l.heads[0].relation === "without";
+      // A bare Activity's selected external Event cannot prove that this
+      // nominal already owns the following regimen tail. Its lexical head
+      // remains complete; measured or locally qualified Actions keep their
+      // actual argument licenses and the independent Event stays available.
+      const externalActivityEvent = activity && !measured && !targeted && !origin.args.length &&
+        origin.span.end < range.end && right.synsem.cont.eventSelections?.some(event =>
+          event.owner === action && origin.span.end <= event.source.start && event.source.end === range.end &&
+          event.arguments?.length && event.arguments.every(argument => action.args.indexOf(argument) >= 0));
       if ((without || l.kind === "connector" ? activity : action.polarity !== AdvicePolarity.Negate) &&
-          (!coordination || clockCoordination) &&
+          (!coordination || clockCoordination) && !(externalActivityEvent && (without || l.kind === "connector")) &&
           action.span.start === range.start && completeEnd && completeSource && ownsAuthoredSite) {
         const text = source(context, right.span.start, right.span.end);
         let args = action.args;
