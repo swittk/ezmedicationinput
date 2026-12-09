@@ -382,18 +382,34 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   // source remains available to the direct Action API, while the unknown
   // nominal stays opaque rather than becoming an argument or another Action.
   const original = actions[0];
-  const frame = directive.explicit ? preserveSelectedActionOrigin(original, { ...original,
+  // This lexical constructor can also select a complete coordinated Object.
+  // Both operands are the actual borrowed values from that same valence;
+  // a shared head origin or overlapping source is not nominal ownership.
+  const object = directive.directObjectCoordinations?.find(value =>
+    value.right === argument && value.coordination === coordination &&
+    original.args.indexOf(value.left) >= 0 && value.argument.span?.end === argument.span!.end);
+  const frame = object || directive.explicit ? preserveSelectedActionOrigin(original, { ...original,
+    ...(object ? { args: original.args.map(value => value === object.left ? object.argument : value) } : {}),
     span: { start: original.span.start, end: tail.sourceRange.end },
     sourceText: context.state.input.slice(original.span.start, tail.sourceRange.end)
   }) : original;
   const selected = frame === original ? head.synsem
     : publishSelectedActionOccurrences(head.synsem, head.synsem.head.method, [frame]);
-  const scopedInstruction = scopeOpaqueDirectiveInstruction(instruction, frame, argument);
+  let instructions = selected.valence.instructions;
+  const scopedInstruction = object ? undefined : scopeOpaqueDirectiveInstruction(instruction, frame, argument);
+  if (object) {
+    // Replace only this constructor's own lexical row. The unknown nominal
+    // stays in the Action argument; it has no independent directive wording.
+    instructions = instructions?.map(row => row.frames?.length === 1 && row.frames[0] === frame
+      ? { ...selectAdditionalInstructionFromFrames(frame.sourceText, [frame]), frames: [frame],
+        attachment: row.attachment, evidence: row.evidence } : row);
+  } else instructions = [...(instructions ?? []), scopedInstruction!];
   const synsem: HpsgSynsem = { ...selected, valence: { ...selected.valence,
     instructionDirectives: selected.valence.instructionDirectives?.map(value =>
       value.frame === frame && value.unresolvedCoordinationTail === originalTail
-        ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true, instruction: scopedInstruction } } : value),
-    instructions: [...(selected.valence.instructions ?? []), scopedInstruction]
+        ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true,
+          ...(scopedInstruction ? { instruction: scopedInstruction } : {}) } } : value),
+    ...(instructions ? { instructions } : {})
   } };
   const fs = combineSignFeatureStructures(markedFs, nominal.fs, "coordination-phrase", "left", synsem);
   if (!fs) return undefined;
@@ -402,10 +418,10 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
     consumedTokenIndices: [...head.consumedTokenIndices, ...marker.consumedTokenIndices, ...nominal.consumedTokenIndices],
     span: { start: head.span.start, end: nominal.span.end },
     evidence: [...head.evidence, ...marker.evidence, ...nominal.evidence,
-      { rule: "hpsg.cx.action.opaque-coordinate", tokenIndices: [...head.consumedTokenIndices,
+      { rule: object ? "hpsg.cx.action.nominal-coordinate" : "hpsg.cx.action.opaque-coordinate", tokenIndices: [...head.consumedTokenIndices,
         ...marker.consumedTokenIndices, ...nominal.consumedTokenIndices] }],
     score: head.score + marker.score + nominal.score,
-    construction: { kind: "coordination", operation: "coordinate-actions", headSide: "left",
+    construction: { kind: "coordination", operation: object ? "unify" : "coordinate-actions", headSide: "left",
       leftType: "head-marker-phrase", rightType: nominal.type }
   };
 }

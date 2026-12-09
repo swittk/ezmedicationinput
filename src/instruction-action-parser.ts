@@ -5953,6 +5953,7 @@ export function instructionActionLexicalCandidates(
     if (!built) continue;
     const candidates: Array<NonNullable<typeof built> & {
       unresolvedCoordinationTail?: HpsgInstructionDirective["unresolvedCoordinationTail"];
+      directObjectCoordinations?: HpsgInstructionDirective["directObjectCoordinations"];
     }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
       ? [built, governedNominal] : [built];
     const opaqueObject = built.frame.args[0];
@@ -6005,9 +6006,17 @@ export function instructionActionLexicalCandidates(
                   // actual bounded argument construction supplies that ownership.
                   const frame = operand.span ? complete.frame : { ...complete.frame,
                     args: [{ ...operand, span: rangeFor(parts, argumentStart, completeEnd, 0) }] };
-                  candidates.push({ ...complete, frame, unresolvedCoordinationTail: {
-                    argument: opaque, coordination, sourceRange: rangeFor(parts, completeEnd, nominalEnd, 0)
-                  } });
+                  candidates.push({ ...complete, frame,
+                    // A declared nominal article licenses the unknown operand
+                    // as part of this actual Object, not a separate command.
+                    ...(boundary + 2 < nominalEnd && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[boundary + 1]))
+                      ? { directObjectCoordinations: [{
+                        argument: opaqueObject, left: frame.args[0], right: opaque, coordination,
+                        sourceRange: rangeFor(parts, boundary, boundary + 1, 0)
+                      }] } : {}),
+                    unresolvedCoordinationTail: {
+                      argument: opaque, coordination, sourceRange: rangeFor(parts, completeEnd, nominalEnd, 0)
+                    } });
                 }
               }
             }
@@ -6043,7 +6052,7 @@ export function instructionActionLexicalCandidates(
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
     const directObjectRole = definition.argumentParserConfig?.directObjectRole;
-    for (const { frame, accompanimentAmounts, unresolvedCoordinationTail: nominalTail } of candidates) {
+    for (const { frame, accompanimentAmounts, unresolvedCoordinationTail: nominalTail, directObjectCoordinations: nominalOperands } of candidates) {
       registerIntrinsicActionDirective(frame, {
         head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },
         ...(prefix?.explicitDirective || definition.semanticClass === "avoidance" ? { explicit: true as const } : {}),
@@ -6053,7 +6062,8 @@ export function instructionActionLexicalCandidates(
         ...(requiredPolarity ? { requiredPolarity } : {}),
         ...(directObjectRole ? { directObjectRole } : {}),
         ...(directObjectCategory ? { directObjectCategory } : {}),
-        ...(frame === built.frame && directObjectCoordinations ? { directObjectCoordinations } : {}),
+        ...(nominalOperands ? { directObjectCoordinations: nominalOperands }
+          : frame === built.frame && directObjectCoordinations ? { directObjectCoordinations } : {}),
         ...(nominalTail ? { unresolvedCoordinationTail: nominalTail }
           : frame === built.frame && unresolvedCoordinationTail ? { unresolvedCoordinationTail } : {}),
         ...(accompanimentAmounts ? { accompanimentAmounts } : {})
