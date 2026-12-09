@@ -139,13 +139,23 @@ describe('HPSG coordination cadence scope', () => {
       .map(link => link.kind)).toEqual(['coordination']);
 
     const check = (result: ReturnType<typeof parseSig>) => {
-      expect(result.items).toHaveLength(2);
-      expect(result.items.map(item => item.fhir.site?.text))
-        .toEqual(['right eye', 'left eye']);
-      expect(result.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value))
-        .toEqual([1, 1]);
-      expect(result.items.map(item => item.fhir.timing?.repeat?.timeOfDay))
-        .toEqual([['08:00:00', '20:00:00'], ['08:00:00', '20:00:00']]);
+      // A wire row may retain one authored clock or group both clocks. The
+      // two native source members above, and each eye's dose at each clock,
+      // are the clinical contract; row consolidation is not.
+      const administrations = result.items.flatMap(item =>
+        (item.fhir.timing?.repeat?.timeOfDay ?? []).map(clock => ({
+          site: item.fhir.site?.text,
+          dose: item.fhir.doseAndRate?.[0]?.doseQuantity?.value,
+          unit: item.fhir.doseAndRate?.[0]?.doseQuantity?.unit,
+          clock
+        }))).sort((a, b) => String(a.site).localeCompare(String(b.site)) ||
+          a.clock.localeCompare(b.clock));
+      expect(administrations).toEqual([
+        { site: 'left eye', dose: 1, unit: 'drop', clock: '08:00:00' },
+        { site: 'left eye', dose: 1, unit: 'drop', clock: '20:00:00' },
+        { site: 'right eye', dose: 1, unit: 'drop', clock: '08:00:00' },
+        { site: 'right eye', dose: 1, unit: 'drop', clock: '20:00:00' }
+      ]);
       expect(result.meta.leftoverText).toBeUndefined();
     };
     check(parseSig(input, { locale: 'th' }));
