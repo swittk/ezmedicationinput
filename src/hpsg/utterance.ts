@@ -2870,41 +2870,56 @@ function fuseSiteProcedureMembers(
   memberSigns.set(result, selected);
   return result;
 }
-/** An actual untimed procedural conjunct belongs beside the selected dose.
- * Its Site and Action remain local; it does not add an unmeasured medication. */
+/** An actual untimed procedure belongs beside the selected dose. Its Site
+ * and Action remain local across the authored conjunction or sequence. */
 function fuseUnmeasuredProcedureMembers(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
   context: HpsgClauseContext
 ): HpsgUtteranceMember | undefined {
   const a = left.synsem, b = right.synsem, dose = a.head.dose, binding = dose?.actionBinding;
   const method = b.head.method, site = b.valence.site;
-  if (link.kind !== "coordination" || link.implicit || left.phase !== right.phase ||
+  const sequence = link.kind === "sequence" && !link.implicit;
+  const unheaded = !binding && !a.head.method && !a.valence.instructionActions?.length &&
+    !a.valence.instructionDirectives?.length && a.valence.temporal?.doseRanges?.length === 1;
+  if ((!sequence && (link.kind !== "coordination" || link.implicit || left.phase !== right.phase)) ||
       left.choice || right.choice || left.allowance || right.allowance ||
-      !binding || dose.defaulted || dose.attachmentClass === "procedure" ||
-      !a.head.method || !method?.procedureHead || method.doseReference ||
+      !dose || dose.defaulted || dose.attachmentClass === "procedure" ||
+      (!binding || !a.head.method) && !unheaded || !method?.procedureHead || method.doseReference ||
       b.head.dose || b.head.schedule || b.valence.temporal ||
       !unqualifiedRecipient(a) || !unqualifiedRecipient(b) || !site?.actionOwner) return undefined;
-  const owner = binding.administration ?? binding.frame;
+  const owner = binding && (binding.administration ?? binding.frame);
   const action = b.valence.instructionActions?.find(frame => selectedActionOwnsMethod(frame, method));
   if (!action || action.polarity === AdvicePolarity.Negate || action.modality ||
-      action.force !== AdviceForce.Sequence || owner.polarity === AdvicePolarity.Negate ||
-      !selectedActionOwnsMethod(owner, a.head.method) ||
+      action.force !== AdviceForce.Sequence ||
+      owner && (owner.polarity === AdvicePolarity.Negate ||
+        !selectedActionOwnsMethod(owner, a.head.method!) ||
+        !a.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(owner))) ||
       selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
       action.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
         argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration) ||
-      !a.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(owner)) ||
       b.valence.instructionActions!.some(frame => frame !== action &&
-        a.valence.instructionActions!.indexOf(frame) < 0)) return undefined;
+        !a.valence.instructionActions?.some(previous => previous === frame))) return undefined;
   const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       !closed(first) || !closed(second)) return undefined;
-  const marked = combineSigns(connector, second, context.deps, "hpsg.cx.utterance.marked-procedural-conjunct");
+  // This construction selects the already complete local procedure. Its
+  // lexical Method and Site do not become an administration for the Amount.
+  const scoped = changedMember(right, { ...b,
+    head: { ...b.head, method: method.headClass === "procedure" ? method : { ...method, headClass: "procedure" },
+      route: b.head.route ? { ...b.head.route, attachmentClass: "procedure" } : undefined },
+    valence: { ...b.valence, site: site.attachmentClass === "procedure" ? site : { ...site, attachmentClass: "procedure" } } });
+  const marked = combineSigns(connector, memberSigns.get(scoped)!, context.deps, "hpsg.cx.utterance.marked-procedural-conjunct");
   const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.procedural-conjunct");
   if (!selected || !closed(selected) || selected.synsem.head.dose !== dose ||
       selectedActionAttachment(action, selected.synsem.head.dose, selected.synsem.head.method) !== "procedure" ||
       !selected.synsem.valence.instructionActions?.some(frame =>
         selectedActionOrigin(frame) === selectedActionOrigin(action) &&
-        action.args.every(argument => frame.args.indexOf(argument) >= 0))) return undefined;
+        action.args.every(argument => frame.args.indexOf(argument) >= 0)) ||
+      sequence && !selected.synsem.cont.instructionRelations?.some(relation =>
+        relation.kind === AdviceRelation.Then && !relation.implicit && relation.to.action &&
+        selectedActionOrigin(relation.to.action) === selectedActionOrigin(action) &&
+        link.sourceRange.start <= relation.sourceRange.start && relation.sourceRange.end <= link.sourceRange.end))
+    return undefined;
   const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem,
     daughters: undefined, daughterLinks: undefined,
     sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
