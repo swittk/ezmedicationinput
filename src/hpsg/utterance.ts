@@ -721,6 +721,55 @@ function temporalChoiceSynsem(
       ...(completeHead?.cont.clinicalAdjunct ? { clinicalAdjunct: completeHead.cont.clinicalAdjunct } : {})
     } };
 }
+/** A connected day-domain Amount inherits the selected administration head,
+ * while this occurrence's actual Amount and Clock supply its own arguments.
+ * The antecedent retains all of its separately authored arguments. */
+function closeActivityDayAmountHead(
+  target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const source = antecedent.synsem, next = target.synsem;
+  const amount = next.head.dose, method = source.head.method, binding = source.head.dose?.actionBinding;
+  const ranges = next.valence.temporal?.doseRanges, clocks = next.valence.temporal?.clocks;
+  if (!amount || amount.actionBinding || amount.defaulted || !amount.unit ||
+      typeof amount.value !== "number" || amount.range || amount.comparator || amount.clinicalQuantity ||
+      amount.divisionCount !== undefined || amount.attachmentClass === "procedure" ||
+      !method || method.headClass !== "administration" || next.head.method !== method ||
+      next.head.route !== source.head.route || !binding || binding.preparation ||
+      source.valence.prn || source.cont.guard || source.cont.condition ||
+      source.valence.site || next.valence.site || next.valence.prn || next.cont.guard || next.cont.condition ||
+      next.valence.instructionActions?.length || next.valence.instructionDirectives?.length ||
+      !ranges || ranges.length !== 1 || !clocks?.length) return undefined;
+  const range = ranges[0];
+  if (range.start !== target.sourceRange.start || range.end > target.sourceRange.end ||
+      clocks.some(clock => clock.owner || clock.selectedScope !== "administration" ||
+        range.end > clock.sourceRange.start || clock.sourceRange.end > target.sourceRange.end ||
+        !clock.arguments?.length || clock.arguments.some(argument => argument.role !== AdviceArgumentRole.Time ||
+          !argument.span || argument.span.start < clock.sourceRange.start || argument.span.end > clock.sourceRange.end)))
+    return undefined;
+  const owner = binding.administration ?? binding.frame;
+  const head = source.valence.instructionActions?.find(frame => frame === owner);
+  if (!head || !selectedActionOwnsMethod(head, method) || head.args.indexOf(binding.argument) < 0 ||
+      head.polarity === AdvicePolarity.Negate || head.modality ||
+      head.force === AdviceForce.Warning || head.force === AdviceForce.Caution) return undefined;
+  const argument: AdviceArgument = { role: AdviceArgumentRole.Amount,
+    text: context.state.input.slice(range.start, range.end), normalized: amount.unit,
+    quantity: { value: amount.value, unit: amount.unit }, span: range };
+  const args = clocks.reduce((values, clock) => values.concat(clock.arguments!), [] as AdviceArgument[]);
+  args.push(argument);
+  const span = { start: head.span.start, end: Math.max(range.end, ...clocks.map(clock => clock.sourceRange.end)) };
+  const frame = preserveSelectedActionOrigin(head, { ...head, args, span,
+    sourceText: context.state.input.slice(span.start, span.end) });
+  const dose = { ...amount, actionBinding: { frame, argument } };
+  let synsem: HpsgSynsem = { ...next, head: { ...next.head, dose },
+    valence: { ...next.valence, instructionActions: [frame], instructionAmounts: [{ dose, method }],
+      instructionDirectives: source.valence.instructionDirectives?.filter(directive => directive.frame === head)
+        .map(directive => ({ ...directive, frame })),
+      temporal: { ...next.valence.temporal, clocks: selectClockDaughters(clocks, [frame], dose, method) } } };
+  synsem = publishSelectedAdministrationAction(synsem, method, frame, [frame]);
+  const selected = clauseMother(memberSigns.get(antecedent)!, memberSigns.get(target)!, synsem,
+    "hpsg.cx.utterance.activity-day-amount-head-ellipsis");
+  return selected && closed(selected) ? changedMember(target, synsem, selected) : undefined;
+}
 /** A remaining-day nominal refers to the preceding selected calendar component.
  * Independent punctuation can separate the reference from its antecedent; an
  * explicit sequence or choice does not supply an unambiguous calendar domain. */
@@ -731,7 +780,8 @@ function closeWeekdayComplementReferences(
   let members = value.members;
   let changed: HpsgUtteranceMember[] | undefined;
   for (let index = 1; index < members.length; index++) {
-    const target = members[index], schedule = target.synsem.head.schedule;
+    let target = members[index];
+    const schedule = target.synsem.head.schedule;
     if (schedule?.timingReference !== "previous-weekday-complement" ||
         schedule.dayOfWeek?.length || schedule.attachmentClass === "procedure" || target.choice) continue;
     const incoming = value.links.find(link => link.to === index);
@@ -766,6 +816,11 @@ function closeWeekdayComplementReferences(
     }
     if (!domain.length) continue;
     if (activityDomain) {
+      if (target.synsem.head.dose && !target.synsem.head.dose.actionBinding) {
+        const selected = closeActivityDayAmountHead(target, antecedent, context);
+        if (!selected) continue;
+        target = selected;
+      }
       // An actual day-domain predicate, unlike an arbitrary clinical guard,
       // supplies the complement while retaining its selected Boolean polarity.
       const original = memberSigns.get(target)!;
