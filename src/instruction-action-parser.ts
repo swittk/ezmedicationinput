@@ -2652,7 +2652,14 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     temporalTarget.relation = c.relation;
     temporalTarget.span = rangeFor(c.parts, c.relIndex + 1, c.relationTargetEnd, c.offset);
   }
-  return { args: parsedArgs(c.amount, c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])) };
+  // The selected temporal Activity owns a measurement inside its complete
+  // nominal. That quantity is not a direct Amount of the preceding procedure.
+  const temporalAmount = temporalTarget?.role === AdviceArgumentRole.Activity &&
+    (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
+    temporalTarget.span && c.amount?.span &&
+    temporalTarget.span.start <= c.amount.span.start && c.amount.span.end <= temporalTarget.span.end;
+  return { args: parsedArgs(temporalAmount ? undefined : c.amount,
+    c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])) };
 };
 const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, duration } = c;
