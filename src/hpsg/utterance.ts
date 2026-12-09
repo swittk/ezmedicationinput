@@ -456,8 +456,8 @@ function repeatedEventHeadAdjunct(sign: HpsgSign): boolean {
   if (frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
       !selectedActionOwnsMethod(frame, method)) return false;
-  return events.some(event => event.daughters.some(daughter =>
-      daughter.relation === AdviceRelation.Before || daughter.relation === AdviceRelation.After)) &&
+  return (genericMeal || events.some(event => event.daughters.some(daughter =>
+      daughter.relation === AdviceRelation.Before || daughter.relation === AdviceRelation.After))) &&
     events.every(event => event.owner && selectedActionOrigin(event.owner) === origin &&
       method.sourceRange!.end <= event.source.start && event.daughters.every(daughter =>
         daughter.relation === AdviceRelation.Before || daughter.relation === AdviceRelation.After ||
@@ -3084,8 +3084,13 @@ function fuseRepeatedEventMembers(
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       !closed(first) || !closed(second) || !repeatedEventHeadAdjunct(second)) return undefined;
   const connective = marker(connector);
-  if (!connective?.implicit ||
-      connective.kind !== "independent" && connective.kind !== "coordination") return undefined;
+  const generic = second.synsem.cont.eventSelections?.length === 1 &&
+    second.synsem.cont.eventSelections[0].daughters.length === 1 &&
+    second.synsem.cont.eventSelections[0].daughters[0].nominal.event?.timing === EventTiming.Meal
+    ? second.synsem.cont.eventSelections[0] : undefined;
+  const accompaniment = generic?.daughters[0].relation === AdviceRelation.With;
+  if (!connective || connective.kind !== "independent" && connective.kind !== "coordination" ||
+      !connective.implicit && !(accompaniment && connective.kind === "coordination")) return undefined;
   // This construction selects the actual delimiter as the adjunct marker.
   // Ordinary independent utterance daughters remain available to other heads.
   const marked = clauseMother(connector, second, second.synsem,
@@ -3093,11 +3098,7 @@ function fuseRepeatedEventMembers(
   const selected = marked && combineSigns(first, marked, context.deps,
     "hpsg.cx.utterance.repeated-event-administration");
   if (!selected || !closed(selected) || selected.synsem.head.dose !== dose) return undefined;
-  const generic = second.synsem.cont.eventSelections?.length === 1 &&
-    second.synsem.cont.eventSelections[0].daughters.length === 1 &&
-    second.synsem.cont.eventSelections[0].daughters[0].nominal.event?.timing === EventTiming.Meal
-    ? second.synsem.cont.eventSelections[0] : undefined;
-  if (generic) {
+  if (generic && (!accompaniment || first.synsem.head.schedule?.when?.length)) {
     const owner = dose.actionBinding && selectedActionOrigin(dose.actionBinding.frame);
     // This is the existing selected generic-to-specific Event refinement,
     // not ordinary merging of another unquantified administration.
@@ -3105,7 +3106,9 @@ function fuseRepeatedEventMembers(
         event.source === generic.source &&
         event.administration?.refines?.start === owner.span.start &&
         event.administration.refines.end === owner.span.end)) return undefined;
-  }
+  } else if (generic && !selected.synsem.cont.eventSelections?.some(event =>
+      event.source === generic.source && event.owner && generic.owner &&
+      selectedActionOrigin(event.owner) === selectedActionOrigin(generic.owner))) return undefined;
   const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
     sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
   memberSigns.set(result, selected);
@@ -5677,8 +5680,17 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     const connective = marker(left);
     // Punctuation delimits the actual following linker; it does not create
     // another regimen relation before that selected connector closes.
-    if (punctuationDelimitsSelectedLinker(connective, right.synsem.cont.utterance?.pending))
-      return makeMother(left, right, right.synsem.cont.utterance!, context, this.id, acceptMother);
+    if (punctuationDelimitsSelectedLinker(connective, right.synsem.cont.utterance?.pending)) {
+      const body = right.synsem.cont.utterance!, pending = body.pending!;
+      const connector = connectiveSigns.get(pending)!;
+      // Keep both actual boundary daughters available to native adjunct fusion;
+      // the selected link still carries the authored connector's own polarity.
+      const selected = clauseMother(left, connector, connector.synsem, "hpsg.cx.utterance.punctuated-linker");
+      if (!selected) return undefined;
+      const marked = { ...pending };
+      connectiveSigns.set(marked, selected);
+      return makeMother(left, right, { ...body, pending: marked }, context, this.id, acceptMother);
+    }
     if (connective && (administration(right) || eventFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
