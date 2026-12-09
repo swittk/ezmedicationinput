@@ -142,6 +142,8 @@ describe('HPSG coordination cadence scope', () => {
       // A wire row may retain one authored clock or group both clocks. The
       // two native source members above, and each eye's dose at each clock,
       // are the clinical contract; row consolidation is not.
+      for (const item of result.items)
+        expect(item.fhir.timing?.repeat?.timeOfDay?.length ?? 0).toBeGreaterThan(0);
       const administrations = result.items.flatMap(item =>
         (item.fhir.timing?.repeat?.timeOfDay ?? []).map(clock => ({
           site: item.fhir.site?.text,
