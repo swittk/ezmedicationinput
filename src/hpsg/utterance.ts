@@ -1851,6 +1851,20 @@ function anatomicalCalendarTargetMatches(target: SelectedCalendarTarget, recipie
 
 type SelectedCalendarTarget = NonNullable<NonNullable<HpsgSynsem["cont"]["clinicalAdjunct"]>["conditionTarget"]>;
 
+/** A complete whole-medication nominal owns an empty target selector. Its
+ * selected withholding daughter and current Action retain the calendar source. */
+function wholeMedicationCalendarTarget(target: SelectedCalendarTarget, synsem: HpsgSynsem): boolean {
+  if (target.site || target.dose || target.quantifier || target.when?.length ||
+      target.timeOfDay?.length || target.clockRanges?.length || target.offset !== undefined ||
+      target.offsetMin !== undefined || target.offsetMax !== undefined) return false;
+  return Boolean(synsem.valence.instructionWithholding?.some(daughter =>
+    !daughter.adviceOnly && Object.keys(daughter.target).length === 0 &&
+    synsem.valence.instructionActions?.some(action =>
+      selectedActionOrigin(action) === selectedActionOrigin(daughter.frame) &&
+      target.sourceActionRanges?.some(range =>
+        range.start === action.span.start && range.end === action.span.end))));
+}
+
 /** Complete selected event/quantifier nominals refine calendar members, not source text. */
 function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[] | undefined {
   const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
@@ -1860,7 +1874,8 @@ function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[]
     !value.hasUnconsumedSource && !value.durationBounded && !value.allocationUnresolved && !value.condition &&
     (value.excludedWeekdays?.length || value.excludedDates?.length) &&
     (value.quantifier === "both" && !value.when?.length && !value.timeOfDay?.length && !value.clockRanges?.length ||
-      !value.quantifier && (value.when?.length || value.timeOfDay?.length || value.clockRanges?.length)))
+      !value.quantifier && (value.when?.length || value.timeOfDay?.length || value.clockRanges?.length ||
+        wholeMedicationCalendarTarget(value, sign.synsem))))
     ? targets : undefined;
 }
 
