@@ -5696,9 +5696,45 @@ function utteranceMemberRankBound(context: HpsgClauseContext, signs: readonly Hp
  * Every later operand of this restricted family is drawn from these leaves.
  * The certified family has no producer of cadence, Method, conditional scope
  * or quantity rewriting. All unknown features keep unrestricted execution. */
+/** Within mode six, a common actual Method and Route cannot be replaced by a
+ * later literal Clock. In particular, selectInheritedHeadAtAdjunction cannot
+ * erase one head through a new incompatible Route. */
+function prepareInheritedClockContinuations(
+  signs: readonly HpsgSign[]
+): ((synsem: HpsgSynsem) => boolean) | undefined {
+  let method: HpsgSynsem["head"]["method"], owner: AdviceFrame | undefined, route: string | undefined;
+  const sameMethod = (value: HpsgSynsem["head"]["method"]): boolean => {
+    if (!value) return true;
+    if (!value.sourceRange || value.sourceRange.end <= value.sourceRange.start || value.sourceRanges?.length ||
+        method && !equalStructuredValues(method, value)) return false;
+    method = value;
+    return true;
+  };
+  for (const sign of signs) {
+    const { head, valence } = sign.synsem;
+    if (!sameMethod(head.method) || head.method && (!head.route ||
+        !administration(sign) && selectedDirectiveClosure(sign).closed)) return undefined;
+    if (head.route) {
+      if (!head.route.code || route !== undefined && head.route.code !== route) return undefined;
+      route = head.route.code;
+    }
+    // Amount-record Methods cannot become primary heads in mode six:
+    // that promotion requires a reference/Event and a different Action owner.
+    if (valence.instructionActions?.length) owner = valence.instructionActions[0];
+  }
+  if (!method || route === undefined || !owner || !selectedActionOwnsMethod(owner, method)) return undefined;
+  const head = intrinsicActionDirective(selectedActionOrigin(owner))?.head;
+  if (!head || head.start !== method.sourceRange!.start || head.end !== method.sourceRange!.end) return undefined;
+  return viableInheritedClockContinuation;
+}
+function viableInheritedClockContinuation(synsem: HpsgSynsem): boolean {
+  return viableClockContinuation(synsem, true);
+}
+
 function prepareClockContinuations(
   _context: HpsgClauseContext, signs: readonly HpsgSign[], memberFeatures?: number
 ): ((synsem: HpsgSynsem) => boolean) | undefined {
+  if (memberFeatures === 6) return prepareInheritedClockContinuations(signs);
   if (memberFeatures !== 4) return undefined;
   const only = (value: object | undefined, keys: readonly string[]): boolean => {
     if (!value) return true;
@@ -5749,7 +5785,7 @@ function prepareClockContinuations(
  * remove either local anchor, introduce cadence, change a Method or erase the
  * direct dependency between the Amount owners. This deferred scope must
  * therefore fail composeBoundarySchedule in every completed continuation. */
-function viableClockContinuation(synsem: HpsgSynsem): boolean {
+function viableClockContinuation(synsem: HpsgSynsem, inheritedMethod = false): boolean {
   const value = synsem.cont.utterance;
   if (!value || value.pending || value.links.some(link => link.kind !== "coordination" ||
       link.prnAmountEllipsis || link.recipientDomain)) return true;
@@ -5762,7 +5798,8 @@ function viableClockContinuation(synsem: HpsgSynsem): boolean {
     const target = value.members[targetIndex], donor = value.members[scope.to];
     const first = target.synsem.head, second = donor.synsem.head;
     if (!first.schedule?.timeOfDay?.length || !second.schedule?.timeOfDay?.length ||
-        first.method || second.method || target.phase !== donor.phase ||
+        (inheritedMethod ? !first.method || !second.method || !sharedCadenceHead(target, donor)
+          : first.method || second.method) || target.phase !== donor.phase ||
         hasScheduleKeys(first.schedule, CADENCE) || hasScheduleKeys(second.schedule, CADENCE) ||
         typeof first.dose?.value !== "number" || typeof second.dose?.value !== "number" ||
         !Number.isFinite(first.dose.value) || !Number.isFinite(second.dose.value) ||
