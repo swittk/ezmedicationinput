@@ -3475,6 +3475,9 @@ function resolveAdministrationWindow(
       }
     }
   }
+  // A pending accepted count has no completion at its source-day horizon.
+  // Retain only an independently authored actual fence until acceptance.
+  if (eventSourceDayEnd && deferCount) completionEnd = actualEnd;
   const window: ResolvedAdministrationWindow = {
     administration,
     recurrenceOrigin: cadence.origin,
