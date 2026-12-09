@@ -4342,7 +4342,6 @@ function actionCoordinationSynsem(
   let combined = unifySynsem({ ...first, cont: { ...first.cont, coordinationMarker: undefined } },
     { ...second, cont: { ...second.cont, coordinationMarker: undefined } }, context);
   if (!combined) return undefined;
-  combined = sharedDirectiveConditionSynsem(combined, left, right, context);
   const marker = first.cont.coordinationMarker ?? second.cont.coordinationMarker;
   const rightFrames = second.valence.instructionActions;
   if (marker?.coordination !== "conjunction" || marker.implicit || !marker.sourceRange ||
@@ -5207,6 +5206,11 @@ function finalizeCombinedSynsem(
     synsem = composedSynsem;
   }
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
+  // Shared directives may close through an ordinary procedure mother as well
+  // as the dedicated coordination construction. Consume the same actual
+  // completed Action/Directive endpoints here, once, before mother admission.
+  if (synsem.cont.scopedAdministrations?.length && synsem.valence.instructionCoordinations?.length)
+    synsem = sharedDirectiveConditionSynsem(synsem, left, right, context);
   if (left.synsem.cont.administrationTechnique || right.synsem.cont.administrationTechnique ||
       (relationView?.relationSlots ?? synsem.cont.instructionRelations?.length) ||
       synsem.valence.instructionCoordinations?.length) {
