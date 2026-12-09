@@ -740,6 +740,10 @@ function closesSelectedTemporalCoordination(
       !(a?.clocks?.length && b?.clocks?.length ||
         a?.eventAnchors?.length && b?.clocks?.length || a?.clocks?.length && b?.eventAnchors?.length))
     return false;
+  // A selected Amount after the coordinator starts another administration,
+  // even while both Clock daughters are still awaiting an Action owner.
+  if (a?.doseRanges?.some(dose => range.end <= dose.start) ||
+      b?.doseRanges?.some(dose => range.end <= dose.start)) return false;
   const before = [...(a?.eventAnchors ?? []), ...(a?.clocks ?? [])];
   const after = [...(b?.eventAnchors ?? []), ...(b?.clocks ?? [])];
   if (!before.every(value => value.sourceRange.end <= range.start) ||
