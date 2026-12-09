@@ -5719,7 +5719,10 @@ export function instructionActionLexicalCandidates(
     let activityRelationStart: number | undefined;
     let accompanimentRelationStart: number | undefined;
     let quantifiedActivity: ReturnType<typeof quantifiedWorkflowActivityAt>;
-    const withholdingAlternative = !wholeNominal && definition.argumentParserConfig?.medicationConditionEffect === "withhold"
+    let negativeAlternativeStarts: number[] | undefined;
+    const withholdingAlternative = !wholeNominal &&
+      (definition.argumentParserConfig?.medicationConditionEffect === "withhold" ||
+       prefix?.polarity === AdvicePolarity.Negate && definitionCanRepresentPrimaryAdministration(definition))
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
       : undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
@@ -5727,13 +5730,17 @@ export function instructionActionLexicalCandidates(
         end = index;
         break;
       }
-      // A registered alternative cue is a separate condition-marker daughter,
-      // outside this withholding target. The chart supplies its antecedent.
+      // A registered alternative cue can be a separate condition-marker daughter.
+      // Dedicated withholding heads close here. A negative administration keeps
+      // its complete nominal and may also offer the shorter target below.
       const alternative = withholdingAlternative?.exec(" " + sourceText.slice(parts[index].sourceStart));
       if (alternative && alternative.index <= 1 &&
           parts[index].sourceStart + alternative.index + alternative[0].length - 1 >= parts[index].sourceEnd) {
-        end = index;
-        break;
+        if (definition.argumentParserConfig?.medicationConditionEffect === "withhold") {
+          end = index;
+          break;
+        }
+        (negativeAlternativeStarts ??= []).push(index);
       }
       // A registered phase operator after a coordinator closes the withholding
       // head. Its Amount and timing remain independent chart daughters.
@@ -5957,6 +5964,19 @@ export function instructionActionLexicalCandidates(
     }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
       ? [built, governedNominal] : [built];
     const opaqueObject = built.frame.args[0];
+    // The actual nominal constructor retains configured meaning, including an
+    // implicit medication word that the early whole-nominal lookup can omit.
+    // Only an opaque Object licenses these additional registered-boundary
+    // candidates; its complete reading remains available to the same chart.
+    if (negativeAlternativeStarts && opaqueObject?.role === AdviceArgumentRole.Object &&
+        !hasAdviceArgumentFacts(opaqueObject)) {
+      for (const boundary of negativeAlternativeStarts) {
+        if (boundary <= argumentStart || boundary >= end) continue;
+        const alternative = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
+          options, prefix, undefined, undefined, elapsed, match);
+        if (alternative) candidates.push(alternative);
+      }
+    }
     const directObjectCategory = definition.argumentParserConfig?.directObjectCategory;
     let directObjectCoordinations: HpsgInstructionDirective["directObjectCoordinations"];
     // A complete registered Object can end before a coordinator plus an actual

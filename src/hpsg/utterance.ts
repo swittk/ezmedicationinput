@@ -4184,8 +4184,9 @@ function withholdingContinuation(
   condition: HpsgInstructionConditionDaughter, members: readonly HpsgUtteranceMember[]
 ): boolean {
   const antecedent = condition.antecedent;
-  if (!condition.clinicalCondition || !antecedent?.frames.length ||
-      !antecedent.frames.every(frame => frame.predicate.semanticClass === "withhold-administration")) return false;
+  if (!condition.clinicalCondition || !antecedent?.frames.length) return false;
+  // The selected binding already proves the complete withholding target,
+  // including a primary administration whose own directive supplies negation.
   for (const item of members) {
     if (!ownsAntecedent(item, condition)) continue;
     const actions = item.synsem.valence.instructionActions;
