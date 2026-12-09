@@ -1398,7 +1398,8 @@ export function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: nu
 /** Keep a predicate's actual typed derivation; target valence remains open. */
 function intrinsicConditionSign(
   context: HpsgClauseContext, start: number, markerEnd: number, end: number,
-  relation: AdviceRelation, requiredPredicate?: "measurement" | "known"
+  relation: AdviceRelation, requiredPredicate?: "measurement" | "known",
+  followingMaximum?: { start: number; value: Parameters<typeof isIndependentMaximum>[2] }
 ): HpsgSign | undefined {
   const first = context.tokens[start];
   // Retain the original lexical token even when its terminal delimiter lies
@@ -1424,6 +1425,11 @@ function intrinsicConditionSign(
     lexicon, context.options, marker);
   if (!selected.sign || !selected.predicate) return undefined;
   const expression = selected.sign.synsem.cont.guard?.expression;
+  // A complete maximum licenses this boundary only against the actual final
+  // predicate daughter. Generic episode counts retain their condition scope.
+  if (followingMaximum && !isIndependentMaximum(context, followingMaximum.start,
+      followingMaximum.value, expression
+        ? guardFinalPredicateScope(expression, lexicon, context.options) : "unresolved")) return undefined;
   if (requiredPredicate) {
     if (!expression) return undefined;
     const scope = guardFinalPredicateScope(expression, lexicon, context.options);
@@ -1510,6 +1516,17 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       : courseContinuationDurationAt(context.tokens, cursor, context.limit)?.end;
     if (courseEnd !== undefined && courseEnd <= context.limit) {
       const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "measurement");
+      if (predicate) signs.push(predicate);
+    }
+    // A complete typed Maximum supplies another intrinsic predicate extent.
+    // The main chart still selects its own Maximum/Amount daughter and owns
+    // the limit; the longer predicate remains an independent alternative.
+    const maximumHead = maximumCountLeadAt(context, cursor);
+    const maximum = maximumHead && (maximumDosePerPeriodAt(context, cursor, maximumHead) ??
+      maximumOccurrenceAt(context, cursor, maximumHead));
+    if (maximum) {
+      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation,
+        undefined, { start: cursor, value: maximum });
       if (predicate) signs.push(predicate);
     }
     // A registered coordinator beside an explicit Amount also licenses a
