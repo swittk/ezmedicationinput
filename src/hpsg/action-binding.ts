@@ -1,4 +1,5 @@
 import { equalStructuredValues } from "../stable-structure";
+import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { realizeSelectedInstructionAction } from "../instruction-graph";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
@@ -1687,12 +1688,39 @@ export function opaqueInstructionDaughters(
   const opaqueRow = opaque.instruction;
   if (!left.synsem.valence.instructions || left.synsem.valence.instructions.indexOf(opaqueRow) < 0) return undefined;
   const text = sourceText(opaque.sourceRange.start, opaque.sourceRange.end);
-  const instruction = { ...opaqueRow, text, frames: [], ...(sourceOwned ? {
+  let instruction: CanonicalAdditionalInstructionExpr = { ...opaqueRow, text, frames: [], ...(sourceOwned ? {
     evidence: [{ ...opaqueRow.evidence![0], spans: [{ ...opaque.sourceRange, text }] }]
   } : {}) };
+  const directives = left.synsem.valence.instructionDirectives;
+  let completedDirectives: HpsgInstructionDirective[] | undefined;
+  for (let index = 0; directives && index < directives.length; index++) {
+    const directive = directives[index], tail = directive.unresolvedCoordinationTail;
+    if (!tail?.closed || tail.instruction !== opaqueRow || !tail.argument.span ||
+        hasAdviceArgumentFacts(tail.argument) || tail.argument.span.end !== tail.sourceRange.end ||
+        tail.sourceRange.start !== opaque.sourceRange.start) continue;
+    // This Event completes the very opaque constituent owned by the tail.
+    // Keep that constructor correspondence when its row and nominal grow;
+    // a matching span or another same-origin Action is not an owner.
+    const span = { ...tail.argument.span, end: opaque.sourceRange.end };
+    const argumentText = sourceText(span.start, span.end), normalized: string[] = [];
+    for (const token of left.tokens) {
+      if (span.start <= token.sourceStart && token.sourceEnd <= span.end)
+        normalized.push(normalizeTokenLower(token));
+    }
+    for (const token of right.tokens) {
+      if (span.start <= token.sourceStart && token.sourceEnd <= span.end)
+        normalized.push(normalizeTokenLower(token));
+    }
+    const argument = { ...tail.argument, text: argumentText, normalized: normalized.join(" "), span };
+    instruction = scopeOpaqueDirectiveInstruction(instruction, directive.frame, argument);
+    if (!completedDirectives) completedDirectives = directives.slice();
+    completedDirectives[index] = { ...directive, unresolvedCoordinationTail: { ...tail,
+      argument, sourceRange: { ...tail.sourceRange, end: opaque.sourceRange.end }, instruction } };
+  }
   return {
     ...(sourceOwned ? { sourceOwned: { ...opaque.sourceRange, text } } : {}),
     left: { ...left.synsem, valence: { ...left.synsem.valence, opaqueInstruction: undefined,
+      ...(completedDirectives ? { instructionDirectives: completedDirectives } : {}),
       instructions: left.synsem.valence.instructions.map(value => value === opaqueRow ? instruction : value) } },
     // The event is an actual qualifier of an unresolved head. Its following
     // marker still separates the next selected action.
