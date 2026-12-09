@@ -883,6 +883,10 @@ export type HpsgMotherAcceptance = ((
  * Constructive values remain attached to correlated daughter edges. */
 export interface HpsgActiveConstraint { key: string }
 export interface HpsgRestrictedProduction<TContext> {
+  /** Compile a necessary condition for complete readings from the native leaf inventory.
+   * Partial/diagnostic enumeration resumes every deferred deduction; undefined keeps the original path. */
+  prepareContinuation?(context: TContext, signs: readonly HpsgSign[], memberFeatures?: number):
+    ((synsem: HpsgSynsem) => boolean) | undefined;
   /** Optional proven bound for exact selective unpacking of this typed family. */
   ranking?: {
     memberFeatures(context: TContext, signs: readonly HpsgSign[]): number | undefined;

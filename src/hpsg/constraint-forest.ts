@@ -48,7 +48,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   stagedRules: ReadonlySet<HpsgPhraseRule<TContext>>, native: HpsgSign[], limit: number,
   compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>) {
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
-    constructivePairs: 0, accepted: 0, rejected: 0, admissionRequests: 0, duplicateRefusals: 0,
+    constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
     resumptions: 0, deferredConstructions: 0, releasedConstructions: 0, releasedLeaves: 0, retainedValuesAtRelease: 0 };
   const meaningHashes = new NativeRelationAdmissionHash();
@@ -126,6 +126,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
     }
     if (features !== undefined) { stats.rankEligible++; stats.maximumFeatures = Math.max(stats.maximumFeatures, maximumFeatures); }
+    // A continuation filter cannot help when the abstract family has no
+    // closed complete goal. Keep the original partial path directly.
+    let canContinue = closedRoots.length
+      ? production.prepareContinuation?.(context, native, features) : undefined;
     function bound(node: ConstraintNode): { score: number; evidence: number } {
       if (node.bound) return node.bound;
       if (node.leaf) return node.bound = { score: node.leaf.score, evidence: node.leaf.evidence.length };
@@ -200,7 +204,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     function execute(initialWanted?: Set<ConstraintNode>) {
       let wanted: Set<ConstraintNode> | undefined = initialWanted;
-      const queue: Work[] = [], deferred: Work[] = [];
+      const queue: Work[] = [], deferred: Work[] = [], deferredContinuations: Work[] = [];
       const actualStarts: (LiveValue[] | undefined)[] = new Array<LiveValue[] | undefined>(spanStride);
       const actualEnds: (LiveValue[] | undefined)[] = new Array<LiveValue[] | undefined>(spanStride);
       const deferredLeaves: ConstraintNode[] = [];
@@ -352,6 +356,17 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         }
         deferredLeaves.length = 0;
       }
+      function resumeContinuations(): void {
+        canContinue = undefined;
+        if (!deferredContinuations.length) return;
+        // Like releasing other undemanded edges, this resumes earlier native
+        // events. Their original orders, live-parent checks and packing apply.
+        lastEvent = undefined;
+        for (const work of deferredContinuations) {
+          push(queue, work); stats.queuedConstructions++; stats.releasedContinuations++;
+        }
+        deferredContinuations.length = 0;
+      }
       function step(): LiveValue | undefined {
         const work = pop(queue);
         if (!work.left.live || !work.right.live) return undefined;
@@ -363,6 +378,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         resetPendingAccept(pendingAccept, work.order);
         const sign = rule.combine(context, work.left.sign, work.right.sign, accept);
         if (!sign) { stats.rejected++; return undefined; }
+        if (canContinue && !canContinue(sign.synsem)) {
+          // This actual deduction cannot supply a complete result, but its
+          // partial value can matter later. Retain the original obligation,
+          // not a cached semantic result, for unrestricted native execution.
+          deferredContinuations.push(work); stats.continuationDeferrals++;
+          return undefined;
+        }
         if (!pendingAccept.called && !accept(sign.type, sign.span.start, sign.span.end, sign.synsem,
             sign.consumedTokenIndices.length, sign.score, sign.evidence.length)) return undefined;
         const replacement = pendingAccept.replacement;
@@ -444,7 +466,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         },
         expand,
         release,
-        all() { while (queue.length) step(); }
+        all() { resumeContinuations(); while (queue.length) step(); }
       };
     }
     const agenda = execute(preferred);

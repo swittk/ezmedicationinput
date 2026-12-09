@@ -5556,7 +5556,89 @@ function utteranceMemberRankBound(_context: HpsgClauseContext, signs: readonly H
   }
   return 12;
 }
+/** This inventory is the completed ordinary native chart, not a token guess.
+ * Every later operand of this restricted family is drawn from these leaves.
+ * The certified family has no producer of cadence, Method, conditional scope
+ * or quantity rewriting. All unknown features keep unrestricted execution. */
+function prepareClockContinuations(
+  _context: HpsgClauseContext, signs: readonly HpsgSign[], memberFeatures?: number
+): ((synsem: HpsgSynsem) => boolean) | undefined {
+  if (memberFeatures !== 4) return undefined;
+  const only = (value: object | undefined, keys: readonly string[]): boolean => {
+    if (!value) return true;
+    for (const key in value)
+      if ((value as Record<string, unknown>)[key] !== undefined && keys.indexOf(key) < 0) return false;
+    return true;
+  };
+  for (const sign of signs) {
+    const { head, valence, cont } = sign.synsem, dose = head.dose, schedule = head.schedule;
+    if (!only(head, ["dose", "route", "schedule"]) || !only(valence, ["temporal"]) ||
+        !only(cont, ["clauseKind", "coordinationMarker", "eventSyntax"]) ||
+        !only(sign.synsem.nonlocal, ["scopeRequirements"]) ||
+        cont.clauseKind && cont.clauseKind !== "administration" ||
+        !only(head.route, ["code", "text", "sourceRange", "sourceRanges", "productFormKey", "attachmentClass"]) ||
+        head.method || valence.site || cont.instructionRelationMarkers?.length ||
+        !only(dose, ["value", "unit"]) || dose && (typeof dose.value !== "number" || !Number.isFinite(dose.value)) ||
+        head.route?.attachmentClass && head.route.attachmentClass !== "administration" ||
+        !only(schedule, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
+        schedule?.attachmentClass && schedule.attachmentClass !== "administration" ||
+        !only(valence.temporal, ["doseRanges", "clocks"])) return undefined;
+    if (cont.coordinationMarker && cont.coordinationMarker.coordination !== "conjunction") return undefined;
+    for (const clock of valence.temporal?.clocks ?? []) {
+      if (!only(clock, ["values", "arguments", "sourceRange", "selectedScope"]) ||
+          clock.selectedScope && clock.selectedScope !== "administration" ||
+          clock.arguments?.some(argument => argument.role !== AdviceArgumentRole.Time)) return undefined;
+    }
+    const syntax = cont.eventSyntax;
+    if (syntax) {
+      if (syntax.kind === "head") {
+        if (!only(syntax, ["kind", "heads"])) return undefined;
+        if (syntax.heads.some(head => head.argumentRelation !== AdviceRelation.On ||
+            !only(head, ["start", "end", "argumentRelation"]))) return undefined;
+      } else if (syntax.kind === "nominal") {
+        if (!only(syntax, ["kind", "nominal"]) || syntax.nominal.kind !== "opaque" ||
+            !only(syntax.nominal, ["start", "end", "kind", "argument", "lead", "specificity"]) ||
+            syntax.nominal.argument?.role !== AdviceArgumentRole.Object) return undefined;
+      } else if (syntax.kind === "connector") {
+        if (!only(syntax, ["kind", "connector", "coordination"]) ||
+            syntax.connector !== "and" || syntax.coordination !== "conjunction") return undefined;
+      } else return undefined;
+    }
+  }
+  return viableClockContinuation;
+}
+
+/** Distinct scalar Amounts keep these two actual administrations distinct.
+ * Clock-only conjunction/extension can add anchors or members, but cannot
+ * remove either local anchor, introduce cadence, change a Method or erase the
+ * direct dependency between the Amount owners. This deferred scope must
+ * therefore fail composeBoundarySchedule in every completed continuation. */
+function viableClockContinuation(synsem: HpsgSynsem): boolean {
+  const value = synsem.cont.utterance;
+  if (!value || value.pending || value.links.some(link => link.kind !== "coordination" ||
+      link.prnAmountEllipsis || link.recipientDomain)) return true;
+  for (const scope of value.adjuncts ?? []) {
+    if (!scope.boundaryPending || scope.from < 0 || scope.to <= scope.from ||
+        scope.to >= value.members.length || !scope.synsem.head.schedule?.timeOfDay?.length) continue;
+    // The final adjacent owners suffice even when this scope starts earlier:
+    // closing visits this target first, before any earlier scoped member.
+    const targetIndex = scope.to - 1;
+    const target = value.members[targetIndex], donor = value.members[scope.to];
+    const first = target.synsem.head, second = donor.synsem.head;
+    if (!first.schedule?.timeOfDay?.length || !second.schedule?.timeOfDay?.length ||
+        first.method || second.method || target.phase !== donor.phase ||
+        hasScheduleKeys(first.schedule, CADENCE) || hasScheduleKeys(second.schedule, CADENCE) ||
+        typeof first.dose?.value !== "number" || typeof second.dose?.value !== "number" ||
+        !Number.isFinite(first.dose.value) || !Number.isFinite(second.dose.value) ||
+        first.dose.value === second.dose.value || !cadenceDomainClosed(donor)) continue;
+    if (value.links.some(link => link.from === targetIndex && link.to === scope.to &&
+        link.cadenceDonor === scope.to)) return false;
+  }
+  return true;
+}
+
 const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext> = {
+  prepareContinuation: prepareClockContinuations,
   ranking: { memberFeatures: utteranceMemberRankBound,
     memberCount: active => (active as UtteranceConstraint).members, featureBound: featureMaskBound,
     ownedSourceBound: constraintOwnedSourceBound, isPending: constraintIsPending,
