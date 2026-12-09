@@ -771,7 +771,7 @@ export function scopeSequentialPhaseSemantics(
           // A single daughter keeps its current anchor reference unchanged.
           if (when === schedule.when) when = schedule.when ? [...schedule.when] : [];
           for (const event of states[member].primaryClause.schedule?.when ?? [])
-            if (when.indexOf(event) < 0) when.push(event);
+            if (when!.indexOf(event) < 0) when!.push(event);
         }
         return { when, offset: schedule.offset,
           offsetMin: schedule.offsetMin, offsetMax: schedule.offsetMax };

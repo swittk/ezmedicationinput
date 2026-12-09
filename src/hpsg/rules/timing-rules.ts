@@ -1903,11 +1903,20 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
     compoundAdviceNominalSpanLimit() + 2,
     medicationInstructionConceptSpanLimit(undefined, context.options) + 2);
   let boundary = index;
-  for (let memberStart = index; memberStart >= 2; memberStart--) {
+  for (let memberStart = index; memberStart >= 1; memberStart--) {
     if (memberStart < boundary) {
       const preceding = qualifiedEventAdvicePredecessorStart(context, boundary, nominalParts);
-      if (preceding !== undefined) boundary = preceding;
-      else {
+      if (preceding !== undefined) {
+        boundary = preceding;
+        const governor = context.tokens[boundary - 1];
+        if (governor && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(governor))) {
+          const end = qualifiedMealStateNominalEnd(
+            context.tokens, boundary, context.options, context.state.input);
+          if (end !== undefined && end > index &&
+              tokensAvailable(context, boundary - 1, end - boundary + 1))
+            return completeQualifiedEventAdvice(context, boundary - 1, end);
+        }
+      } else {
         if (!fallbackRead) {
           fallback = qualifiedEventAdviceWithinFrameAt(context, index, member, containing);
           fallbackRead = true;
@@ -1917,6 +1926,8 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
         boundary = selectedStart;
       }
     }
+    // A leading EVERY can own the first nominal; OR keeps its original seam.
+    if (memberStart < 2) break;
     if (coordinationConnectorKind(normalizeTokenLower(context.tokens[memberStart - 1])) !== "disjunction") continue;
     const leftEnd = memberStart - 1;
     const bound = Math.max(MAX_EVENT_TIMING_EXPRESSION_PARTS,
@@ -4179,13 +4190,11 @@ function codedCourseStartCondition(context: HpsgClauseContext, start: number): H
     : activity);
 }
 
-function codedCourseEndCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+/** The existing end-nominal selector is shared with action endpoint admission.
+ * Recognizing a clock prefix does not take it from its complete coded ending. */
+export function courseEndNominalAt(context: QuantityLexicalContext, start: number) {
   const lead = context.tokens[start];
   if (!lead || !RELATIVE_TIME_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
-  // A dated bound has executable calendar semantics and owns this span.
-  if (context.dateSpans.some(span => span.start <= lead.sourceStart && span.end > lead.sourceStart)) {
-    return undefined;
-  }
   let next = start + 1;
   const clock = courseEndClockAt(context.tokens, next, context.limit);
   if (clock) next += clock.tokens.length;
@@ -4199,7 +4208,6 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   const relativeDay = NEXT_DAY_MODIFIERS.has(left) && NEXT_DAY_HEADS.has(right);
   let nominalLength = relativeDay ? 2 : 0;
   let definition: typeof OPEN_ENDED_COURSE_END_CONDITIONS[number] | undefined;
-  let event: ReturnType<typeof activityEventNominalAt>;
   if (!relativeDay) {
     // These terminology entries describe UNTIL, not every relative end relation.
     if (!OPEN_ENDED_COURSE_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
@@ -4212,6 +4220,23 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
           candidate.predicates?.indexOf(right) !== -1);
       if (matches) { definition = candidate; nominalLength = atomic ? 1 : 2; break; }
     }
+  }
+  return { clock, next, relativeDay, nominalLength, definition };
+}
+
+function codedCourseEndCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+  const lead = context.tokens[start];
+  if (!lead || !RELATIVE_TIME_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
+  // A dated bound has executable calendar semantics and owns this span.
+  if (context.dateSpans.some(span => span.start <= lead.sourceStart && span.end > lead.sourceStart)) {
+    return undefined;
+  }
+  const nominal = courseEndNominalAt(context, start);
+  if (!nominal) return undefined;
+  const { clock, next, relativeDay, definition } = nominal;
+  let nominalLength = nominal.nominalLength;
+  let event: ReturnType<typeof activityEventNominalAt>;
+  if (!relativeDay) {
     if (!definition) {
       event = activityEventNominalAt(context, next);
       if (!event || !event.activity && !event.hasEventPhase || actionEventRelationAt(context, start) ||

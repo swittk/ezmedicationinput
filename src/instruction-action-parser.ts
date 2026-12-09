@@ -19,7 +19,7 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceNominalEnd, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, eventOffsetMinutes, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { cadenceNominalEnd, courseEndNominalAt, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, eventOffsetMinutes, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -5559,7 +5559,11 @@ export function parseInstructionActionProgram(
           if (cadenceEnd !== undefined && actionArgumentRelation(key(parts[cadenceEnd])) === AdviceRelation.Until) {
             let endpointStart = cadenceEnd + 1;
             while (EVENT_ARTICLE_TOKENS.has(key(parts[endpointStart]))) endpointStart++;
-            if (eventTimingExpressionAt(parts, endpointStart) || parseClockAt(parts, endpointStart)) {
+            const endpointEvent = eventTimingExpressionAt(parts, endpointStart);
+            const endpointClock = !endpointEvent ? parseClockAt(parts, endpointStart) : undefined;
+            const endNominal = endpointClock
+              ? courseEndNominalAt({ tokens: parts, options }, cadenceEnd) : undefined;
+            if (endpointEvent || endpointClock && !endNominal?.definition && !endNominal?.relativeDay) {
               untilCadence = rangeFor(parts, index, cadenceEnd, baseOffset);
               index = cadenceEnd - 1;
               continue;

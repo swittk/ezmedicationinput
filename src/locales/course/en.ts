@@ -116,7 +116,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
     ? "End timing requires review" + (source ? ": " + source : "")
     : (source ? "Timing requires review: " + source : "Stage timing requires review"),
   dayRange: (first, last, reference) => first === last
-    ? first === 2 && reference === "event-source-day" ? "On the next day (day 2 only)" : "On day " + first + " only"
+    ? first === 2 && reference === "event-source-day" ? "For events on the next day" : "On day " + first + " only"
     : `Days ${first}–${last}`,
   fromDay: (first) => `From day ${first} onward`,
   throughDay: (last) => `Through day ${last}`,

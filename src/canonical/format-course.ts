@@ -1392,9 +1392,13 @@ function formatStageScope(
     } else if (startAnchor === "treatment-day-start" &&
         (endAnchor === undefined || endAnchor === "treatment-day-start")) {
       let finiteEnd = endDays;
-      // Equal finite member lengths share this civil-day opening. Their
-      // complete bound is valid for the common heading even without step.end.
+      let sourceDayEnd: number | undefined;
+      // Civil member lengths can supply an administration end. A NEXT
+      // source-day window instead labels its events without limiting doses
+      // shifted by their event offsets to another civil day.
       const memberDays = exactCourseDays(step.administrations[0]?.schedule?.recurrence?.courseLength);
+      const nextDaySourceWindow = index === 0 && !displayEnd && startDays === 1 && memberDays === 1 &&
+        step.administrations[0]?.schedule?.recurrence?.courseLengthReference === "event-source-day";
       if (finiteEnd === undefined && startDays !== undefined && memberDays !== undefined && memberDays > 0 &&
           !step.countUnresolved && (step.count === undefined || step.count === 1) &&
           step.administrations.every(member => {
@@ -1403,13 +1407,17 @@ function formatStageScope(
               (member.onsetDays === undefined ? member.onsetReference === undefined
                 : member.onsetDays === startDays && member.onsetReference === startAnchor) &&
               !repeat?.calendarWindow && !repeat?.courseLengthRange &&
-              repeat?.courseLengthReference !== "event-source-day" &&
+              (nextDaySourceWindow ? repeat?.courseLengthReference === "event-source-day"
+                : repeat?.courseLengthReference !== "event-source-day") &&
               exactCourseDays(repeat?.courseLength) === memberDays;
             return fitsWindow;
           })) {
-        finiteEnd = startDays + memberDays;
+        if (nextDaySourceWindow) sourceDayEnd = startDays + memberDays;
+        else finiteEnd = startDays + memberDays;
       }
-      timing = finiteEnd !== undefined && startDays !== undefined
+      timing = sourceDayEnd !== undefined && startDays !== undefined
+        ? words.dayRange(startDays + 1, sourceDayEnd, "event-source-day")
+        : finiteEnd !== undefined && startDays !== undefined
         ? words.dayRange(startDays + 1, finiteEnd)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : finiteEnd !== undefined ? words.throughDay(finiteEnd) : "";
