@@ -5,7 +5,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
-import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective } from "./action-binding";
+import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A completed procedure after a separately selected recurring administration
@@ -859,15 +859,33 @@ export function selectEventDaughters(
   let selected: HpsgEventSelection[] | undefined;
   const binding = dose?.actionBinding;
   for (let idx = 0; idx < events.length; idx++) {
-    const event = events[idx];
+    const previousEvent = events[idx];
+    let event = previousEvent;
     if (!event.timing) {
       if (selected) selected[idx] = event;
       continue;
     }
     const scope = selectedActionScope(event.source, actions, dose, method, event.owner);
     const owner = scope.owner;
+    // The same selected prepared consumer may own Immediate as a local
+    // argument while its actual Event child supplies the executable trigger.
+    // Numeric zero and unrelated same-origin frames have no such license.
+    if (event.immediateBase?.timing && owner && actions && binding?.preparation &&
+        binding.administration && selectedActionOccurrences(actions).current(binding.administration) === owner) {
+      let localImmediate = false, compatible = true;
+      for (const daughter of event.daughters) {
+        if (!daughter.immediateSource) continue;
+        if (!selectedPreparedUseImmediateArgument(dose, owner, daughter.immediateSource,
+            Boolean(source.valence.prn?.enabled || sibling?.valence.prn?.enabled),
+            source.head.schedule, sibling?.head.schedule)) {
+          compatible = false; break;
+        }
+        localImmediate = true;
+      }
+      if (localImmediate && compatible) event = event.immediateBase;
+    }
     const ownerOrigin = owner ? selectedActionOrigin(owner) : undefined;
-    const selectedCondition = condition ?? event.condition;
+    const selectedCondition = condition ?? previousEvent.condition;
     let conditional = false;
     if (ownerOrigin && selectedCondition?.frames.length) {
       for (let i = 0; i < selectedCondition.frames.length; i++) {
@@ -963,7 +981,7 @@ export function selectEventDaughters(
     const representation = isInstruction ? "instruction" : "schedule";
     const administrationSelected = representation === "schedule" && ownerOrigin
       ? Boolean(event.administration && sameRange(event.administration.head, ownerOrigin.span)) : !event.administration;
-    if (event.representation === representation && administrationSelected &&
+    if (event === previousEvent && event.representation === representation && administrationSelected &&
         (!conditional || event.condition === selectedCondition) &&
         (!ownerOrigin && !event.owner || ownerOrigin && event.owner &&
           (ownerOrigin === event.owner || ownerOrigin === selectedActionOrigin(event.owner)))) {
@@ -981,6 +999,10 @@ export function selectEventDaughters(
       instruction: representation === "instruction" ? event.instruction ?? event.timing.instruction : undefined,
       administration: representation === "schedule" && ownerOrigin ? { head: ownerOrigin.span } : undefined
     });
+    if (event !== previousEvent) {
+      if (previousEvent.condition) next.condition = previousEvent.condition;
+      if (previousEvent.inheritedAdministration) next.inheritedAdministration = true;
+    }
     if (conditional) next.condition = selectedCondition;
     selected[idx] = next as HpsgEventSelection;
   }
@@ -1030,6 +1052,9 @@ export function selectEventDaughters(
       if (matchIdx < 0) { mapped.push(anchor); continue; }
       const ev = selected[matchIdx];
       if (ev.representation !== "schedule") { anchorsChanged = true; continue; }
+      // A selected child supplies its own actual anchors, including the
+      // narrower phrase range. The append below transports those same facts.
+      if (ev.timing !== events[matchIdx].timing) { anchorsChanged = true; continue; }
       if (sameEventAdministration(anchor.administration, ev.administration)) {
         mapped.push(anchor);
       } else {
@@ -1067,13 +1092,19 @@ export function selectEventDaughters(
     const keptRec: TextRange[] = [];
     for (let i = 0; i < recurrenceRanges.length; i++) {
       const range = recurrenceRanges[i];
-      let drop = false;
+      let drop = false, currentRange = range;
       for (let j = 0; j < selected.length; j++) {
-        const ev = selected[j];
-        if (ev.representation === "instruction" && ev.timing && sameRange(ev.source, range)) { drop = true; break; }
+        const ev = selected[j], previous = events[j];
+        if (ev.representation === "instruction" && ev.timing &&
+            (sameRange(ev.source, range) || sameRange(previous.source, range))) { drop = true; break; }
+        if (ev.timing !== previous.timing && sameRange(previous.source, range)) {
+          if (ev.daughters.some(daughter => daughter.recurring)) currentRange = ev.source;
+          else drop = true;
+          break;
+        }
       }
-      if (drop) recChanged = true;
-      else keptRec.push(range);
+      if (drop || currentRange !== range) recChanged = true;
+      if (!drop) keptRec.push(currentRange);
     }
     if (recChanged) recurrenceRanges = keptRec;
   }
@@ -1091,7 +1122,9 @@ export function selectEventDaughters(
   if (syntax?.kind === "phrase") {
     let matchedSel = syntax.selection;
     for (let i = 0; i < selected.length; i++) {
-      if (selected[i].source === syntax.selection.source) { matchedSel = selected[i]; break; }
+      if (events[i] === syntax.selection || events[i].source === syntax.selection.source) {
+        matchedSel = selected[i]; break;
+      }
     }
     cont.eventSyntax = Object.assign({}, syntax, { selection: matchedSel });
   }

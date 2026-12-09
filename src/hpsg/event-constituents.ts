@@ -106,6 +106,8 @@ export interface HpsgEventSelection {
   /** Authored text of this actual Event daughter, independent of diagnostic evidence. */
   sourceText: string;
   daughters: readonly HpsgEventComplement[];
+  /** Actual unqualified Event daughter selected before an Immediate modifier. */
+  immediateBase?: HpsgEventSelection;
   /** Each alternative head selects the whole conjunctive nominal daughter. */
   alternativeDaughters?: readonly (readonly HpsgEventComplement[])[];
   coordination?: "conjunction" | "disjunction";
@@ -1513,15 +1515,19 @@ function combineEventNonHeadNominal(
           (daughter.relation === "before" || daughter.relation === "after"))) {
       const quantity: EventOffsetQuantity = { value: 0, unit: FhirPeriodUnit.Minute,
         bound: undefined, minutes: 0, next: right.span.end };
-      return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
-        selection: selection(context, left.span.start, right.span.end,
-          immediatePhrase.selection.daughters.map((daughter, index) =>
-            immediate === r && index < immediatePhrase.selection.daughters.length - 1 ? daughter : {
-              ...daughter, quantity,
-              immediateSource: sourceRange(context, immediate.nominal.start, immediate.nominal.end),
-              ...(immediate === r ? { end: right.span.end } : {})
-            }),
-          immediatePhrase.selection.kind, immediatePhrase.selection.coordination) });
+      const qualified = selection(context, left.span.start, right.span.end,
+        immediatePhrase.selection.daughters.map((daughter, index) =>
+          immediate === r && index < immediatePhrase.selection.daughters.length - 1 ? daughter : {
+            ...daughter, quantity,
+            immediateSource: sourceRange(context, immediate.nominal.start, immediate.nominal.end),
+            ...(immediate === r ? { end: right.span.end } : {})
+          }),
+        immediatePhrase.selection.kind, immediatePhrase.selection.coordination);
+      // Scope may later be selected by the actual prepared consumer. Retain
+      // the real child, rather than reconstructing an unqualified alternative.
+      qualified.immediateBase = immediatePhrase.selection;
+      return eventMother(context, acceptMother, left, right, "event-complement-phrase", {
+        kind: "phrase", selection: qualified });
     }
     // Clinical meal shorthand coordinates adjacent nominal daughters under
     // one overt relation: PC breakfast lunch dinner. A non-meal event closes

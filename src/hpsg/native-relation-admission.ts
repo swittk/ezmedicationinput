@@ -103,7 +103,7 @@ type CompleteTemporalFields = AssertNoMissingFields<
 >;
 type CompleteEventSelectionFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventSelection,
-    "kind" | "start" | "end" | "source" | "sourceText" | "daughters" | "alternativeDaughters" | "coordination" |
+    "kind" | "start" | "end" | "source" | "sourceText" | "daughters" | "immediateBase" | "alternativeDaughters" | "coordination" |
     "arguments" | "timing" | "instruction" | "owner" | "condition" | "representation" |
     "administration" | "inheritedAdministration">
 >;
@@ -334,6 +334,7 @@ const K_SPAN = hashKey("span"), K_SOURCE_TEXT = hashKey("sourceText"), K_SEQ_IND
 const K_ORIGIN = hashKey("origin"), K_CONFIDENCE = hashKey("confidence"), K_CODING = hashKey("coding");
 const K_SOURCE_ID = hashKey("sourceId"), K_SOURCE_EXT = hashKey("sourceExtensions");
 const K_SOURCE = hashKey("source"), K_ALT_DAUGHTERS = hashKey("alternativeDaughters"), K_ARGUMENTS = hashKey("arguments");
+const K_IMMEDIATE_BASE = hashKey("immediateBase");
 const K_TIMING = hashKey("timing"), K_INSTRUCTION = hashKey("instruction"), K_OWNER = hashKey("owner");
 const K_REPRESENTATION = hashKey("representation"), K_INHERITED_ADMIN = hashKey("inheritedAdministration");
 const K_ID = hashKey("id"), K_SYSTEM = hashKey("system"), K__SYSTEM = hashKey("_system");
@@ -1010,6 +1011,8 @@ function equalEventSelection(a: HpsgEventSelection, b: HpsgEventSelection): bool
   }
   if (!equalAdviceFrame(a.owner, b.owner)) return false;
   if (!equalEventComplementList(a.daughters, b.daughters)) return false;
+  if (a.immediateBase !== b.immediateBase &&
+      (!a.immediateBase || !b.immediateBase || !equalEventSelection(a.immediateBase, b.immediateBase))) return false;
   if (a.alternativeDaughters !== b.alternativeDaughters) {
     if (!a.alternativeDaughters || !b.alternativeDaughters ||
         a.alternativeDaughters.length !== b.alternativeDaughters.length) return false;
@@ -2110,55 +2113,60 @@ export class NativeRelationAdmissionHash {
     return result;
   }
 
+  private hashEventSelection(e: HpsgEventSelection): number {
+    let eh = this.values.get(e);
+    if (eh === undefined) {
+      let h = (0x6a09e667 +
+        Math.imul(K_KIND ^ hashStr(e.kind), 0x01000193) +
+        Math.imul(K_START ^ hashInt(e.start), 0x01000193) +
+        Math.imul(K_END ^ hashInt(e.end), 0x01000193) +
+        Math.imul(K_SOURCE ^ hashRange(e.source), 0x01000193) +
+        Math.imul(K_SOURCE_TEXT ^ hashStr(e.sourceText), 0x01000193) +
+        Math.imul(K_DAUGHTERS ^ this.hashEventComplementList(e.daughters), 0x01000193)) >>> 0;
+      let cnt = 6;
+      if (e.immediateBase !== undefined) {
+        h = (h + Math.imul(K_IMMEDIATE_BASE ^ this.hashEventSelection(e.immediateBase), 0x01000193)) >>> 0; cnt++;
+      }
+      if (e.alternativeDaughters !== undefined) {
+        let ah = 0x517cc1b7;
+        for (let j = 0; j < e.alternativeDaughters.length; j++) ah = Math.imul(ah ^ this.hashEventComplementList(e.alternativeDaughters[j]), 0x01000193);
+        h = (h + Math.imul(K_ALT_DAUGHTERS ^ (Math.imul(ah ^ e.alternativeDaughters.length, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
+      }
+      if (e.coordination !== undefined) { h = (h + Math.imul(K_COORDINATION ^ hashStr(e.coordination), 0x01000193)) >>> 0; cnt++; }
+      if (e.arguments !== undefined) { h = (h + Math.imul(K_ARGUMENTS ^ this.hashAdviceArgumentList(e.arguments), 0x01000193)) >>> 0; cnt++; }
+      if (e.timing !== undefined) {
+        const tm = e.timing;
+        let th = (0x6a09e667 + Math.imul(K_SCHEDULE ^ this.hashScheduleFeature(tm.schedule), 0x01000193) +
+          Math.imul(K_ARGUMENTS ^ this.hashAdviceArgumentList(tm.arguments), 0x01000193) +
+          Math.imul(K_INSTRUCTION ^ this.hashInstructionExpr(tm.instruction), 0x01000193)) >>> 0;
+        let tc = 3;
+        if (tm.anchors !== undefined) { th = (th + Math.imul(K_ANCHORS ^ this.hashEventAnchorList(tm.anchors), 0x01000193)) >>> 0; tc++; }
+        h = (h + Math.imul(K_TIMING ^ (Math.imul(th ^ tc, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
+      }
+      if (e.instruction !== undefined) { h = (h + Math.imul(K_INSTRUCTION ^ this.hashInstructionExpr(e.instruction), 0x01000193)) >>> 0; cnt++; }
+      if (e.owner !== undefined) { h = (h + Math.imul(K_OWNER ^ this.hashAdviceFrame(e.owner), 0x01000193)) >>> 0; cnt++; }
+      if (e.condition !== undefined) { h = (h + Math.imul(K_CONDITION ^ hashStructuredValue(e.condition, this.values), 0x01000193)) >>> 0; cnt++; }
+      if (e.representation !== undefined) { h = (h + Math.imul(K_REPRESENTATION ^ hashStr(e.representation), 0x01000193)) >>> 0; cnt++; }
+      if (e.administration !== undefined) {
+        let adm = (0x6a09e667 + Math.imul(K_HEAD ^ hashRange(e.administration.head), 0x01000193)) >>> 0;
+        let ac = 1;
+        if (e.administration.refines !== undefined) { adm = (adm + Math.imul(K_REFINES ^ hashRange(e.administration.refines), 0x01000193)) >>> 0; ac++; }
+        h = (h + Math.imul(K_ADMINISTRATION ^ (Math.imul(adm ^ ac, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
+      }
+      if (e.inheritedAdministration !== undefined) { h = (h + Math.imul(K_INHERITED_ADMIN ^ hashBool(e.inheritedAdministration), 0x01000193)) >>> 0; cnt++; }
+      eh = Math.imul(h ^ cnt, 0x01000193) >>> 0;
+      this.values.set(e, eh);
+    }
+    return eh;
+  }
+
   private hashEventSelectionList(list: readonly HpsgEventSelection[]): number {
     if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
     const cached = this.values.get(list);
     if (cached !== undefined) return cached;
     let hash = 0x517cc1b7;
-    for (let i = 0; i < list.length; i++) {
-      const e = list[i];
-      let eh = this.values.get(e);
-      if (eh === undefined) {
-        let h = (0x6a09e667 +
-          Math.imul(K_KIND ^ hashStr(e.kind), 0x01000193) +
-          Math.imul(K_START ^ hashInt(e.start), 0x01000193) +
-          Math.imul(K_END ^ hashInt(e.end), 0x01000193) +
-          Math.imul(K_SOURCE ^ hashRange(e.source), 0x01000193) +
-          Math.imul(K_SOURCE_TEXT ^ hashStr(e.sourceText), 0x01000193) +
-          Math.imul(K_DAUGHTERS ^ this.hashEventComplementList(e.daughters), 0x01000193)) >>> 0;
-        let cnt = 6;
-        if (e.alternativeDaughters !== undefined) {
-          let ah = 0x517cc1b7;
-          for (let j = 0; j < e.alternativeDaughters.length; j++) ah = Math.imul(ah ^ this.hashEventComplementList(e.alternativeDaughters[j]), 0x01000193);
-          h = (h + Math.imul(K_ALT_DAUGHTERS ^ (Math.imul(ah ^ e.alternativeDaughters.length, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
-        }
-        if (e.coordination !== undefined) { h = (h + Math.imul(K_COORDINATION ^ hashStr(e.coordination), 0x01000193)) >>> 0; cnt++; }
-        if (e.arguments !== undefined) { h = (h + Math.imul(K_ARGUMENTS ^ this.hashAdviceArgumentList(e.arguments), 0x01000193)) >>> 0; cnt++; }
-        if (e.timing !== undefined) {
-          const tm = e.timing;
-          let th = (0x6a09e667 + Math.imul(K_SCHEDULE ^ this.hashScheduleFeature(tm.schedule), 0x01000193) +
-            Math.imul(K_ARGUMENTS ^ this.hashAdviceArgumentList(tm.arguments), 0x01000193) +
-            Math.imul(K_INSTRUCTION ^ this.hashInstructionExpr(tm.instruction), 0x01000193)) >>> 0;
-          let tc = 3;
-          if (tm.anchors !== undefined) { th = (th + Math.imul(K_ANCHORS ^ this.hashEventAnchorList(tm.anchors), 0x01000193)) >>> 0; tc++; }
-          h = (h + Math.imul(K_TIMING ^ (Math.imul(th ^ tc, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
-        }
-        if (e.instruction !== undefined) { h = (h + Math.imul(K_INSTRUCTION ^ this.hashInstructionExpr(e.instruction), 0x01000193)) >>> 0; cnt++; }
-        if (e.owner !== undefined) { h = (h + Math.imul(K_OWNER ^ this.hashAdviceFrame(e.owner), 0x01000193)) >>> 0; cnt++; }
-        if (e.condition !== undefined) { h = (h + Math.imul(K_CONDITION ^ hashStructuredValue(e.condition, this.values), 0x01000193)) >>> 0; cnt++; }
-        if (e.representation !== undefined) { h = (h + Math.imul(K_REPRESENTATION ^ hashStr(e.representation), 0x01000193)) >>> 0; cnt++; }
-        if (e.administration !== undefined) {
-          let adm = (0x6a09e667 + Math.imul(K_HEAD ^ hashRange(e.administration.head), 0x01000193)) >>> 0;
-          let ac = 1;
-          if (e.administration.refines !== undefined) { adm = (adm + Math.imul(K_REFINES ^ hashRange(e.administration.refines), 0x01000193)) >>> 0; ac++; }
-          h = (h + Math.imul(K_ADMINISTRATION ^ (Math.imul(adm ^ ac, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
-        }
-        if (e.inheritedAdministration !== undefined) { h = (h + Math.imul(K_INHERITED_ADMIN ^ hashBool(e.inheritedAdministration), 0x01000193)) >>> 0; cnt++; }
-        eh = Math.imul(h ^ cnt, 0x01000193) >>> 0;
-        this.values.set(e, eh);
-      }
-      hash = Math.imul(hash ^ eh, 0x01000193);
-    }
+    for (let i = 0; i < list.length; i++)
+      hash = Math.imul(hash ^ this.hashEventSelection(list[i]), 0x01000193);
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     this.values.set(list, result);
     return result;

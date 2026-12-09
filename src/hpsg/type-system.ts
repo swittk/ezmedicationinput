@@ -715,6 +715,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     KIND: { valueType: "string", required: true }, SOURCE_START: { valueType: "number", required: true },
     SOURCE_END: { valueType: "number", required: true }, SOURCE_TEXT: { valueType: "string", required: true },
     DAUGHTERS: { valueType: "event-head-list", required: true },
+    IMMEDIATE_BASE: { valueType: "event-selection-feature" },
     COORDINATION: { valueType: "string" }, REPRESENTATION: { valueType: "string" },
     ADMINISTRATION_START: { valueType: "number" }, ADMINISTRATION_END: { valueType: "number" },
     INHERITED_ADMINISTRATION: { valueType: "boolean" },
