@@ -2140,7 +2140,7 @@ function selectedWithholdingCalendar(
 function withholdingCalendarDaughters(
   left: HpsgSign, right: HpsgSign, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
   context: HpsgUnificationContext
-): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
+): { left: HpsgSynsem; right: HpsgSynsem } | null | undefined {
   const bind = (targetSign: HpsgSign, calendarSign: HpsgSign, target: HpsgSynsem, calendar: HpsgSynsem) => {
     const constraints = calendar.valence.temporal?.constraints;
     const adjunct = calendar.cont.clinicalAdjunct;
@@ -2160,12 +2160,30 @@ function withholdingCalendarDaughters(
     const members = target.valence.instructionWithholding?.map(member =>
       selectWithholdingTarget(member, target.valence.instructionActions, true))
       .filter((member): member is HpsgInstructionWithholdingDaughter => Boolean(member));
-    if (members?.length !== 1 || target.valence.instructionActions?.length !== 1) return undefined;
-    const member = members[0], action = target.valence.instructionActions[0];
-    if (targetSign.tokens.some(token => !/^[,;.!?:]$/u.test(token.original) &&
-        !(action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end))) return undefined;
+    const actions = target.valence.instructionActions;
+    if (members?.length !== 1 || !actions?.length) return undefined;
+    const member = members[0];
+    const action = actions.length === 1 ? actions[0] : selectedActionOccurrences(actions).current(member.frame);
+    if (!action) return undefined;
     const tokens = calendarSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
     if (!tokens.length) return undefined;
+    const localHead = actions.length === 1 && targetSign.tokens.every(token => /^[,;.!?:]$/u.test(token.original) ||
+      action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end);
+    if (!localHead) {
+      if (activityDay && !weekdays) {
+        const range = activityDay.localRanges[0];
+        const edge = targetSign.span.end === calendarSign.span.start
+          ? targetSign.tokens[targetSign.tokens.length - 1] : targetSign.tokens[0];
+        // This actual adjacent withholding head must fill its own Time valence
+        // first. Attaching the same daughter to a larger administration would
+        // change the qualifier's recipient merely through association order.
+        if (edge && action.span.start <= edge.sourceStart && edge.sourceEnd <= action.span.end &&
+            tokens.every(token => range.start <= token.sourceStart && token.sourceEnd <= range.end) &&
+            !action.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
+              argument.span.start < range.end && range.start < argument.span.end)) return null;
+      }
+      return undefined;
+    }
     // Weekday constraints retain their narrower nominal and registered On
     // relation. A day-domain daughter owns its complete governor and predicate
     // extent, so its Time keeps that authored text without a second recognizer.
@@ -2235,9 +2253,11 @@ function withholdingCalendarDaughters(
     };
   };
   const rightCalendar = bind(left, right, leftSynsem, rightSynsem);
+  if (rightCalendar === null) return null;
   if (rightCalendar) return { left: rightCalendar.target, right: rightCalendar.calendar };
   const leftCalendar = bind(right, left, rightSynsem, leftSynsem);
-  return leftCalendar ? { left: leftCalendar.calendar, right: leftCalendar.target } : undefined;
+  return leftCalendar === null ? null
+    : leftCalendar ? { left: leftCalendar.calendar, right: leftCalendar.target } : undefined;
 }
 
 function selectedWithholdingActivityDay(
@@ -4661,6 +4681,7 @@ function prepareComplexCombineDaughters(
        wcLeft.cont.clinicalAdjunct?.calendarDayCondition || wcRight.cont.clinicalAdjunct?.calendarDayCondition)
     ? withholdingCalendarDaughters(left, right, wcLeft, wcRight, context)
     : undefined;
+  if (withholdingCalendar === null) return undefined;
   let selectedLeft = withholdingCalendar?.left ?? wcLeft;
   let selectedRight = withholdingCalendar?.right ?? wcRight;
   const actionAdjunct = operation === "unify" &&
