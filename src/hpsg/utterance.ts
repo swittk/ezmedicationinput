@@ -2013,29 +2013,22 @@ function bindConditionalTargetReferences(
 function conditionalTargetDaughter(
   adjunct: HpsgSynsem, targets: readonly SelectedCalendarTarget[], unresolved: boolean, incompatible = false
 ): HpsgSynsem {
+  adjunct = bindConditionalTargetReferences(adjunct, targets);
   const clinical = pendingConditionalTarget(adjunct)!;
   const withheld = clinical.withholding!.frames;
   const withheldOccurrences = selectedActionOccurrences(withheld);
   const selected: AdviceFrame[] = [];
   for (const frame of withheld) {
-    let matched = false, executable = false;
+    let matched = false;
     for (const target of targets) {
       for (const range of target.sourceActionRanges ?? []) {
         if (range.start !== frame.span.start || range.end !== frame.span.end) continue;
         matched = true;
-        executable = !target.allocationUnresolved && !target.hasUnconsumedSource;
         break;
       }
-      if (executable) break;
+      if (matched) break;
     }
-    if (!matched) continue;
-    let bound = frame;
-    if (executable) for (const argument of frame.args) {
-      if (argument.medicationReferenceI18n)
-        bound = selectActionArgument(bound, { ...argument,
-          i18n: { ...argument.medicationReferenceI18n, ...argument.i18n } });
-    }
-    selected.push(bound);
+    if (matched) selected.push(frame);
   }
   // The selected owner supplies its bound Action; an unselected withholding
   // owner is excluded. Other actual Actions retain their own identity.
