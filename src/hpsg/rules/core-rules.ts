@@ -433,7 +433,9 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
         if (candidate === initialValence) continue;
         const facts = intrinsicActionDirective(candidate.frame);
         if (!facts || facts.unresolvedCoordinationTail ||
-            facts.head.start !== first.sourceStart || facts.head.end !== token.sourceEnd) continue;
+            facts.head.start !== first.sourceStart || facts.head.end !== token.sourceEnd ||
+            // A shared source head does not establish the same registered sense.
+            candidate.definition?.code !== (actionHead?.definition.code ?? methodDefinition.code)) continue;
         valences.push(candidate);
       }
     }
