@@ -4512,7 +4512,10 @@ function realizeInstructionGraphInternal(
         understood: true,
         actionIndex,
         sourceReplayed: !direct && Boolean(sourceFaithful),
-        completeAction: !direct || binding?.completeRow,
+        // A spanless selected row can own the whole negative action even when
+        // its stock wording does not reproduce the authored source range.
+        completeAction: !direct || binding?.completeRow ||
+          frame.polarity === AdvicePolarity.Negate && spanlessMemberRepresented,
         rowIndex: direct ? binding?.rowIndex : undefined,
         warning: isInstructionGraphDisplayWarning(frame) || frame.force === AdviceForce.Caution
       });
