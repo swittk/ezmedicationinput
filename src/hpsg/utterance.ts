@@ -5386,7 +5386,7 @@ interface NativeUtteranceConstraints {
 }
 interface UtteranceConstraint extends HpsgActiveConstraint {
   members: number;
-  rankMode?: 4 | 5 | 12;
+  rankMode?: 4 | 5 | 6 | 12;
   ownCore?: number;
   ownFull?: number;
   hasExternalRange?: boolean;
@@ -5401,6 +5401,8 @@ function featureMaskBound(active: HpsgActiveConstraint): number {
   // General heads and selected adjuncts can distribute through later joins.
   // Their finite boundary masks do not bound every recipient's features.
   if (state.rankMode === 12) return Infinity;
+  // Mode six conserves one actual Action across all five-field members.
+  if (state.rankMode === 6) return state.members * 5 + 1;
   // The elementary family admits only Dose, Route, Schedule, Site and clause kind.
   return state.members * (state.rankMode ?? 5);
 }
@@ -5559,7 +5561,99 @@ function elementaryLexicalFeatureBound(signs: readonly HpsgSign[]): 4 | 5 | unde
   }
   return maximum;
 }
-function utteranceMemberRankBound(_context: HpsgClauseContext, signs: readonly HpsgSign[]): number | undefined {
+/** A completed ordinary family with one located administration Action and
+ * literal Clock complements conserves that Action across utterance joins.
+ * Omitted Methods can be inherited, so each member has five scalar fields;
+ * the one authored Action contributes once across the complete derivation.
+ * Event, choice, calendar, preparation and shared Action adjunct producers
+ * remain outside this certificate and retain the open general bound. */
+function singleActionClockFeatureBound(
+  context: HpsgClauseContext, signs: readonly HpsgSign[]
+): 6 | undefined {
+  const only = (value: object | undefined, keys: readonly string[]): boolean => {
+    if (!value) return true;
+    for (const key in value)
+      if ((value as Record<string, unknown>)[key] !== undefined && keys.indexOf(key) < 0) return false;
+    return true;
+  };
+  let origin: AdviceFrame | undefined, hasAction = false, hasMethod = false;
+  const owner = (frame: AdviceFrame): boolean => {
+    if (!only(frame, ["predicate", "force", "args", "span", "sourceText", "polarity", "relation", "sequenceIndex"]) ||
+        frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
+        frame.relation && frame.relation !== AdviceRelation.On ||
+        frame.polarity || frame.args.some(argument => argument.role !== AdviceArgumentRole.Object &&
+          argument.role !== AdviceArgumentRole.Amount && argument.role !== AdviceArgumentRole.Time)) return false;
+    const selected = selectedActionOrigin(frame);
+    if (origin && selected !== origin) return false;
+    origin = selected;
+    return true;
+  };
+  const method = (value: HpsgSynsem["head"]["method"]): boolean => !value ||
+    value.headClass === "administration" && only(value,
+      ["verb", "headClass", "text", "textElement", "coding", "sourceRange", "sourceRanges"]);
+  const amount = (value: HpsgSynsem["head"]["dose"]): boolean => {
+    if (!value) return true;
+    if (!only(value, ["value", "unit", "actionBinding"]) ||
+        typeof value.value !== "number" || !Number.isFinite(value.value)) return false;
+    const binding = value.actionBinding;
+    return !binding || only(binding, ["frame", "argument"]) &&
+      binding.argument.role === AdviceArgumentRole.Amount && owner(binding.frame);
+  };
+  for (const sign of signs) {
+    const { head, valence, cont, nonlocal } = sign.synsem;
+    if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+        !only(head, ["method", "dose", "route", "schedule"]) ||
+        !only(valence, ["temporal", "instructionActions", "instructionDirectives", "instructionAmounts"]) ||
+        !only(cont, ["clauseKind", "coordinationMarker", "eventSyntax"]) ||
+        !only(nonlocal, ["scopeRequirements"]) || nonlocal?.scopeRequirements?.length ||
+        cont.clauseKind && cont.clauseKind !== "administration" ||
+        !method(head.method) || !amount(head.dose) ||
+        !only(head.route, ["code", "text", "sourceRange", "sourceRanges", "productFormKey", "attachmentClass"]) ||
+        head.route?.attachmentClass && head.route.attachmentClass !== "administration" ||
+        !only(head.schedule, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
+        head.schedule?.attachmentClass && head.schedule.attachmentClass !== "administration" ||
+        !only(valence.temporal, ["doseRanges", "clocks"])) return undefined;
+    if (head.method) hasMethod = true;
+    if (cont.coordinationMarker && cont.coordinationMarker.coordination !== "conjunction") return undefined;
+    if (valence.instructionActions?.length) {
+      if (valence.instructionActions.length !== 1 ||
+          !administration(sign) && selectedDirectiveClosure(sign).closed) return undefined;
+      const frame = valence.instructionActions[0];
+      if (!owner(frame)) return undefined;
+      const range = intrinsicActionDirective(selectedActionOrigin(frame))?.head;
+      const start = context.tokens[sign.span.start]?.sourceStart, end = context.tokens[sign.span.end - 1]?.sourceEnd;
+      if (!range || start === undefined || end === undefined ||
+          range.start < start || range.end > end || range.end <= range.start) return undefined;
+      hasAction = true;
+    }
+    for (const directive of valence.instructionDirectives ?? [])
+      if (!only(directive, ["frame", "head"]) || !owner(directive.frame)) return undefined;
+    for (const selected of valence.instructionAmounts ?? [])
+      if (!only(selected, ["dose", "method"]) || !amount(selected.dose) || !method(selected.method)) return undefined;
+    for (const clock of valence.temporal?.clocks ?? []) {
+      if (!only(clock, ["values", "arguments", "sourceRange", "selectedScope", "owner"]) ||
+          clock.selectedScope && clock.selectedScope !== "administration" ||
+          clock.owner && !owner(clock.owner) ||
+          clock.arguments?.some(argument => argument.role !== AdviceArgumentRole.Time)) return undefined;
+    }
+    const syntax = cont.eventSyntax;
+    if (syntax) {
+      if (syntax.kind === "head") {
+        if (!only(syntax, ["kind", "heads"]) || syntax.heads.some(value =>
+          value.argumentRelation !== AdviceRelation.On || !only(value, ["start", "end", "argumentRelation"]))) return undefined;
+      } else if (syntax.kind === "nominal") {
+        if (!only(syntax, ["kind", "nominal"]) || syntax.nominal.kind !== "opaque" ||
+            !only(syntax.nominal, ["start", "end", "kind", "argument", "lead", "specificity"]) ||
+            syntax.nominal.argument?.role !== AdviceArgumentRole.Object) return undefined;
+      } else if (syntax.kind === "connector") {
+        if (!only(syntax, ["kind", "connector", "coordination"]) ||
+            syntax.connector !== "and" || syntax.coordination !== "conjunction") return undefined;
+      } else return undefined;
+    }
+  }
+  return hasAction && hasMethod ? 6 : undefined;
+}
+function utteranceMemberRankBound(context: HpsgClauseContext, signs: readonly HpsgSign[]): number | undefined {
   let hasConnector = false;
   for (let i = 0; i < signs.length; i++) {
     if (signs[i].type === "connector-sign") { hasConnector = true; break; }
@@ -5569,6 +5663,8 @@ function utteranceMemberRankBound(_context: HpsgClauseContext, signs: readonly H
   if (!hasConnector) return undefined;
   const elementaryBound = elementaryLexicalFeatureBound(signs);
   if (elementaryBound !== undefined) return elementaryBound;
+  const singleActionBound = singleActionClockFeatureBound(context, signs);
+  if (singleActionBound !== undefined) return singleActionBound;
   // General clinical mode is sound whenever no non-utterance phrase rule can
   // consume an utterance-phrase sign (meal-pattern lexical utterances or
   // event-constituent before/after/without/activity-connector heads).
@@ -5686,8 +5782,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
   seed: (_context, left, right, accept) => markedClauseAdjunct(left, right, accept),
   classify(context, sign, identity, rankFeatureLimit): UtteranceConstraint {
     const connective = marker(sign), isAdministration = administration(sign);
-    const general = rankFeatureLimit === 12;
-    const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 12 : undefined;
+    const general = rankFeatureLimit === 12 || rankFeatureLimit === 6;
+    const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 12 : undefined;
     const s = sign.synsem;
     const frontedPendingRight = general && Boolean(
       frontedAdministrationInstruction(sign) ||
@@ -5755,12 +5851,12 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const rightAdministration = bc ? bc.administration : !right.pending;
     if (!b && right.pending && leftAdministration)
       return make(undefined, undefined, left.members + right.members,
-        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 12 : undefined);
+        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 12 : undefined);
     if (leftAdministration && rightAdministration &&
         (!ac || ac.independentlyTimedAmount) && (!bc || bc.independentlyTimedAmount) &&
         (a && b ? juxtaposed(a, b) : true))
       return make(undefined, undefined, left.members + right.members,
-        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 12 : undefined);
+        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 12 : undefined);
     const adjunct = !a && b ? b : a && !b ? a : b && leftAdministration &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;
