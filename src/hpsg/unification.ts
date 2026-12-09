@@ -21,7 +21,6 @@ import { getUnitCategory } from "../utils/units";
 import {
   HpsgDoseFeature,
   HpsgMotherAcceptance,
-  HpsgInstructionRelationView,
   HpsgClinicalQuantityDimension,
   HpsgAdministrationTargetFeature,
   HpsgMethodFeature,
@@ -4285,7 +4284,7 @@ function hasUnownedProcedureSequenceEvent(eventRight: HpsgSynsem): boolean {
  * an omitted head requires no synthetic administration Action or Method. */
 function completeSelectedProcedureCoordination(
   left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
-  relationView?: HpsgInstructionRelationView
+  relationView?: PreparedRelationView
 ): HpsgSynsem {
   const marker = synsem.cont.coordinationMarker, boundary = marker?.sourceRange;
   if (!boundary || marker!.coordination !== "conjunction" ||
