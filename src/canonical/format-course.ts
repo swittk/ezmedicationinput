@@ -254,7 +254,7 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
     member && !member.choice && !member.phaseStart && !member.phaseEnd &&
     !member.phaseOrigin?.value && !member.phasePredecessors?.length && !member.delayMinutes &&
     !administrationHasDatedStart(member) && !administrationHasDatedSelectedStart(member) &&
-    !recurrence?.calendarWindow && !recurrence?.courseLengthRange && !recurrence?.courseLengthReference &&
+    !recurrence?.calendarWindow && !recurrence?.courseLengthRange &&
     !recurrence?.startOffset && !recurrence?.endOffset
     ? formatCourseTimeQuantity({ value: cycleDays - activeDays, unit: "d" }, words) : undefined;
   const repetition = words.repeatCycle(formatCourseTimeQuantity(cycle, words),

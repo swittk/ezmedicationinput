@@ -279,7 +279,6 @@ interface ExpandedTime {
 function exactEventClock(time: string, minutes: number): ExpandedTime {
   const shifted = applyOffset(time, minutes);
   if (minutes) {
-    shifted.eventTime = time;
     shifted.eventClock = parseClockParts(time);
     shifted.elapsedOffsetMinutes = minutes;
   }
@@ -295,6 +294,7 @@ function resolveExpandedTime(day: Date, entry: ExpandedTime, zone: string): Date
   const targetDay = entry.dayShift ? addLocalDays(day, entry.dayShift, zone) : day;
   return makeZonedDateFromDay(targetDay, zone, entry.time);
 }
+
 /** Existing walkers invert this elapsed range to bound their source-day scan. */
 function clockOffsetRange(
   entries: readonly (string | ExpandedTime)[]
@@ -309,6 +309,8 @@ function clockOffsetRange(
   }
   return low || high ? { low, high, differingOffsets } : undefined;
 }
+
+
 function doseUnitSupportsPerTargetMultiplication(
   doseUnit: string | undefined,
   context: MedicationContext | undefined
@@ -554,70 +556,6 @@ function earlierDate(left: Date | null, right: Date | null): Date | null {
   if (!right) return left;
   return left <= right ? left : right;
 }
-function beforeEventSourceDayEnd(
-  actual: Date, entry: string | ExpandedTime | undefined, end: Date, zone: string
-): boolean {
-  if (typeof entry !== "object" || entry.eventTime === undefined) return actual < end;
-  if (entry.elapsedOffsetMinutes !== undefined)
-    return actual.getTime() - entry.elapsedOffsetMinutes * 60000 < end.getTime();
-  const sourceDay = entry.dayShift
-    ? addLocalDays(startOfLocalDay(actual, zone), -entry.dayShift, zone) : actual;
-  const source = getTimeParts(sourceDay, zone), limit = getTimeParts(end, zone);
-  if (source.year !== limit.year) return source.year < limit.year;
-  if (source.month !== limit.month) return source.month < limit.month;
-  if (source.day !== limit.day) return source.day < limit.day;
-  const clock = parseClockParts(entry.eventTime);
-  return ((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.milliseconds <
-    ((limit.hour * 60 + limit.minute) * 60 + limit.second) * 1000 + end.getUTCMilliseconds();
-}
-
-function eventSourceDayHorizon(
-  timing: CanonicalTiming | undefined, end: Date | null, config: NextDueDoseConfig, zone: string
-): Date | null {
-  if (!end || timing?.recurrence?.courseLengthReference !== "event-source-day") return end;
-  const repeat = executionRecurrence(timing, config)!;
-  // Complete timestamps already name actual instants. Calendar-valued members
-  // need a search fence for their selected or possible event-clock displacement.
-  if (timing.explicitEvents?.length &&
-      !timing.explicitEvents.some(value => /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/u.test(value))) return end;
-  if ((timing.explicitEvents?.length || !repeat.clocks?.length) &&
-      resolvedEventOffsetMinutes(repeat) === null &&
-      repeat.anchors?.some(code => code !== TimingEvent.Immediate)) {
-    // A range widens only the search fence; it never selects a dose time.
-    // Recurring ranges without an independent clock use the same finite bound.
-    // An incomplete range supplies no complete finite upper opportunity bound.
-    if (repeat.offsetMin === undefined || repeat.offsetMax === undefined) return null;
-    let high = 0;
-    for (const code of repeat.anchors) {
-      if (code === TimingEvent.Immediate) continue;
-      high = Math.max(high, signedEventOffset(code, repeat.offsetMin), signedEventOffset(code, repeat.offsetMax));
-    }
-    if (high === 0) return end;
-    const horizon = new Date(end.getTime() + high * 60000);
-    return Number.isFinite(horizon.getTime()) ? horizon : null;
-  }
-  const entries = resolveExplicitClockEntries(repeat, config, Boolean(repeat.dayOfWeek?.length), false);
-  const overhang = clockOffsetRange(entries)?.high ?? 0;
-  let horizon = overhang ? new Date(end.getTime() + overhang) : end;
-  for (const entry of entries) {
-    if (entry.eventTime === undefined || entry.elapsedOffsetMinutes !== undefined) continue;
-    const source = parseClockParts(entry.eventTime), target = parseClockParts(entry.time);
-    const seconds = entry.dayShift * 86400 + (target.hour - source.hour) * 3600 +
-      (target.minute - source.minute) * 60 + target.second - source.second;
-    if (seconds <= 0) continue;
-    const shifted = applyOffset(toLocalClock(end, zone), seconds / 60);
-    const day = shifted.dayShift ? addLocalDays(end, shifted.dayShift, zone) : end;
-    const date = getTimeParts(day, zone), clock = parseClockParts(shifted.time);
-    const fence = calendarBoundaryDate(zone, date.year, date.month, date.day,
-      clock.hour, clock.minute, clock.second);
-    if (fence) {
-      if (end.getUTCMilliseconds()) fence.setUTCMilliseconds(end.getUTCMilliseconds());
-      if (fence > horizon) horizon = fence;
-    }
-  }
-  return horizon;
-}
-
 function resolveRepeatDurationCapEnd(
   dosage: Pick<CanonicalAdministration, "anchoredLength" | "schedule">,
   anchor: Date,
@@ -654,11 +592,7 @@ function resolveRepeatDurationCapEnd(
   const durationEnd = advance(repeat?.courseLength ?? retained?.quantity);
   if (durationEnd) return durationEnd;
   const range = repeat?.courseLengthRange ?? retained?.range;
-  const end = advance(range?.high);
-  if (!end && repeat?.courseLengthReference === "event-source-day")
-    throw new MedicationQuantityCalculationError("course-duration-unresolved",
-      "An event-source-day course length needs a usable upper duration; retain or resolve that duration before execution.");
-  return end;
+  return advance(range?.high);
 }
 function validateRepeatBoundsPeriod(
   repeat: CanonicalRecurrence | undefined,
@@ -1248,8 +1182,7 @@ function exactTimingEventOccurrences(
   quantityEstimation = false,
   eventStatus?: ExplicitEventStatus,
   dateEligibility?: Pick<ExplicitEventStatus, "eligibleDate" | "eligibleDateOffsetMs">,
-  capture = false,
-  eventSourceDayEnd?: Date
+  capture = false
 ): Occurrence[] | undefined {
   if (!timing.explicitEvents?.length) return undefined;
   const whenCodes = repeat?.anchors ?? [];
@@ -1311,7 +1244,7 @@ function exactTimingEventOccurrences(
     if (dated && rangeClocks?.length && rangeClocks.every(entry => entry.clocks.length)) {
       for (const entry of rangeClocks) for (const clock of entry.clocks) {
         const anchor = resolveExpandedTime(start, clock, timeZone);
-        if (!anchor || eventSourceDayEnd && !beforeEventSourceDayEnd(anchor, clock, eventSourceDayEnd, timeZone)) continue;
+        if (!anchor) continue;
         const opening = anchor.getTime() + entry.low * 60000;
         const closing = anchor.getTime() + entry.high * 60000;
         if (possibleRangeMayIntersect(opening, closing, true)) return true;
@@ -1343,27 +1276,25 @@ function exactTimingEventOccurrences(
         const end = calendarBoundaryDate(timeZone,
           wholeYear || month === 12 ? year + 1 : year,
           wholeYear || month === 12 ? 1 : month + 1, 1, 0, 0, 0);
-        const sourceStop = earlierDate(end, eventSourceDayEnd ?? null);
-        if (start && sourceStop && start >= sourceStop) continue;
         if (unresolvedOffset) {
-          if (start && sourceStop && (repeat?.dayOfWeek?.length || calendarDays ||
+          if (start && end && (repeat?.dayOfWeek?.length || calendarDays ||
               rangeClocks?.length && rangeClocks.every(entry => entry.clocks.length) &&
                 whenCodes.every(code => code === TimingEvent.Immediate || expandTiming(code, config,
                   { ...repeat, offset: 0, offsetMin: undefined, offsetMax: undefined }).length))) {
             // Weekday eligibility belongs to the source event day. Only then
             // can its offset range overlap a different administration date.
-            for (let day = start; day < sourceStop && !unresolvedOffsetEvent; day = addLocalDays(day, 1, timeZone)) {
+            for (let day = start; day < end && !unresolvedOffsetEvent; day = addLocalDays(day, 1, timeZone)) {
               if (matchesCalendarDaySelection(day, calendarDays, timeZone) &&
                   (!repeat?.dayOfWeek?.length || arrayIncludes(repeat.dayOfWeek, getLocalWeekday(day, timeZone))))
                 unresolvedOffsetEvent = offsetRangeMayIntersect(day,
-                  earlierDate(addLocalDays(day, 1, timeZone), sourceStop), true);
+                  earlierDate(addLocalDays(day, 1, timeZone), end), true);
             }
-          } else unresolvedOffsetEvent ||= offsetRangeMayIntersect(start, sourceStop);
+          } else unresolvedOffsetEvent ||= offsetRangeMayIntersect(start, end);
           if (!expanded.length) continue;
         }
         partialEvent = !start || !end;
         if (start && end) {
-          if (!expanded.length && !calendarDays && !repeat?.dayOfWeek?.length && !eligibleDate) partialEvent = sourceStop! > begin &&
+          if (!expanded.length && !calendarDays && !repeat?.dayOfWeek?.length && !eligibleDate) partialEvent = end! > begin &&
             (!queryEnd || start < queryEnd && begin < queryEnd);
           else for (const entry of expanded.length ? expanded : [undefined]) {
             const elapsed = entry?.elapsedOffsetMinutes === undefined ? undefined : entry.elapsedOffsetMinutes * 60000;
@@ -1384,14 +1315,11 @@ function exactTimingEventOccurrences(
                 ? addLocalDays(day, -entry.dayShift, timeZone) : day;
               const possible = entry ? resolveExpandedTime(nominalDay, entry, timeZone) : day;
               if (possible && (entry ? possible >= begin : actualStop > begin) && possible < actualStop &&
-                  (!eventSourceDayEnd || (entry
-                    ? beforeEventSourceDayEnd(possible, entry, eventSourceDayEnd, timeZone)
-                    : possible < eventSourceDayEnd)) &&
                   matchesCalendarDaySelection(nominalDay, calendarDays, timeZone) &&
                   (!repeat?.dayOfWeek?.length || arrayIncludes(repeat.dayOfWeek, getLocalWeekday(nominalDay, timeZone))) &&
                   (entry ? !eligibleDate || eligibleDate(possible)
                     : possibleRangeMayIntersect(day.getTime(), Math.min(
-                      addLocalDays(day, 1, timeZone).getTime(), stop.getTime(), sourceStop?.getTime() ?? Infinity), false))) {
+                      addLocalDays(day, 1, timeZone).getTime(), stop.getTime(), end?.getTime() ?? Infinity), false))) {
                 partialEvent = true; break;
               }
               day = addLocalDays(day, 1, timeZone);
@@ -1415,33 +1343,31 @@ function exactTimingEventOccurrences(
       );
       // Calendar membership belongs to the authored event day. Its lead/lag
       // can move the administration into another day without changing that selector.
-      if (!day || eventSourceDayEnd && day >= eventSourceDayEnd ||
-          !matchesCalendarDaySelection(day, calendarDays, timeZone)) continue;
+      if (!day || !matchesCalendarDaySelection(day, calendarDays, timeZone)) continue;
       if (unresolvedActivity) {
         // A date may admit an administration without specifying its instant.
         // Complete timestamps in this same list retain their independent proof.
         if ((quantityEstimation || eventStatus) &&
             (!repeat?.dayOfWeek?.length || arrayIncludes(repeat.dayOfWeek, getLocalWeekday(day, timeZone))))
-          partialEvent ||= possibleRangeMayIntersect(day.getTime(), Math.min(
-            addLocalDays(day, 1, timeZone).getTime(), eventSourceDayEnd?.getTime() ?? Infinity), false);
+          partialEvent ||= possibleRangeMayIntersect(day.getTime(),
+            addLocalDays(day, 1, timeZone).getTime(), false);
         continue;
       }
       if (unresolvedOffset) unresolvedOffsetEvent ||= offsetRangeMayIntersect(day,
-        earlierDate(startOfLocalDay(addLocalDays(day, 1, timeZone), timeZone), eventSourceDayEnd ?? null), true);
+        startOfLocalDay(addLocalDays(day, 1, timeZone), timeZone), true);
       if (expanded.length) {
         for (const entry of expanded) {
           const target = resolveExpandedTime(day, entry, timeZone);
-          if (target && (!eventSourceDayEnd || beforeEventSourceDayEnd(target, entry, eventSourceDayEnd, timeZone)))
-            record(target, value, entry);
+          if (target) record(target, value, entry);
         }
-      } else if (!unresolvedOffset && (!eventSourceDayEnd || day < eventSourceDayEnd)) {
+      } else if (!unresolvedOffset) {
         record(day, value);
       }
       continue;
     }
     const instant = new Date(value);
-    if (!Number.isNaN(instant.getTime()) && matchesCalendarDaySelection(instant, calendarDays, timeZone) &&
-        (!eventSourceDayEnd || instant < eventSourceDayEnd)) record(instant, value);
+    if (!Number.isNaN(instant.getTime()) && matchesCalendarDaySelection(instant, calendarDays, timeZone))
+      record(instant, value);
   }
   const countCap = repeat ? repeatOccurrenceCap(repeat) : undefined;
   candidates.sort((left, right) => left.getTime() - right.getTime());
@@ -1791,27 +1717,24 @@ function requireConsistentTimingCode(timing: CanonicalTiming | undefined): void 
         "The timing codes specify different numeric cadences. Resolve the conflicting schedule before scheduling or calculating supply.");
     cadence = daily;
   }
-  if (repeat?.frequency === undefined || repeat.period === undefined || !repeat.periodUnit) return;
+  if (cadence === undefined || repeat?.frequency === undefined || repeat.period === undefined || !repeat.periodUnit) return;
   const ranged = (repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency) ||
     (repeat.periodMax !== undefined && repeat.periodMax !== repeat.period);
   const seconds = INFUSION_TIME_SECONDS[repeat.periodUnit];
   // Calendar months/years have no fixed elapsed duration. Existing range
   // interpretation stays intact when these units cannot prove disjointness.
   if (ranged && !seconds) return;
-  for (const coding of codings) {
-    if (!coding.code) continue;
-    const daily = standardTimingCodeFrequency(coding, true);
-    if (daily === undefined) continue;
-    if (ranged) {
-      // Frequency counts are whole occurrences, even when period spans a range.
-      const minimum = Math.max(repeat.frequency, Math.ceil(daily * repeat.period * seconds! / 86400));
-      const maximum = Math.min(repeat.frequencyMax ?? repeat.frequency,
-        Math.floor(daily * (repeat.periodMax ?? repeat.period) * seconds! / 86400));
-      if (minimum <= maximum) continue;
-    } else if (matchesDailyCodeCadence(daily, repeat)) continue;
-    throw new MedicationQuantityCalculationError("timing-code-repeat-conflict",
-      "The timing code conflicts with the complete repeat recurrence. Resolve the conflicting schedule before scheduling or calculating supply.");
-  }
+  // Every recognized code above has the same cadence. Reuse that proof
+  // instead of resolving the identical code evidence a second time.
+  if (ranged) {
+    // Frequency counts are whole occurrences, even when period spans a range.
+    const minimum = Math.max(repeat.frequency, Math.ceil(cadence * repeat.period * seconds! / 86400));
+    const maximum = Math.min(repeat.frequencyMax ?? repeat.frequency,
+      Math.floor(cadence * (repeat.periodMax ?? repeat.period) * seconds! / 86400));
+    if (minimum <= maximum) return;
+  } else if (matchesDailyCodeCadence(cadence, repeat)) return;
+  throw new MedicationQuantityCalculationError("timing-code-repeat-conflict",
+    "The timing code conflicts with the complete repeat recurrence. Resolve the conflicting schedule before scheduling or calculating supply.");
 }
 /** An occurrence ceiling without cadence cannot supply actual dose instants.
  * @param dosage Typed dose; explicit events and cadence remain authoritative.
@@ -3211,21 +3134,19 @@ function durationStepper(
  * exclusive boundary only prevents scheduling the same dose twice. */
 /** A resolved administration has three independently owned timestamps:
  * recurrenceOrigin controls cadence, eligibleFrom controls membership, and
- * endExclusive clips the course. A final administration is a point, never
- * the artificially exclusive (+1ms) boundary used to avoid replay. */
+ * endExclusive clips the course from authored bounds or proved accepted
+ * completion. Search limits stay in query options and never become completion.
+ * A final administration is a point, never the exclusive (+1ms) replay fence. */
 interface ResolvedAdministrationWindow {
   administration: CanonicalAdministration;
   recurrenceOrigin: Date;
   /** Event source-day cadence retained when its first occurrence owns the duration. */
   clockOrigin?: Date;
-  /** Upper bound before event offsets, independent of actual eligibility fences. */
-  eventSourceDayEnd?: Date;
   eligibleFrom: Date;
   endExclusive: Date | null;
-  /** Independent actual fence; the source-day search horizon bounds starts only. */
-  actualEnd?: Date;
-  /** A clipping horizon is not proof that the administration has completed. */
-  completion?: AcceptedStageCompletion;
+  completionPoint?: Date;
+  /** Existing completion-owner result, before this window's independent fence. */
+  ownedCompletion?: AcceptedStageCompletion;
   /** Accepted source-prefix candidates from this window's own count probe.
    * Their presence, including an empty list, says nothing about completion. */
   finiteCandidates?: Occurrence[];
@@ -3251,16 +3172,27 @@ interface PhaseDependencies {
   resolve: (administration: CanonicalAdministration, sourceIndex: number,
     predecessor: AcceptedStageCompletion) => ResolvedAdministrationWindow;
 }
+interface DatedSuccessorAdmission {
+  readonly successor: CanonicalAdministration;
+  readonly selectedEvent: boolean;
+  readonly from: Date;
+  readonly orderedAt: Date;
+  readonly end?: Date;
+}
+interface DatedPhaseAdmission {
+  readonly edge: "replacement" | "selected-replacement" | "next" | "closing";
+  readonly sourceIndex: number;
+  readonly admission: DatedSuccessorAdmission;
+}
 interface TreatmentStepWindow {
   start: Date;
   end?: Date;
-  /** Authored/replacement fence before a pending member contributes a search horizon. */
-  actualEnd?: Date;
   completionPoint?: Date;
   capClock?: TreatmentWallClock;
   administrations: ResolvedAdministrationWindow[];
   completionPending?: boolean;
   dependencies?: PhaseDependencies;
+  datedAdmissions?: ReadonlyArray<DatedPhaseAdmission>;
 }
 /** Shared component window resolution for initial planning and accepted
  * same-track continuations. Dependency resumption supplies only its own
@@ -3272,7 +3204,9 @@ function resolveAdministrationWindow(
   options: NextDueDoseOptions | undefined, predecessorPoint: Date | undefined,
   successorFloor: Date | undefined, deferFiniteCompletion: boolean,
   capContext?: MedicationContext, ownPredecessor?: AcceptedStageCompletion, cycleEnd?: Date,
-  replacementEnd?: Date, detail?: DetailedExecution
+  replacementEnd?: Date, detail?: DetailedExecution,
+  retainedCompletion?: (origin: Date) => AcceptedStageCompletion | undefined,
+  captureCompletion = false
 ): ResolvedAdministrationWindow {
   const recurrence = administration.schedule?.recurrence;
   const delay = getAdministrationOffsetMinutes(administration);
@@ -3366,58 +3300,36 @@ function resolveAdministrationWindow(
     (index > 0 || ownPredecessor || countOrigin > anchor) && countOrigin >= coerceDate(options.from, "from")
     ? 0 : options?.priorCount;
   const countOptions = priorCount === options?.priorCount ? options : { ...options!, priorCount };
-  const durationClock = delay ? getTimeParts(cadence.origin, timeZone)
-    : cadence.capClock && recurrence?.calendarWindow && absoluteStart ? getTimeParts(absoluteStart, timeZone)
-    : cadence.capClock;
-  const durationEnd = resolveRepeatDurationCapEnd(
-    administration, cadence.origin, timeZone, durationClock, displacement);
-  const eventSourceDayEnd = recurrence?.courseLengthReference === "event-source-day" && durationEnd
-    ? displacement ? new Date(durationEnd.getTime() - displacement) : durationEnd : undefined;
-  const sourceHorizon = eventSourceDayEnd ? eventSourceDayHorizon(
-    administration.schedule, eventSourceDayEnd, resolveExecutionConfig(options ?? {}, timeZone), timeZone) : null;
-  const duration = recurrence?.courseLength ?? getAnchoredCourseDuration(administration)?.quantity;
+  const durationEnd = resolveRepeatDurationCapEnd(administration, cadence.origin, timeZone,
+    delay ? getTimeParts(cadence.origin, timeZone)
+      : cadence.capClock && recurrence?.calendarWindow && absoluteStart ? getTimeParts(absoluteStart, timeZone)
+      : cadence.capClock, displacement);
   let actualEnd = absoluteEnd;
-  let endExclusive = earlierDate(eventSourceDayEnd
-    ? sourceHorizon && displacement ? new Date(sourceHorizon.getTime() + displacement) : sourceHorizon
-    : durationEnd, actualEnd);
-  // A qualified scalar keeps its existing clipping policy without proving
-  // completion. Independently authored calendar/phase ends and actual counts
-  // can still complete this member; range maximum planning stays unchanged.
-  let completionEnd = earlierDate(getQuantityComparator(duration) ? null : durationEnd, absoluteEnd);
-  if (administration.phaseEnd) {
-    const phaseEnd = isPreviousPhaseAnchor(administration.phaseEnd.anchor)
-      ? previousPhaseInstant(administration.phaseEnd,
-          ownPredecessor?.end ?? (index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion ? previousEnd : undefined), timeZone)
-      : treatmentRelativeInstant(administration.phaseEnd, anchor, timeZone, sourceClock);
-    actualEnd = earlierDate(actualEnd, phaseEnd);
-    endExclusive = earlierDate(endExclusive, phaseEnd);
-    completionEnd = earlierDate(completionEnd, phaseEnd);
-  }
-  if (replacementEnd) {
-    actualEnd = earlierDate(actualEnd, replacementEnd);
-    endExclusive = earlierDate(endExclusive, replacementEnd);
-    completionEnd = earlierDate(completionEnd, replacementEnd);
-  }
+  if (administration.phaseEnd)
+    actualEnd = earlierDate(actualEnd,
+      isPreviousPhaseAnchor(administration.phaseEnd.anchor)
+        ? previousPhaseInstant(administration.phaseEnd,
+            ownPredecessor?.end ?? (index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion ? previousEnd : undefined), timeZone)
+        : treatmentRelativeInstant(administration.phaseEnd, anchor, timeZone, sourceClock));
+  if (replacementEnd) actualEnd = earlierDate(actualEnd, replacementEnd);
+  let endExclusive = earlierDate(durationEnd, actualEnd);
   let completionPoint: Date | undefined;
+  let ownedCompletion: AcceptedStageCompletion | undefined;
   const hasCountCompletion = finiteCompletionCount(recurrence) !== undefined;
-  if (administration.schedule?.explicitEvents?.length && !hasCountCompletion) {
+  const retained = retainedCompletion && (hasCountCompletion || administration.schedule?.explicitEvents?.length)
+    ? retainedCompletion(cadence.origin) : undefined;
+  if (administration.schedule?.explicitEvents?.length && !hasCountCompletion && !retained) {
     // Absolute events belong to the cycle containing their authored instant.
     // A later cycle's event cannot complete this cycle's predecessor early.
     const completion = explicitAdministrationCompletion(administration, cadence.origin,
       eligibleFrom, options ?? { from: cadence.origin, timeZone }, timeZone, cycleEnd);
     if (completion) {
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
+      if (captureCompletion || retainedCompletion)
+        ownedCompletion = { end: fence, point: completion.point ? completion.end : undefined };
       if (!endExclusive || fence <= endExclusive) {
-        endExclusive = completionEnd = fence;
+        endExclusive = fence;
         if (completion.point) completionPoint = completion.end;
-      } else if (eventSourceDayEnd) {
-        // The source horizon limits starts. The accepted administration owns
-        // its occupied end, clipped only by an independent actual fence.
-        const occupiedEnd = earlierDate(fence, actualEnd);
-        if (occupiedEnd && occupiedEnd > endExclusive) {
-          completionEnd = occupiedEnd;
-          completionPoint = completion.point && occupiedEnd === fence ? completion.end : undefined;
-        }
       }
     }
   }
@@ -3434,13 +3346,12 @@ function resolveAdministrationWindow(
         (executableDoseRange(administration, capContext)?.caps.length ??
           executableQuantityCaps(administration, capContext).length)));
   let finiteCandidates: Occurrence[] | undefined;
-  if (hasCountCompletion && !deferCount) {
+  if (hasCountCompletion && !deferCount && !retained) {
     const result = finiteAdministrationCompletion(
       administration,
       {
         recurrenceOrigin: cadence.origin,
         clockOrigin: implicitWindow.clockOrigin,
-        eventSourceDayEnd,
         eligibleFrom: countOrigin,
         endExclusive: earlierDate(endExclusive, absoluteEventCycleBoundary(administration, cycleEnd) ?? null),
         countEligibilityStart,
@@ -3462,40 +3373,32 @@ function resolveAdministrationWindow(
       finiteCandidates = result?.candidates;
     if (completion) {
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
+      if (captureCompletion || retainedCompletion)
+        ownedCompletion = { end: fence, point: completion.point ? completion.end : undefined };
       if (!endExclusive || fence <= endExclusive) {
-        endExclusive = completionEnd = fence;
+        endExclusive = fence;
         if (completion.point) completionPoint = completion.end;
-      } else if (eventSourceDayEnd) {
-        // The source horizon limits starts. The accepted administration owns
-        // its occupied end, clipped only by an independent actual fence.
-        const occupiedEnd = earlierDate(fence, actualEnd);
-        if (occupiedEnd && occupiedEnd > endExclusive) {
-          completionEnd = occupiedEnd;
-          completionPoint = completion.point && occupiedEnd === fence ? completion.end : undefined;
-        }
       }
     }
   }
-  // A pending accepted count has no completion at its source-day horizon.
-  // Retain only an independently authored actual fence until acceptance.
-  if (eventSourceDayEnd && deferCount) completionEnd = actualEnd;
+  // A transferable prelude keeps its accepted completion. A calendar owner
+  // that cannot transfer it has already resolved the new origin above.
+  if (retained) {
+    ownedCompletion = retained;
+    if (!endExclusive || retained.end <= endExclusive) {
+      endExclusive = retained.end;
+      completionPoint = retained.point;
+    }
+  }
   const window: ResolvedAdministrationWindow = {
     administration,
     recurrenceOrigin: cadence.origin,
     clockOrigin: implicitWindow.clockOrigin,
     eligibleFrom,
     endExclusive,
-    completion: completionEnd ? { end: completionEnd, point: completionPoint } : undefined,
+    completionPoint,
   };
-  if (eventSourceDayEnd) {
-    window.eventSourceDayEnd = eventSourceDayEnd;
-    if (actualEnd) window.actualEnd = actualEnd;
-  }
-  if (eventSourceDayEnd && durationEnd && !hasCountCompletion && !getQuantityComparator(duration)) {
-    const completion = sourceDayClockAdministrationCompletion(window, durationEnd, actualEnd,
-      countOptions ?? { from: cadence.origin, timeZone }, timeZone, capContext);
-    if (completion) window.completion = completion;
-  }
+  if (ownedCompletion) window.ownedCompletion = ownedCompletion;
   if (finiteCandidates !== undefined) window.finiteCandidates = finiteCandidates;
   window.countEligibilityStart = countEligibilityStart;
   window.allowanceStart = allowanceStart;
@@ -3504,94 +3407,9 @@ function resolveAdministrationWindow(
   if (deferCount) window.completionPending = true;
   return window;
 }
+
 /** Publish actual/known completion and wake only its explicit same-track
  * successors. Each edge is visited once; ordinary stages allocate no graph. */
-function sourceDayClockAdministrationCompletion(
-  window: ResolvedAdministrationWindow, durationEnd: Date, actualEnd: Date | null,
-  options: NextDueDoseOptions, timeZone: string, capContext?: MedicationContext
-): AcceptedStageCompletion | undefined {
-  const administration = window.administration;
-  const phase = options as PhaseCountOptions;
-  if (!administration.schedule || administration.schedule.explicitEvents?.length ||
-      !window.eventSourceDayEnd || !window.endExclusive ||
-      !Number.isFinite(durationEnd.getTime()) ||
-      !Number.isFinite(window.eventSourceDayEnd.getTime()) ||
-      !Number.isFinite(window.endExclusive.getTime()) ||
-      administration.schedule.recurrence?.countUnresolved || getCycleDayConstraint(administration) ||
-      administration.conditionAllocationUnresolved ||
-      administration.asNeeded ||
-      administration.excludedDates?.length || administration.excludedWeekdays?.length ||
-      executionChoice(administration) || (options.priorCount !== undefined && options.priorCount !== 0) ||
-      options.priorDoseTimes?.length ||
-      phase.calendarEligibility || phase.deferredCalendarAllowances || phase.countedActualTimes ||
-      phase.prnOpportunityFrom || phase.explicitEventStatus || phase.explicitEventDateEligibility ||
-      hasPeriodLimits(administration) || executableQuantityCaps(administration, capContext).length)
-    return undefined;
-  const proveNominalOnly = Boolean(administration.predicate && options.evaluateCondition);
-  // Match the ordinary scheduleDue -> nextDueDosesSingle preparation owners.
-  const timing = prepareBestEffortTiming(prepareTimingCodeCadence(administration)).schedule!;
-  const config = resolveExecutionConfig(options, timeZone);
-  const repeat = executionRecurrence(timing, config);
-  if (!repeat || repeat.sharedCount || repeatOccurrenceCap(repeat) !== undefined ||
-      getTimingOccurrenceCap(repeat) || requiresActivityClock(timing.recurrence) ||
-      resolvedEventOffsetMinutes(repeat) === null || isWakingHoursInterval(repeat) ||
-      arrayIncludes(repeat.anchors ?? [], TimingEvent.Immediate)) return undefined;
-  const dayFilter = new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase()));
-  const dayFiltered = dayFilter.size > 0;
-  const entries = resolveExplicitClockEntries(repeat, config, dayFiltered, false);
-  if (!entries.length || canFallbackToCadence(repeat, entries, dayFiltered) ||
-      hasDistributedClockFrequency(repeat, entries, dayFiltered) ||
-      clockAnchoredElapsedOrigin(repeat, window.recurrenceOrigin, timeZone)) return undefined;
-  const displacement = (getAdministrationOffsetMinutes(administration) ?? 0) * 60000;
-  const from = displacement ? new Date(window.eligibleFrom.getTime() - displacement) : window.eligibleFrom;
-  let scanFrom = from;
-  const searchEnd = displacement ? new Date(window.endExclusive.getTime() - displacement) : window.endExclusive;
-  const occurrence = administration.schedule.recurrence;
-  if (!readOccurrenceDurationRange(occurrence) && !occurrence?.occurrenceDurationComparator &&
-      (occurrence?.occurrenceDurationMax === undefined ||
-        occurrence.occurrenceDurationMax === occurrence.occurrenceDuration)) {
-    const seconds = occurrence?.occurrenceDurationUnit && INFUSION_TIME_SECONDS[occurrence.occurrenceDurationUnit];
-    const occupiedMilliseconds = occurrence?.occurrenceDuration === undefined ? 0
-      : seconds ? occurrence.occurrenceDuration * seconds * 1000 : undefined;
-    if (occupiedMilliseconds !== undefined && Number.isFinite(occupiedMilliseconds) && occupiedMilliseconds >= 0) {
-      // Earlier exact elapsed completions cannot extend the nominal course end.
-      // Keep the same clock/source-day/calendar visitor for every possible
-      // overhang; civil or variable durations retain their complete walk.
-      const firstPossibleOverhang = durationEnd.getTime() - occupiedMilliseconds - displacement;
-      if (firstPossibleOverhang > from.getTime()) scanFrom = new Date(firstPossibleOverhang);
-    }
-  }
-  const cadenceAnchor = window.clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? window.recurrenceOrigin;
-  const calendarDays = resolveCalendarDaySelection(repeat, window.clockOrigin ?? window.recurrenceOrigin, timeZone);
-  let completion: AcceptedStageCompletion = { end: durationEnd };
-  let unresolved = false;
-  // Clinical admission may reject earlier calendar opportunities. Enumerate
-  // every potential opportunity without spending its source-period allowance.
-  const deferredAllowances: CalendarFrequencyAllowances | undefined = proveNominalOnly
-    ? { events: new Map(), periods: new Map() } : undefined;
-  // The authored finite source/actual ends terminate the walk. The observer
-  // stores only the latest completion and never stops at an output count.
-  visitClockOccurrences(repeat, entries, cadenceAnchor, scanFrom, window.recurrenceOrigin, searchEnd,
-    timeZone, Number.POSITIVE_INFINITY, dayFilter, dayFiltered, calendarDays, window.eventSourceDayEnd, nominal => {
-      const at = displacement ? new Date(nominal.getTime() + displacement) : nominal;
-      const occupied = completionAfterAcceptedAdministration(administration, at, timeZone);
-      if (!occupied || !Number.isFinite(occupied.end.getTime())) {
-        unresolved = true;
-        return true;
-      }
-      const end = occupied.point ? new Date(occupied.end.getTime() + 1) : occupied.end;
-      if (!Number.isFinite(end.getTime())) { unresolved = true; return true; }
-      if (end > completion.end) completion = { end, point: occupied.point ? occupied.end : undefined };
-      else if (end.getTime() === completion.end.getTime() && !occupied.point) completion.point = undefined;
-      return false;
-    }, from, window.clockOrigin, undefined, deferredAllowances);
-  // A potential overhang cannot prove conditional completion without the
-  // existing admission owner. Only a no-spill bound may publish the nominal end.
-  if (unresolved || proveNominalOnly && completion.end > durationEnd) return undefined;
-  if (actualEnd && actualEnd <= completion.end) return { end: actualEnd };
-  return proveNominalOnly ? { end: durationEnd } : completion;
-}
-
 function completePhaseDependency(
   dependencies: PhaseDependencies, sourceMember: number, completion: AcceptedStageCompletion
 ): ResolvedAdministrationWindow[] | undefined {
@@ -3615,8 +3433,10 @@ function completePhaseDependency(
       }
       const window = dependencies.resolve(pending.administration, pending.sourceIndex, latest);
       (ready ??= []).push(window);
-      if (!window.completionPending && window.completion && window.administration.sourceMember !== undefined)
-        completions.push({ sourceMember: window.administration.sourceMember, completion: window.completion });
+      const end = window.endExclusive;
+      if (!window.completionPending && end && window.administration.sourceMember !== undefined)
+        completions.push({ sourceMember: window.administration.sourceMember,
+          completion: { end, point: window.completionPoint } });
     }
   }
   return ready;
@@ -3637,7 +3457,9 @@ function hasDeclaredAdministrationCompletion(a: CanonicalAdministration): boolea
  * a clinical guard governs actual use after this structural opening. */
 function datedSuccessorBoundary(
   successor: CanonicalAdministration, precedingStart: Date | undefined,
-  zone: string, options?: NextDueDoseOptions, selectedEvent = false
+  zone: string, options?: NextDueDoseOptions, selectedEvent = false,
+  retainedAdmission?: DatedSuccessorAdmission | null,
+  captureAdmission?: (admission: DatedSuccessorAdmission) => void
 ): Date | undefined {
   let recurrence = successor.schedule?.recurrence;
   const displacement = (getAdministrationOffsetMinutes(successor) ?? 0) * 60000;
@@ -3682,6 +3504,17 @@ function datedSuccessorBoundary(
   // calendar date or day condition resolves its first admitted occurrence.
   if (!successor.calendarPredicate && (recurrence.calendarWindow!.start!.length !== 10 ||
       !administrationHasDatedSelectedStart(successor, undefined, selectedEvent))) return bounds.start;
+  // Both original nominal-opening gates above still own whether this
+  // admission is reached. A missing earlier query is not an admitted rejection.
+  if (retainedAdmission !== undefined) {
+    if (!retainedAdmission || retainedAdmission.successor !== successor ||
+        retainedAdmission.selectedEvent !== selectedEvent ||
+        retainedAdmission.from.getTime() !== bounds.start.getTime() ||
+        retainedAdmission.orderedAt.getTime() !== bounds.nominalStart.getTime())
+      throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
+        "This moved treatment boundary requires a clinical admission that the retained prelude did not perform.");
+    return retainedAdmission.end;
+  }
   const execution = { ...successor, phaseOrigin: undefined, phaseStart: undefined, phaseEnd: undefined,
     phaseOriginIssue: undefined, phasePredecessors: undefined, predicate: successor.calendarPredicate };
   const first = nextDueDoses(execution, {
@@ -3692,20 +3525,29 @@ function datedSuccessorBoundary(
     countEligibilityStart: undefined, countedActualTimes: undefined,
     prnOpportunityFrom: undefined, explicitEventStatus: undefined, roundingLimits: undefined,
   } as PhaseCountOptions)[0];
-  return first ? new Date(first) : undefined;
+  const end = first ? new Date(first) : undefined;
+  captureAdmission?.({ successor, selectedEvent, from: bounds.start, orderedAt: bounds.nominalStart, end });
+  return end;
 }
 
 /** Existing predecessor links distinguish replacement from intentional parallel
  * use. Index only linked stages; every edge is visited once. */
 function datedMemberReplacementEnds(
-  stage: CanonicalStage, zone: string, options?: NextDueDoseOptions
+  stage: CanonicalStage, zone: string, options?: NextDueDoseOptions,
+  retained?: ReadonlyArray<DatedPhaseAdmission> | null,
+  capture?: (edge: DatedPhaseAdmission["edge"], sourceIndex: number, admission: DatedSuccessorAdmission) => void
 ): Map<number, Date> | undefined {
   if (stage.administrations.length < 2) return undefined;
   let members: Map<number, CanonicalAdministration> | undefined;
   let ends: Map<number, Date> | undefined;
+  let sourceIndex = -1;
   for (const successor of stage.administrations) {
+    sourceIndex++;
     if (!successor.phasePredecessors?.length) continue;
-    const boundary = datedSuccessorBoundary(successor, undefined, zone, options);
+    const boundary = datedSuccessorBoundary(successor, undefined, zone, options, false,
+      retained === undefined ? undefined
+        : retained?.find(item => item.edge === "replacement" && item.sourceIndex === sourceIndex)?.admission ?? null,
+      capture && (admission => capture("replacement", sourceIndex, admission)));
     if (!boundary && !administrationHasDatedStart(successor, undefined, true)) continue;
     if (!members) {
       members = new Map();
@@ -3719,7 +3561,10 @@ function datedMemberReplacementEnds(
       let end = boundary;
       if (!end && !hasDeclaredAdministrationCompletion(predecessor)) {
         if (!eventResolved) {
-          eventBoundary = datedSuccessorBoundary(successor, undefined, zone, options, true);
+          eventBoundary = datedSuccessorBoundary(successor, undefined, zone, options, true,
+            retained === undefined ? undefined
+              : retained?.find(item => item.edge === "selected-replacement" && item.sourceIndex === sourceIndex)?.admission ?? null,
+            capture && (admission => capture("selected-replacement", sourceIndex, admission)));
           eventResolved = true;
         }
         end = eventBoundary;
@@ -3757,9 +3602,21 @@ function treatmentStepWindow(
   cycleEnd?: Date,
   nextStageIndex = index + 1,
   boundFiniteCompletion = false,
-  detail?: DetailedExecution
+  detail?: DetailedExecution,
+  retainedCompletion?: (sourceIndex: number, origin: Date) => AcceptedStageCompletion | undefined,
+  retainedDatedAdmissions?: ReadonlyArray<DatedPhaseAdmission> | null,
+  capturePreludeCompletions = false
 ): TreatmentStepWindow {
   const stage = course.stages[index];
+  // These are the actual dated clinical admissions of this one phase traversal.
+  // Only the initial prelude records them; a moved traversal keeps each owner
+  // occurrence, including an evaluated undefined result, without another call.
+  const captured: DatedPhaseAdmission[] | undefined = capturePreludeCompletions ? [] : undefined;
+  const datedAdmissions = captured ?? retainedDatedAdmissions ?? undefined;
+  const captureDated = captured
+    ? (edge: DatedPhaseAdmission["edge"], sourceIndex: number, admission: DatedSuccessorAdmission) => {
+        captured.push({ edge, sourceIndex, admission });
+      } : undefined;
   let clinicalOpening = repetitionWindow ? repetitionWindow.start : stage.start
     ? isPreviousPhaseAnchor(stage.start.anchor)
       ? previousPhaseInstant(stage.start, index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion ? previousEnd : undefined, timeZone)
@@ -3786,7 +3643,6 @@ function treatmentStepWindow(
     (stage.end ? isPreviousPhaseAnchor(stage.end.anchor)
       ? previousPhaseInstant(stage.end, index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion ? previousEnd : undefined, timeZone)
       : treatmentRelativeInstant(stage.end, anchor, timeZone, sourceClock) : undefined);
-  let actualEnd = end;
   // An authored global fence bounds discovery inside this slice, not the
   // continuing member's count completion. Preserve any earlier query fence;
   // backward/uncertain dependencies retain the unrestricted completion path.
@@ -3802,7 +3658,7 @@ function treatmentStepWindow(
   const successorFloor =
     predecessorPoint && !stage.start ? new Date(predecessorPoint.getTime() + 1) : undefined;
   let dependencies: PhaseDependencies | undefined;
-  const replacementEnds = datedMemberReplacementEnds(stage, timeZone, options);
+  const replacementEnds = datedMemberReplacementEnds(stage, timeZone, options, retainedDatedAdmissions, captureDated);
   for (let sourceIndex = 0; sourceIndex < stage.administrations.length; sourceIndex++) {
     const administration = stage.administrations[sourceIndex];
     const predecessors = administration.phasePredecessors;
@@ -3813,7 +3669,8 @@ function treatmentStepWindow(
           const resolved = resolveAdministrationWindow(member, stage, index, anchor, start, previousEnd ?? anchor,
             timeZone, sourceClock, capClock, completionOptions, predecessorPoint, successorFloor,
             deferFiniteCompletion, capContext, predecessor, cycleEnd,
-            member.sourceMember === undefined ? undefined : replacementEnds?.get(member.sourceMember), detail);
+            member.sourceMember === undefined ? undefined : replacementEnds?.get(member.sourceMember), detail,
+            retainedCompletion && ((origin) => retainedCompletion(memberIndex, origin)), capturePreludeCompletions);
           resolved.sourceIndex = memberIndex;
           return resolved;
         },
@@ -3825,8 +3682,9 @@ function treatmentStepWindow(
         window.sourceIndex = prior;
         if (id === undefined) continue;
         dependencies.members.add(id);
-        if (!window.completionPending && window.completion)
-          dependencies.completed.set(id, window.completion);
+        const end = window.endExclusive;
+        if (!window.completionPending && end)
+          dependencies.completed.set(id, { end, point: window.completionPoint });
       }
     }
     const sourceMember = administration.sourceMember;
@@ -3851,27 +3709,31 @@ function treatmentStepWindow(
     const window = resolveAdministrationWindow(administration, stage, index, anchor, start, previousEnd ?? anchor,
       timeZone, sourceClock, capClock, completionOptions, predecessorPoint, successorFloor,
       deferFiniteCompletion, capContext, ownPredecessor, cycleEnd,
-      sourceMember === undefined ? undefined : replacementEnds?.get(sourceMember), detail);
+      sourceMember === undefined ? undefined : replacementEnds?.get(sourceMember), detail,
+      retainedCompletion && ((origin) => retainedCompletion(sourceIndex, origin)), capturePreludeCompletions);
     if (dependencies) window.sourceIndex = sourceIndex;
     administrations.push(window);
     if (!clinicalOpening && (administration.phaseStart || administration.phaseOrigin ||
         administration.schedule?.recurrence?.calendarWindow?.start || administration.schedule?.explicitEvents?.length))
       clinicalOpening = window.recurrenceOrigin;
     completionPending ||= Boolean(window.completionPending);
-    const completion = window.completion;
-    if (!completion) allFinite = false;
-    else if (!latest || completion.end > latest.end) latest = { ...completion };
-    else if (completion.end.getTime() === latest.end.getTime() && !completion.point)
+    const completionEnd = window.endExclusive;
+    if (!completionEnd) allFinite = false;
+    else if (!latest || completionEnd > latest.end)
+      latest = { end: completionEnd, point: window.completionPoint };
+    else if (completionEnd.getTime() === latest.end.getTime() && !window.completionPoint)
       latest.point = undefined;
-    if (dependencies && sourceMember !== undefined && !window.completionPending && completion) {
-      const ready = completePhaseDependency(dependencies, sourceMember, completion);
+    if (dependencies && sourceMember !== undefined && !window.completionPending && completionEnd) {
+      const ready = completePhaseDependency(dependencies, sourceMember,
+        { end: completionEnd, point: window.completionPoint });
       for (const resolved of ready ?? []) {
         administrations.push(resolved);
         completionPending ||= Boolean(resolved.completionPending);
-        const completed = resolved.completion;
-        if (!completed) allFinite = false;
-        else if (!latest || completed.end > latest.end) latest = { ...completed };
-        else if (completed.end.getTime() === latest.end.getTime() && !completed.point)
+        const end = resolved.endExclusive;
+        if (!end) allFinite = false;
+        else if (!latest || end > latest.end)
+          latest = { end, point: resolved.completionPoint };
+        else if (end.getTime() === latest.end.getTime() && !resolved.completionPoint)
           latest.point = undefined;
       }
     }
@@ -3890,9 +3752,12 @@ function treatmentStepWindow(
     // track opens this global slice. Their retained origins prove an empty
     // intersection, not a backwards authored stage. Explicit ends still
     // pass the ordinary order check below.
-    if (latest.end <= start && administrations.every(member => member.endExclusive &&
-        member.endExclusive <= member.eligibleFrom && member.recurrenceOrigin < member.eligibleFrom))
-      return { start, end: start, capClock, administrations: [] };
+    if (latest.end <= start && administrations.every(member => {
+      const end = member.endExclusive;
+      return end && end <= member.eligibleFrom && member.recurrenceOrigin < member.eligibleFrom;
+    }))
+      return { start, end: start, capClock, administrations: [],
+        ...(datedAdmissions ? { datedAdmissions } : {}) };
     end = latest.end;
     completionPoint = latest.point;
   }
@@ -3901,16 +3766,19 @@ function treatmentStepWindow(
     let opening = administrations[0]?.eligibleFrom ?? start;
     for (let member = 1; member < administrations.length; member++)
       if (administrations[member].eligibleFrom < opening) opening = administrations[member].eligibleFrom;
-    let replacement: Date | undefined;
+    let replacement: Date | undefined, successorIndex = -1;
     for (const successor of nextStage.administrations) {
+      successorIndex++;
       // Undated concurrent members inherit the phase opening, not an invented
       // calendar start. An authored clock refines its date's opening.
       if (!successor.schedule?.recurrence?.calendarWindow?.start && !successor.schedule?.explicitEvents?.length) continue;
-      const boundary = datedSuccessorBoundary(successor, opening, timeZone, options);
+      const boundary = datedSuccessorBoundary(successor, opening, timeZone, options, false,
+        retainedDatedAdmissions === undefined ? undefined
+          : retainedDatedAdmissions?.find(item => item.edge === "next" && item.sourceIndex === successorIndex)?.admission ?? null,
+        captureDated && (admission => captureDated("next", successorIndex, admission)));
       if (!boundary) { replacement = undefined; break; }
       if (!replacement || boundary < replacement) replacement = boundary;
     }
-    if (replacement && (!actualEnd || replacement < actualEnd)) actualEnd = replacement;
     if (replacement && (!end || replacement < end)) {
       end = replacement;
       completionPoint = undefined;
@@ -3931,7 +3799,10 @@ function treatmentStepWindow(
         !stage.end && stage.count === undefined && !stage.countUnresolved &&
         !repetitionWindow && !completionPending &&
         stage.administrations.every(member => !hasDeclaredAdministrationCompletion(member));
-      end = selectedEvent ? datedSuccessorBoundary(successor, start, timeZone, options, true)
+      end = selectedEvent ? datedSuccessorBoundary(successor, start, timeZone, options, true,
+        retainedDatedAdmissions === undefined ? undefined
+          : retainedDatedAdmissions?.find(item => item.edge === "closing" && item.sourceIndex === 0)?.admission ?? null,
+        captureDated && (admission => captureDated("closing", 0, admission)))
         : successor.calendarPredicate ? undefined
         : resolveRepeatBoundsPeriod(successor.schedule?.recurrence, timeZone,
           (getAdministrationOffsetMinutes(successor) ?? 0) * 60000).start ?? undefined;
@@ -3946,12 +3817,12 @@ function treatmentStepWindow(
         emptyAtKnownOrigin = end.getTime() === start.getTime();
       }
     }
-    actualEnd = end;
   }
   // A known end can already precede the query fallback without an authored
   // opening. Resolve that empty window before checking clinical stage order.
   if (end && !clinicalOpening && end <= start)
-    return { start: end, end, capClock, administrations: [] };
+    return { start: end, end, capClock, administrations: [],
+      ...(datedAdmissions ? { datedAdmissions } : {}) };
   // Inferred windows include an absolute event's actual lead. Authored stage
   // bounds and the nominal member recurrence origins remain unchanged.
   let actualStart = start;
@@ -3963,9 +3834,9 @@ function treatmentStepWindow(
       "R6 treatment step end must be after its start"
     );
   return { start: actualStart, end, completionPoint, capClock, administrations,
-    ...(completionPending && actualEnd ? { actualEnd } : {}),
     ...(!stage.end && !repetitionWindow && completionPending ? { completionPending: true } : {}),
-    ...(dependencies ? { dependencies } : {}) };
+    ...(dependencies ? { dependencies } : {}),
+    ...(datedAdmissions ? { datedAdmissions } : {}) };
 }
 /** The window has already resolved both range endpoints to one instant.
  * Retain civil repetition only when they also share a calendar amount;
@@ -4008,7 +3879,8 @@ function stepRepeatSpan(stage: CanonicalStage, window: TreatmentStepWindow, impl
   // into civil repetition. Members supply the span only when they own its end.
   if (!stage.end) {
     for (const member of window.administrations) {
-      if (member.endExclusive?.getTime() !== window.end.getTime() ||
+      const end = member.endExclusive;
+      if (end?.getTime() !== window.end.getTime() ||
           member.recurrenceOrigin.getTime() !== window.start.getTime()) continue;
       const repeat = member.administration.schedule?.recurrence;
       const retained = getAnchoredCourseDuration(member.administration);
@@ -4020,12 +3892,79 @@ function stepRepeatSpan(stage: CanonicalStage, window: TreatmentStepWindow, impl
   return { value: (window.end.getTime() - window.start.getTime()) / 1000, unit: DurationUnit.Second };
 }
 
+interface TreatmentStepRepetition {
+  readonly course: CanonicalCourse;
+  readonly anchor: Date;
+  readonly clock?: TreatmentWallClock;
+  readonly advance?: ((at: Date) => Date | null) | null;
+  readonly civil: boolean;
+  readonly window?: { start: Date; end: Date; capClock?: TreatmentWallClock };
+}
 interface PlannedTreatmentStep {
   index: number;
   stage: CanonicalStage;
   window: TreatmentStepWindow;
+  repetition: number;
+  nextStageIndex: number;
 }
-interface AcceptedStageCompletion { end: Date; point?: Date }
+interface AcceptedStageCompletion {
+  end: Date;
+  point?: Date;
+  /** Existing persistent interval ownership, first created by this track. */
+  readonly intervalSteps?: {
+    readonly end: (value: Date) => Date | null;
+    readonly point?: (value: Date) => Date | null;
+  };
+  /** Current admitted members and predecessor ownership, not a query cache. */
+  prelude?: {
+    readonly previous?: AcceptedStageCompletion;
+    readonly members?: ReadonlyArray<AcceptedStageCompletion | undefined>;
+    readonly dated?: ReadonlyArray<DatedPhaseAdmission>;
+    readonly repetition?: TreatmentStepRepetition;
+    readonly repetitionClosed?: boolean;
+    readonly clock?: TreatmentWallClock;
+  };
+}
+/** The same local-repeat transition is used by execution and by a moved
+ * independent prelude. Neither the input course nor its windows are changed. */
+function nextTreatmentStepRepetition(
+  course: CanonicalCourse, index: number, stage: CanonicalStage,
+  window: TreatmentStepWindow & { end: Date }, timeZone: string,
+  current: TreatmentStepRepetition
+): TreatmentStepRepetition {
+  let localCourse = current.course, localAnchor = current.anchor, localClock = current.clock;
+  let advance = current.advance, civilRepetition = current.civil, repetitionWindow = current.window;
+  if (window.completionPoint) {
+    repetitionWindow = undefined;
+    // A finite administration sequence owns a completion point, not an
+    // elapsed duration. Its next occurrence starts strictly after that
+    // point using the same successor cadence rule as any other stage.
+    if (localCourse === course) {
+      const stages = course.stages.slice();
+      stages[index] = { ...stage, start: undefined, end: undefined };
+      localCourse = { ...course, stages };
+    }
+    localAnchor = window.completionPoint;
+    localClock = getTimeParts(window.completionPoint, timeZone);
+  } else {
+    if (advance === undefined) {
+      const span = stepRepeatSpan(stage, window, index === 0 && window.start.getTime() === localAnchor.getTime());
+      civilRepetition = !!normalizedCalendarInterval(span?.value, parseBoundsDurationUnit(span));
+      advance = durationStepper(span, timeZone, window.end, "recurrence", window.capClock);
+    }
+    const nextEnd = advance?.(window.end);
+    if (!nextEnd || nextEnd <= window.end)
+      throw new MedicationQuantityCalculationError("step-repeat-unresolved",
+        "The repeated treatment step does not define a usable duration.");
+    // Repetition continues from the resolved exclusive end. Reapplying
+    // the original offsets to a shifted treatment anchor can overlap
+    // clamped months; member treatment anchors remain owned by the course.
+    repetitionWindow = { start: window.end, end: nextEnd,
+      capClock: civilRepetition ? window.capClock : getTimeParts(window.end, timeZone) };
+  }
+  return { course: localCourse, anchor: localAnchor, clock: localClock,
+    advance, civil: civilRepetition, window: repetitionWindow };
+}
 
 /** One phase traversal for horizon, scheduling and supply. step.count repeats
  * this step locally in EACH course cycle; it never limits the number of
@@ -4043,7 +3982,8 @@ function* treatmentStepWindows(
   cycleEnd?: Date,
   stopBeforeStage = course.stages.length,
   resume?: { index: number; previousEnd: Date },
-  detail?: DetailedExecution
+  detail?: DetailedExecution,
+  capturePreludeCompletions = false
 ): Generator<PlannedTreatmentStep, void, AcceptedStageCompletion | undefined> {
   const initial: AcceptedStageCompletion | undefined = resume ? { end: resume.previousEnd }
     : (options as PhaseCountOptions | undefined)?.initialStageCompletion;
@@ -4064,17 +4004,15 @@ function* treatmentStepWindows(
       }
     }
     const repetitions = positiveInteger(stage.count) ?? 1;
-    let localAnchor = anchor, localCourse = course, localClock = sourceClock;
-    let advance: ((at: Date) => Date | null) | null | undefined;
-    let civilRepetition = false;
-    let repetitionWindow: { start: Date; end: Date; capClock?: TreatmentWallClock } | undefined;
+    let repetitionContext: TreatmentStepRepetition = { course, anchor, clock: sourceClock, civil: false };
     for (let repetition = 0; repetition < repetitions; repetition++) {
-      const boundFiniteCompletion = Boolean((stage.end || repetitionWindow) &&
+      const boundFiniteCompletion = Boolean((stage.end || repetitionContext.window) &&
         (forwardCompletionDependencies ??= hasForwardCompletionDependencies(course)));
-      const window = treatmentStepWindow(localCourse, index, localAnchor, previousEnd,
-        timeZone, localClock, predecessorClock, options, predecessorPoint,
-        deferFiniteCompletion, capContext, repetitionWindow, cycleEnd, nextStageIndex, boundFiniteCompletion, detail);
-      const accepted = yield { index, stage, window };
+      const window = treatmentStepWindow(repetitionContext.course, index, repetitionContext.anchor, previousEnd,
+        timeZone, repetitionContext.clock, predecessorClock, options, predecessorPoint,
+        deferFiniteCompletion, capContext, repetitionContext.window, cycleEnd, nextStageIndex, boundFiniteCompletion, detail,
+        undefined, undefined, capturePreludeCompletions);
+      const accepted = yield { index, stage, window, repetition, nextStageIndex };
       if (accepted) {
         window.end = accepted.end;
         window.completionPoint = accepted.point;
@@ -4091,36 +4029,9 @@ function* treatmentStepWindows(
         ? getTimeParts(window.completionPoint, timeZone) : window.capClock;
       // An already-replaced phase has no remaining repetition to expand.
       if (!window.administrations.length && window.end.getTime() === window.start.getTime()) break;
-      if (repetition + 1 < repetitions) {
-        if (window.completionPoint) {
-          repetitionWindow = undefined;
-          // A finite administration sequence owns a completion point, not an
-          // elapsed duration. Its next occurrence starts strictly after that
-          // point using the same successor cadence rule as any other stage.
-          if (localCourse === course) {
-            const stages = course.stages.slice();
-            stages[index] = { ...stage, start: undefined, end: undefined };
-            localCourse = { ...course, stages };
-          }
-          localAnchor = window.completionPoint;
-          localClock = predecessorClock;
-        } else {
-          if (advance === undefined) {
-            const span = stepRepeatSpan(stage, window, index === 0 && window.start.getTime() === localAnchor.getTime());
-            civilRepetition = !!normalizedCalendarInterval(span?.value, parseBoundsDurationUnit(span));
-            advance = durationStepper(span, timeZone, window.end, "recurrence", window.capClock);
-          }
-          const nextEnd = advance?.(window.end);
-          if (!nextEnd || nextEnd <= window.end)
-            throw new MedicationQuantityCalculationError("step-repeat-unresolved",
-              "The repeated treatment step does not define a usable duration.");
-          // Repetition continues from the resolved exclusive end. Reapplying
-          // the original offsets to a shifted treatment anchor can overlap
-          // clamped months; member treatment anchors remain owned by the course.
-          repetitionWindow = { start: window.end, end: nextEnd,
-            capClock: civilRepetition ? window.capClock : getTimeParts(window.end, timeZone) };
-        }
-      }
+      if (repetition + 1 < repetitions)
+        repetitionContext = nextTreatmentStepRepetition(course, index, stage,
+          window as TreatmentStepWindow & { end: Date }, timeZone, repetitionContext);
     }
     // Advance only after that empty execution window has resolved; retained
     // model stages and their provenance remain untouched.
@@ -4321,7 +4232,6 @@ function definitelyNonOverlappingCycle(course: CanonicalCourse, cycle?: Canonica
         repeat?.occurrenceDuration !== undefined || repeat?.occurrenceDurationRange !== undefined ||
         repeat?.startOffset || repeat?.endOffset ||
         member.schedule?.explicitEvents?.length) return false;
-    if (repeat?.courseLengthReference === "event-source-day") return false;
     if (repeat?.courseLength && !durationFitsEveryCycle(repeat.courseLength, cycle)) return false;
     if (repeat?.courseLengthRange && (!repeat.courseLengthRange.high ||
         !durationFitsEveryCycle(repeat.courseLengthRange.high, cycle))) return false;
@@ -4411,13 +4321,9 @@ function cycleOwnedAdministrationStart(member: ResolvedAdministrationWindow, cyc
 /** Absolute events use one cycle interval even when a separate authored
  * relative duration extends the phase. Relative recurrence keeps its overlap. */
 function cycleOwnedAdministrationEnd(
-  window: TreatmentStepWindow, member: ResolvedAdministrationWindow, cycleEnd?: Date,
-  acceptedCompletion = false
+  window: TreatmentStepWindow, member: ResolvedAdministrationWindow, cycleEnd?: Date
 ): Date | null {
-  const occupiedSourceDay = acceptedCompletion && member.eventSourceDayEnd;
-  return earlierDate(earlierDate(
-    occupiedSourceDay && window.completionPending ? window.actualEnd ?? null : window.end ?? null,
-    occupiedSourceDay ? member.actualEnd ?? null : member.endExclusive),
+  return earlierDate(earlierDate(window.end ?? null, member.endExclusive),
     absoluteEventCycleBoundary(member.administration, cycleEnd) ?? null);
 }
 
@@ -4498,11 +4404,13 @@ function scheduleTreatmentRelativeCourse(
       };
       if (canComplete) {
         for (const member of window.administrations) {
+          const end = member.endExclusive;
           if (member.completionPending && finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined) {
             pending++;
-          } else if (member.completion) {
-            if (!latest || member.completion.end > latest.end) latest = { ...member.completion };
-            else if (member.completion.end.getTime() === latest.end.getTime() && !member.completion.point)
+          } else if (end) {
+            if (!latest || end > latest.end)
+              latest = { end, point: member.completionPoint };
+            else if (end.getTime() === latest.end.getTime() && !member.completionPoint)
               latest.point = undefined;
           } else if (finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined) {
             pending++;
@@ -4531,7 +4439,7 @@ function scheduleTreatmentRelativeCourse(
           dependencies.waiting.has(member.administration.sourceMember) &&
           finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined;
         const deferred = Boolean(collect && (canComplete || trackCompletion) &&
-          (member.completionPending || !member.completion) &&
+          (member.completionPending || !member.endExclusive) &&
           finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined);
         const effectiveEnd = cycleOwnedAdministrationEnd(window, member, eventCycleEnd) ??
           (deferred ? undefined : cycleDefaultEnd);
@@ -4630,7 +4538,6 @@ function scheduleTreatmentRelativeCourse(
         localOptions.from = effectiveFrom;
         localOptions.orderedAt = member.recurrenceOrigin;
         localOptions.clockOrigin = member.clockOrigin;
-        localOptions.eventSourceDayEnd = member.eventSourceDayEnd;
         localOptions.priorCount = member.priorCount;
         localOptions.eligibleFrom = member.allowanceStart;
         if (!collect && !rollingUsage && effectiveEnd && originalRepeat)
@@ -4649,8 +4556,6 @@ function scheduleTreatmentRelativeCourse(
           localOptions.priorDoseTimes = rollingPriorTimes(rollingUsage, key, options.priorDoseTimes);
         if (member.countEligibilityStart) localOptions.countEligibilityStart = member.countEligibilityStart;
         if ((deferred || shared) && collect) {
-          const completionLimit = member.eventSourceDayEnd
-            ? cycleOwnedAdministrationEnd(window, member, eventCycleEnd, true) : effectiveEnd;
           const completeMember = (completion: AcceptedStageCompletion) => {
             if (quota.shared) quota.advance = undefined;
             if (canComplete) finishMember(completion);
@@ -4680,7 +4585,7 @@ function scheduleTreatmentRelativeCourse(
               if (!completion) {
                 // The authored fence still completes this window when the
                 // accepted infusion cannot supply an exact completion point.
-                if (completionLimit) completeMember({ end: completionLimit });
+                if (effectiveEnd) completeMember({ end: effectiveEnd });
                 else if (canComplete && requiresCompleteSupplyTiming(options) && eventQueryEnd) {
                   const first = completionAfterAcceptedAdministration(original, new Date(at), timeZone, "earliest");
                   const last = completionAfterAcceptedAdministration(original, new Date(at), timeZone, "latest");
@@ -4694,7 +4599,7 @@ function scheduleTreatmentRelativeCourse(
                 return;
               }
               const end = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
-              completeMember(completionLimit && end > completionLimit ? { end: completionLimit } :
+              completeMember(effectiveEnd && end > effectiveEnd ? { end: effectiveEnd } :
                 { end, point: completion.point ? completion.end : undefined });
             } else emitNext(new Date(at + 1));
           };
@@ -4724,8 +4629,9 @@ function scheduleTreatmentRelativeCourse(
           }
           if (++emitted >= limit) break;
         }
-        if (resumed && canComplete && member.completion)
-          finishMember({ ...member.completion });
+        const completionEnd = member.endExclusive;
+        if (resumed && canComplete && completionEnd)
+          finishMember({ end: completionEnd, point: member.completionPoint });
       };
       for (let memberIndex = 0; memberIndex < window.administrations.length; memberIndex++)
         scheduleMember(window.administrations[memberIndex], memberIndex);
@@ -6043,8 +5949,6 @@ type PhaseCountOptions = NextDueDoseOptions & {
   advanceInitialStageCompletion?: (initial: AcceptedStageCompletion, anchor: Date) => AcceptedStageCompletion;
   /** Resolved event source-day cadence, separate from the finite duration origin. */
   clockOrigin?: Date;
-  /** Upper bound before event offsets, resolved from the declared course duration. */
-  eventSourceDayEnd?: Date;
   /** Actual structural opening, independent of the nominal cadence anchor. */
   eligibleFrom?: Date;
   /** Already-resolved exclusive actual end of the enclosing phase. */
@@ -6137,6 +6041,72 @@ function scalarCourseAdministration(course: CanonicalCourse): CanonicalAdministr
   const single = stage.administrations[0];
   return administrationRequiresCourseContext(single) || hasAlternativeChoice(single) ? undefined : single;
 }
+/** A moved finite count must satisfy its date selection at the new origin. */
+function requiresPreludeCalendarAdmission(administration: CanonicalAdministration): boolean {
+  const repeat = administration.schedule?.recurrence;
+  return finiteCompletionCount(repeat) !== undefined && Boolean(
+    repeat?.dayOfWeek?.length || repeat && getTimingMonthDays(repeat)?.length ||
+    administration.excludedWeekdays?.length || administration.excludedDates?.length ||
+    administration.calendarPredicate || getCycleDayConstraint(administration));
+}
+/** Project an already-admitted point through the existing cadence proof. */
+function independentPreludePointProjection(
+  members: ReadonlyArray<ResolvedAdministrationWindow>, start: Date,
+  completion: AcceptedStageCompletion, zone: string, config: NextDueDoseConfig
+): ((origin: Date) => AcceptedStageCompletion) | undefined {
+  if (!completion.point) return undefined;
+  let basis: "civil" | "elapsed" | undefined;
+  let usesOriginClock = true;
+  for (const member of members) {
+    const dosage = member.administration;
+    const cadence = executionRecurrence(dosage.schedule, config);
+    // Only a common, resolved cadence can position this accepted point.
+    // Absolute events and independently anchored members keep their owner.
+    if (!member.completionPoint || member.recurrenceOrigin.getTime() !== start.getTime() ||
+        requiresPreludeCalendarAdmission(dosage) ||
+        dosage.schedule?.explicitEvents?.length || cadence?.calendarWindow?.start ||
+        !cadence || isWakingHoursInterval(cadence) || arrayIncludes(cadence.anchors ?? [], TimingEvent.Immediate)) { basis = undefined; break; }
+    const calendar = normalizedCalendarInterval(cadence.period, cadence.periodUnit);
+    const owned = calendar?.days !== undefined || !cadence.period && Boolean(cadence.clocks?.length || cadence.anchors?.length)
+      ? "civil" : usesIntervalCadence(cadence) && !calendar && !cadence.clocks?.length && !cadence.anchors?.length &&
+        cadence.periodUnit !== DurationUnit.Month && cadence.periodUnit !== DurationUnit.Year ? "elapsed" : undefined;
+    if (!owned || basis && basis !== owned) { basis = undefined; break; }
+    basis = owned;
+    if (cadence.clocks?.length || cadence.anchors?.length || !usesIntervalCadence(cadence)) usesOriginClock = false;
+  }
+  if (!basis) return undefined;
+  // Clockless civil intervals retain their recurrence-origin clock;
+  // a gap-adjusted accepted point cannot redefine that clock.
+  const point = completion.point, clock = getTimeParts(usesOriginClock ? start : point, zone);
+  const distance = basis === "civil" ? getLocalDayNumber(point, zone) - getLocalDayNumber(start, zone)
+    : point.getTime() - start.getTime();
+  const exclusive = completion.end.getTime() - point.getTime();
+  return origin => {
+    const moved = basis === "civil" ? addCalendarDaysAtClock(origin, distance, zone, clock)
+      : new Date(origin.getTime() + distance);
+    if (!moved) throw new MedicationQuantityCalculationError("repeat-cycle-unresolved", "The preceding count completion cannot be resolved for this cycle.");
+    return { point: moved, end: new Date(moved.getTime() + exclusive) };
+  };
+}
+/** The existing per-track interval fallback consumes the CURRENT admitted
+ * endpoint. Calendar clamping cannot be reconstructed from a mixed maximum. */
+function advancePreludeInterval(
+  first: AcceptedStageCompletion, current: AcceptedStageCompletion,
+  interval: CanonicalMeasure | undefined, zone: string, clock?: TreatmentWallClock
+): AcceptedStageCompletion {
+  let steps = current.intervalSteps;
+  if (!steps) {
+    const stepEnd = durationStepper(interval, zone, first.end, "recurrence", first.point ? undefined : clock);
+    const stepPoint = first.point ? durationStepper(interval, zone, first.point) : undefined;
+    if (!stepEnd || first.point && !stepPoint)
+      throw new MedicationQuantityCalculationError("repeat-cycle-unresolved", "The track opening cannot advance by its authored cycle interval.");
+    steps = { end: stepEnd, point: stepPoint ?? undefined };
+  }
+  const end = steps.end(current.end), point = current.point ? steps.point!(current.point) : undefined;
+  if (!end || current.point && !point)
+    throw new MedicationQuantityCalculationError("repeat-cycle-unresolved", "The track opening cannot advance by its authored cycle interval.");
+  return { end, point: point ?? undefined, intervalSteps: steps };
+}
 /** Resolve an omitted leading stage once before projecting independent tracks.
  * Its administrations remain in their own view, never in the repeated track. */
 function independentExecutionTracks<T extends NextDueDoseOptions>(course: CanonicalCourse, options: T):
@@ -6158,7 +6128,9 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
   }
   type Prelude = AcceptedStageCompletion & {
     clock?: TreatmentWallClock;
-    resolve?: (anchor: Date) => AcceptedStageCompletion;
+    originResolved: boolean;
+    resolve: (anchor: Date, current: AcceptedStageCompletion, interval: CanonicalMeasure | undefined,
+      repetitionContext?: boolean) => AcceptedStageCompletion;
   };
   const completions = new Map<number, Prelude>();
   const zone = options.timeZone ?? options.config?.timeZone;
@@ -6169,95 +6141,143 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
     const rootClock = getTimeParts(anchor, zone);
     let preludeConfig: NextDueDoseConfig | undefined;
     let previous: Prelude | undefined, previousIndex = -1;
-    for (const { index, stage, window } of treatmentStepWindows(course, anchor, zone, undefined, options, false, undefined, undefined, lastNeededStage)) {
+    for (const { index, stage, window, repetition, nextStageIndex } of
+        treatmentStepWindows(course, anchor, zone, undefined, options, false, undefined, undefined, lastNeededStage, undefined, undefined, true)) {
       if (needed.has(index)) {
         if (!previous) break;
         completions.set(index, previous);
         if (completions.size === needed.size) break;
       }
-      let resolve: Prelude["resolve"];
-      const prior = previous?.resolve;
+      const predecessor = previous;
+      const priorResolved = Boolean(predecessor?.originResolved);
       const repeated = previousIndex === index;
       const sourceStart = !repeated && stage.start;
-      const startFrom = sourceStart && (!isPreviousPhaseAnchor(sourceStart.anchor) || prior)
-        ? (at: Date) => isPreviousPhaseAnchor(sourceStart.anchor)
-          ? previousPhaseInstant(sourceStart, prior!(at).end, zone)
+      const startFrom = sourceStart && (!isPreviousPhaseAnchor(sourceStart.anchor) || priorResolved)
+        ? (at: Date, preceding?: AcceptedStageCompletion) => isPreviousPhaseAnchor(sourceStart.anchor)
+          ? previousPhaseInstant(sourceStart, preceding!.end, zone)
           : treatmentRelativeInstant(sourceStart, at, zone, rootClock)
-        : prior ? (at: Date) => { const completion = prior(at); return completion.point ?? completion.end; }
+        : priorResolved ? (_at: Date, preceding?: AcceptedStageCompletion) => preceding!.point ?? preceding!.end
           : window.start.getTime() === anchor.getTime() ? (at: Date) => at : undefined;
-      const calendarCompletion = window.end && window.administrations.some(member => {
-        const dosage = member.administration, repeat = dosage.schedule?.recurrence;
-        return finiteCompletionCount(repeat) !== undefined && Boolean(
-          repeat?.dayOfWeek?.length || repeat && getTimingMonthDays(repeat)?.length ||
-          dosage.excludedWeekdays?.length || dosage.excludedDates?.length ||
-          dosage.calendarPredicate || getCycleDayConstraint(dosage));
-      });
-      if (calendarCompletion) {
-        // A moved finite count must be admitted by its own calendar at the new
-        // origin. Reuse the existing phase owner; a fixed day distance cannot
-        // carry weekday, month-day or exclusion eligibility to another cycle.
-        resolve = at => {
-          let moved: TreatmentStepWindow | undefined;
-          for (const step of treatmentStepWindows(course, at, zone, undefined, options,
-              false, undefined, undefined, index + 1)) moved = step.window;
-          if (!moved?.end)
-            throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
-              "The preceding calendar count has no resolved completion at this cycle's anchor.");
-          return { end: moved.end, point: moved.completionPoint };
-        };
-      } else if (window.end && window.completionPoint && startFrom?.(anchor)?.getTime() === window.start.getTime()) {
-        let basis: "civil" | "elapsed" | undefined;
-        let usesOriginClock = true;
-        for (const member of window.administrations) {
-          const dosage = member.administration;
-          const cadence = executionRecurrence(dosage.schedule, preludeConfig ??= resolveExecutionConfig(options, zone));
-          // Only a common, resolved cadence can position this accepted point.
-          // Absolute events and independently anchored members keep their owner.
-          if (!member.completion?.point || member.recurrenceOrigin.getTime() !== window.start.getTime() ||
-              dosage.schedule?.explicitEvents?.length || cadence?.calendarWindow?.start ||
-              !cadence || isWakingHoursInterval(cadence) || arrayIncludes(cadence.anchors ?? [], TimingEvent.Immediate)) { basis = undefined; break; }
-          const calendar = normalizedCalendarInterval(cadence.period, cadence.periodUnit);
-          const owned = calendar?.days !== undefined || !cadence.period && Boolean(cadence.clocks?.length || cadence.anchors?.length)
-            ? "civil" : usesIntervalCadence(cadence) && !calendar && !cadence.clocks?.length && !cadence.anchors?.length &&
-              cadence.periodUnit !== DurationUnit.Month && cadence.periodUnit !== DurationUnit.Year ? "elapsed" : undefined;
-          if (!owned || basis && basis !== owned) { basis = undefined; break; }
-          basis = owned;
-          if (cadence.clocks?.length || cadence.anchors?.length || !usesIntervalCadence(cadence)) usesOriginClock = false;
-        }
-        if (basis) {
-          // Clockless civil intervals retain their recurrence-origin clock;
-          // a gap-adjusted accepted point cannot redefine that clock.
-          const point = window.completionPoint, clock = getTimeParts(usesOriginClock ? window.start : point, zone);
-          const distance = basis === "civil" ? getLocalDayNumber(point, zone) - getLocalDayNumber(window.start, zone)
-            : point.getTime() - window.start.getTime();
-          const exclusive = window.end.getTime() - point.getTime();
-          resolve = at => {
-            const start = startFrom!(at)!;
-            const moved = basis === "civil" ? addCalendarDaysAtClock(start, distance, zone, clock)
-              : new Date(start.getTime() + distance);
-            if (!moved) throw new MedicationQuantityCalculationError("repeat-cycle-unresolved", "The preceding count completion cannot be resolved for this cycle.");
-            return { point: moved, end: new Date(moved.getTime() + exclusive) };
-          };
-        }
+      let ordinary: ((at: Date, preceding?: AcceptedStageCompletion) => AcceptedStageCompletion) | undefined;
+      if (window.end && window.completionPoint && startFrom?.(anchor, predecessor)?.getTime() === window.start.getTime()) {
+        const point = independentPreludePointProjection(window.administrations, window.start,
+          { end: window.end, point: window.completionPoint }, zone,
+          preludeConfig ??= resolveExecutionConfig(options, zone));
+        if (point) ordinary = (at, preceding) => point(startFrom!(at, preceding)!);
       } else if (window.end && !window.completionPoint) {
         const sourceEnd = !repeated && stage.end;
-        const endFrom = sourceEnd && (!isPreviousPhaseAnchor(sourceEnd.anchor) || prior)
-          ? (at: Date) => isPreviousPhaseAnchor(sourceEnd.anchor)
-            ? previousPhaseInstant(sourceEnd, prior!(at).end, zone)
+        const endFrom = sourceEnd && (!isPreviousPhaseAnchor(sourceEnd.anchor) || priorResolved)
+          ? (at: Date, preceding?: AcceptedStageCompletion) => isPreviousPhaseAnchor(sourceEnd.anchor)
+            ? previousPhaseInstant(sourceEnd, preceding!.end, zone)
             : treatmentRelativeInstant(sourceEnd, at, zone, rootClock) : undefined;
-        if (endFrom?.(anchor)?.getTime() === window.end.getTime()) {
-          resolve = at => ({ end: endFrom!(at)! });
+        if (endFrom?.(anchor, predecessor)?.getTime() === window.end.getTime()) {
+          ordinary = (at, preceding) => ({ end: endFrom!(at, preceding)! });
         } else {
           const span = startFrom && stepRepeatSpan(stage, window, window.start.getTime() === anchor.getTime());
-          if (span) resolve = at => {
-            const start = startFrom!(at)!;
+          if (span) ordinary = (at, preceding) => {
+            const start = startFrom!(at, preceding)!;
             const end = durationStepper(span, zone, start, "recurrence", window.capClock)?.(start);
             if (!end) throw new MedicationQuantityCalculationError("repeat-cycle-unresolved", "The preceding stage boundary cannot be resolved for this cycle.");
             return { end };
           };
         }
       }
-      previous = window.end ? { end: window.end, point: window.completionPoint, clock: window.capClock, resolve } : undefined;
+      // Member completion is current owned execution state in original source
+      // order. A simultaneous maximum cannot replace these individual values.
+      const members: Array<AcceptedStageCompletion | undefined> = stage.administrations.map(() => undefined);
+      let structural = false;
+      for (let position = 0; position < window.administrations.length; position++) {
+        const member = window.administrations[position], sourceIndex = member.sourceIndex ?? position;
+        const end = member.endExclusive;
+        members[sourceIndex] = member.ownedCompletion ??
+          (finiteCompletionCount(member.administration.schedule?.recurrence) === undefined &&
+           !member.administration.schedule?.explicitEvents?.length && end ? { end, point: member.completionPoint } : undefined);
+        structural ||= requiresPreludeCalendarAdmission(member.administration);
+      }
+      if (window.end) {
+        const initial: AcceptedStageCompletion = { end: window.end, point: window.completionPoint,
+          prelude: { previous: predecessor && { end: predecessor.end, point: predecessor.point, prelude: predecessor.prelude },
+            members, dated: window.datedAdmissions, clock: window.capClock } };
+        const resolve: Prelude["resolve"] = (at, current, interval, needsRepetitionContext = false) => {
+          // Ordinary origin resolvers retain their existing boundary policy.
+          // A structural owner also needs a predecessor with the current
+          // per-track fallback, including its local repetition context.
+          const preceding = predecessor && (structural || needsRepetitionContext || priorResolved)
+            ? predecessor.resolve(at, current.prelude?.previous ?? predecessor, interval,
+                (structural || needsRepetitionContext) && repeated)
+            : current.prelude?.previous;
+          if (repeated && preceding?.prelude?.repetitionClosed) {
+            // The existing planner stops all remaining local repetitions at an
+            // already-replaced empty window. Preserve that transition without
+            // running another member or dated admission owner.
+            const carried = current.prelude?.members?.map((latest, sourceIndex) => {
+              const first = members[sourceIndex];
+              const owner = window.administrations.find((member, position) => (member.sourceIndex ?? position) === sourceIndex);
+              return first && latest && owner?.ownedCompletion
+                ? advancePreludeInterval(first, latest, interval, zone, owner.capClock) : latest;
+            });
+            return { end: preceding.end, point: preceding.point, intervalSteps: current.intervalSteps,
+              prelude: { previous: preceding, members: carried, dated: current.prelude?.dated,
+                repetitionClosed: true, clock: preceding.prelude.clock } };
+          }
+          let completion = structural ? undefined : ordinary?.(at, preceding);
+          let moved: TreatmentStepWindow | undefined, context: TreatmentStepRepetition | undefined;
+          const retained: Array<AcceptedStageCompletion | undefined> = stage.administrations.map(() => undefined);
+          if (structural || needsRepetitionContext) {
+            context = repeated ? preceding?.prelude?.repetition
+              : { course, anchor: at, clock: undefined, civil: false };
+            if (!context)
+              throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
+                "The preceding treatment step has no retained repetition context for this independent track.");
+            const retainedCompletion = (sourceIndex: number, origin: Date) => {
+              const owner = window.administrations.find((member, position) => (member.sourceIndex ?? position) === sourceIndex);
+              const first = members[sourceIndex], latest = current.prelude?.members?.[sourceIndex];
+              if (!owner || !first || !latest) return undefined;
+              if (requiresPreludeCalendarAdmission(owner.administration))
+                return origin.getTime() === owner.recurrenceOrigin.getTime() ? first : undefined;
+              const project = independentPreludePointProjection([owner], owner.recurrenceOrigin, first, zone,
+                preludeConfig ??= resolveExecutionConfig(options, zone));
+              const result = project ? project(origin)
+                : advancePreludeInterval(first, latest, interval, zone, owner.capClock);
+              retained[sourceIndex] = result;
+              return result;
+            };
+            moved = treatmentStepWindow(context.course, index, context.anchor,
+              preceding?.end ?? (options.orderedAt !== undefined ? at : undefined), zone, context.clock,
+              preceding?.point ? getTimeParts(preceding.point, zone) : preceding?.prelude?.clock ?? predecessor?.clock,
+              options, preceding?.point, false, undefined, context.window, undefined, nextStageIndex,
+              Boolean((stage.end || context.window) && hasForwardCompletionDependencies(course)),
+              undefined, retainedCompletion, current.prelude?.dated ?? null);
+            if (!moved.end || moved.dependencies?.pending || moved.completionPending)
+              throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
+                "The preceding structural duration has no proved completion at this cycle's anchor.");
+            for (let position = 0; position < moved.administrations.length; position++) {
+              const member = moved.administrations[position], sourceIndex = member.sourceIndex ?? position;
+              const end = member.endExclusive;
+              retained[sourceIndex] = member.ownedCompletion ??
+                (finiteCompletionCount(member.administration.schedule?.recurrence) === undefined &&
+                 !member.administration.schedule?.explicitEvents?.length && end ? { end, point: member.completionPoint } : undefined);
+            }
+            if (structural) completion = { end: moved.end, point: moved.completionPoint };
+          }
+          completion ??= advancePreludeInterval(initial, current, interval, zone, window.capClock);
+          let nextRepetition: TreatmentStepRepetition | undefined;
+          if (moved && context && repetition + 1 < (positiveInteger(stage.count) ?? 1) &&
+              (moved.administrations.length || moved.start.getTime() !== completion.end.getTime())) {
+            // The ordinary acceptor can replace a projected window's end and
+            // point before repeating it. Use that same transition here.
+            const accepted = { ...moved, end: completion.end, completionPoint: completion.point };
+            nextRepetition = nextTreatmentStepRepetition(course, index, stage, accepted, zone, context);
+          }
+          return { end: completion.end, point: completion.point, intervalSteps: completion.intervalSteps,
+            prelude: { previous: preceding, members: moved ? retained : current.prelude?.members,
+              dated: moved?.datedAdmissions ?? current.prelude?.dated,
+              repetition: nextRepetition,
+              repetitionClosed: Boolean(moved && !moved.administrations.length && moved.start.getTime() === completion.end.getTime()),
+              clock: moved?.capClock ?? window.capClock } };
+        };
+        previous = { ...initial, clock: window.capClock, originResolved: structural || Boolean(ordinary), resolve };
+      } else previous = undefined;
       previousIndex = index;
     }
     if (previous && needed.has(lastNeededStage)) completions.set(lastNeededStage, previous);
@@ -6269,9 +6289,9 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
   return tracks.map((track, index) => {
     const initialStageCompletion = completions.get(firstStages[index]);
     let advanceInitialStageCompletion: PhaseCountOptions["advanceInitialStageCompletion"];
-    if (initialStageCompletion?.resolve) {
+    if (initialStageCompletion?.originResolved) {
       const resolve = initialStageCompletion.resolve;
-      advanceInitialStageCompletion = (_initial, anchor) => resolve(anchor);
+      advanceInitialStageCompletion = (initial, anchor) => resolve(anchor, initial, track.cycleInterval);
     } else if (initialStageCompletion && track.cycleInterval && zone) {
       const stepEnd = durationStepper(track.cycleInterval, zone, initialStageCompletion.end,
         "recurrence", initialStageCompletion.point ? undefined : initialStageCompletion.clock);
@@ -6718,7 +6738,7 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
   enforceDayFilter: boolean,
   calendarDays: CalendarDaySelection | undefined,
   calendarOptions?: Pick<PhaseCountOptions, "eligibleFrom" | "clockOrigin" | "calendarEligibility" |
-    "deferredCalendarAllowances" | "countedActualTimes" | "eventSourceDayEnd">,
+    "deferredCalendarAllowances" | "countedActualTimes">,
   inferPast = true,
   emit?: FrequencyOccurrence<T>
 ): T[] | undefined {
@@ -6790,11 +6810,11 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
               "This calendar frequency needs explicit intraday clocks within its authored window.");
           return opensWindow(at) && (!calendarOptions?.eligibleFrom || at >= calendarOptions.eligibleFrom) &&
             (!calendarEligibility || calendarEligibility(at));
-        }, emit, calendarOptions?.eventSourceDayEnd
+        }, emit
       );
     }
     visitClockOccurrences(repeat, openingClock, calendarAnchor,
-      from, orderedAt, courseEnd, timeZone, limit, dayFilter, enforceDayFilter, calendarDays, calendarOptions?.eventSourceDayEnd, at => {
+      from, orderedAt, courseEnd, timeZone, limit, dayFilter, enforceDayFilter, calendarDays, at => {
         // The visitor can omit quota state when every opportunity fits. Both
         // admission paths still require the exact closing endpoint to exist.
         if (!opensWindow(at)) return false;
@@ -7029,9 +7049,20 @@ function nextDueDosesSingle(
     const delta = administrationOffset * 60000;
     const shifted = (value: Date | string, amount: number) =>
       formatZonedIso(new Date(coerceDate(value, "administration time").getTime() + amount), timeZone);
+    const recurrence = dosage.schedule?.recurrence;
+    // The explicit displacement locates the first administration even when
+    // the remaining exact count has no resolved cadence. Enumerate that one
+    // point only; complete supply and phase completion still need the rest.
+    const firstPointOnly = !requiresCompleteSupplyTiming(options) && !dosage.asNeeded && !dosage.schedule?.code && recurrence &&
+      !recurrence.sharedCount && (finiteCompletionCount(recurrence) ?? 0) > 1 &&
+      isUnscheduledAdministrationAllowance(recurrence, dosage.schedule?.explicitEvents) &&
+      !parseActivityTimingExtensions(recurrence)?.length;
     const base: CanonicalAdministration = {
       ...dosage,
       delayMinutes: undefined,
+      ...(firstPointOnly ? { schedule: { ...dosage.schedule, recurrence: {
+        ...recurrence, count: 1, ...(recurrence.countMax === undefined ? {} : { countMax: 1 })
+      } } } : {})
     };
     const recorded = (options as PhaseCountOptions).countedActualTimes;
     let countedActualTimes: Set<number> | undefined;
@@ -7111,16 +7142,10 @@ function nextDueDosesSingle(
   const needsDerivedPriorCount = priorCountInput === undefined && !dosage.asNeeded && recordedPriorCount === undefined;
   const baseCandidate = effectiveOrderedAt ?? boundsStart ?? from;
   const baseTime = boundsStart && boundsStart > baseCandidate ? boundsStart : baseCandidate;
-  const durationEnd = repeat?.courseLengthReference === "event-source-day" &&
-      (options as PhaseCountOptions).eventSourceDayEnd
-    ? (options as PhaseCountOptions).eventSourceDayEnd!
-    : timing && repeat ? resolveRepeatDurationCapEnd(dosage, baseTime, timeZone) : null;
-  const eventSourceDayEnd = repeat?.courseLengthReference === "event-source-day"
-    ? durationEnd ?? undefined : undefined;
-  if (eventSourceDayEnd && !(options as PhaseCountOptions).eventSourceDayEnd)
-    options = Object.assign({}, options, { eventSourceDayEnd });
   const courseEnd = earlierDate(
-    timing && repeat ? earlierDate(eventSourceDayHorizon(timing, durationEnd, config, timeZone), boundsPeriod.end) : null,
+    timing && repeat
+      ? earlierDate(resolveRepeatDurationCapEnd(dosage, baseTime, timeZone), boundsPeriod.end)
+      : null,
     (options as PhaseCountOptions).eligibleUntil ?? null
   );
   if (timing) {
@@ -7138,8 +7163,7 @@ function nextDueDosesSingle(
       requiresCompleteSupplyTiming(options),
       (options as PhaseCountOptions).explicitEventStatus,
       (options as PhaseCountOptions).explicitEventDateEligibility,
-      !!detail,
-      eventSourceDayEnd
+      !!detail
     );
     if (exactEvents !== undefined) {
       return exactEvents;
@@ -7170,8 +7194,7 @@ function nextDueDosesSingle(
       from,
       timeZone,
       clockOrigin,
-      calendarEligibility,
-      eventSourceDayEnd
+      calendarEligibility
     );
   }
   if (!timing || !repeat) {
@@ -7285,8 +7308,7 @@ function nextDueDosesSingle(
               false,
               enforceDayFilter ? dayFilter : undefined,
               undefined,
-              detail && ((iso, entry) => withOccurrenceOrigin(iso, typeof entry === "object" ? entry.origins : undefined)),
-              eventSourceDayEnd
+              detail && ((iso, entry) => withOccurrenceOrigin(iso, typeof entry === "object" ? entry.origins : undefined))
             )
           )
           .slice(0, effectiveLimit);
@@ -7294,7 +7316,7 @@ function nextDueDosesSingle(
       // IMMEDIATE owns an order-time opportunity outside this clock visitor.
       const admission = includesImmediate ? undefined : clockAdmission;
       visitClockOccurrences(repeat, expanded, cadenceAnchor, from, effectiveOrderedAt, courseEnd,
-        timeZone, effectiveLimit, dayFilter, enforceDayFilter, calendarDays, eventSourceDayEnd, (zoned, origins) =>
+        timeZone, effectiveLimit, dayFilter, enforceDayFilter, calendarDays, (zoned, origins) =>
           collectClockCandidate(zoned, timeZone, seen, results, effectiveLimit, admission, origins),
         structuralOpening, clockOrigin, calendarEligibility,
         (options as PhaseCountOptions).deferredCalendarAllowances,
@@ -7332,7 +7354,6 @@ function nextDueDosesSingle(
       to: courseEnd ?? undefined,
       orderedAt: effectiveOrderedAt,
       eligibleFrom: structuralOpening,
-      eventSourceDayEnd,
       calendarEligibility,
       deferredCalendarAllowances: (options as PhaseCountOptions).deferredCalendarAllowances,
       countedActualTimes: (options as PhaseCountOptions).countedActualTimes,
@@ -7365,8 +7386,7 @@ function nextDueDosesSingle(
         configured,
         enforceDayFilter ? dayFilter : undefined,
         undefined,
-        emit,
-        eventSourceDayEnd
+        emit
       );
     }
     if (clocks.length === 0) return [];
@@ -7439,8 +7459,7 @@ function derivePriorCountFromHistory(
   from: Date,
   timeZone: string,
   clockOrigin?: Date,
-  calendarEligibility?: (date: Date) => boolean,
-  eventSourceDayEnd?: Date
+  calendarEligibility?: (date: Date) => boolean
 ): number {
   if (from <= orderedAt) {
     return 0;
@@ -7474,7 +7493,7 @@ function derivePriorCountFromHistory(
   };
   const waking = generateWakingHoursIntervalSeries(timing, repeat, config, orderedAt,
     orderedAt, from, timeZone, normalizedCount ?? 100000, dayFilter,
-    enforceDayFilter, calendarDays, { clockOrigin, calendarEligibility, eventSourceDayEnd });
+    enforceDayFilter, calendarDays, { clockOrigin, calendarEligibility });
   if (waking) return waking.length;
   // The caller has already selected the later order/bounds origin, exactly
   // as future interval enumeration does. Earlier bounds cannot spend slots
@@ -7522,13 +7541,12 @@ function derivePriorCountFromHistory(
             expanded,
             calendarDays,
             false,
-            enforceDayFilter ? dayFilter : undefined,
-            undefined, undefined, eventSourceDayEnd
+            enforceDayFilter ? dayFilter : undefined
           ).length
         );
       }
       visitClockOccurrences(repeat, expanded, cadenceAnchor, orderedAt, orderedAt, from,
-        timeZone, normalizedCount ?? 1, dayFilter, enforceDayFilter, calendarDays, eventSourceDayEnd, at => {
+        timeZone, normalizedCount ?? 1, dayFilter, enforceDayFilter, calendarDays, at => {
           recordCandidate(at);
           return normalizedCount !== undefined && seen.size >= normalizedCount;
         }, undefined, clockOrigin, calendarEligibility);
@@ -7571,7 +7589,6 @@ function derivePriorCountFromHistory(
       to: from,
       orderedAt,
       calendarEligibility,
-      eventSourceDayEnd,
       limit: normalizedCount ?? 31 * 365,
       defaultClock: inferredLocalClock(orderedAt, timeZone),
       calendarDays,
@@ -7592,8 +7609,7 @@ function derivePriorCountFromHistory(
           clocks,
           calendarDays,
           configured,
-          enforceDayFilter ? dayFilter : undefined,
-          undefined, undefined, eventSourceDayEnd
+          enforceDayFilter ? dayFilter : undefined
         );
       if (count === 0) return generated.length;
       for (const candidate of generated) recordCandidate(candidate);
@@ -7795,8 +7811,7 @@ function generateFrequencyPerPeriodSeries<T extends Occurrence = string>(
   configuredClock = false,
   dayFilter?: Set<string>,
   calendarEligibility?: (at: Date, periodDays: number) => boolean,
-  emit?: FrequencyOccurrence<T>,
-  eventSourceDayEnd?: Date
+  emit?: FrequencyOccurrence<T>
 ): T[] {
   const frequency = positiveInteger(repeat.frequency);
   const period = positiveNumber(repeat.period);
@@ -7888,7 +7903,6 @@ function generateFrequencyPerPeriodSeries<T extends Occurrence = string>(
   while (
     results.length < effectiveLimit &&
     guard < maxCycles &&
-    (!eventSourceDayEnd || startOfLocalDay(cycleStart, timeZone) < eventSourceDayEnd) &&
     (!upperBound ||
       (earliestDayShift ? addLocalDays(cycleStart, earliestDayShift, timeZone) : cycleStart) < upperBound ||
       elapsedRange && cycleStart.getTime() + elapsedRange.low < upperBound.getTime())
@@ -7985,7 +7999,6 @@ function generateFrequencyPerPeriodSeries<T extends Occurrence = string>(
         (!shiftedClock && !elapsedEvent && (candidate < cycleStart || candidate >= cycleEnd)) ||
         (orderedAt && candidate < orderedAt) ||
         (upperBound && candidate >= upperBound) ||
-        (eventSourceDayEnd && !beforeEventSourceDayEnd(candidate, origin, eventSourceDayEnd, timeZone)) ||
         (dayFilter && !dayFilter.has(getLocalWeekday(candidate, timeZone))) ||
         !matchesCalendarDaySelection(candidate, calendarDays, timeZone) ||
         (calendarEligibility && !calendarEligibility(candidate, spanDays))
@@ -8122,7 +8135,6 @@ type DayFilteredPeriodSeriesOptions = {
   limit: number;
   defaultClock?: string;
   calendarDays?: CalendarDaySelection;
-  eventSourceDayEnd?: Date;
 };
 /**
  * Expands weekly/monthly/yearly day-filtered schedules into concrete dose timestamps.
@@ -8142,13 +8154,13 @@ type DayFilteredPeriodSeriesOptions = {
 function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions): string[] {
   const { recurrence: repeat, timeZone, dayFilter, anchorDay, from, to,
     orderedAt, eligibleFrom, calendarEligibility, deferredCalendarAllowances, countedActualTimes,
-    inferPast, defaultFrequency, limit, defaultClock, calendarDays, clockAdmission, eventSourceDayEnd } = options;
+    inferPast, defaultFrequency, limit, defaultClock, calendarDays, clockAdmission } = options;
   if (limit <= 0) return [];
   const results: string[] = [];
   const seen = new Set<string>();
   visitClockOccurrences(repeat, [{ time: defaultClock ?? "08:00:00", dayShift: 0 }],
     anchorDay, from, orderedAt ?? null, to, timeZone, limit, dayFilter,
-    dayFilter.size > 0, calendarDays, eventSourceDayEnd, at =>
+    dayFilter.size > 0, calendarDays, at =>
       collectClockCandidate(at, timeZone, seen, results, limit, clockAdmission),
     eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes, inferPast, defaultFrequency, clockAdmission);
   return results;
@@ -8201,7 +8213,7 @@ function visitClockOccurrences(
   repeat: CanonicalRecurrence, expanded: readonly ClockEntry[], cadenceAnchor: Date,
   from: Date, orderedAt: Date | null, courseEnd: Date | null | undefined,
   timeZone: string, effectiveLimit: number, dayFilter: Set<string>, enforceDayFilter: boolean,
-  calendarDays: CalendarDaySelection | undefined, eventSourceDayEnd: Date | undefined, emit: (at: Date, origins?: DueDoseOrigin[]) => boolean,
+  calendarDays: CalendarDaySelection | undefined, emit: (at: Date, origins?: DueDoseOrigin[]) => boolean,
   eligibleFrom?: Date, clockOrigin?: Date, calendarEligibility?: (date: Date) => boolean,
   deferredCalendarAllowances?: CalendarFrequencyAllowances,
   countedActualTimes?: ReadonlySet<number>, inferPast = true,
@@ -8215,10 +8227,6 @@ function visitClockOccurrences(
   const endTime = courseEnd?.getTime();
   const elapsedRange = clockOffsetRange(expanded);
   let currentDay = firstClockAnchorDay(from, expanded, timeZone, clockOrigin ?? orderedAt, elapsedRange);
-  // A source-day course end bounds civil source dates, even when an unshifted
-  // clock walk can otherwise reuse the query instant. Exact event-source and
-  // actual-time fences still decide whether each candidate is admitted.
-  if (eventSourceDayEnd) currentDay = startOfLocalDay(currentDay, timeZone);
   const firstShift = expanded[0].dayShift;
   // The existing weekday-series allowance also owns explicit clocks: frequency
   // counts administrations across the selected weekday/clock opportunities.
@@ -8316,7 +8324,7 @@ function visitClockOccurrences(
   // Shifted anchors can interlace adjacent source days. Keep their existing
   // chronological merge before either the period allowance or result limit.
   // A configured civil meal shift also needs occurrence-level origin merging:
-  // source-day admission happens below, before this existing queue coalesces ties.
+  // calendar eligibility is applied before this existing queue coalesces ties.
   const pending = firstShift !== expanded[expanded.length - 1].dayShift || elapsedRange?.differingOffsets ||
       capture && expanded.length > 1 && expanded.some(entry => entry.eventTime !== undefined)
     ? new ChronologicalQueue<{ at: number; date: Date; serial: number; allowance?: Set<number>; origins?: DueDoseOrigin[] }>() : undefined;
@@ -8362,13 +8370,11 @@ function visitClockOccurrences(
   } : undefined;
   let serial = 0;
   let iterations = 0;
-  const scanEnd = earlierDate(
-    courseEnd && elapsedRange ? new Date(courseEnd.getTime() - elapsedRange.low) : courseEnd ?? null,
-    eventSourceDayEnd ?? null);
+  const scanEnd = courseEnd && elapsedRange
+    ? new Date(courseEnd.getTime() - elapsedRange.low) : courseEnd;
   const maxIterations = calendarScanLimit(currentDay, scanEnd, effectiveLimit, repeat) + Math.max(0, -firstShift);
   while (
     iterations < maxIterations &&
-    (!eventSourceDayEnd || currentDay < eventSourceDayEnd) &&
     (endTime === undefined || (elapsedRange ? Math.min(
       (firstShift < 0 ? addLocalDays(currentDay, firstShift, timeZone) : currentDay).getTime(),
       currentDay.getTime() + elapsedRange.low
@@ -8407,8 +8413,7 @@ function visitClockOccurrences(
         resolved = [];
         for (const entry of expanded) {
           const date = resolveExpandedTime(currentDay, entry, timeZone);
-          if (date && (!eventSourceDayEnd ||
-              beforeEventSourceDayEnd(date, entry, eventSourceDayEnd, timeZone))) {
+          if (date) {
             resolved.push(date);
             if (entry.origins) selectedOrigins?.set(date, entry.origins);
           }
@@ -8417,8 +8422,7 @@ function visitClockOccurrences(
       }
       for (let index = 0; index < (resolved?.length ?? expanded.length); index++) {
         const zoned = resolved ? resolved[index] : resolveExpandedTime(currentDay, expanded[index], timeZone);
-        if (!zoned || !resolved && eventSourceDayEnd &&
-            !beforeEventSourceDayEnd(zoned, expanded[index], eventSourceDayEnd, timeZone)) continue;
+        if (!zoned) continue;
         const at = zoned.getTime();
         if (endTime !== undefined && at >= endTime) {
           // This branch already emits in order; only a queue may retain earlier events.
@@ -8485,8 +8489,7 @@ function countScheduleEvents(
   derivePriorCount = true,
   eligibleFrom?: Date,
   clockOrigin?: Date,
-  countedActualTimes?: ReadonlySet<number>,
-  eventSourceDayEnd?: Date
+  countedActualTimes?: ReadonlySet<number>
 ): number {
   const timing = dosage.schedule;
   const repeat = executionRecurrence(timing, config);
@@ -8506,7 +8509,7 @@ function countScheduleEvents(
   const calendarDays = resolveCalendarDaySelection(repeat, clockOrigin ?? baseTime, timeZone);
   const priorCount =
     derivePriorCount && normalizedCount !== undefined && orderedAt && from > orderedAt
-      ? derivePriorCountFromHistory(dosage, timing, repeat, config, orderedAt, from, timeZone, clockOrigin, undefined, eventSourceDayEnd)
+      ? derivePriorCountFromHistory(dosage, timing, repeat, config, orderedAt, from, timeZone, clockOrigin)
       : explicitPriorCount;
   const countLimit =
     normalizedCount === undefined
@@ -8581,14 +8584,13 @@ function countScheduleEvents(
             expanded,
             calendarDays,
             false,
-            enforceDayFilter ? dayFilter : undefined,
-            undefined, undefined, eventSourceDayEnd
+            enforceDayFilter ? dayFilter : undefined
           ).length
         );
       }
       if (count >= countLimit) return count;
       visitClockOccurrences(repeat, expanded, cadenceAnchor, from, orderedAt, to,
-        timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, eventSourceDayEnd, at => {
+        timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, at => {
           recordCandidate(at);
           return count >= countLimit;
         }, eligibleFrom, clockOrigin, undefined, undefined, countedActualTimes, !dosage.asNeeded);
@@ -8635,7 +8637,6 @@ function countScheduleEvents(
       to,
       orderedAt,
       eligibleFrom,
-      eventSourceDayEnd,
       countedActualTimes,
       inferPast: !dosage.asNeeded,
       limit: hardLimit,
@@ -8660,8 +8661,7 @@ function countScheduleEvents(
         clocks,
         calendarDays,
         configured,
-        enforceDayFilter ? dayFilter : undefined,
-        undefined, undefined, eventSourceDayEnd
+        enforceDayFilter ? dayFilter : undefined
       );
       if (count === 0) return generated.length;
       for (const at of generated) recordCandidate(new Date(at));
@@ -9723,17 +9723,7 @@ function calculateTotalUnitsSingle(
   const baseCandidate = effectiveOrderedAt ?? nominalBoundsStart ??
     (admissionDisplacement ? new Date(countFrom.getTime() - admissionDisplacement) : countFrom);
   const baseTime = nominalBoundsStart && nominalBoundsStart > baseCandidate ? nominalBoundsStart : baseCandidate;
-  const eventSourceDayEnd = repeat?.courseLengthReference === "event-source-day"
-    ? (options as PhaseCountOptions).eventSourceDayEnd ??
-      resolveRepeatDurationCapEnd(dosage, baseTime, timeZone) ?? undefined
-    : undefined;
-  if (eventSourceDayEnd && !(options as PhaseCountOptions).eventSourceDayEnd)
-    options = Object.assign({}, options, { eventSourceDayEnd });
-  const durationHorizon = eventSourceDayEnd
-    ? eventSourceDayHorizon(dosage.schedule, eventSourceDayEnd, config, timeZone)
-    : resolveRepeatDurationCapEnd(dosage, baseTime, timeZone);
-  endDay = minDate(endDay, durationHorizon && admissionDisplacement
-    ? new Date(durationHorizon.getTime() + admissionDisplacement) : durationHorizon);
+  endDay = minDate(endDay, resolveRepeatDurationCapEnd(dosage, baseTime, timeZone, undefined, admissionDisplacement));
   endDay = minDate(endDay, boundsPeriod.end);
   const needsFilteredEnumeration =
     dosage.conditionAllocationUnresolved ||
@@ -9855,7 +9845,7 @@ function calculateTotalUnitsSingle(
           100000,
           suppliedPriorCount,
           derivePriorCount,
-          true, undefined, undefined, false, eventSourceDayEnd
+          true, undefined, undefined, false
         )
       : undefined;
     // An unresolved one-time activity has no generated event history.
@@ -9878,8 +9868,7 @@ function calculateTotalUnitsSingle(
             (options as PhaseCountOptions).clockOrigin,
             (options as PhaseCountOptions).countedActualTimes ??
               (dosage.asNeeded && options.priorDoseTimes?.length ? new Set(options.priorDoseTimes.map(
-                value => coerceDate(value, "priorDoseTimes").getTime())) : undefined),
-            eventSourceDayEnd
+                value => coerceDate(value, "priorDoseTimes").getTime())) : undefined)
           );
   }
   if (countOnlyRange) {
@@ -10412,7 +10401,6 @@ function requireResolvedSuccessorSupplyWindow(
         ...options, from: member.eligibleFrom, orderedAt: member.recurrenceOrigin,
         priorCount: member.priorCount, countEligibilityStart: member.countEligibilityStart,
         eligibleFrom: member.allowanceStart, clockOrigin: member.clockOrigin,
-        eventSourceDayEnd: member.eventSourceDayEnd,
         candidateOnly: true, limit: 1
       };
       const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
@@ -10640,7 +10628,7 @@ function calculateCourseTotalUnits(
         schedule: { ...source.schedule, recurrence: { ...source.schedule?.recurrence,
           // Each collected window retains its original finite quota.
           count: undefined, countMax: undefined,
-          courseLength: undefined, courseLengthRange: undefined, courseLengthReference: undefined, calendarWindow: undefined } } };
+          courseLength: undefined, courseLengthRange: undefined, calendarWindow: undefined } } };
       const from = coerceDate(options.from, "from").getTime();
       const past: SupplyCapacityWindow[] = [], future: SupplyCapacityWindow[] = [];
       for (const window of plan.windows) {
@@ -10802,20 +10790,17 @@ function calculateCourseTotalUnits(
   const treatmentStart = anchored ? coerceDate(options.orderedAt!, "orderedAt") : queryStart;
   const entries: SupplyEntry[] = [];
   let assumedOpenTransition = false;
-  let unresolvedClippedTransition = false;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
   let plannedWindows = treatmentStepWindows(
     course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd);
-  let invariantCapacity: PlannedTreatmentStep | undefined;
+  let invariantCapacity: Pick<PlannedTreatmentStep, "index" | "stage" | "window"> | undefined;
   for (let planned = plannedWindows.next(); !planned.done || invariantCapacity;
       planned = invariantCapacity ? planned : plannedWindows.next()) {
     const { index, window } = invariantCapacity ?? (planned.value as PlannedTreatmentStep);
     invariantCapacity = undefined;
     let proveSuccessor: ReturnType<typeof requireResolvedSuccessorSupplyWindow>;
-    const clippedWithoutCompletion = !window.end && index + 1 < course.stages.length &&
-      window.administrations.some(member => member.endExclusive && !member.completion);
     if (!window.end && index + 1 < course.stages.length) {
-      if (!clippedWithoutCompletion) assumedOpenTransition = true;
+      assumedOpenTransition = true;
       // An unresolved finite infusion must not make its dependent successor
       // contribute an exact zero. Before its earliest possible completion,
       // however, the current stage's supply remains determinate.
@@ -10823,7 +10808,7 @@ function calculateCourseTotalUnits(
       let latestCompletion: Date | undefined;
       let unresolvedDuration = false;
       if (!window.dependencies?.pending) for (const member of window.administrations) {
-        let end = member.completion?.end, latest = end;
+        let end = member.endExclusive, latest = end;
         if (!end) {
           const memberOptions = member.priorCount === options.priorCount
             ? options : { ...options, priorCount: member.priorCount };
@@ -10934,7 +10919,6 @@ function calculateCourseTotalUnits(
       memberOptions.from = begin > queryStart ? begin : queryStart;
       memberOptions.orderedAt = member.recurrenceOrigin;
       memberOptions.clockOrigin = member.clockOrigin;
-      memberOptions.eventSourceDayEnd = member.eventSourceDayEnd;
       memberOptions.eligibleFrom = member.allowanceStart;
       memberOptions.priorCount = member.priorCount;
       memberOptions.roundToMultiple = undefined;
@@ -10961,8 +10945,6 @@ function calculateCourseTotalUnits(
       entries.push({ total, unit: measuredUnit.unit });
     }
     const successor = proveSuccessor?.();
-    if (clippedWithoutCompletion && !successor?.capacity && !successor?.resumeAfter)
-      unresolvedClippedTransition = true;
     if (successor?.capacity) invariantCapacity = { index: index + 1,
       stage: course.stages[index + 1], window: successor.capacity };
     if (successor?.resumeAfter) plannedWindows = treatmentStepWindows(
@@ -10978,10 +10960,6 @@ function calculateCourseTotalUnits(
   if (assumedOpenTransition)
     assumptions.push(
       "A stage without a stated cutover was continued through the requested calculation horizon."
-    );
-  if (unresolvedClippedTransition)
-    assumptions.push(
-      "The total includes only the available earlier doses. Later stages were not counted because their start depends on an uncertain course end."
     );
   if (assumptions.length) result.explanation = [result.explanation, ...assumptions].filter(Boolean).join(" ");
   return qualifyCourseSupply(course, result);
@@ -11284,7 +11262,7 @@ function successorIntervalStart(
         const from = new Date(nominalPredecessor.getTime() + 1);
         let first: Date | undefined;
         visitClockOccurrences(repeat, expanded, cadenceAnchor, from, nominalPredecessor, nominalCalendarEnd,
-          zone, 1, dayFilter, enforceDayFilter, resolveCalendarDaySelection(repeat, cadenceAnchor, zone), undefined, at => {
+          zone, 1, dayFilter, enforceDayFilter, resolveCalendarDaySelection(repeat, cadenceAnchor, zone), at => {
             first = at;
             return true;
           }, from, clockOrigin);
@@ -11299,7 +11277,6 @@ function successorIntervalStart(
     const candidateRepeat = { ...repeat };
     candidateRepeat.courseLength = undefined;
     candidateRepeat.courseLengthRange = undefined;
-    candidateRepeat.courseLengthReference = undefined;
     candidateRepeat.count = undefined;
     candidateRepeat.countMax = undefined;
     candidateRepeat.sharedCount = undefined;
@@ -11397,7 +11374,7 @@ interface FiniteAdministrationResult {
 }
 function finiteAdministrationCompletion(
   dosage: CanonicalAdministration,
-  window: Pick<ResolvedAdministrationWindow, "recurrenceOrigin" | "eligibleFrom" | "endExclusive" | "countEligibilityStart" | "clockOrigin" | "eventSourceDayEnd">,
+  window: Pick<ResolvedAdministrationWindow, "recurrenceOrigin" | "eligibleFrom" | "endExclusive" | "countEligibilityStart" | "clockOrigin">,
   options: NextDueDoseOptions,
   zone: string,
   purpose: "exact" | "earliest" | "latest" = "exact",
@@ -11409,7 +11386,7 @@ function finiteAdministrationCompletion(
   if (count === undefined) return undefined;
   const durationRange = purpose !== "exact" ? readOccurrenceDurationRange(repeat) : undefined;
   if (purpose !== "exact" && !durationRange) return undefined;
-  const { recurrenceOrigin: start, clockOrigin, eventSourceDayEnd, eligibleFrom, endExclusive, countEligibilityStart } = window;
+  const { recurrenceOrigin: start, clockOrigin, eligibleFrom, endExclusive, countEligibilityStart } = window;
   // The enclosing course has already supplied the predecessor/cycle context
   // and resolved this component's cadence origin. Count only this local
   // execution copy, rather than reopening it as an isolated persisted row.
@@ -11458,7 +11435,6 @@ function finiteAdministrationCompletion(
     eligibleFrom,
     orderedAt: start,
     clockOrigin,
-    eventSourceDayEnd,
     priorCount: undefined,
     limit: remaining,
     // The resolved window owns this gate. A positive delay alone is not a

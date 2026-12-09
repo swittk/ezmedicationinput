@@ -2110,8 +2110,6 @@ export interface CanonicalScheduleExpr {
   durationMax?: number;
   /** Preserve an authored duration range even when only one endpoint exists. */
   durationIsRange?: true;
-  /** Only the upper course horizon uses the event source day; actual openings remain binding. */
-  courseLengthReference?: "event-source-day";
   durationUnit?: FhirPeriodUnit;
   /** Unit of the upper duration endpoint when distinct from durationUnit. */
   durationMaxUnit?: FhirPeriodUnit;
