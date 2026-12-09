@@ -522,6 +522,8 @@ export const COURSE_CONTINUATION_MODIFIERS = setOf(source.courseContinuationModi
 export const PHASE_ADJUSTMENT_LEAD_SEQUENCES =
   source.phaseAdjustmentLeadSequences.map(parts => [...parts]);
 export const PHASE_ADDITION_LEAD_SEQUENCES = source.phaseAdditionLeadSequences;
+/** Additional-dose connectives select an independent measured Amount. */
+export const ADDITIONAL_DOSE_LEAD_SEQUENCES = source.additionalDoseLeadSequences;
 
 /** Lexically marked reference to clock/event anchors of a preceding phase. */
 export const TIMING_ANAPHORA_PHRASES =

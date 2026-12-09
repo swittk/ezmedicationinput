@@ -5725,9 +5725,28 @@ export function instructionActionLexicalCandidates(
       if (index > argumentStart &&
           (definition.semanticClass === "stop" || definition.argumentParserConfig?.medicationConditionEffect === "withhold") &&
           (ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) || LIST_SEPARATORS.has(key(parts[index - 1]))) &&
-          phaseAdjustmentAt(parts, index, end)) {
+          phaseAdjustmentAt(parts, index, end, options)) {
         end = index;
         break;
+      }
+      // The same additional-dose valence used by the chart closes a complete
+      // temporal complement before its independent Amount. Whole selected
+      // nominals above and unresolved Activity wording keep their own extent.
+      const addition = primaryAmount?.unit && activityRelationStart !== undefined &&
+          prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality
+        ? phaseAdjustmentAt(parts, index, end, options) : undefined;
+      if (addition?.kind === "add" && "additionalAmount" in addition &&
+          addition.boundaryStart > activityRelationStart! + 1) {
+        const relation = actionArgumentRelation(key(parts[activityRelationStart!]));
+        const nominalStart = activityRelationStart! + 1, nominalEnd = addition.boundaryStart;
+        const temporal = relationHasGrammarFeature(relation, "timeComplement") &&
+          (timeArgumentFromParts(parts, nominalStart, nominalEnd, sourceText, true, options, true, relation) ??
+            knownTemporalActivity(parts, nominalStart, nominalEnd, sourceText, options) ??
+            knownMealState(parts, nominalStart, nominalEnd, sourceText, options));
+        if (temporal) {
+          end = addition.boundaryStart;
+          break;
+        }
       }
       // An authored punctuation separator leaves a complete temporal daughter
       // outside the preceding affirmative Action; a conjunction can still

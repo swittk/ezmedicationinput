@@ -3008,6 +3008,9 @@
       "additional"
     ]
   ],
+  "additionalDoseLeadSequences": [
+    ["plus"]
+  ],
   "trailingPhaseRelationAdverbs": [
     "afterwards",
     "thereafter",
