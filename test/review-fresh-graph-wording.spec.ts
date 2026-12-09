@@ -12794,3 +12794,19 @@ describe("Main32172 selected shared prohibition wording", () => {
     expect(samples).toStrictEqual(savedSamples);
   });
 });
+
+describe("FULL6258152420 measured Time numeric boundaries", () => {
+  it("keeps a selected measured Time separate from a larger number or embedded word", async () => {
+    const { conditionWordingCoversTime } = await import("../src/instruction-action-locale-adapter");
+    const fixture = review625815Fixtures.find(value =>
+      value.id === "finding-measured-qualified-time-complete")!;
+    const selected = structuredClone(fixture.graph!.relations![0].conditionTiming!);
+    const before = structuredClone(selected);
+    for (const wording of [
+      "เวียนศีรษะ130 นาทีหลังอาหารเช้าพร้อมนม",
+      "เวียนศีรษะ0.30 นาทีหลังอาหารเช้าพร้อมนม",
+      "เวียนศีรษะx30 นาทีหลังอาหารเช้าพร้อมนม"
+    ]) expect(conditionWordingCoversTime(wording, selected, "th")).toBe(false);
+    expect(selected).toStrictEqual(before);
+  });
+});
