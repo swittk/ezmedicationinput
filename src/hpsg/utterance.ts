@@ -4,6 +4,7 @@ import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { generalEventOperandClosed } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
+import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
@@ -2871,13 +2872,26 @@ function closeUnresolvedClockTargets(value: HpsgUtterance): HpsgUtterance {
 
 /** Exact individual Amounts are distinct; an equal Amount needs an actual
  * selected Clock conflict. Headless Amount/Clock daughters retain that proof. */
+/** Compare only complete scalar daughters using the declared unit authority.
+ * Authored values and units remain on their original Amount/target carriers. */
+function sameScalarTargetDose(
+  target: NonNullable<SelectedCalendarTarget["dose"]>, dose: NonNullable<HpsgSynsem["head"]["dose"]>
+): boolean | undefined {
+  if (target.value === undefined || dose.value === undefined || !target.unit || !dose.unit ||
+      target.range || target.comparator || target.defaulted || dose.range || dose.comparator ||
+      dose.defaulted || dose.clinicalQuantity || dose.divisionCount !== undefined) return undefined;
+  const value = convertQuantityValue(target.value, target, dose);
+  return value === null ? undefined : sameConvertedQuantityValue(value, dose.value, target, dose);
+}
+
 function incompatibleQuantifiedTarget(target: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
   const { dose, schedule } = member.synsem.head, source = memberSigns.get(member)!;
   if (!dose || dose.attachmentClass === "procedure" || dose.defaulted || dose.range || dose.comparator ||
       dose.clinicalQuantity || dose.divisionCount !== undefined || member.choice || member.daughters?.length ||
-      member.allowance || !closed(source) || !doseSource(source) || dose.value === undefined ||
-      dose.unit !== target.dose!.unit) return false;
-  if (dose.value !== target.dose!.value) return true;
+      member.allowance || !closed(source) || !doseSource(source) || !target.dose) return false;
+  const sameDose = sameScalarTargetDose(target.dose, dose);
+  if (sameDose === undefined) return false;
+  if (!sameDose) return true;
   if ((!target.timeOfDay?.length && !target.clockRanges?.length) || !schedule?.timeOfDay?.length ||
       schedule.when?.length || schedule.activityTiming?.length || schedule.eventAlternatives?.length ||
       schedule.clockWindow || schedule.eventWindow || schedule.offset !== undefined ||
@@ -2957,9 +2971,12 @@ function eventCalendarTargetMatches(
   const dose = member.synsem.head.dose, site = member.synsem.valence.site;
   if (!dose || !schedule || target.hasUnconsumedSource || target.allocationUnresolved) return false;
   if (target.site && (!site || !selectsAnatomicalSite(target.site, site))) return false;
-  if (target.dose && (target.dose.unit && target.dose.unit !== dose.unit ||
-      target.dose.value !== undefined && target.dose.value !== dose.value ||
-      target.dose.range && !equalStructuredValues(target.dose.range, dose.range))) return false;
+  if (target.dose) {
+    const sameDose = sameScalarTargetDose(target.dose, dose);
+    if (sameDose === false || sameDose === undefined && (target.dose.unit && target.dose.unit !== dose.unit ||
+        target.dose.value !== undefined && target.dose.value !== dose.value ||
+        target.dose.range && !equalStructuredValues(target.dose.range, dose.range))) return false;
+  }
   if (target.quantifier === "both") return pair;
   if (target.timeOfDay?.length) return Boolean(schedule.timeOfDay?.length &&
     schedule.timeOfDay.every(clock => targetSelectsClock(target, clock)));
