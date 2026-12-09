@@ -5522,10 +5522,18 @@ interface NativeUtteranceConstraints {
   adjunct: boolean; terminal: boolean; terminalBody: boolean;
   frontedPendingRight: boolean;
 }
+/** Scalar daughters retain their Dose values through same-phase joins and
+ * headless Clock/Route extension. Timed fusion requires equal values, so an
+ * equal-value run bounds the width of any fused recipient in that fragment. */
+interface LiteralDoseRun {
+  first: number; last: number; prefix: number; suffix: number; widest: number;
+}
 interface UtteranceConstraint extends HpsgActiveConstraint {
   members: number;
   rankMode?: 4 | 5 | 6 | 7 | 12;
   actionCount?: number;
+  literalDoseRun?: LiteralDoseRun;
+  hasLiteralClock?: boolean;
   ownCore?: number;
   ownFull?: number;
   hasExternalRange?: boolean;
@@ -5534,6 +5542,17 @@ interface UtteranceConstraint extends HpsgActiveConstraint {
   identity?: number;
   pending?: HpsgUtterance["pending"];
   pendingIdentity?: number;
+}
+function joinedLiteralDoseRun(left: UtteranceConstraint, right: UtteranceConstraint): LiteralDoseRun | undefined {
+  const a = left.literalDoseRun, b = right.literalDoseRun;
+  if (!a || !b) return undefined;
+  const adjacent = a.last === b.first;
+  return {
+    first: a.first, last: b.last,
+    prefix: adjacent && a.prefix === left.members ? left.members + b.prefix : a.prefix,
+    suffix: adjacent && b.suffix === right.members ? right.members + a.suffix : b.suffix,
+    widest: Math.max(a.widest, b.widest, adjacent ? a.suffix + b.prefix : 0)
+  };
 }
 function featureMaskBound(active: HpsgActiveConstraint): number {
   const state = active as UtteranceConstraint;
@@ -6122,7 +6141,13 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       key: "native:" + identity, native: sign, nativeConstraints, identity, members: 1, rankMode,
       ownCore: own?.ownCore, ownFull: own?.ownFull, hasExternalRange: own?.external
     };
-    if (rankMode === 7) active.actionCount = s.valence.instructionActions?.length ?? 0;
+    if (rankMode === 7) {
+      active.actionCount = s.valence.instructionActions?.length ?? 0;
+      const value = s.head.dose?.value;
+      if (typeof value === "number" && Number.isFinite(value))
+        active.literalDoseRun = { first: value, last: value, prefix: 1, suffix: 1, widest: 1 };
+      active.hasLiteralClock = Boolean(s.head.schedule?.timeOfDay?.length);
+    }
     return active;
   },
   compose(context, leftInput, rightInput, _start, _split, end): UtteranceConstraint | undefined {
@@ -6136,36 +6161,52 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       ? left.ownFull + right.ownFull : undefined;
     const make = (pending?: HpsgUtterance["pending"], owner?: number,
       members = left.members, rankMode = left.rankMode,
-      actionCount = rankMode === 7 ? left.actionCount! + right.actionCount! : undefined): UtteranceConstraint => {
+      actionCount = rankMode === 7 ? left.actionCount! + right.actionCount! : undefined,
+      doseRun?: LiteralDoseRun, hasLiteralClock = false): UtteranceConstraint => {
       const ownKey = !hasExternalRange && ownCore !== undefined
         ? ":" + ownCore + (ownFull !== ownCore ? "/" + ownFull : "") : ":x";
       const key = (pending ? "p" + owner : "c") + ":" + members +
         (rankMode !== undefined ? ownKey + ":" + rankMode : "") +
-        (actionCount !== undefined ? ":a" + actionCount : "");
+        (actionCount !== undefined ? ":a" + actionCount : "") +
+        (rankMode === 7 ? doseRun
+          ? ":d" + doseRun.first + "/" + doseRun.last + "/" + doseRun.prefix + "/" +
+            doseRun.suffix + "/" + doseRun.widest + (hasLiteralClock ? ":h" : "")
+          : ":du" : "");
       const active: UtteranceConstraint = {
         key, pending, pendingIdentity: owner, members, rankMode, ownCore, ownFull, hasExternalRange
       };
       if (actionCount !== undefined) active.actionCount = actionCount;
+      if (rankMode === 7) {
+        active.literalDoseRun = doseRun;
+        active.hasLiteralClock = hasLiteralClock;
+      }
       return active;
     };
     if (a && b && selectedClauseAdjunct(a, b)) return undefined;
     if (bc?.terminal && end === context.limit && (!a || ac?.terminalBody))
-      return make(left.pending, left.pendingIdentity);
+      return make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
+        left.literalDoseRun, Boolean(left.hasLiteralClock));
     const connective = ac?.connective;
     if (!b && punctuationDelimitsSelectedLinker(connective, right.pending))
-      return make(right.pending, right.pendingIdentity, right.members, right.rankMode);
+      return make(right.pending, right.pendingIdentity, right.members, right.rankMode, undefined,
+        right.literalDoseRun, Boolean(right.hasLiteralClock));
     if (connective && (bc ? Boolean(bc.acceptsMarker &
         (8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
           connective.kind === "sequence" ? 4 : 0))) : !right.pending))
-      return make(connective, left.identity, right.members, right.rankMode);
+      return make(connective, left.identity, right.members, right.rankMode, undefined,
+        right.literalDoseRun, Boolean(right.hasLiteralClock));
     const leftAdministration = ac ? ac.administration : !left.pending;
     const rightAdministration = bc ? bc.administration : !right.pending;
     if (!b && right.pending && leftAdministration)
       return make(undefined, undefined, left.members + right.members,
-        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 12 : undefined);
+        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 12 : undefined,
+        undefined, right.pending.kind === "coordination" ? joinedLiteralDoseRun(left, right) : undefined,
+        Boolean(left.hasLiteralClock || right.hasLiteralClock));
     if (leftAdministration && rightAdministration &&
         (!ac || ac.independentlyTimedAmount) && (!bc || bc.independentlyTimedAmount) &&
         (a && b ? juxtaposed(a, b) : true))
+      // Juxtaposition can open an independent phase. Keep no same-phase
+      // recipient proof for this path.
       return make(undefined, undefined, left.members + right.members,
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 12 : undefined);
     const adjunct = !a && b ? b : a && !b ? a : b && leftAdministration &&
@@ -6176,12 +6217,19 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const nextPending = !a ? left.pending : undefined;
     const nextOwner = !a ? left.pendingIdentity : undefined;
     const body = !a ? left : !b ? right : left;
-    // A closed Action adjunct can distribute through actual member daughters.
-    // Joins add Action counts; extension allows every retained scalar member
-    // to receive this adjunct's existing frames through native unification.
+    const adjunctHead = adjunct.synsem.head, adjunctValence = adjunct.synsem.valence;
+    // In the certified same-phase fragment, an existing Clock prevents a
+    // Clock adjunct from distributing beyond its edge recipient. A fused
+    // recipient can contain at most the preserved equal-Dose run width.
+    const recipients = body.rankMode === 7 && body.literalDoseRun && body.hasLiteralClock &&
+      hasAnchors(adjunctHead.schedule) ? body.literalDoseRun.widest : body.members;
+    const preservesDose = !adjunctHead.method && !adjunctHead.dose &&
+      !adjunctValence.instructionActions?.length && !adjunctValence.instructionAmounts?.length;
     return make(nextPending, nextOwner, body.members, body.rankMode,
-      body.rankMode === 7 ? body.actionCount! + body.members *
-        (adjunct.synsem.valence.instructionActions?.length ?? 0) : undefined);
+      body.rankMode === 7 ? body.actionCount! + recipients *
+        (adjunctValence.instructionActions?.length ?? 0) : undefined,
+      preservesDose ? body.literalDoseRun : undefined,
+      preservesDose && Boolean(body.hasLiteralClock || adjunctHead.schedule?.timeOfDay?.length));
   }
 };
 
