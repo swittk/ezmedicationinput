@@ -1190,10 +1190,13 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       (durationRangeStarts ??= []).push(end);
     token.index = end;
     // This provider owns raw suffix recognition; shared readers consume only its extent.
+    const originalLower = token.original.toLowerCase();
+    const canonical = token.canonical ?? token.lower;
     for (const suffix of lexicalSource.clockSuffixSequences) {
-      if (index + suffix.length > normalized.length) continue;
+      if (index + suffix.length > normalized.length ||
+          originalLower !== suffix[0] && canonical !== suffix[0]) continue;
       let matched = true;
-      for (let offset = 0; offset < suffix.length; offset++) {
+      for (let offset = 1; offset < suffix.length; offset++) {
         const member = normalized[index + offset], part = suffix[offset];
         if (member.original.toLowerCase() !== part && (member.canonical ?? member.lower) !== part) {
           matched = false;
