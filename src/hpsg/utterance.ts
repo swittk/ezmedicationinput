@@ -15,7 +15,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeDisjunction, temporalArgument } from "./action-directives";
 import { selectClockDaughters, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
@@ -996,15 +996,9 @@ function inheritedTimeSchedule(
 function inheritedTimeOwner(synsem: HpsgSynsem): AdviceFrame | undefined {
   const binding = synsem.head.dose?.actionBinding, actions = synsem.valence.instructionActions;
   if (!binding || !actions?.length) return undefined;
-  const actual = binding.administration ?? binding.frame, origin = selectedActionOrigin(actual);
-  let owner: AdviceFrame | undefined;
-  // An exact selected binding wins over other readings of the same lexical head.
-  if (actions.indexOf(actual) >= 0) owner = actual;
-  else for (const action of actions) {
-    if (selectedActionOrigin(action) !== origin) continue;
-    if (owner && owner !== action) return undefined;
-    owner = action;
-  }
+  // Exact selected membership or an actual constructor predecessor identifies
+  // the current occurrence. A shared lexical origin is not an ownership proof.
+  const owner = selectedActionOccurrences(actions).current(binding.administration ?? binding.frame);
   if (!owner || !binding.preparation && owner.args.indexOf(binding.argument) < 0 ||
       synsem.head.method && !selectedActionOwnsMethod(owner, synsem.head.method)) return undefined;
   return owner;
@@ -1018,7 +1012,12 @@ function inheritSelectedTime(
   referenceRanges: readonly TextRange[]
 ): HpsgSynsem {
   const sourceOwner = inheritedTimeOwner(donor), owner = inheritedTimeOwner(target);
-  const sourceOrigin = sourceOwner && selectedActionOrigin(sourceOwner);
+  const sourceActions = donor.valence.instructionActions;
+  const sourceOccurrences = sourceActions?.length ? selectedActionOccurrences(sourceActions) : undefined;
+  // Ownerless Time carriers remain eligible (for example a headless Clock).
+  // An owned carrier must resolve to this donor's actual selected occurrence.
+  const ownsSourceTime = (candidate: AdviceFrame | undefined): boolean =>
+    !candidate || !!sourceOwner && sourceOccurrences?.current(candidate) === sourceOwner;
   const events: HpsgEventSelection[] = [], clocks: HpsgClockDaughter[] = [];
   const arguments_: AdviceArgument[] = [], seenArguments = new Set<AdviceArgument>();
   const addArgument = (argument: AdviceArgument) => {
@@ -1026,14 +1025,14 @@ function inheritSelectedTime(
   };
   for (const event of donor.cont.eventSelections ?? []) {
     if (event.representation !== "schedule" || !event.timing || !hasScheduleKeys(event.timing.schedule, keys) ||
-        event.owner && sourceOrigin && selectedActionOrigin(event.owner) !== sourceOrigin) continue;
+        !ownsSourceTime(event.owner)) continue;
     events.push(event);
     for (const argument of event.timing.arguments) addArgument(argument);
   }
   const sharesClock = keys.indexOf("timeOfDay") >= 0 || keys.indexOf("clockWindow") >= 0;
   if (sharesClock) for (const clock of donor.valence.temporal?.clocks ?? []) {
     if (clock.selectedScope !== "administration" ||
-        clock.owner && sourceOrigin && selectedActionOrigin(clock.owner) !== sourceOrigin) continue;
+        !ownsSourceTime(clock.owner)) continue;
     clocks.push(clock);
     for (const argument of clock.arguments ?? []) addArgument(argument);
   }
@@ -1084,7 +1083,7 @@ function inheritSelectedTime(
   for (const anchor of donor.valence.temporal?.eventAnchors ?? []) {
     if (keys.indexOf("when") < 0 && keys.indexOf("eventAlternatives") < 0 ||
         anchor.selectedScope === "procedure" ||
-        anchor.owner && sourceOrigin && selectedActionOrigin(anchor.owner) !== sourceOrigin) continue;
+        !ownsSourceTime(anchor.owner)) continue;
     if (!anchors) anchors = (target.valence.temporal?.eventAnchors ?? []).slice();
     anchors.push({ ...anchor, administration,
       ...(anchor.owner ? { owner: frame, selectedScope: "administration" as const } : {}) });
