@@ -756,6 +756,9 @@ function closeActivityDayAmountHead(
     quantity: { value: amount.value, unit: amount.unit }, span: range };
   const args = clocks.reduce((values, clock) => values.concat(clock.arguments!), [] as AdviceArgument[]);
   args.push(argument);
+  // A copied head relation must be licensed by this occurrence's actual arguments.
+  // Qualifiers owned only by the antecedent cannot govern its replacement Amount.
+  if (head.relation !== undefined && !args.some(value => value.relation === head.relation)) return undefined;
   const span = { start: head.span.start, end: Math.max(range.end, ...clocks.map(clock => clock.sourceRange.end)) };
   const frame = preserveSelectedActionOrigin(head, { ...head, args, span,
     sourceText: context.state.input.slice(span.start, span.end) });
