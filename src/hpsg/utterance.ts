@@ -4126,7 +4126,18 @@ function join(
   const adjustmentOrigin = connective.kind !== "alternative" && next.synsem.cont.regimenAdjustment &&
     next.synsem.head.dose && next.synsem.head.schedule?.phaseStartReference === "treatment-day-start" &&
     next.synsem.valence.temporal?.independentPhaseOrigin;
-  if ((pauseBoundary || followingCourse || adjustmentOrigin) && connective.kind !== "sequence") {
+  // An onset-only Amount continues a finite course from its own declared day.
+  // Its selected origin supplies the phase boundary; cadence and Time close
+  // through the ordinary sequence rules after later local adjuncts compose.
+  const nextSchedule = next.synsem.head.schedule, priorSchedule = prior.synsem.head.schedule;
+  const onsetContinuation = connective.kind === "coordination" && !connective.condition && amount &&
+    connective.sourceRange.end <= amount.start && next.synsem.valence.temporal?.independentPhaseOrigin &&
+    nextSchedule?.phaseStartReference === "treatment-day-start" &&
+    nextSchedule.treatmentStartOffsetDays !== undefined && !hasScheduleKeys(nextSchedule, CADENCE) &&
+    !hasAnchors(nextSchedule) && !hasScheduleKeys(nextSchedule, CONTINUATION_TIME) &&
+    priorSchedule && (priorSchedule.duration !== undefined || priorSchedule.durationMax !== undefined ||
+      priorSchedule.boundsEnd !== undefined);
+  if ((pauseBoundary || followingCourse || adjustmentOrigin || onsetContinuation) && connective.kind !== "sequence") {
     const source = connectiveSigns.get(connective);
     connective = Object.assign({}, connective, { kind: "sequence" as const });
     if (source) connectiveSigns.set(connective, source);
