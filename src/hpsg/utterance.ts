@@ -5341,7 +5341,7 @@ interface NativeUtteranceConstraints {
 }
 interface UtteranceConstraint extends HpsgActiveConstraint {
   members: number;
-  rankMode?: 5 | 12;
+  rankMode?: 4 | 5 | 12;
   ownCore?: number;
   ownFull?: number;
   hasExternalRange?: boolean;
@@ -5357,7 +5357,7 @@ function featureMaskBound(active: HpsgActiveConstraint): number {
   // Their finite boundary masks do not bound every recipient's features.
   if (state.rankMode === 12) return Infinity;
   // The elementary family admits only Dose, Route, Schedule, Site and clause kind.
-  return state.members * 5;
+  return state.members * (state.rankMode ?? 5);
 }
 function constraintOwnedSourceBound(active: HpsgActiveConstraint): number | undefined {
   const state = active as UtteranceConstraint;
@@ -5471,42 +5471,48 @@ function leafOwnedSourceBounds(
 /** Active readset: daughter category/closure, connector owner and boundary,
  * pending valence, member count and selected source bounds. Member interiors,
  * phase and scope stay on correlated edges and are checked by the native rule.
- * The elementary feature bound is five per member; the general bound is open.
+ * The elementary bound is four per member without a Site producer, else five.
+ * The general bound remains open.
  * Numeric feature envelopes do not constrain either transition or bound. */
-function isElementaryLexicalFamily(signs: readonly HpsgSign[]): boolean {
+function elementaryLexicalFeatureBound(signs: readonly HpsgSign[]): 4 | 5 | undefined {
+  let maximum: 4 | 5 = 4;
   for (const sign of signs) {
-    if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
+    if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return undefined;
     const { head, valence, cont, nonlocal } = sign.synsem;
+    // Within this certified family, Site composition only copies or merges
+    // actual Site daughters. Event recipient sharing requires a Method/Action,
+    // which the complete family check below excludes.
+    if (valence.site) maximum = 5;
     for (const key of Object.keys(head) as Array<keyof typeof head>) {
-      if (head[key] !== undefined && key !== "dose" && key !== "route" && key !== "schedule") return false;
+      if (head[key] !== undefined && key !== "dose" && key !== "route" && key !== "schedule") return undefined;
     }
     for (const key of Object.keys(valence) as Array<keyof typeof valence>) {
-      if (valence[key] !== undefined && key !== "site" && key !== "temporal") return false;
+      if (valence[key] !== undefined && key !== "site" && key !== "temporal") return undefined;
     }
     for (const key of Object.keys(cont) as Array<keyof typeof cont>) {
       if (cont[key] !== undefined && key !== "clauseKind" && key !== "coordinationMarker" &&
-          key !== "instructionRelationMarkers" && key !== "eventSyntax") return false;
+          key !== "instructionRelationMarkers" && key !== "eventSyntax") return undefined;
     }
     if (nonlocal?.scopeRequirements?.length || head.dose?.actionBinding || head.dose?.allocation ||
         valence.site?.coordination || valence.site?.lateralComplement || valence.site?.actionOwner || valence.site?.administrationOwner)
-      return false;
+      return undefined;
     // The Site-coordination schema can turn this marked fragment into a
     // three-field Site during a pending recipient extension.
-    if (valence.site && cont.coordinationMarker && !head.dose && !head.schedule) return false;
+    if (valence.site && cont.coordinationMarker && !head.dose && !head.schedule) return undefined;
     const schedule = head.schedule;
     // Fixed-clock meal qualification can add an instruction during composition.
-    // Those declared meal values require the general feature envelope.
+    // Those declared meal values require the general family bound.
     if (schedule?.when?.length) {
       for (const values of MEAL_TIMING_BY_RELATION.values())
         for (const value of values.values())
-          if (schedule.when.indexOf(value) >= 0) return false;
+          if (schedule.when.indexOf(value) >= 0) return undefined;
     }
     if (schedule?.repeatCycle || schedule?.calendarEvents?.length || schedule?.dayOfWeek?.length ||
         schedule?.dayOfMonth?.length || schedule?.boundsStart || schedule?.boundsEnd || schedule?.activityTiming?.length ||
         schedule?.eventAlternatives?.length || schedule?.cycleDayConstraint ||
-        schedule?.timingReference === "previous-weekday-complement") return false;
+        schedule?.timingReference === "previous-weekday-complement") return undefined;
   }
-  return true;
+  return maximum;
 }
 function utteranceMemberRankBound(_context: HpsgClauseContext, signs: readonly HpsgSign[]): number | undefined {
   let hasConnector = false;
@@ -5516,7 +5522,8 @@ function utteranceMemberRankBound(_context: HpsgClauseContext, signs: readonly H
   // Single-clause inputs without connectors cannot trigger multi-clause
   // utterance packing; avoid staging/order-recording overhead on ordinary EN/TH.
   if (!hasConnector) return undefined;
-  if (isElementaryLexicalFamily(signs)) return 5;
+  const elementaryBound = elementaryLexicalFeatureBound(signs);
+  if (elementaryBound !== undefined) return elementaryBound;
   // General clinical mode is sound whenever no non-utterance phrase rule can
   // consume an utterance-phrase sign (meal-pattern lexical utterances or
   // event-constituent before/after/without/activity-connector heads).
@@ -5553,7 +5560,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
   classify(context, sign, identity, rankFeatureLimit): UtteranceConstraint {
     const connective = marker(sign), isAdministration = administration(sign);
     const general = rankFeatureLimit === 12;
-    const rankMode = rankFeatureLimit === 5 || general ? rankFeatureLimit as 5 | 12 : undefined;
+    const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 12 : undefined;
     const s = sign.synsem;
     const frontedPendingRight = general && Boolean(
       frontedAdministrationInstruction(sign) ||
@@ -5621,12 +5628,12 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const rightAdministration = bc ? bc.administration : !right.pending;
     if (!b && right.pending && leftAdministration)
       return make(undefined, undefined, left.members + right.members,
-        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 5 | 12 : undefined);
+        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 12 : undefined);
     if (leftAdministration && rightAdministration &&
         (!ac || ac.independentlyTimedAmount) && (!bc || bc.independentlyTimedAmount) &&
         (a && b ? juxtaposed(a, b) : true))
       return make(undefined, undefined, left.members + right.members,
-        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 5 | 12 : undefined);
+        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 12 : undefined);
     const adjunct = !a && b ? b : a && !b ? a : b && leftAdministration &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;
