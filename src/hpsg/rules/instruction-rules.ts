@@ -2031,7 +2031,7 @@ function matchLicensedInstructionBody(
     // outside provisional Action. Only the non-opaque nominal path can inherit
     // that candidate's complement boundary; the opaque body keeps its own
     // ordinary clinical/connector boundaries below.
-    const selectedComplementEnd = !opaqueBody && firstBodyToken &&
+    const selectedComplementEnd = opaqueBody ? undefined : firstBodyToken &&
       selectedActionValenceAt(context, firstBodyToken.sourceStart, firstBodyToken.sourceEnd)?.complements
         .find(complement => complement.span?.start === firstBodyToken.sourceStart &&
           firstBodyToken.sourceEnd <= complement.span.end)?.span?.end;
