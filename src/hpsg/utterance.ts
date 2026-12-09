@@ -2915,8 +2915,12 @@ function fuseUnmeasuredProcedureMembers(
     valence: { ...b.valence, site: site.attachmentClass === "procedure" ? site : { ...site, attachmentClass: "procedure" } } });
   const selectedFirst = fronted ? memberSigns.get(scoped)! : first;
   const selectedSecond = fronted ? second : memberSigns.get(scoped)!;
-  const marked = combineSigns(connector, selectedSecond, context.deps, "hpsg.cx.utterance.marked-procedural-conjunct");
-  const selected = marked && combineSigns(selectedFirst, marked, context.deps, "hpsg.cx.utterance.procedural-conjunct");
+  const marked = fronted
+    ? combineSigns(selectedFirst, connector, context.deps, "hpsg.cx.utterance.marked-procedural-conjunct")
+    : combineSigns(connector, selectedSecond, context.deps, "hpsg.cx.utterance.marked-procedural-conjunct");
+  const selected = marked && (fronted
+    ? combineSigns(marked, selectedSecond, context.deps, "hpsg.cx.utterance.procedural-conjunct")
+    : combineSigns(selectedFirst, marked, context.deps, "hpsg.cx.utterance.procedural-conjunct"));
   if (!selected || !closed(selected) || selected.synsem.head.dose !== dose ||
       selectedActionAttachment(action, selected.synsem.head.dose, selected.synsem.head.method) !== "procedure" ||
       !selected.synsem.valence.instructionActions?.some(frame =>
