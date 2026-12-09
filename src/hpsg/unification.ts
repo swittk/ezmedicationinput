@@ -1,7 +1,7 @@
 import type { AdviceArgument } from "../types";
 import { composeAdministrationTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
-import { hasRecurringSchedule } from "./schedule-recurrence";
+import { hasRecurringTiming } from "./schedule-recurrence";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
@@ -4575,7 +4575,7 @@ function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): b
         synsem.head.method || synsem.head.dose || synsem.valence.instructionActions?.length) return false;
     // Maximum-only schedules carry constraints, not an occurrence position
     // or cadence; their existing constraint construction still owns admission.
-    return hasRecurringSchedule(synsem.head.schedule);
+    return hasRecurringTiming(synsem.head.schedule);
   }
   if (synsem.head.schedule && !marker.synsem.cont.coordinationMarker ||
       synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||

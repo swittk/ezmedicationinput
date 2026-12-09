@@ -6,9 +6,9 @@ export function hasEventScheduleAnchor(schedule: HpsgScheduleFeature | undefined
   return Boolean(schedule && (schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length));
 }
 
-/** Read the selected schedule directly; calendar restriction can ignore only
- * its derived weekday field without copying the native schedule. */
-export function hasRecurringSchedule(
+/** Cadence or selected occurrence positions. A named-cycle maximum with no
+ * authored days/start ordinal constrains treatment but does not locate it. */
+export function hasRecurringTiming(
   schedule: HpsgScheduleFeature | undefined, positionsRepeat = true, includeWeekdays = true
 ): boolean {
   return Boolean(schedule && (
@@ -21,9 +21,20 @@ export function hasRecurringSchedule(
     schedule.dayOfMonth?.length ||
     schedule.calendarEvents?.length && (positionsRepeat || schedule.calendarEvents.length !== 1) ||
     schedule.weekdayOrdinal !== undefined ||
-    schedule.cycleDayConstraint !== undefined ||
+    schedule.cycleDayConstraint?.days?.length ||
+    schedule.cycleDayConstraint?.startDay !== undefined ||
     schedule.repeatCycle !== undefined
   ));
+}
+
+/** General recurrence presence also retains a named-cycle constraint without
+ * local day positions. Keep this existing contract for recurrence consumers;
+ * temporal attachment uses the narrower timing predicate above. */
+export function hasRecurringSchedule(
+  schedule: HpsgScheduleFeature | undefined, positionsRepeat = true, includeWeekdays = true
+): boolean {
+  return hasRecurringTiming(schedule, positionsRepeat, includeWeekdays) ||
+    schedule?.cycleDayConstraint !== undefined;
 }
 
 /** A single dated clock locates an elapsed administration, including its
