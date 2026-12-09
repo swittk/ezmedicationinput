@@ -2143,7 +2143,16 @@ function withholdingCalendarDaughters(
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   const bind = (targetSign: HpsgSign, calendarSign: HpsgSign, target: HpsgSynsem, calendar: HpsgSynsem) => {
     const constraints = calendar.valence.temporal?.constraints;
-    if (!constraints?.length || !constraints.every(value => !value.owner && value.value.dayOfWeek?.length) ||
+    const adjunct = calendar.cont.clinicalAdjunct;
+    // A day-domain constituent can fill this selected withholding head's Time
+    // valence. An If/Unless predicate remains a condition, not a Time nominal.
+    const activityDay = adjunct?.calendarDayCondition && adjunct.localRanges.length === 1 &&
+      !adjunct.conditionTarget && !adjunct.withholding && !calendar.cont.guard &&
+      !calendar.valence.instructionCondition && !calendar.valence.instructionConditionAntecedents?.length &&
+      !calendar.head.schedule ? adjunct : undefined;
+    const weekdays = constraints?.length &&
+      constraints.every(value => !value.owner && value.value.dayOfWeek?.length);
+    if ((!weekdays && !activityDay) ||
         calendar.head.method || calendar.head.dose || calendar.valence.instructionActions?.length ||
         calendar.valence.site || calendar.valence.prn || calendar.cont.condition ||
         !(targetSign.span.end === calendarSign.span.start || calendarSign.span.end === targetSign.span.start))
@@ -2157,17 +2166,24 @@ function withholdingCalendarDaughters(
         !(action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end))) return undefined;
     const tokens = calendarSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
     if (!tokens.length) return undefined;
-    // The selected Calendar constraint owns its governor; an empty connector
-    // outside that constraint cannot extend the Action's authored envelope.
-    // The Time argument retains the weekday nominal's narrower source.
+    // Weekday constraints retain their narrower nominal and registered On
+    // relation. A day-domain daughter owns its complete governor and predicate
+    // extent, so its Time keeps that authored text without a second recognizer.
     let calendarStart = Infinity, calendarEnd = -Infinity, nominalStart = Infinity, nominalEnd = -Infinity;
-    for (const constraint of constraints) {
-      calendarStart = Math.min(calendarStart, constraint.sourceRange.start);
-      calendarEnd = Math.max(calendarEnd, constraint.sourceRange.end);
-      for (const range of constraint.value.sourceRanges ?? [constraint.sourceRange]) {
-        nominalStart = Math.min(nominalStart, range.start);
-        nominalEnd = Math.max(nominalEnd, range.end);
+    if (weekdays) {
+      for (const constraint of constraints!) {
+        calendarStart = Math.min(calendarStart, constraint.sourceRange.start);
+        calendarEnd = Math.max(calendarEnd, constraint.sourceRange.end);
+        for (const range of constraint.value.sourceRanges ?? [constraint.sourceRange]) {
+          nominalStart = Math.min(nominalStart, range.start);
+          nominalEnd = Math.max(nominalEnd, range.end);
+        }
       }
+    } else {
+      const range = activityDay!.localRanges[0];
+      if (tokens.some(token => token.sourceStart < range.start || range.end < token.sourceEnd)) return undefined;
+      calendarStart = nominalStart = range.start;
+      calendarEnd = nominalEnd = range.end;
     }
     const span = { start: nominalStart, end: nominalEnd };
     const existing = action.args.filter(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
@@ -2175,7 +2191,8 @@ function withholdingCalendarDaughters(
     // A partial weekday cannot discharge a longer authored Time complement.
     // The complete selected calendar reuses that exact argument identity.
     if (existing.some(argument => argument.span!.start < span.start || span.end < argument.span!.end)) return undefined;
-    const argument = existing[0] ?? { role: AdviceArgumentRole.Time, relation: AdviceRelation.On, span,
+    const argument = existing[0] ?? { role: AdviceArgumentRole.Time,
+      ...(weekdays ? { relation: AdviceRelation.On } : {}), span,
       text: context.sourceText?.(span.start, span.end) ??
         tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end).map(token => token.original).join(" ") };
     const source = { start: Math.min(action.span.start, calendarStart), end: Math.max(action.span.end, calendarEnd) };
@@ -2211,8 +2228,10 @@ function withholdingCalendarDaughters(
           selectedActionOrigin(value.frame) === selectedActionOrigin(frame) ? { ...value, frame } : value),
         instructions: target.valence.instructions?.map(value => value.frames
           ? { ...value, frames: value.frames.map(replace) } : value) } },
-      calendar: { ...calendar, cont: content, valence: { ...calendar.valence, temporal: { ...calendar.valence.temporal,
-        constraints: constraints.map(value => ({ ...value, owner: frame, selectedScope: "procedure" as const })) } } }
+      calendar: weekdays
+        ? { ...calendar, cont: content, valence: { ...calendar.valence, temporal: { ...calendar.valence.temporal,
+          constraints: constraints!.map(value => ({ ...value, owner: frame, selectedScope: "procedure" as const })) } } }
+        : { ...calendar, cont: content }
     };
   };
   const rightCalendar = bind(left, right, leftSynsem, rightSynsem);
@@ -4638,7 +4657,8 @@ function prepareComplexCombineDaughters(
   const wcLeft = recurringProcedure?.left ?? recLeft;
   const wcRight = recurringProcedure?.right ?? recRight;
   const withholdingCalendar = operation === "unify" &&
-      (wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length)
+      (wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length ||
+       wcLeft.cont.clinicalAdjunct?.calendarDayCondition || wcRight.cont.clinicalAdjunct?.calendarDayCondition)
     ? withholdingCalendarDaughters(left, right, wcLeft, wcRight, context)
     : undefined;
   let selectedLeft = withholdingCalendar?.left ?? wcLeft;
@@ -4685,6 +4705,8 @@ function prepareCombineDaughters(
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||
       ls.valence.temporal?.constraints?.length || rs.valence.temporal?.constraints?.length ||
+      ls.valence.instructionWithholding?.length && rs.cont.clinicalAdjunct?.calendarDayCondition ||
+      rs.valence.instructionWithholding?.length && ls.cont.clinicalAdjunct?.calendarDayCondition ||
       ls.valence.prn || rs.valence.prn ||
       (ls.cont.instructionRelationMarkers?.length || rs.cont.instructionRelationMarkers?.length) &&
         (ls.valence.temporal?.recurrenceRanges?.length || rs.valence.temporal?.recurrenceRanges?.length)) {
