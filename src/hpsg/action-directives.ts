@@ -66,6 +66,10 @@ export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
   if (!directives?.length || !actions?.length) return false;
   for (let i = 0; i < directives.length; i++) {
     const directive = directives[i];
+    // The selected head has declared a separate coordinator/opaque daughter.
+    // An unrelated prose row cannot discharge that actual local obligation.
+    if (directive.unresolvedCoordinationTail && !directive.unresolvedCoordinationTail.closed &&
+        actions.indexOf(directive.frame) >= 0) return true;
     const reqPol = directive.requiredPolarity;
     const isRecipient = directive.directObjectCategory === "recipient" && Boolean(directive.directObjectCoordinations?.length);
     if (!reqPol && !isRecipient) continue;

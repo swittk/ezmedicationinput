@@ -2257,18 +2257,21 @@ function matchLicensedInstructionBody(
         !boundedTemporalNominal && !unresolvedTail) {
       return [];
     }
-    return [
-      lexicalSign({
-        type: "instruction-sign",
-        rule: "hpsg.lex.instruction",
-        lexicalCategory: "instruction",
-        tokens: [...consumed, ...bodyTokens],
-        synsem: {
-          head: {},
-          valence: { instructions },
-          cont: { clauseKind: "administration" }
-        },
-        score: 8 + instructions.length
-      })
-    ];
+    const head = lexicalSign({
+      type: "instruction-sign",
+      rule: "hpsg.lex.instruction",
+      lexicalCategory: "instruction",
+      tokens: [...consumed, ...bodyTokens],
+      synsem: {
+        head: {},
+        valence: { instructions },
+        cont: { clauseKind: "administration" }
+      },
+      score: 8 + instructions.length
+    });
+    // A separately licensed modal head has the same actual tail valence as
+    // the procedural head. Preserve both lexical alternatives and close the
+    // opaque daughter through the existing coordinator construction.
+    const coordinated = opaqueCoordinationTail(context, head);
+    return coordinated ? [head, coordinated] : [head];
 }
