@@ -5797,8 +5797,11 @@ function viableClockContinuation(synsem: HpsgSynsem, inheritedMethod = false): b
     const targetIndex = scope.to - 1;
     const target = value.members[targetIndex], donor = value.members[scope.to];
     const first = target.synsem.head, second = donor.synsem.head;
+    // With one certified owner and a common Route, join inherits heads in
+    // right-member order. Two absent heads therefore stay equal when a
+    // preceding head arrives; no closed Method adjunct can select only one.
     if (!first.schedule?.timeOfDay?.length || !second.schedule?.timeOfDay?.length ||
-        (inheritedMethod ? !first.method || !second.method || !sharedCadenceHead(target, donor)
+        (inheritedMethod ? !sharedCadenceHead(target, donor)
           : first.method || second.method) || target.phase !== donor.phase ||
         hasScheduleKeys(first.schedule, CADENCE) || hasScheduleKeys(second.schedule, CADENCE) ||
         typeof first.dose?.value !== "number" || typeof second.dose?.value !== "number" ||
