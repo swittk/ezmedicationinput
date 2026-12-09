@@ -1417,3 +1417,481 @@ describe("FULL6250313744 fresh optional measurement wording", () => {
     expect(fixture).toStrictEqual(savedFixture);
   });
 });
+
+
+const review625031Fixtures = [
+{
+    "id": "measurement-label",
+    "finding": "I05",
+    "title": "I05 retains the typed threshold beside measurement label",
+    "case": "measurement",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:review625031-note",
+          "valueString": "retain the complete fresh selected source"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": "",
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review625031-note",
+              "valueString": "retain the complete fresh selected source"
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if low blood pressure",
+          "condition": {
+            "role": "condition",
+            "text": "low blood pressure",
+            "normalized": "low blood pressure",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP below 90 mmHg"
+            },
+            "i18n": {
+              "en": "low blood pressure",
+              "th": "ความดันโลหิตต่ำ"
+            },
+            "sourceId": "measurement-label",
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:review625031-note",
+                "valueString": "retain the complete fresh selected source"
+              }
+            ]
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review625031-note",
+              "valueString": "retain the complete fresh selected source"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "text": "SBP below 90 mmHg"
+    },
+    "expectedLabel": {
+      "en": "low blood pressure",
+      "th": "ความดันโลหิตต่ำ"
+    },
+    "completeMeasurement": false,
+    "unknownUnit": false
+  },
+{
+    "id": "measurement-complete",
+    "finding": "I05",
+    "title": "I05 retains the typed threshold beside measurement complete",
+    "case": "measurement",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:review625031-note",
+          "valueString": "retain the complete fresh selected source"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": "",
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review625031-note",
+              "valueString": "retain the complete fresh selected source"
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if low blood pressure",
+          "condition": {
+            "role": "condition",
+            "text": "low blood pressure",
+            "normalized": "low blood pressure",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP below 90 mmHg"
+            },
+            "i18n": {
+              "en": "SBP < 90 mmHg",
+              "th": "SBP < 90 mmHg"
+            },
+            "sourceId": "measurement-complete",
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:review625031-note",
+                "valueString": "retain the complete fresh selected source"
+              }
+            ]
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review625031-note",
+              "valueString": "retain the complete fresh selected source"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "text": "SBP below 90 mmHg"
+    },
+    "expectedLabel": {
+      "en": "SBP < 90 mmHg",
+      "th": "SBP < 90 mmHg"
+    },
+    "completeMeasurement": true,
+    "unknownUnit": false
+  },
+{
+    "id": "measurement-unknown-unit",
+    "finding": "I05",
+    "title": "I05 retains the typed threshold beside measurement unknown unit",
+    "case": "measurement",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:review625031-note",
+          "valueString": "retain the complete fresh selected source"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": "",
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review625031-note",
+              "valueString": "retain the complete fresh selected source"
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if low blood pressure",
+          "condition": {
+            "role": "condition",
+            "text": "low blood pressure",
+            "normalized": "low blood pressure",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "clinic-units",
+              "text": "SBP below 90 clinic-units"
+            },
+            "i18n": {
+              "en": "low blood pressure",
+              "th": "ความดันโลหิตต่ำ"
+            },
+            "sourceId": "measurement-unknown-unit",
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:review625031-note",
+                "valueString": "retain the complete fresh selected source"
+              }
+            ]
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review625031-note",
+              "valueString": "retain the complete fresh selected source"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "clinic-units",
+      "text": "SBP below 90 clinic-units"
+    },
+    "expectedLabel": {
+      "en": "low blood pressure",
+      "th": "ความดันโลหิตต่ำ"
+    },
+    "completeMeasurement": false,
+    "unknownUnit": true
+  }
+] as unknown as Review625031Fixture[];
+function review625031Provider(fixture: Review625031Fixture): () => void {
+  if (!fixture.weekdayProvider) return () => {};
+  const previous = review625031.getAdviceLocaleAdapter("en"), features = previous.medicationConditions!;
+  review625031.registerAdviceLocaleAdapter({ ...previous, medicationConditions: { ...features,
+    calendar: { ...features.calendar, weekdays: [...features.calendar.weekdays, {
+      day: fixture.weekdayProvider.day,
+      patterns: [new RegExp(fixture.weekdayProvider.pattern, fixture.weekdayProvider.flags)]
+    }] }
+  } });
+  return () => review625031.registerAdviceLocaleAdapter(previous);
+}
+describe("FULL6250313744 fresh graph semantics and complete wording", () => {
+  for (const fixture of review625031Fixtures) it(fixture.title, () => {
+    const savedFixture = structuredClone(fixture), restore = review625031Provider(fixture);
+    try {
+      for (const [formIndex, input] of review625031Views(fixture).entries()) {
+        const before = structuredClone(input), course = review625031.importCanonicalCourse(input);
+        const beforeCourse = structuredClone(course), member = course.stages[0].administrations[0];
+        const graph = member.syntax?.instructionGraph!;
+        const text = (locale: string) => review625031.formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const en = text("en"), th = text("th");
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        if (fixture.case === "time") {
+          const expected = fixture.graph!.actions[0].args.find(argument => argument.role === review625031.AdviceArgumentRole.Time)!;
+          const time = graph.actions.find(action => action.predicate.lemma === "call")!.args.find(argument => argument.role === review625031.AdviceArgumentRole.Time)!;
+          expect(time).toMatchObject({ text: expected.text, normalized: expected.normalized,
+            relation: review625031.AdviceRelation.Before, quantity: { value: 15, unit: "min" },
+            i18n: expected.i18n, sourceId: expected.sourceId, sourceExtensions: expected.sourceExtensions });
+          expect(en.toLowerCase()).toContain(fixture.expectedEn!);
+          expect(th).toContain(fixture.expectedTh!);
+          expect(en.match(/\b15\s+minutes\b/giu)).toHaveLength(1);
+          expect(th.match(/15\s*นาที/gu)).toHaveLength(1);
+          expect(th.split(fixture.expectedTh!)).toHaveLength(2);
+        } else if (fixture.case === "measurement") {
+          const condition = graph.relations![0].condition!;
+          expect("operator" in condition).toBe(false);
+          if ("operator" in condition) throw new Error("Expected this fixture's complete leaf condition");
+          expect(condition.measurement).toMatchObject(fixture.expectedMeasurement!);
+          expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
+          expect(condition.sourceExtensions).toContainEqual({ url: "urn:clinic:review625031-note", valueString: "retain the complete fresh selected source" });
+          // This non-negated relation retains its complete authored English wording.
+          expect(en).toContain("Call the clinic if low blood pressure.");
+          expect(th).toContain(fixture.expectedLabel!.th);
+          expect(th).toContain("SBP < 90 " + fixture.expectedMeasurement!.unit);
+          if (fixture.completeMeasurement) expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+          else expect(th).toContain(fixture.expectedMeasurement!.text);
+          if (fixture.unknownUnit) expect(review625031.hasUntranslatedText(input, "th")).toBe(true);
+        } else if (fixture.case === "aspect") {
+          const condition = graph.relations![0].condition!;
+          expect("operator" in condition).toBe(false);
+          if ("operator" in condition) throw new Error("Expected this fixture's selected aspect leaf");
+          expect(condition.aspect).toBe(fixture.expectedAspect!.valueCode);
+          if (fixture.annotated) expect(condition.sourceExtensions).toContainEqual(fixture.expectedAspect);
+          else expect(condition.sourceExtensions?.filter(field => field.url === "aspect") ?? []).toStrictEqual([]);
+          const encoded = build625031Condition(condition);
+          expect(encoded.extension?.filter(field => field.url === "aspect")).toStrictEqual([fixture.expectedAspect]);
+          expect(condition.sourceExtensions).toContainEqual({ url: "urn:clinic:review625031-note", valueString: "retain the complete fresh selected source" });
+        } else if (fixture.case === "weekday") {
+          expect(member.excludedWeekdays).toStrictEqual([review625031.FhirDayOfWeek.Monday]);
+          expect(graph.actions[0]).toMatchObject(fixture.graph!.actions[0]);
+          if (fixture.qualified) {
+            expect(en.toLowerCase()).toContain(fixture.graph!.sourceText.toLowerCase());
+            expect(th).toContain("before travel");
+          } else {
+            expect(en.toLowerCase()).not.toContain("hold");
+            expect(en).not.toContain("MoonClinic");
+          }
+        } else {
+          const action = graph.actions.find(value => value.predicate.lemma === "rinse")!;
+          expect(action.args).toMatchObject(fixture.graph!.actions[0].args);
+          expect(en.match(/(?<!\d)10(?!\d)/gu)).toHaveLength(1);
+          expect(th.match(/(?<!\d)10(?!\d)/gu)).toHaveLength(1);
+          if (fixture.labelled) {
+            expect(en).toContain("clinic rinse solution");
+            expect(th).toContain("น้ำยาล้างของคลินิก");
+            expect(th).toContain("10 มิลลิลิตร");
+          } else {
+            expect(en).toContain("10 mL of saline");
+            expect(th).toContain("10 mL of saline");
+          }
+        }
+        const options = fixture.query ?? { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+        const beforeOptions = structuredClone(options);
+        expect(review625031.nextDueDoses(input, options)).toStrictEqual(fixture.case === "weekday"
+          ? ["2027-01-05T08:00:00+00:00", "2027-01-06T08:00:00+00:00"]
+          : ["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+        expect(review625031.calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toStrictEqual(formIndex === 1
+          ? { totalUnits: fixture.case === "weekday" ? 1 : 2, unit: "tab" }
+          : { totalUnits: fixture.case === "weekday" ? 1 : 2, unit: "tab", quantityKind: "scheduled" });
+        expect(options).toStrictEqual(beforeOptions);
+        expect(input).toStrictEqual(before);
+        expect(course).toStrictEqual(beforeCourse);
+      }
+    } finally { restore(); }
+    expect(fixture).toStrictEqual(savedFixture);
+  });
+});
+
+
