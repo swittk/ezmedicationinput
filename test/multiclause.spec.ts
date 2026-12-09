@@ -3854,7 +3854,7 @@ describe("round36 clock positions and retained source directions", () => {
     "retains both predecessor administrations before NEXT: %s", timing => {
       const parsed = parseSig("Take 1 tablet " + timing + ", then 2 tablets the next morning");
       const second = timing.includes("evening") ? "18:00" : "20:00";
-      expect(parsed.meta.canonical.clauses[0].schedule?.count).toBeUndefined();
+      expect(parsed.meta.canonical.clauses[0].schedule?.count).toBe(2);
       expect(parsed.meta.canonical.clauses[1].schedule?.count).toBe(1);
       for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
         JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
