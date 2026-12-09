@@ -2112,6 +2112,10 @@ function scopeSynsem(
       // coordination, including its polarity and nominal selection obligations.
       instructionDirectives: mergeInstructionDirectives(outside?.valence.instructionDirectives,
         target.valence.instructionDirectives),
+      // Closing the predicate does not erase the selected target's connective.
+      // Its actual endpoints still license later shared directive composition.
+      instructionCoordinations: mergeInstructionCoordinations(outside?.valence.instructionCoordinations,
+        target.valence.instructionCoordinations),
       instructionSupports: supports.supports,
       instructionManners: target.valence.instructionManners,
       relativeInterval: target.valence.relativeInterval,
@@ -4238,6 +4242,86 @@ function scheduleRefinementSynsems(
   return { left: left.synsem, right: right.synsem, refined: false };
 }
 
+/** A terminal exception on a bare shared-negative member belongs to that
+ * actual directive domain. An independently authored directive remains local.
+ * Walk selected endpoints, not equal origins or neighboring source strings. */
+function sharedDirectiveConditionSynsem(
+  combined: HpsgSynsem, left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext
+): HpsgSynsem {
+  const actions = combined.valence.instructionActions;
+  const coordinations = combined.valence.instructionCoordinations;
+  const scopes = combined.cont.scopedAdministrations;
+  const antecedents = combined.valence.instructionConditionAntecedents;
+  if (!actions?.length || !coordinations?.length || !scopes?.length || !antecedents?.length) return combined;
+  const occurrences = selectedActionOccurrences(actions);
+  const directives = new Map<AdviceFrame, NonNullable<HpsgSynsem["valence"]["instructionDirectives"]>[number]>();
+  for (const directive of combined.valence.instructionDirectives ?? []) {
+    const frame = occurrences.current(directive.frame);
+    if (frame) directives.set(frame, directive);
+  }
+  const predecessors = new Map<AdviceFrame, AdviceFrame[]>();
+  for (const edge of coordinations) {
+    const from = occurrences.current(edge.left), to = occurrences.current(edge.right);
+    if (!from || !to || from.polarity !== AdvicePolarity.Negate ||
+        to.polarity !== AdvicePolarity.Negate || to.polaritySource !== "shared") continue;
+    const first = directives.get(from), second = directives.get(to);
+    if (!first || !second || second.explicit || first.dependent || second.dependent ||
+        first.complementRelation === AdviceRelation.Without || second.complementRelation === AdviceRelation.Without) continue;
+    const values = predecessors.get(to);
+    if (values) { if (values.indexOf(from) < 0) values.push(from); }
+    else predecessors.set(to, [from]);
+  }
+  if (!predecessors.size) return combined;
+  let result = combined;
+  for (const scope of scopes) {
+    const condition = scope.condition;
+    if (condition.relation !== AdviceRelation.Unless || condition.targetEnd > condition.sourceStart) continue;
+    const antecedent = antecedents.find(value => !value.alternative &&
+      value.relation === AdviceRelation.Unless && value.predicate === condition.predicate &&
+      value.sourceStart === condition.sourceStart && value.sourceEnd === condition.sourceEnd &&
+      value.targetStart === condition.targetStart && value.targetEnd === condition.targetEnd);
+    if (!antecedent) continue;
+    const members: AdviceFrame[] = [];
+    for (const frame of condition.frames) {
+      const current = occurrences.current(frame);
+      if (current) members.push(current);
+    }
+    if (members.length !== condition.frames.length || !members.length) continue;
+    const selected = new Set(members);
+    for (let index = 0; index < members.length; index++) {
+      for (const previous of predecessors.get(members[index]) ?? []) {
+        if (previous.span.end > condition.sourceStart || selected.has(previous)) continue;
+        selected.add(previous); members.push(previous);
+      }
+    }
+    if (selected.size === condition.frames.length) continue;
+    const frames = actions.filter(frame => selected.has(frame));
+    const targetStart = Math.min(condition.targetStart, ...frames.map(frame => frame.span.start));
+    const fullText = context.sourceText?.(targetStart, condition.sourceEnd) ??
+      left.tokens.concat(right.tokens).filter(token =>
+        targetStart <= token.sourceStart && token.sourceEnd <= condition.sourceEnd).map(token => token.original).join(" ");
+    const expanded = { ...condition, frames, targetStart, fullText };
+    const closed = { ...antecedent, frames, targetStart };
+    const predicate = CONDITION_PREDICATE_SIGNS.get(antecedent);
+    if (predicate) CONDITION_PREDICATE_SIGNS.set(closed, predicate);
+    const ownRows = result.valence.instructions?.filter(row => row.frames?.length && row.frames.every(frame => {
+      const current = occurrences.current(frame);
+      return Boolean(current && selected.has(current));
+    }));
+    const patientInstruction = result.valence.patientInstruction;
+    result = { ...result, valence: { ...result.valence,
+      instructionConditionAntecedents: result.valence.instructionConditionAntecedents?.map(value =>
+        value === antecedent ? closed : value),
+      instructions: scopedInstruction(expanded, result),
+      patientInstruction: patientInstruction?.text === condition.fullText
+        ? { ...patientInstruction, text: fullText } : patientInstruction
+    }, cont: { ...result.cont, scopedAdministrations: result.cont.scopedAdministrations?.map(value =>
+      value === scope ? { ...value, condition: expanded,
+        instructions: mergeInstructions(value.instructions, ownRows) } : value) } };
+  }
+  return result;
+}
+
 /** An explicit conjunction extends the actual fronted procedural target.
  * Either daughter can retain the coordinator; the selected predicate and
  * completed right target still discharge the ordinary condition valence. */
@@ -4245,9 +4329,10 @@ function actionCoordinationSynsem(
   left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
   const first = left.synsem, second = right.synsem;
-  const combined = unifySynsem({ ...first, cont: { ...first.cont, coordinationMarker: undefined } },
+  let combined = unifySynsem({ ...first, cont: { ...first.cont, coordinationMarker: undefined } },
     { ...second, cont: { ...second.cont, coordinationMarker: undefined } }, context);
   if (!combined) return undefined;
+  combined = sharedDirectiveConditionSynsem(combined, left, right, context);
   const marker = first.cont.coordinationMarker ?? second.cont.coordinationMarker;
   const rightFrames = second.valence.instructionActions;
   if (marker?.coordination !== "conjunction" || marker.implicit || !marker.sourceRange ||

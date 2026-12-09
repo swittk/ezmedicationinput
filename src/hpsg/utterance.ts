@@ -4133,10 +4133,27 @@ function withholdingContinuation(
   condition: HpsgInstructionConditionDaughter, members: readonly HpsgUtteranceMember[]
 ): boolean {
   const antecedent = condition.antecedent;
-  return Boolean(condition.clinicalCondition && antecedent?.frames.length &&
-    antecedent.frames.every(frame => frame.predicate.semanticClass === "withhold-administration") &&
-    members.every(item => equalStructuredValues(
-      item.synsem.cont.clinicalAdjunct?.condition, condition.clinicalCondition)));
+  if (!condition.clinicalCondition || !antecedent?.frames.length ||
+      !antecedent.frames.every(frame => frame.predicate.semanticClass === "withhold-administration")) return false;
+  for (const item of members) {
+    if (!ownsAntecedent(item, condition)) continue;
+    const actions = item.synsem.valence.instructionActions;
+    if (!actions?.length) continue;
+    const occurrences = selectedActionOccurrences(actions);
+    for (const scope of item.synsem.cont.scopedAdministrations ?? []) {
+      const selected = scope.condition, bound = selected.boundWithholdingActions;
+      if (!bound?.length || selected.predicate !== antecedent.predicate ||
+          selected.sourceStart !== antecedent.sourceStart || selected.sourceEnd !== antecedent.sourceEnd) continue;
+      // This selected consequent suppresses its own recipient. A separate
+      // administration can keep an independent predicate and coexist with the
+      // inverse consequent; it is not an exclusive branch of the withholding.
+      if (antecedent.frames.every(frame => {
+        const current = occurrences.current(frame);
+        return Boolean(current && bound.some(value => occurrences.current(value) === current));
+      })) return true;
+    }
+  }
+  return false;
 }
 /** Sharing this actual predicate does not transfer the recipient's local guard. */
 function localRangesOutsideSharedPredicate(original: HpsgSign, adjunct: HpsgSign): TextRange[] {
