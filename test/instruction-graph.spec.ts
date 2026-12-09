@@ -1218,9 +1218,12 @@ describe("unresolved procedural adjuncts remain conditional in patient text", ()
     const parsed = parseSig(source);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
     expect(parsed.fhir.timing?.repeat?.frequency).toBe(2);
-    expect(parsed.meta.canonical.clauses[0]?.patientInstruction).toContain("on dialysis days");
+    const graph = parsed.meta.canonical.clauses[0]?.instructionGraph;
+    expect(graph).toBeDefined();
+    const patientInstruction = realizeInstructionGraph(graph!, "en", { position: "post" });
+    expect(patientInstruction).toContain("on dialysis days");
     if (source.includes(";"))
-      expect(parsed.meta.canonical.clauses[0]?.patientInstruction).not.toContain("Take 1 tablet");
+      expect(patientInstruction).not.toContain("Take 1 tablet");
     const display = formatSig(parsed.fhir, "long", { locale: "en" });
     expect(display).toMatch(/(?:skip|hold|withhold(?: administration)?)(?: the)? morning dose on dialysis days/i);
     const directives = display.split(/[.!?]/u).filter(sentence =>
