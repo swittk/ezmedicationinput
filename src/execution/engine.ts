@@ -3794,8 +3794,12 @@ function treatmentStepWindow(
   if (!end) {
     const nextStart = nextStage?.start;
     // A predecessor-dependent start cannot prove its own predecessor's end.
-    if (nextStart && !isPreviousPhaseAnchor(nextStart.anchor))
+    if (nextStart && !isPreviousPhaseAnchor(nextStart.anchor)) {
       end = treatmentRelativeInstant(nextStart, anchor, timeZone, sourceClock);
+      // This authored cutover closes the phase without resolving an infusion
+      // duration or spending its finite count to establish the next start.
+      if (end) completionPending = false;
+    }
     else if (!nextStart && nextStage?.administrations.length === 1) {
       // A dated successor already owns an absolute boundary. It can close
       // this otherwise open execution window without inventing an authored
@@ -5515,8 +5519,7 @@ function chronologicalRepeatedEvents(
     const next = advance?.(cycleStart);
     if (advance && (!next || next <= cycleStart)) break;
     const nextOptions = advance ? advanceInitialStageCompletion(options, next!, course, cycleIndex) : options;
-    const nextOpening = (nextOptions as PhaseCountOptions).initialStageCompletion?.end;
-    const executionEnd = next && nextOpening && nextOpening > next ? nextOpening : next;
+    const executionEnd = next && repeatedCycleExecutionEnd(course, cycleIndex, next, zone, options, nextOptions);
     const sourceClock = repeatedCycleWallClock(calendar, firstClock, cycleStart, zone);
     scheduleTreatmentRelativeCourse(
       singleCycle,
@@ -5642,8 +5645,7 @@ function scheduleRepeatedCourse(
     const cycleEnd = advance(cycleStart);
     if (!cycleEnd || cycleEnd <= cycleStart) break;
     const nextOptions = advanceInitialStageCompletion(options, cycleEnd, course, guard);
-    const nextOpening = (nextOptions as PhaseCountOptions).initialStageCompletion?.end;
-    const executionEnd = nextOpening && nextOpening > cycleEnd ? nextOpening : cycleEnd;
+    const executionEnd = repeatedCycleExecutionEnd(course, guard, cycleEnd, timeZone, options, nextOptions);
     const sourceClock = repeatedCycleWallClock(calendarCycle, firstClock, cycleStart, timeZone);
     const actualStart = cycleLead ? new Date(cycleStart.getTime() + cycleLead) : cycleStart;
     const horizon = repeatedCourseHorizon(singleCycle, cycleStart, executionEnd, timeZone, sourceClock, options, guard);
@@ -6322,9 +6324,28 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
           advanceInitialStageCompletion } : options };
   });
 }
+/** The final local window owns its interval without resolving another prelude.
+ * Keep this execution fence separate from every accepted phase completion. */
+function repeatedCycleExecutionEnd(
+  course: CanonicalCourse, cycleIndex: number, nominalEnd: Date, timeZone: string,
+  options: NextDueDoseOptions, nextOptions: NextDueDoseOptions
+): Date {
+  let opening = (nextOptions as PhaseCountOptions).initialStageCompletion?.end;
+  const phase = options as PhaseCountOptions;
+  const initial = phase.initialStageCompletion;
+  if (initial && cycleIndex + 1 >= (positiveInteger(course.cycleCount) ?? Infinity)) {
+    const advance = durationStepper(course.cycleInterval, timeZone, initial.end,
+      "recurrence", initial.point ? undefined : phase.initialStageClock);
+    const end = advance?.(initial.end);
+    if (!end) throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
+      "The track window cannot advance by its authored cycle interval.");
+    opening = end;
+  }
+  return opening && opening > nominalEnd ? opening : nominalEnd;
+}
+
 /** Resolve a later prelude only when the current track owns another cycle.
- * The terminal cycle retains its existing fence; reopening a calendar-bounded
- * predecessor beyond that predecessor's end can invalidate a legitimate dose. */
+ * The final cycle uses its separately owned local execution fence. */
 function advanceInitialStageCompletion<T extends NextDueDoseOptions>(
   options: T, anchor: Date, course: CanonicalCourse, cycleIndex: number
 ): T {
@@ -10748,8 +10769,7 @@ function calculateCourseTotalUnits(
       const cycleEnd = cycleAdvance(cycleStart);
       if (!cycleEnd || cycleEnd <= cycleStart) break;
       const nextOptions = advanceInitialStageCompletion(options, cycleEnd, course, guard);
-      const nextOpening = (nextOptions as PhaseCountOptions).initialStageCompletion?.end;
-      const executionEnd = nextOpening && nextOpening > cycleEnd ? nextOpening : cycleEnd;
+      const executionEnd = repeatedCycleExecutionEnd(course, guard, cycleEnd, zone, options, nextOptions);
       const originalClock = repeatedCycleWallClock(calendarCycle, firstClock, cycleStart, zone);
       const horizon = repeatedCourseHorizon(singleCycle, cycleStart, executionEnd, zone, originalClock, options, guard);
       const actualStart = cycleLead ? new Date(cycleStart.getTime() + cycleLead) : cycleStart;
