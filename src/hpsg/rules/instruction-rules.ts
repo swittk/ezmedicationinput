@@ -1731,6 +1731,33 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+/** A complete Course after an actual separator can own the sole duration
+ * also proposed by a lexical action. The action alternative stays unchanged. */
+function opaqueDirectiveCourseTail(
+  context: HpsgClauseContext, frame: AdviceFrame, headTokens: Token[]
+): boolean {
+  const argument = frame.args[0];
+  if (frame.args.length !== 1 || argument.role !== AdviceArgumentRole.Duration ||
+      argument.relation !== AdviceRelation.For || frame.relation !== argument.relation ||
+      argument.relationAlternatives?.length || !argument.span || !argument.quantity ||
+      argument.quantity.range || argument.quantity.comparator) return false;
+  for (const separator of OPAQUE_COORDINATION_RULE.match(context, headTokens[headTokens.length - 1].index + 1)) {
+    const marker = separator.synsem.cont.coordinationMarker;
+    if (!marker?.implicit || marker.coordination !== "conjunction" ||
+        !separator.tokens.every(token => LIST_SEPARATORS.has(normalizeTokenLower(token)))) continue;
+    const course = durationNominalAt(context.tokens, separator.span.end, context.limit);
+    const schedule = course?.synsem.head.schedule;
+    const durations = course?.synsem.valence.temporal?.durations;
+    const duration = durations?.length === 1 ? durations[0] : undefined;
+    if (course && schedule && duration?.relation === argument.relation &&
+        duration.sourceRange.start === argument.span.start && duration.sourceRange.end === argument.span.end &&
+        argument.span.end === frame.span.end && schedule.duration === argument.quantity.value &&
+        schedule.durationUnit === argument.quantity.unit && schedule.durationMax === undefined &&
+        !course.tokens.some(token => context.state.consumed.has(token.index))) return true;
+  }
+  return false;
+}
+
 /** A registered coordinator and complete bare head can remain members of
  * an unresolved negative directive. They do not acquire affirmative force. */
 function opaqueDirectiveListTail(context: HpsgClauseContext, start: number): Token[] | undefined {
@@ -1738,16 +1765,20 @@ function opaqueDirectiveListTail(context: HpsgClauseContext, start: number): Tok
     if (!marker.synsem.cont.coordinationMarker) continue;
     const token = context.tokens[marker.span.end];
     if (!token) continue;
-    const frame = getProceduralFrames(context).find(value => value.span.start === token.sourceStart &&
-      !value.args.length && !value.modality && value.polarity !== AdvicePolarity.Negate);
-    const directive = frame && intrinsicActionDirective(frame);
-    if (!frame || !directive || directive.explicit || directive.dependent ||
-        directive.head.start !== frame.span.start || directive.head.end !== frame.span.end) continue;
-    const headTokens = frameTokens(context, frame);
-    if (!headTokens.length || headTokens[0].index !== marker.span.end ||
-        headTokens[headTokens.length - 1].sourceEnd !== frame.span.end ||
-        headTokens.some(value => context.state.consumed.has(value.index))) continue;
-    return marker.tokens.concat(headTokens);
+    for (const frame of getProceduralFrames(context)) {
+      if (frame.span.start !== token.sourceStart || frame.modality ||
+          frame.polarity === AdvicePolarity.Negate) continue;
+      const directive = intrinsicActionDirective(frame);
+      if (!directive || directive.explicit || directive.dependent ||
+          directive.head.start !== frame.span.start) continue;
+      const headTokens = frameTokens(context, frame).filter(value => value.sourceEnd <= directive.head.end);
+      if (!headTokens.length || headTokens[0].index !== marker.span.end ||
+          headTokens[headTokens.length - 1].sourceEnd !== directive.head.end ||
+          headTokens.some(value => context.state.consumed.has(value.index))) continue;
+      if (frame.args.length ? !opaqueDirectiveCourseTail(context, frame, headTokens) :
+          directive.head.end !== frame.span.end) continue;
+      return marker.tokens.concat(headTokens);
+    }
   }
   return undefined;
 }
