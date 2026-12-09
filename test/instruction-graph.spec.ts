@@ -15008,7 +15008,10 @@ describe("order-independent authored composite coverage", () => {
 describe("opaque warning endpoints before independent coordination", () => {
   it.each([
     { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", link: ", and ", next: "wash hands", action: "wash", condition: false },
-    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery", link: ", and ", next: "call clinic if rash develops", action: "call", condition: true },
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery", link: ", and ", next: "call clinic if rash develops", action: "call", condition: true,
+      knownProhibitions: ["drive", "drink"], opaque: "or operate machinery",
+      labels: { en: ["Do not drive", "Avoid alcoholic drinks", "Do not operate machinery", "Call clinic if rash develops"],
+        th: ["ห้ามขับรถ", "หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์", "ห้ามoperate machinery", "โทรติดต่อคลินิกถ้ามีผื่น"] } },
     { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", link: "; ", next: "wash hands", action: "wash", condition: false },
     { dose: "รับประทาน 1 เม็ด วันละครั้ง", warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักรถ้าเวียนศีรษะ", link: ", และ", next: "ล้างมือ", action: "wash", condition: false }
   ])("retains the complete warning but excludes the independent delimiter: $warning / $link / $next", fixture => {
@@ -15021,15 +15024,41 @@ describe("opaque warning endpoints before independent coordination", () => {
       expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[0].asNeeded).toBeUndefined();
       const graph = members[0].syntax!.instructionGraph!;
-      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
-      expect(graph.actions.map(action => action.predicate.lemma)).toEqual([fixture.action]);
-      expect(graph.actions[0].polarity).not.toBe(AdvicePolarity.Negate);
+      if ("knownProhibitions" in fixture) {
+        // Known prohibitions retain their selected Actions. Only the unproved
+        // command stays uncoded; the separately delimited Call owns its IF.
+        expect(graph.actions.map(action => action.predicate.lemma))
+          .toEqual([...fixture.knownProhibitions, fixture.action]);
+        expect(graph.actions.slice(0, fixture.knownProhibitions.length)
+          .every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+        const call = graph.actions[fixture.knownProhibitions.length];
+        expect(call.polarity).not.toBe(AdvicePolarity.Negate);
+        expect(source.slice(call.span.start, call.span.end)).toBe("call clinic");
+        const opaque = members[0].syntax!.additionalInstructions?.filter(row =>
+          !(row.frames?.length) && row.text === fixture.opaque);
+        expect(opaque).toHaveLength(1);
+        expect(opaque![0].coding).toBeUndefined();
+        expect(opaque![0].codings?.length ?? 0).toBe(0);
+        const conditions = graph.relations?.filter(relation => relation.kind === "if") ?? [];
+        expect(conditions).toHaveLength(1);
+        expect(conditions[0]).toMatchObject({ toActionIndex: fixture.knownProhibitions.length,
+          text: "if rash develops", condition: { text: "rash develops", coding: { code: "271807003" } } });
+        expect(source.slice(conditions[0].span!.start, conditions[0].span!.end)).toBe("if rash develops");
+        expect(projectCanonicalCourse(course).fhir[0].additionalInstruction?.filter(row =>
+          row.text === fixture.opaque)).toHaveLength(1);
+      } else {
+        expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
+        expect(graph.actions.map(action => action.predicate.lemma)).toEqual([fixture.action]);
+        expect(graph.actions[0].polarity).not.toBe(AdvicePolarity.Negate);
+        expect(projectCanonicalCourse(course).fhir[0].additionalInstruction?.filter(row =>
+          row.text?.replace(/[.!?]+$/u, "") === fixture.warning)).toHaveLength(1);
+      }
       expect(Boolean(graph.relations?.some(relation => relation.kind === "if"))).toBe(fixture.condition);
-      expect(projectCanonicalCourse(course).fhir[0].additionalInstruction?.filter(row =>
-        row.text?.replace(/[.!?]+$/u, "") === fixture.warning)).toHaveLength(1);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(preview.split(fixture.warning)).toHaveLength(2);
+        if ("labels" in fixture) {
+          for (const label of fixture.labels[locale as "en" | "th"]) expect(preview.split(label)).toHaveLength(2);
+        } else expect(preview.split(fixture.warning)).toHaveLength(2);
         expect(preview).not.toMatch(/,\.|\band;/i);
       }
       const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
