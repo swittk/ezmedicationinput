@@ -1590,6 +1590,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       consumed.push(separator);
       cursor += 1;
     }
+    const opaqueDirective = opaqueNegativeDirective(context, cursor, consumed);
+    if (opaqueDirective) return [opaqueDirective];
     const sequenceLead = context.tokens[cursor];
     // A separator and an available action head are distinct daughters. A course
     // head whose medication complement is incomplete must keep the whole opaque
@@ -1702,6 +1704,41 @@ function opaqueDirectiveListTail(context: HpsgClauseContext, start: number): Tok
         headTokens[headTokens.length - 1].sourceEnd !== frame.span.end ||
         headTokens.some(value => context.state.consumed.has(value.index))) continue;
     return marker.tokens.concat(headTokens);
+  }
+  return undefined;
+}
+
+/** An unresolved head under an actual negative prefix retains its complete
+ * coordinated wording. A typed suffix cannot invent the unknown predicate. */
+function opaqueNegativeDirective(
+  context: HpsgClauseContext, start: number, separators: Token[]
+): HpsgSign | undefined {
+  for (const prefix of ACTION_COORDINATED_DIRECTIVE_PREFIXES) {
+    if (prefix.requiresCoordination || prefix.complement || prefix.polarity !== AdvicePolarity.Negate ||
+        !prefix.parts.every((part, index) => normalizeTokenLower(context.tokens[start + index]) === part)) continue;
+    const unknown = start + prefix.parts.length, token = context.tokens[unknown];
+    if (!token || !opaqueNominalWord(context, unknown) || actionMatchAt(context.tokens, unknown, context.options) ||
+        resolveMedicationInstructionConcept(normalizeTokenLower(token), context.options)) continue;
+    const head = tokensAvailable(context, start, prefix.parts.length + 1);
+    if (!head) continue;
+    let end = unknown + 1, tail = opaqueDirectiveListTail(context, end);
+    if (!tail) continue;
+    const tokens = head.slice();
+    do {
+      tokens.push(...tail);
+      end = tail[tail.length - 1].index + 1;
+      tail = opaqueDirectiveListTail(context, end);
+    } while (tail);
+    const range = rangeFromTokens(tokens)!;
+    const text = context.state.input.slice(range.start, range.end);
+    const nominal = context.state.input.slice(token.sourceStart, range.end);
+    if (resolveMedicationInstructionConcept(nominal, context.options) ||
+        resolveMedicationInstructionConcept(context.tokens.slice(unknown, end).map(normalizeTokenLower).join(" "), context.options)) continue;
+    const instruction: CanonicalAdditionalInstructionExpr = { text, frames: [], attachment: "administration",
+      evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction", spans: [{ ...range, text }] }] };
+    return lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+      tokens: separators.concat(tokens), synsem: { head: {}, valence: { instructions: [instruction] },
+        cont: { clauseKind: "administration" } }, score: 9 });
   }
   return undefined;
 }
