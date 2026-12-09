@@ -924,7 +924,7 @@ function makeMother(
     value = closeDelayedRecipientTransitions(value, context);
     value = closeOrderedAdministrationPoints(value, context);
     value = closeIncompatibleEventTargets(value);
-    value = closeAmbiguousClockTargets(value);
+    value = closeUnresolvedClockTargets(value);
     value = closeIncompatibleQuantifiedTargets(value);
     if (consumedCount === context.limit) value = closeRelativePointDaughters(value);
   }
@@ -2663,9 +2663,12 @@ function singleClockTargetDomain(target: SelectedCalendarTarget): boolean {
   return false;
 }
 
-/** A singular daypart with several actual Clock candidates remains advice.
- * Its unresolved reference is not an allocation of this Amount to one of them. */
-function closeAmbiguousClockTargets(value: HpsgUtterance): HpsgUtterance {
+/** A singular daypart reference needs one compatible actual Clock recipient.
+ * A complete selected Clock domain proves either no recipient or an ambiguous
+ * reference. Neither case allocates this Amount to that nominal. Keep the
+ * authored target, condition and advice; incomplete temporal evidence and true
+ * Site/Amount allocation remain unresolved in their existing owners. */
+function closeUnresolvedClockTargets(value: HpsgUtterance): HpsgUtterance {
   if (value.pending) return value;
   let members: HpsgUtteranceMember[] | undefined;
   for (const scope of value.adjuncts ?? []) {
@@ -2684,19 +2687,28 @@ function closeAmbiguousClockTargets(value: HpsgUtterance): HpsgUtterance {
     for (let index = scope.from; index <= scope.to; index++) {
       const item = (members ?? value.members)[index], prior = item.synsem.cont.clinicalAdjunct;
       const pending = prior?.conditionTarget, schedule = item.synsem.head.schedule;
-      if (!item.synsem.head.dose || item.choice || !prior || !pending?.allocationUnresolved ||
-          !schedule?.timeOfDay?.length) continue;
+      if (!item.synsem.head.dose || item.synsem.head.dose.attachmentClass === "procedure" ||
+          item.choice || !prior || !pending?.allocationUnresolved || !closed(memberSigns.get(item)!) ||
+          !schedule?.timeOfDay?.length || schedule.when?.length || schedule.activityTiming?.length ||
+          schedule.eventAlternatives?.length || schedule.clockWindow || schedule.eventWindow ||
+          schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) continue;
       const { allocationUnresolved, condition, ...reference } = pending;
       if (!equalStructuredValues(reference, target) || !equalStructuredValues(condition, clinical.condition)) continue;
+      // The schedule alone cannot prove that a missing match is incompatible.
+      // Every stated Clock must retain its selected daughter and actual Time
+      // argument, including when a former member supplied this recipient view.
       const clocks: string[] = [];
       for (const daughter of item.synsem.valence.temporal?.clocks ?? []) {
         if (daughter.selectedScope !== "administration") continue;
-        for (const clock of daughter.values) if (targetSelectsClock(target, clock) &&
-            schedule.timeOfDay.indexOf(clock) >= 0 && clocks.indexOf(clock) < 0 &&
-            daughter.arguments?.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized === clock))
+        for (const clock of daughter.values) if (schedule.timeOfDay.indexOf(clock) >= 0 &&
+            clocks.indexOf(clock) < 0 && daughter.arguments?.some(argument =>
+              argument.role === AdviceArgumentRole.Time && argument.normalized === clock))
           clocks.push(clock);
       }
-      if (clocks.length < 2) continue;
+      if (!schedule.timeOfDay.every(clock => clocks.indexOf(clock) >= 0)) continue;
+      let recipients = 0;
+      for (const clock of clocks) if (targetSelectsClock(target, clock)) recipients++;
+      if (recipients === 1) continue;
       members ??= value.members.slice();
       members[index] = changedMember(item, { ...item.synsem, cont: { ...item.synsem.cont,
         clinicalAdjunct: { ...prior, conditionTarget: { ...reference, condition } } } });
