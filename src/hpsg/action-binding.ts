@@ -1,4 +1,5 @@
 import { equalStructuredValues } from "../stable-structure";
+import { realizeSelectedInstructionAction } from "../instruction-graph";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
@@ -2013,7 +2014,18 @@ function completeBoundEvent(
     sourceText: event.sourceText
   };
   preserveSelectedActionOrigin(frame, local);
-  return { ...event, instruction: { ...instruction, frames: [local] }, owner: frame };
+  // A bare governed Material starts with a provisional administration row.
+  // Once the actual procedure selects it, the same local Action view supplies
+  // its fallback wording; authored, coded and localized rows retain authority.
+  const provisionalTake = !instruction.coding && !instruction.i18n && original &&
+    original.force === AdviceForce.Instruction && original.authoredOccurrenceId === undefined &&
+    original.predicate.lemma === "take" && original.predicate.semanticClass === "administration" &&
+    intrinsicActionDirective(original) === undefined && intrinsicActionDirective(frame) !== undefined &&
+    frame.predicate.lemma !== "take" && frame.predicate.semanticClass !== "administration" &&
+    event.arguments.every(argument => argument.role === AdviceArgumentRole.Substance ||
+      argument.role === AdviceArgumentRole.Material);
+  const text = provisionalTake ? realizeSelectedInstructionAction(local, "en") || instruction.text : instruction.text;
+  return { ...event, instruction: { ...instruction, text, frames: [local] }, owner: frame };
 }
 
 function bindEvent(
