@@ -401,8 +401,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
     // Replace only this constructor's own lexical row. The unknown nominal
     // stays in the Action argument; it has no independent directive wording.
     instructions = instructions?.map(row => row.frames?.length === 1 && row.frames[0] === frame
-      ? { ...selectAdditionalInstructionFromFrames(frame.sourceText, [frame]), frames: [frame],
-        attachment: row.attachment, evidence: row.evidence } : row);
+      ? { ...row, text: frame.sourceText, frames: [frame] } : row);
   } else instructions = [...(instructions ?? []), scopedInstruction!];
   const synsem: HpsgSynsem = { ...selected, valence: { ...selected.valence,
     instructionDirectives: selected.valence.instructionDirectives?.map(value =>

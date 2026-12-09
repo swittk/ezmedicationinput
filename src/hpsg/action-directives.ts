@@ -1110,7 +1110,15 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
       const firstOrigin = selectedActionOrigin(first);
       const root = directiveAt(occurrence(first));
       if (!root?.explicit || root.dependent) continue;
-      const range = { start: firstOrigin.span.start, end: selectedActionOrigin(last).span.end };
+      let end = selectedActionOrigin(last).span.end;
+      const terminal = directiveAt(occurrence(last)), tail = terminal?.unresolvedCoordinationTail;
+      if (tail?.closed) for (const nominal of terminal?.directObjectCoordinations ?? []) {
+        // The completed nominal belongs to this actual current Action even
+        // when its lexical predecessor ended at the first operand.
+        if (nominal.right === tail.argument && last.args.indexOf(nominal.argument) >= 0 &&
+            nominal.argument.span && nominal.argument.span.end > end) end = nominal.argument.span.end;
+      }
+      const range = { start: firstOrigin.span.start, end };
       if (!isConsumedSpan(range, tokens, consumed)) continue;
       const rowOwned = (row: CanonicalAdditionalInstructionExpr) =>
         Boolean(row.frames?.length && row.frames.every(frame => {
