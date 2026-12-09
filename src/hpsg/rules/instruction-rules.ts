@@ -1,6 +1,6 @@
 import { directActionNominalSign } from "./core-rules";
 import { hasOpenInstructionDirective, scopeOpaqueDirectiveInstruction } from "../action-directives";
-import { intrinsicConditionCandidatesAt, otherwiseConditionMarkerAt } from "../constructions";
+import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
@@ -349,7 +349,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   // for ordinary scope composition and close only the preceding opaque nominal.
   for (let index = 1; index < tokens.length; index++) {
     const start = tokens[index].index;
-    if (!startsMedicationGuard(context, start) ||
+    if (!intrinsicConditionMarkerAt(context, start) ||
         !intrinsicConditionCandidatesAt(context, start).some(sign => {
           const condition = sign.synsem.valence.instructionCondition;
           return condition?.predicate && condition.sourceStart === tokens[index].sourceStart &&
