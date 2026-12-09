@@ -4618,10 +4618,24 @@ function postposedAdjunctHasLocalRecurrence(
   return Boolean(clinicalPredicate && adjacent.synsem.valence.temporal?.recurrenceRanges?.some(range =>
     last.end <= range.start && range.end <= predicate!.sourceStart));
 }
+/** A closed opaque instruction already declares its administration recipient.
+ * Its actual source row selects the local comma, without creating an Action. */
+function frontedAdministrationInstruction(sign: HpsgSign): boolean {
+  const s = sign.synsem, rows = s.valence.instructions;
+  if (!closed(sign) || s.head.method || s.head.dose || s.head.schedule || s.valence.site || s.valence.prn ||
+      s.valence.instructionActions?.length || s.valence.instructionCondition || s.cont.condition || s.cont.guard ||
+      s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length || rows?.length !== 1) return false;
+  const row = rows[0], range = sourceRange(sign);
+  return row.attachment === "administration" && row.frames?.length === 0 &&
+    Boolean(row.evidence?.some(evidence => evidence.lexicalCategory === "instruction" &&
+      evidence.spans?.some(span => span.start === range.start && span.end === range.end)));
+}
 function applyExtendPendingRight(
   value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext
 ): HpsgUtterance | undefined {
   const pending = value.pending!, s = adjunct.synsem, actions = s.valence.instructionActions;
+  const frontedInstruction = pending.kind === "coordination" && pending.implicit === true &&
+    frontedAdministrationInstruction(adjunct) && sourceRange(adjunct).end <= pending.sourceRange.start;
   // A fronted Course or relative interval owns its actual comma before
   // the selected administration. Neither delimiter introduces another phase.
   const interval = s.valence.relativeInterval;
@@ -4646,7 +4660,7 @@ function applyExtendPendingRight(
   // An affirmed, complete preparation owns its local procedural Time. The
   // actual sentence delimiter marks the following administration daughter;
   // ordinary adjunct composition then retains both authored Actions.
-  if (!frontedSchedule) {
+  if (!frontedSchedule && !frontedInstruction) {
     if (pending.kind !== "independent" || !closed(adjunct) || s.head.dose || s.head.method ||
         s.valence.prn || s.cont.guard || s.cont.clinicalAdjunct ||
         s.head.schedule && s.head.schedule.attachmentClass !== "procedure" || !actions?.length) return undefined;
@@ -4659,10 +4673,12 @@ function applyExtendPendingRight(
   const connector = connectiveSigns.get(pending), prior = value.members[0], target = memberSigns.get(prior)!;
   if (!connector || !administration(target) || adjunct.span.end !== connector.span.start ||
       connector.span.end !== target.span.start) return undefined;
-  const synsem = frontedSchedule ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
-  const marked = synsem && clauseMother(connector, target, synsem, frontedSchedule
-    ? frontedInterval ? "hpsg.cx.utterance.fronted-relative-interval-delimiter"
-      : "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
+  const synsem = frontedSchedule || frontedInstruction
+    ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
+  const marked = synsem && clauseMother(connector, target, synsem, frontedInstruction
+    ? "hpsg.cx.utterance.fronted-instruction-delimiter" : frontedSchedule
+      ? frontedInterval ? "hpsg.cx.utterance.fronted-relative-interval-delimiter"
+        : "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
   if (!marked) return undefined;
   const nextMembers = value.members.slice();
   nextMembers[0] = changedMember(prior, marked.synsem, marked);
@@ -5587,6 +5603,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const canDistribute = general && canDistributeGeneralAdjunct(sign);
     const s = sign.synsem;
     const frontedPendingRight = general && Boolean(
+      frontedAdministrationInstruction(sign) ||
       scheduleAdjunct(sign) && (s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
         s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
