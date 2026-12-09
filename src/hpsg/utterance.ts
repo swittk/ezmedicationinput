@@ -5750,7 +5750,7 @@ function extendMemberDaughters(
       : filterMatchingEventTargets(targets, daughter, hasPair, adjunct.synsem);
     const composed = anatomical && (index !== edge || at !== edgeDaughter)
       ? inheritCalendarAdjunct(source, adjunct, selectedTargets!, context)
-      : eventTargets && !selectedTargets?.length ? undefined
+      : eventTargets && (index !== edge || at !== edgeDaughter) && !selectedTargets?.length ? undefined
       : composeAdjunct(source, adjunct, context, headSide, selectedTargets, unresolved, incompatible);
     daughters[at] = composed ? changedMember(daughter, composed.synsem, composed) : daughter;
   }
@@ -5950,7 +5950,10 @@ function extend(
     let selectedTargets = anatomical
       ? filterMatchingAnatomicalTargets(anatomical, members[index].synsem)
       : filterMatchingEventTargets(targets, members[index], hasPair, adjunct.synsem);
-    if (anatomical ? index !== edge && !selectedTargets?.length : eventTargets && !selectedTargets?.length) continue;
+    // The adjacent recipient owns the complete calendar warning even when its
+    // selected Amount/Time does not match. Only matching recipients inherit the
+    // executable restriction; an unmatched target must not erase this source.
+    if ((anatomical || eventTargets) && index !== edge && !selectedTargets?.length) continue;
     const unresolved = index === edge && Boolean(unresolvedTargets?.length);
     if (unresolved) {
       const merged = selectedTargets ? selectedTargets.slice() : [];
