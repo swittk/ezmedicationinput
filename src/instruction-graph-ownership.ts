@@ -975,17 +975,23 @@ export function instructionGraphSourceConflictsWithDose(
   return primaryAmountConflicts(owner.argument, dose);
 }
 
+/** The selected consuming Action takes precedence over its preparation.
+ * A route does not supply a competing Action head: the actual dose-bound
+ * preparation can still express its own amount without changing its role. */
+function primaryInstructionActionIndex(
+  clause: CanonicalSigClause, ownership: PrimaryInstructionOwnership
+): number | undefined {
+  return ownership.administrationActionIndex ??
+    (!clause.method && ownership.dose?.preparation ? ownership.dose.actionIndex : undefined);
+}
+
 export function instructionGraphRichPrimaryAction(
   clause: CanonicalSigClause
 ): AdviceFrame | undefined {
   const graph = clause.instructionGraph;
   if (!graph?.actions.length) return undefined;
   const ownership = primaryInstructionOwnership(graph);
-  // A selected preparation can express its bound dose without a separate
-  // generic administration sentence. Its clinical role remains preparation.
-  const index = ownership.administrationActionIndex ??
-    (!clause.method && !clause.route && ownership.dose?.preparation
-      ? ownership.dose.actionIndex : undefined);
+  const index = primaryInstructionActionIndex(clause, ownership);
   const action = index === undefined ? undefined : graph.actions[index];
   if (!action || action.polarity === AdvicePolarity.Negate) return undefined;
   const hasCanonicalAdministration = Boolean(
@@ -1015,7 +1021,7 @@ export function instructionGraphRoundTripPrimaryAction(
   const graph = clause.instructionGraph;
   if (!graph) return undefined;
   const ownership = primaryInstructionOwnership(graph);
-  const index = ownership.administrationActionIndex;
+  const index = primaryInstructionActionIndex(clause, ownership);
   const action = index === undefined ? undefined : graph.actions[index];
   if (!action) return undefined;
   const hasLocalRelation = relationHasGrammarFeature(action.relation, "roundtripRichRelation");
