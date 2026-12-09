@@ -5989,7 +5989,10 @@ export function instructionActionLexicalCandidates(
               // A single complete nominal also licenses the head before this
               // actual coordinator. Its opaque right daughter remains separate;
               // an already compound Object keeps its own internal coordination.
-              if (!hasMultipleAdviceArgumentHeads(left)) {
+              // Effect predicates select the complete effect nominal. A partly
+              // unknown member cannot become a separate coordinated command
+              // under that predicate's modality or polarity.
+              if (definition.semanticClass !== "effect" && !hasMultipleAdviceArgumentHeads(left)) {
                 let completeEnd = boundary;
                 while (completeEnd > argumentStart && key(parts[completeEnd - 1]) === ",") completeEnd--;
                 const complete = buildActionFrame(parts, start, completeEnd, argumentStart, sourceText, 0, 0,
