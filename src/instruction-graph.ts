@@ -4815,6 +4815,7 @@ function realizeInstructionGraphInternal(
             coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
             !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part))));
         let actionConnector: string | undefined;
+        let completeSharedNegativeRow = false;
         if (!explicitRelation && previous.understood && node.understood &&
             previous.actionIndex !== undefined && ownerIndex !== undefined) {
           const left = graph.actions[previous.actionIndex], right = graph.actions[ownerIndex];
@@ -4826,12 +4827,21 @@ function realizeInstructionGraphInternal(
               : previous.warning && node.warning && selectedKind === "disjunction" ? selectedKind : undefined;
             const connector = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
             if (connector) actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
+            // The selected shared prefix prohibits both adjacent actions. A
+            // complete right row already owns that prohibition in its wording.
+            completeSharedNegativeRow = kind === "disjunction" &&
+              ownerIndex === previous.actionIndex + 1 &&
+              left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
+              right.polaritySource === "shared" && previous.completeAction === true && node.completeAction === true &&
+              node.rowIndex !== undefined && !node.sharedGuardContinuation;
           }
         }
         if (actionConnector) {
-          // An explicit connective also governs a shared counted antecedent;
-          // its disjunction must survive the default coordinated wording.
-          output += " " + actionConnector + " " + localeAdapter.continuationText(node.text, true);
+          // Keep ordinary choices and shared counted antecedents on their
+          // explicit connective. Complete prohibitions use a clause boundary;
+          // the existing continuation provider still owns its whole return.
+          output += (completeSharedNegativeRow ? "; " : " " + actionConnector + " ") +
+            localeAdapter.continuationText(node.text, true);
         } else if (node.sharedGuardContinuation && previous.emittedGuard &&
             !relationHasSemanticClass(explicitRelation?.kind, "sequence")) {
           const moreSiblings = sameCountedInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
