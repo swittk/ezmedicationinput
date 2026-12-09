@@ -1,3 +1,4 @@
+import { equalStructuredValues } from "../stable-structure";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
@@ -1752,12 +1753,70 @@ function boundMaterialComplement(frame: AdviceFrame, event: HpsgEventSelection):
     argument.relation === daughter.argumentRelation && frame.args.indexOf(argument) >= 0);
 }
 
+/**
+ * An actual Action has selected this complete registered Activity as its local
+ * Before/After argument. Its bare lexical valence is consumed at that boundary;
+ * the real Action/Event daughters remain in the construction's feature graph.
+ */
+function closeBoundActivityValence(frame: AdviceFrame, event: HpsgEventSelection): HpsgEventSelection {
+  if (event.kind !== "complement" || event.representation !== "instruction" ||
+      event.daughters.length !== 1 || event.arguments?.length !== 1) return event;
+  const daughter = event.daughters[0], nominal = daughter.nominal;
+  const selected = event.arguments[0], argument = nominal.argument;
+  if ((daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After) ||
+      daughter.quantity || daughter.recurring || daughter.cadence || daughter.unresolved ||
+      nominal.kind !== "activity" || !nominal.temporalActivity || !argument?.conceptId ||
+      argument.role !== AdviceArgumentRole.Activity || selected.role !== AdviceArgumentRole.Activity ||
+      argument.conceptId !== selected.conceptId || selected.relation !== daughter.relation ||
+      !selected.span || selected.span.end !== event.source.end || nominal.end !== event.end ||
+      frame.args.indexOf(selected) < 0 || nominal.event || nominal.action || argument.quantity ||
+      nominal.administrationRange || nominal.adjuncts || nominal.locations ||
+      nominal.specificity !== 1 && nominal.specificity !== 3 ||
+      argument.span && (argument.span.start !== selected.span.start || argument.span.end !== selected.span.end))
+    return event;
+  const activity = event.timing?.schedule.activityTiming;
+  if (activity?.length !== 1 || activity[0].relation !== daughter.relation ||
+      !equalStructuredValues(activity[0].activity, nominal.temporalActivity)) return event;
+  // Only the already selected argument may replace the lexical copy. No
+  // configured labels, coding, quantity or unknown argument facts are inferred.
+  for (const key of Object.keys(argument) as (keyof AdviceArgument)[]) {
+    if (key !== "relation" && key !== "span" &&
+        (!Object.prototype.hasOwnProperty.call(selected, key) ||
+         !equalStructuredValues(argument[key], selected[key]))) return event;
+  }
+  for (const key of Object.keys(selected) as (keyof AdviceArgument)[])
+    if (key !== "relation" && key !== "span" &&
+        !Object.prototype.hasOwnProperty.call(argument, key)) return event;
+  const inner = nominal.actionSynsem;
+  if (inner) {
+    const actions = inner.valence.instructionActions;
+    if (actions?.length !== 1 || inner.head.dose || inner.head.route || inner.head.schedule ||
+        inner.valence.site || inner.nonlocal?.scopeRequirements?.length) return event;
+    const action = actions[0], head = intrinsicActionDirective(action)?.head;
+    if (action.args.length || action.force !== AdviceForce.Sequence || action.modality ||
+        action.polarity === AdvicePolarity.Negate || action.span.start !== selected.span.start ||
+        action.span.end !== selected.span.end || head?.start !== selected.span.start ||
+        head.end !== selected.span.end) return event;
+    for (const key of Object.keys(inner.valence) as (keyof HpsgSynsem["valence"])[])
+      if (key !== "instructionActions" && key !== "instructionDirectives" &&
+          key !== "instructionWithholding" && inner.valence[key] !== undefined) return event;
+    for (const key of Object.keys(inner.cont) as (keyof HpsgSynsem["cont"])[])
+      if (key !== "clauseKind" && inner.cont[key] !== undefined) return event;
+  }
+  if (!inner && !nominal.siteValence && argument === selected && nominal.specificity === 3) return event;
+  const closed = { ...nominal, argument: selected, specificity: 3 };
+  delete closed.actionSynsem;
+  delete closed.siteValence;
+  return { ...event, daughters: [{ ...daughter, nominal: closed }] };
+}
+
 /** Complete the derived row only while its selected binding is still private. */
 function completeBoundEvent(
   frame: AdviceFrame, event: HpsgEventSelection, actionEvent: boolean,
   ownerInstruction?: CanonicalAdditionalInstructionExpr
 ): HpsgEventSelection {
   if (actionEvent) return event.owner === frame ? event : { ...event, owner: frame };
+  event = closeBoundActivityValence(frame, event);
   const full = ownerInstruction ?? event.instruction;
   const original = full?.frames?.length === 1 ? full.frames[0] : undefined;
   // A selected WITH complement completes its actual authored warning. Its
