@@ -517,9 +517,20 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     schedule && (right.synsem.head.schedule!.duration !== undefined ||
       cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length) ||
       Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right));
+  // A complete authored PRN selects its actual local comma without becoming
+  // another administration or reopening the preceding instruction body.
+  const prn = right.synsem.valence.prn;
+  const indication = connective.kind === "coordination" && connective.implicit === true &&
+    prn?.enabled && prn.sourceRange && !right.synsem.cont.utterance &&
+    !right.synsem.head.method && !right.synsem.head.dose && !right.synsem.head.schedule &&
+    !right.synsem.valence.site && !right.synsem.valence.instructionActions?.length &&
+    !right.synsem.valence.instructions?.length && !right.synsem.valence.instructionCondition &&
+    !right.synsem.cont.condition && !right.synsem.cont.guard && !clinical &&
+    !right.synsem.cont.scopedAdministrations?.length &&
+    prn.sourceRange.start === sourceRange(right).start && prn.sourceRange.end === sourceRange(right).end;
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || clock || temporal || (limit || course || instruction || exclusion || support) && connective.implicit)) ||
-      !negative && !withholding && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal && !instruction && !support || !closed(right)) return undefined;
+        (conditional || clock || temporal || indication || (limit || course || instruction || exclusion || support) && connective.implicit)) ||
+      !negative && !withholding && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
@@ -534,6 +545,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
         : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct"
         : clock ? "hpsg.cx.utterance.postposed-clock-adjunct"
         : temporal ? "hpsg.cx.utterance.postposed-schedule-adjunct"
+        : indication ? "hpsg.cx.utterance.postposed-prn-adjunct"
         : course ? "hpsg.cx.utterance.continuation-course-adjunct"
         : instruction ? "hpsg.cx.utterance.administration-instruction-adjunct"
         : support ? "hpsg.cx.utterance.support-condition-adjunct" : "hpsg.cx.utterance.trailing-shared-limit" };
