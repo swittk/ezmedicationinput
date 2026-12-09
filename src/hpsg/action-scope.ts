@@ -404,9 +404,11 @@ export function scopeScheduleConstraints(
   // Procedure constraints can only remove these schedule values. Source ranges
   // are adjusted only after a value was removed, so an unrelated schedule is
   // already the exact result and needs no partition arrays.
+  const sourceCadence = schedule.frequency !== undefined && schedule.period !== undefined &&
+    schedule.periodUnit !== undefined && Boolean(schedule.sourceRanges?.length);
   if (!schedule.dayOfWeek?.length && schedule.count === undefined &&
       schedule.countMax === undefined && schedule.occurrenceCap === undefined &&
-      schedule.maxDosePerPeriod === undefined) return schedule;
+      schedule.maxDosePerPeriod === undefined && !sourceCadence) return schedule;
   const local = constraints.filter(value => value.selectedScope === "procedure");
   if (!local.length) return schedule;
   const admitted = constraints.filter(value => value.selectedScope !== "procedure");
@@ -419,6 +421,24 @@ export function scopeScheduleConstraints(
       selected = { ...schedule };
       selected.dayOfWeek = days.length ? days : undefined;
     }
+  }
+  // A recurring calendar nominal owns its complete cadence contribution.
+  // Independently authored cadence has its own source or admitted daughter.
+  const calendarCadence = sourceCadence && local.find(member => member.value.dayOfWeek?.length &&
+    member.value.frequency === schedule.frequency && member.value.frequencyMax === schedule.frequencyMax &&
+    member.value.period === schedule.period && member.value.periodMax === schedule.periodMax &&
+    member.value.periodUnit === schedule.periodUnit &&
+    schedule.sourceRanges!.every(range => sameRange(member.sourceRange, range)));
+  if (calendarCadence && !admitted.some(member =>
+      member.value.frequency === schedule.frequency && member.value.frequencyMax === schedule.frequencyMax &&
+      member.value.period === schedule.period && member.value.periodMax === schedule.periodMax &&
+      member.value.periodUnit === schedule.periodUnit)) {
+    if (selected === schedule) selected = { ...schedule };
+    selected.frequency = undefined;
+    selected.frequencyMax = undefined;
+    selected.period = undefined;
+    selected.periodMax = undefined;
+    selected.periodUnit = undefined;
   }
   for (const field of ["count", "countMax", "occurrenceCap", "maxDosePerPeriod"] as const) {
     const value = schedule[field];
