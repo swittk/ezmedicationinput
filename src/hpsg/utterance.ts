@@ -5440,9 +5440,23 @@ function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): bo
   return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
     Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) && !s.head.dose && !s.head.method;
 }
+/** A schedule Event is local to this measured recipient only when its owner
+ * is the exact current Dose Action. Borrowed source ranges alone do not prove
+ * another independently timed administration. */
+function selectedDoseEventBetween(member: HpsgUtteranceMember, from: number, to: number): boolean {
+  const owner = member.synsem.head.dose?.actionBinding?.frame;
+  if (!owner || !member.synsem.valence.instructionActions?.includes(owner)) return false;
+  for (const event of member.synsem.cont.eventSelections ?? []) {
+    const head = event.administration?.head;
+    if (event.representation !== "schedule" || !event.timing?.schedule || event.owner !== owner ||
+        !head || head.start !== owner.span.start || head.end !== owner.span.end) continue;
+    if (from <= event.source.start && event.source.end <= to) return true;
+  }
+  return false;
+}
 /** An unmarked postposed modifier closes its selected administration.
- * Actual local recurrence or Clock daughters distinguish two measured
- * recipients; a borrowed timing range does not establish another local scope. */
+ * Actual local recurrence, Clock or owned Event daughters distinguish two
+ * measured recipients; borrowed timing does not establish another local scope. */
 function postposedAdjunctHasLocalTiming(
   prior: HpsgUtteranceMember, adjacent: HpsgUtteranceMember, adjunct: HpsgSign
 ): boolean {
@@ -5465,7 +5479,10 @@ function postposedAdjunctHasLocalTiming(
     last.end <= range.start && range.end <= predicate!.sourceStart);
   const adjacentClock = adjacentTemporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
     last.end <= clock.sourceRange.start && clock.sourceRange.end <= predicate!.sourceStart);
-  return Boolean((priorRecurrence || priorClock) && (adjacentRecurrence || adjacentClock));
+  const priorEvent = selectedDoseEventBetween(prior, first.end, last.start);
+  const adjacentEvent = selectedDoseEventBetween(adjacent, last.end, predicate!.sourceStart);
+  return Boolean((priorRecurrence || priorClock || priorEvent) &&
+    (adjacentRecurrence || adjacentClock || adjacentEvent));
 }
 /** A closed opaque instruction already declares its administration recipient.
  * Its actual source row selects the local comma, without creating an Action. */
