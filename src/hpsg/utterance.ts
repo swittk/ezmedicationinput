@@ -1,3 +1,4 @@
+import { LexKind } from "../lexer/token-types";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { generalEventOperandClosed } from "./constructions";
