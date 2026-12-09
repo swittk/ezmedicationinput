@@ -4596,10 +4596,10 @@ function closeRoutineEventTransitions(value: HpsgUtterance): HpsgUtterance {
   });
   return { ...value, members, links };
 }
-function unboundedPoint(item: HpsgUtteranceMember): boolean {
+function unboundedPoint(item: HpsgUtteranceMember, selectedCount?: 1): boolean {
   const schedule = item.synsem.head.schedule;
   return Boolean(schedule && !item.synsem.valence.prn && !hasScheduleKeys(schedule, CADENCE) &&
-    !hasScheduleKeys(schedule, COURSE) && schedule.count === undefined && schedule.countMax === undefined &&
+    !hasScheduleKeys(schedule, COURSE) && schedule.count === selectedCount && schedule.countMax === undefined &&
     !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length && !schedule.calendarEvents?.length &&
     !schedule.repeatCycle);
 }
@@ -4735,9 +4735,50 @@ function compatibleSequenceBranch(target: HpsgUtteranceMember, predecessor: Hpsg
       if (choice.groupId === prior.groupId && choice.branchId !== prior.branchId) return false;
   return true;
 }
+/** NEXT supplies a dependency on the actual preceding occurrence even when
+ * the two measured administrations are connected by AND. A recurring, ranged,
+ * calendar-constrained or multiple-position predecessor does not supply this
+ * single-point license. The lexical conjunction remains the source daughter. */
+function closeSinglePointNextDay(value: HpsgUtterance): HpsgUtterance {
+  if (value.pending || value.members.length !== 2 || value.links.length !== 1) return value;
+  const link = value.links[0], prior = value.members[0], next = value.members[1];
+  if (link.kind !== "coordination" || link.condition || link.from !== 0 || link.to !== 1 ||
+      prior.phase !== next.phase || prior.choice || next.choice) return value;
+  const source = connectiveSigns.get(link), marker = source?.synsem.cont.coordinationMarker;
+  const before = prior.synsem.head.schedule, after = next.synsem.head.schedule;
+  const temporal = next.synsem.valence.temporal, onset = temporal?.dayOnset;
+  if (marker?.coordination !== "conjunction" || marker.implicit ||
+      !prior.synsem.head.dose || !next.synsem.head.dose || !onset ||
+      temporal?.independentPhaseOrigin || after?.phaseStartReference !== "treatment-day-start" ||
+      before?.timeOfDay?.length !== 1 || before.when?.length ||
+      before.count !== undefined && before.count !== 1 ||
+      !unboundedPoint(prior, before.count)) return value;
+  const clock = prior.synsem.valence.temporal?.clocks;
+  if (clock?.length !== 1 || clock[0].values.length !== 1 ||
+      clock[0].values[0] !== before.timeOfDay[0] || clock[0].selectedScope !== "administration" ||
+      !clock[0].owner || prior.synsem.head.dose.actionBinding?.frame !== clock[0].owner ||
+      (prior.synsem.valence.instructionActions?.indexOf(clock[0].owner) ?? -1) < 0) return value;
+  let selectedOnset = false;
+  for (const anchor of temporal.eventAnchors ?? []) {
+    if (anchor.onset && anchor.event === onset.event && anchor.selectedScope === "administration" &&
+        anchor.sourceRange.start === onset.sourceRange.start && anchor.sourceRange.end === onset.sourceRange.end &&
+        anchor.owner && next.synsem.head.dose.actionBinding?.frame === anchor.owner &&
+        (next.synsem.valence.instructionActions?.indexOf(anchor.owner) ?? -1) >= 0) {
+      selectedOnset = true;
+      break;
+    }
+  }
+  if (!selectedOnset) return value;
+  const selected: HpsgUtteranceLink = { ...link, kind: "sequence", phaseBoundary: true };
+  connectiveSigns.set(selected, source!);
+  return { ...value, kind: "sequence", links: [selected],
+    members: [prior, changedMember(next, next.synsem, undefined, next.phase + 1)] };
+}
+
 /** Relative day valence binds after all authored adjuncts of the actual
  * complete utterance are present, including later NEXT daughters. */
 function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  value = closeSinglePointNextDay(value);
   if (value.pending || !value.links.some(link => link.kind === "sequence" && link.phaseBoundary)) return value;
   const members = value.members.slice();
   let changed = false;
