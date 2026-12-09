@@ -931,6 +931,51 @@ function combineEventLeftWithClinicalRight(
   l: HpsgEventSyntax,
   acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
+    // An overt final coordinator closes an adjacent list of actual bare
+    // Activities under the already selected WITHOUT nominal. Its Action
+    // daughters remain non-executable; finite commands keep their own scope.
+    const actions = right.synsem.valence.instructionActions;
+    const links = right.synsem.valence.instructionCoordinations;
+    if (l.kind === "phrase" && l.selection.daughters.length &&
+        l.selection.daughters.every(daughter => daughter.relation === "without" && !daughter.quantity &&
+          (daughter.nominal.kind === "opaque" || daughter.nominal.kind === "activity")) &&
+        actions && actions.length > 1 && links?.length === actions.length - 1 &&
+        !right.synsem.cont.utterance && !right.synsem.cont.coordinationMarker &&
+        !right.synsem.valence.instructionCondition && !right.synsem.valence.opaqueInstruction &&
+        !right.synsem.cont.condition && !right.synsem.cont.scopedAdministrations?.length) {
+      const final = links[links.length - 1], daughters: HpsgEventComplement[] = [];
+      let complete = !final.implicit;
+      for (let index = 0; complete && index < actions.length; index++) {
+        const action = actions[index], directive = right.synsem.valence.instructionDirectives?.find(value =>
+          value.frame === action);
+        const link = index ? links[index - 1] : undefined;
+        const start = context.tokens.findIndex(token => token.sourceStart === action.span.start);
+        const last = context.tokens.findIndex(token => token.sourceEnd === action.span.end);
+        if (!directive?.activityForm || directive.explicit || directive.dependent || action.args.length ||
+            action.polarity === AdvicePolarity.Negate || action.span.start !== directive.head.start ||
+            action.span.end !== directive.head.end || start < right.span.start || last < start ||
+            last >= right.span.end || link && (link.left !== actions[index - 1] || link.right !== action ||
+              !link.implicit && link.coordination !== final.coordination ||
+              link.sourceRange.start < actions[index - 1].span.end || link.sourceRange.end > action.span.start)) {
+          complete = false; break;
+        }
+        daughters.push({ start, end: last + 1, relation: "without", bare: true,
+          connector: link && !link.implicit
+            ? context.state.input.slice(link.sourceRange.start, link.sourceRange.end) : "",
+          nominal: { start, end: last + 1, kind: "activity",
+            lead: normalizeTokenLower(context.tokens[start]), specificity: 1, action,
+            argument: { role: AdviceArgumentRole.Activity, text: action.sourceText ?? source(context, start, last + 1),
+              span: action.span } } });
+      }
+      if (complete && new Set(right.consumedTokenIndices).size === right.span.end - right.span.start &&
+          right.tokens.every(token => actions.some(action =>
+            action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end) ||
+            links.some(link => !link.implicit && link.sourceRange.start <= token.sourceStart &&
+              token.sourceEnd <= link.sourceRange.end)))
+        return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase",
+          selection: selection(context, left.span.start, right.span.end,
+            [...l.selection.daughters, ...daughters], "coordination", final.coordination) });
+    }
     // A selected procedural location completes its activity nominal. Anatomical
     // administration sites retain their independent site valence.
     const site = right.synsem.valence.site;
@@ -1599,7 +1644,9 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
             rs.valence.instructionActions?.length === 1) {
           return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
         }
-      } else if (l.kind === "connector" && rs.valence.instructionActions?.length === 1) {
+      } else if (l.kind === "connector" && rs.valence.instructionActions?.length === 1 ||
+          l.kind === "phrase" && l.selection.daughters.every(daughter => daughter.relation === "without") &&
+          (rs.valence.instructionActions?.length ?? 0) > 1) {
         return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
       }
       return undefined;
