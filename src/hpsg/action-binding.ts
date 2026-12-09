@@ -2024,8 +2024,12 @@ function completeBoundEvent(
     frame.predicate.lemma !== "take" && frame.predicate.semanticClass !== "administration" &&
     event.arguments.every(argument => argument.role === AdviceArgumentRole.Substance ||
       argument.role === AdviceArgumentRole.Material);
-  const text = provisionalTake ? realizeSelectedInstructionAction(local, "en") || instruction.text : instruction.text;
-  return { ...event, instruction: { ...instruction, text, frames: [local] }, owner: frame };
+  const selectedInstruction = { ...instruction, frames: [local] };
+  if (provisionalTake) {
+    const text = realizeSelectedInstructionAction(local, "en");
+    if (text) selectedInstruction.text = text;
+  }
+  return { ...event, instruction: selectedInstruction, owner: frame };
 }
 
 function bindEvent(
