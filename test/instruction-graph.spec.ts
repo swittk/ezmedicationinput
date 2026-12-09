@@ -13908,14 +13908,63 @@ describe("selected structural coverage of opaque residuals", () => {
   });
 });
 
+// A shared conditional prohibition retains its known Actions and its actual
+// uncoded tail separately. The independent Wash is outside that condition.
+const scopedOpaqueWarningMeaning = {
+  enIf: { relation: "if", conditionText: "if dizzy", predicateText: "dizzy", conditionCode: "404640003",
+    opaque: "or operate machinery",
+    labels: { en: ["Do not drive if dizzy", "do not drink alcohol if dizzy", "Do not operate machinery if dizzy"],
+      th: ["ห้ามขับรถถ้าเวียนศีรษะ", "ห้ามดื่มแอลกอฮอล์ถ้าเวียนศีรษะ", "ห้ามoperate machineryถ้าเวียนศีรษะ"] } },
+  enUnless: { relation: "unless", conditionText: "unless dizzy", predicateText: "dizzy", conditionCode: "404640003",
+    opaque: "or operate machinery",
+    labels: { en: ["Do not drive unless dizzy", "do not drink alcohol unless dizzy", "Do not operate machinery unless dizzy"],
+      th: ["ห้ามขับรถเว้นแต่เวียนศีรษะ", "ห้ามดื่มแอลกอฮอล์เว้นแต่เวียนศีรษะ", "ห้ามoperate machineryเว้นแต่เวียนศีรษะ"] } },
+  enUnknown: { relation: "if", conditionText: "if amber signal", predicateText: "amber signal", conditionCode: undefined,
+    opaque: "or operate machinery",
+    labels: { en: ["Do not drive if amber signal", "do not drink alcohol if amber signal", "Do not operate machinery if amber signal"],
+      th: ["ห้ามขับรถถ้าamber signal", "ห้ามดื่มแอลกอฮอล์ถ้าamber signal", "ห้ามoperate machineryถ้าamber signal"] } },
+  thIf: { relation: "if", conditionText: "ถ้าเวียนศีรษะ", predicateText: "เวียนศีรษะ", conditionCode: "404640003",
+    opaque: "หรือทำงานกับเครื่องจักร",
+    labels: { en: ["Do not drive if dizziness", "do not drink alcohol if dizziness", "Do not ทำงานกับเครื่องจักร if dizziness"],
+      th: ["ห้ามขับรถถ้าเวียนศีรษะ", "ห้ามดื่มแอลกอฮอล์ถ้าเวียนศีรษะ", "ห้ามทำงานกับเครื่องจักรถ้าเวียนศีรษะ"] } }
+} as const;
+
+function expectScopedOpaqueWarning(
+  source: string,
+  member: ReturnType<typeof importCanonicalCourse>["stages"][number]["administrations"][number],
+  meaning: typeof scopedOpaqueWarningMeaning[keyof typeof scopedOpaqueWarningMeaning],
+  independent: string
+): void {
+  const graph = member.syntax!.instructionGraph!;
+  expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["drive", "drink", "wash"]);
+  expect(graph.actions.slice(0, 2).every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+  expect(graph.actions[2].polarity).not.toBe(AdvicePolarity.Negate);
+  expect(source.slice(graph.actions[2].span.start, graph.actions[2].span.end)).toBe(independent);
+  const conditions = graph.relations?.filter(relation => relation.kind === "if" || relation.kind === "unless") ?? [];
+  expect(conditions.map(condition => condition.toActionIndex)).toEqual([0, 1]);
+  for (const condition of conditions) {
+    expect(condition).toMatchObject({ kind: meaning.relation, text: meaning.conditionText,
+      condition: { text: meaning.predicateText } });
+    expect(condition.condition?.coding?.code).toBe(meaning.conditionCode);
+    expect(source.slice(condition.span!.start, condition.span!.end)).toBe(meaning.conditionText);
+    expect(source.slice(condition.condition!.span!.start, condition.condition!.span!.end)).toBe(meaning.predicateText);
+  }
+  const opaque = member.syntax!.additionalInstructions?.filter(row =>
+    !row.frames?.length && row.text === meaning.opaque);
+  expect(opaque).toHaveLength(1);
+  expect(opaque![0].coding).toBeUndefined();
+  expect(opaque![0].codings?.length ?? 0).toBe(0);
+  expect(opaque![0].i18n).toMatchObject({ en: meaning.labels.en[2], th: meaning.labels.th[2] });
+}
+
 describe("selected opaque warning qualifier ownership", () => {
   const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
     frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
   it.each([
-    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", next: "wash hands" },
-    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery unless dizzy", next: "wash hands" },
-    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if amber signal", next: "wash hands" },
-    { dose: "รับประทาน 1 เม็ด วันละครั้ง", warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักรถ้าเวียนศีรษะ", next: "ล้างมือ" }
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", next: "wash hands", meaning: scopedOpaqueWarningMeaning.enIf },
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery unless dizzy", next: "wash hands", meaning: scopedOpaqueWarningMeaning.enUnless },
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if amber signal", next: "wash hands", meaning: scopedOpaqueWarningMeaning.enUnknown },
+    { dose: "รับประทาน 1 เม็ด วันละครั้ง", warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักรถ้าเวียนศีรษะ", next: "ล้างมือ", meaning: scopedOpaqueWarningMeaning.thIf }
   ])("retains the complete unresolved warning and qualifier: $warning", fixture => {
     const source = `${fixture.dose}; ${fixture.warning}; ${fixture.next}`;
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
@@ -13926,16 +13975,13 @@ describe("selected opaque warning qualifier ownership", () => {
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[0].asNeeded).toBeUndefined();
-      const graph = members[0].syntax!.instructionGraph!;
-      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
-      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
-      expect(graph.relations?.some(relation => relation.kind === "if" || relation.kind === "unless")).not.toBe(true);
+      expectScopedOpaqueWarning(source, members[0], fixture.meaning, fixture.next);
       const rows = projectCanonicalCourse(course).fhir;
       expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-      expect(rows[0].additionalInstruction?.filter(row => row.text?.replace(/[.!?]+$/u, "") === fixture.warning)).toHaveLength(1);
+      expect(rows[0].additionalInstruction?.filter(row => row.text === fixture.meaning.opaque)).toHaveLength(1);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(preview.split(fixture.warning)).toHaveLength(2);
+        for (const label of fixture.meaning.labels[locale as "en" | "th"]) expect(preview.split(label)).toHaveLength(2);
       }
       expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
         "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
@@ -15007,13 +15053,13 @@ describe("order-independent authored composite coverage", () => {
 
 describe("opaque warning endpoints before independent coordination", () => {
   it.each([
-    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", link: ", and ", next: "wash hands", action: "wash", condition: false },
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", link: ", and ", next: "wash hands", action: "wash", meaning: scopedOpaqueWarningMeaning.enIf },
     { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery", link: ", and ", next: "call clinic if rash develops", action: "call", condition: true,
       knownProhibitions: ["drive", "drink"], opaque: "or operate machinery",
       labels: { en: ["Do not drive", "Avoid alcoholic drinks", "Do not operate machinery", "Call clinic if rash develops"],
         th: ["ห้ามขับรถ", "หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์", "ห้ามoperate machinery", "โทรติดต่อคลินิกถ้ามีผื่น"] } },
-    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", link: "; ", next: "wash hands", action: "wash", condition: false },
-    { dose: "รับประทาน 1 เม็ด วันละครั้ง", warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักรถ้าเวียนศีรษะ", link: ", และ", next: "ล้างมือ", action: "wash", condition: false }
+    { dose: "Take 1 tablet daily", warning: "Do not drive, drink alcohol or operate machinery if dizzy", link: "; ", next: "wash hands", action: "wash", meaning: scopedOpaqueWarningMeaning.enIf },
+    { dose: "รับประทาน 1 เม็ด วันละครั้ง", warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักรถ้าเวียนศีรษะ", link: ", และ", next: "ล้างมือ", action: "wash", meaning: scopedOpaqueWarningMeaning.thIf }
   ])("retains the complete warning but excludes the independent delimiter: $warning / $link / $next", fixture => {
     const source = `${fixture.dose}; ${fixture.warning}${fixture.link}${fixture.next}`;
     const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
@@ -15047,18 +15093,16 @@ describe("opaque warning endpoints before independent coordination", () => {
         expect(projectCanonicalCourse(course).fhir[0].additionalInstruction?.filter(row =>
           row.text === fixture.opaque)).toHaveLength(1);
       } else {
-        expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
-        expect(graph.actions.map(action => action.predicate.lemma)).toEqual([fixture.action]);
-        expect(graph.actions[0].polarity).not.toBe(AdvicePolarity.Negate);
+        expectScopedOpaqueWarning(source, members[0], fixture.meaning, fixture.next);
         expect(projectCanonicalCourse(course).fhir[0].additionalInstruction?.filter(row =>
-          row.text?.replace(/[.!?]+$/u, "") === fixture.warning)).toHaveLength(1);
+          row.text === fixture.meaning.opaque)).toHaveLength(1);
       }
-      expect(Boolean(graph.relations?.some(relation => relation.kind === "if"))).toBe(fixture.condition);
+      if ("knownProhibitions" in fixture) expect(Boolean(graph.relations?.some(relation => relation.kind === "if"))).toBe(fixture.condition);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
         if ("labels" in fixture) {
           for (const label of fixture.labels[locale as "en" | "th"]) expect(preview.split(label)).toHaveLength(2);
-        } else expect(preview.split(fixture.warning)).toHaveLength(2);
+        } else for (const label of fixture.meaning.labels[locale as "en" | "th"]) expect(preview.split(label)).toHaveLength(2);
         expect(preview).not.toMatch(/,\.|\band;/i);
       }
       const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
