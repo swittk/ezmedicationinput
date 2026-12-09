@@ -1472,9 +1472,15 @@ function combineEventNonHeadNominal(
       const daughters = r.selection.daughters.map((daughter, index) =>
         !daughter.quantity && (index === 0 || daughter.relation === "before" || daughter.relation === "after")
           ? { ...daughter, ...(index === 0 ? { start: left.span.start } : {}), quantity: l.quantity } : daughter);
-      return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
-        selection: selection(context, left.span.start, right.span.end, daughters,
-          r.selection.kind, r.selection.coordination) }, "right");
+      const selected = selection(context, left.span.start, right.span.end, daughters,
+        r.selection.kind, r.selection.coordination);
+      // The fronted measure refines these same selected daughters. A completed
+      // nominal list remains inside its original directional-head alternative.
+      if (r.selection.alternativeDaughters)
+        selected.alternativeDaughters = r.selection.alternativeDaughters.map(group =>
+          group.map(daughter => daughters[r.selection.daughters.indexOf(daughter)]));
+      return eventMother(context, acceptMother, left, right, "event-complement-phrase",
+        { kind: "phrase", selection: selected }, "right");
     }
     if (l.kind === "phrase" && r.kind === "measure" &&
         !l.selection.daughters.some(daughter => daughter.quantity) &&
