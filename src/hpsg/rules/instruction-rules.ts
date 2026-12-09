@@ -752,8 +752,11 @@ function matchProceduralActionAt(
       // Keep a selected course or preparation Time as an ordinary event/clock daughter.
       // The instruction retains its complete authored frame/text, while its
       // head tokens no longer hide the independently scoped temporal sign.
+      // An unresolved withholding target remains complete authored advice.
+      // Its Time cannot become an independently executable daughter merely
+      // because the head has a medication-withholding sense.
       if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
-          withholdingDaughters.length) for (const argument of frame.args) {
+          withholdingDaughters.some(daughter => !daughter.target.hasUnconsumedSource)) for (const argument of frame.args) {
         if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
