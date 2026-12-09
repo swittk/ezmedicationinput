@@ -9753,3 +9753,54 @@ describe("review934 selective target allocation", () => {
       .toMatchObject({ totalUnits: 2, unit: "g" });
   });
 });
+
+
+describe("FULL6252731992 source-day execution contracts", () => {
+  const fixtures: Array<{
+    id: string; canonical: CanonicalCourse; query: NextDueDoseOptions;
+    durationValue: number; durationUnit?: FhirPeriodUnit;
+    expected: { due?: string[]; dueError?: string; totalUnits?: number; totalError?: string; origins?: string[] };
+  }> = [
+    {"id": "I02-uncounted-omitted-prior", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["After Breakfast"]], "offset": 60, "courseLength": {"value": 1, "unit": "d"}, "courseLengthReference": "event-source-day"}}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}, {"start": {"anchor": "previous-phase-next-day"}, "administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "clocks": ["10:00:00"], "count": 1}}, "amounts": [{"quantity": {"value": 2, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T00:00:00Z", "from": "2027-01-02T00:00:00Z", "timeZone": "UTC", "limit": 4, "eventClock": {"CM": "08:00"}}, "durationValue": 2, "expected": {"due": ["2027-01-02T09:00:00+00:00", "2027-01-03T10:00:00+00:00"], "totalUnits": 3}},
+    {"id": "I02-uncounted-zero-prior", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["After Breakfast"]], "offset": 60, "courseLength": {"value": 1, "unit": "d"}, "courseLengthReference": "event-source-day"}}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}, {"start": {"anchor": "previous-phase-next-day"}, "administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "clocks": ["10:00:00"], "count": 1}}, "amounts": [{"quantity": {"value": 2, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T00:00:00Z", "from": "2027-01-02T00:00:00Z", "timeZone": "UTC", "limit": 4, "eventClock": {"CM": "08:00"}, "priorCount": 0}, "durationValue": 2, "expected": {"due": ["2027-01-02T09:00:00+00:00", "2027-01-03T10:00:00+00:00"], "totalUnits": 3}},
+    {"id": "B02-clipped-date-disjoint", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["Before Breakfast"]], "offsetMin": 30, "offsetMax": 60, "clocks": ["07:00:00"], "courseLength": {"value": 1, "unit": "d"}, "courseLengthReference": "event-source-day"}, "explicitEvents": ["2027-01-03"]}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T08:30:00Z", "from": "2027-01-03T08:05:00Z", "timeZone": "UTC", "limit": 2}, "durationValue": 15, "durationUnit": FhirPeriodUnit.Minute, "expected": {"totalUnits": 0}},
+    {"id": "B02-clipped-date-overlap", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["Before Breakfast"]], "offsetMin": 30, "offsetMax": 60, "clocks": ["07:00:00"], "courseLength": {"value": 1, "unit": "d"}, "courseLengthReference": "event-source-day"}, "explicitEvents": ["2027-01-03"]}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T08:30:00Z", "from": "2027-01-03T07:50:00Z", "timeZone": "UTC", "limit": 2}, "durationValue": 15, "durationUnit": FhirPeriodUnit.Minute, "expected": {"totalError": "timing-required"}},
+    {"id": "B02-resolved-anchor-range-disjoint", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["Before Breakfast"]], "offsetMin": 30, "offsetMax": 60, "clocks": ["07:00:00"], "courseLength": {"value": 1, "unit": "d"}, "courseLengthReference": "event-source-day"}, "explicitEvents": ["2027-01-03"]}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T08:30:00Z", "from": "2027-01-03T08:05:00Z", "timeZone": "UTC", "limit": 2, "eventClock": {"CM": "08:00"}}, "durationValue": 15, "durationUnit": FhirPeriodUnit.Minute, "expected": {"totalUnits": 0}},
+    {"id": "B16-expired-recurring-range", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["After Breakfast"]], "offsetMin": 30, "offsetMax": 60, "courseLength": {"value": 1, "unit": "d"}, "courseLengthReference": "event-source-day"}}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T00:00:00Z", "from": "2027-01-04T00:00:00Z", "timeZone": "UTC", "limit": 2}, "durationValue": 1, "expected": {"due": [], "totalUnits": 0}},
+    {"id": "B16-overlapping-recurring-range", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["After Breakfast"]], "offsetMin": 30, "offsetMax": 60, "courseLength": {"value": 1, "unit": "d"}, "courseLengthReference": "event-source-day"}}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T00:00:00Z", "from": "2027-01-02T08:00:00Z", "timeZone": "UTC", "limit": 2}, "durationValue": 1, "expected": {"dueError": "timing-required", "totalError": "timing-required"}},
+    {"id": "B16-expired-with-independent-clock", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["After Breakfast"]], "offsetMin": 30, "offsetMax": 60, "courseLength": {"value": 1, "unit": "d"}, "courseLengthReference": "event-source-day", "clocks": ["07:00:00"]}}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T00:00:00Z", "from": "2027-01-04T00:00:00Z", "timeZone": "UTC", "limit": 2}, "durationValue": 1, "expected": {"due": [], "totalUnits": 0}},
+    {"id": "B21-configured-shift-coincident-clock", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["After Breakfast"]], "clocks": ["08:30:00"]}}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T00:00:00Z", "from": "2027-01-02T00:00:00Z", "timeZone": "UTC", "limit": 1, "eventClock": {"CM": "08:00"}, "mealOffsets": {"PCM": 30}}, "durationValue": 1, "expected": {"due": ["2027-01-02T08:30:00+00:00"], "origins": ["anchor:PCM", "clock:08:30:00"]}},
+    {"id": "B21-clock-outside-source-window", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["After Breakfast"]], "clocks": ["08:30:00"], "courseLength": {"value": 8.25, "unit": "h"}, "courseLengthReference": "event-source-day"}}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T00:00:00Z", "from": "2027-01-02T00:00:00Z", "timeZone": "UTC", "limit": 1, "eventClock": {"CM": "08:00"}, "mealOffsets": {"PCM": 30}}, "durationValue": 1, "expected": {"due": ["2027-01-02T08:30:00+00:00"], "origins": ["anchor:PCM"]}},
+    {"id": "B21-anchor-outside-source-window", "canonical": {"kind": "course", "stages": [{"administrations": [{"kind": "administration", "schedule": {"recurrence": {"frequency": 1, "period": 1, "periodUnit": FhirPeriodUnit.Day, "anchors": [EventTiming["Before Breakfast"]], "clocks": ["08:30:00"], "courseLength": {"value": 8.75, "unit": "h"}, "courseLengthReference": "event-source-day"}}, "amounts": [{"quantity": {"value": 1, "unit": "tab"}}]}]}]}, "query": {"orderedAt": "2027-01-02T00:00:00Z", "from": "2027-01-02T00:00:00Z", "timeZone": "UTC", "limit": 1, "eventClock": {"CM": "09:00"}, "mealOffsets": {"ACM": -30}}, "durationValue": 1, "expected": {"due": ["2027-01-02T08:30:00+00:00"], "origins": ["clock:08:30:00"]}}
+  ];
+  it.each(fixtures)("$id", fixture => {
+    const projected = projectCanonicalCourse(fixture.canonical);
+    for (const input of [fixture.canonical, projected.fhir, projected.fhirNext]) {
+      const before = structuredClone(input), options = structuredClone(fixture.query);
+      if (fixture.expected.due) {
+        expect(nextDueDoses(input, fixture.query)).toEqual(fixture.expected.due);
+        expect(nextDueDosesDetailed(input, fixture.query).map(dose => dose.time)).toEqual(fixture.expected.due);
+      }
+      if (fixture.expected.dueError) {
+        expect(() => nextDueDoses(input, fixture.query)).toThrowError(expect.objectContaining({ code: fixture.expected.dueError }));
+        expect(() => nextDueDosesDetailed(input, fixture.query)).toThrowError(expect.objectContaining({ code: fixture.expected.dueError }));
+      }
+      const supply = () => calculateTotalUnits({
+        dosage: input, ...fixture.query, durationValue: fixture.durationValue,
+        durationUnit: fixture.durationUnit ?? FhirPeriodUnit.Day
+      });
+      if (fixture.expected.totalError)
+        expect(supply).toThrowError(expect.objectContaining({ code: fixture.expected.totalError }));
+      if (fixture.expected.totalUnits !== undefined)
+        expect(supply()).toEqual({ totalUnits: fixture.expected.totalUnits, unit: "tab", quantityKind: "scheduled" });
+      if (fixture.expected.origins) {
+        const details = nextDueDosesDetailed(input, fixture.query);
+        expect(details).toHaveLength(1);
+        expect(details[0].origins).toEqual(fixture.expected.origins.map(value => value.startsWith("anchor:")
+          ? { kind: "anchor", code: value.slice(7), event: "CM" }
+          : { kind: "clock", clock: value.slice(6) }));
+      }
+      expect(input).toEqual(before); expect(fixture.query).toEqual(options);
+    }
+  });
+});

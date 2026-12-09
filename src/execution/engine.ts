@@ -337,22 +337,23 @@ function eventSourceDayHorizon(
   const repeat = executionRecurrence(timing, config)!;
   // Complete timestamps already name actual instants. Calendar-valued members
   // need a search fence for their selected or possible event-clock displacement.
-  if (timing.explicitEvents?.length) {
-    if (!timing.explicitEvents.some(value => /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/u.test(value))) return end;
-    if (resolvedEventOffsetMinutes(repeat) === null &&
-        repeat.anchors?.some(code => code !== TimingEvent.Immediate)) {
-      // A range widens only the search fence; it never selects a dose time.
-      // An incomplete range supplies no complete finite upper opportunity bound.
-      if (repeat.offsetMin === undefined || repeat.offsetMax === undefined) return null;
-      let high = 0;
-      for (const code of repeat.anchors) {
-        if (code === TimingEvent.Immediate) continue;
-        high = Math.max(high, signedEventOffset(code, repeat.offsetMin), signedEventOffset(code, repeat.offsetMax));
-      }
-      if (high === 0) return end;
-      const horizon = new Date(end.getTime() + high * 60000);
-      return Number.isFinite(horizon.getTime()) ? horizon : null;
+  if (timing.explicitEvents?.length &&
+      !timing.explicitEvents.some(value => /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/u.test(value))) return end;
+  if ((timing.explicitEvents?.length || !repeat.clocks?.length) &&
+      resolvedEventOffsetMinutes(repeat) === null &&
+      repeat.anchors?.some(code => code !== TimingEvent.Immediate)) {
+    // A range widens only the search fence; it never selects a dose time.
+    // Recurring ranges without an independent clock use the same finite bound.
+    // An incomplete range supplies no complete finite upper opportunity bound.
+    if (repeat.offsetMin === undefined || repeat.offsetMax === undefined) return null;
+    let high = 0;
+    for (const code of repeat.anchors) {
+      if (code === TimingEvent.Immediate) continue;
+      high = Math.max(high, signedEventOffset(code, repeat.offsetMin), signedEventOffset(code, repeat.offsetMax));
     }
+    if (high === 0) return end;
+    const horizon = new Date(end.getTime() + high * 60000);
+    return Number.isFinite(horizon.getTime()) ? horizon : null;
   }
   const entries = resolveExplicitClockEntries(repeat, config, Boolean(repeat.dayOfWeek?.length), false);
   const overhang = clockOffsetRange(entries)?.high ?? 0;
@@ -1430,7 +1431,7 @@ function exactTimingEventOccurrences(
         continue;
       }
       if (unresolvedOffset) unresolvedOffsetEvent ||= offsetRangeMayIntersect(day,
-        startOfLocalDay(addLocalDays(day, 1, timeZone), timeZone), true);
+        earlierDate(startOfLocalDay(addLocalDays(day, 1, timeZone), timeZone), eventSourceDayEnd ?? null), true);
       if (expanded.length) {
         for (const entry of expanded) {
           const target = resolveExpandedTime(day, entry, timeZone);
@@ -3556,7 +3557,8 @@ function sourceDayClockAdministrationCompletion(
       administration.conditionAllocationUnresolved ||
       administration.asNeeded ||
       administration.excludedDates?.length || administration.excludedWeekdays?.length ||
-      executionChoice(administration) || options.priorCount !== undefined || options.priorDoseTimes?.length ||
+      executionChoice(administration) || (options.priorCount !== undefined && options.priorCount !== 0) ||
+      options.priorDoseTimes?.length ||
       phase.calendarEligibility || phase.deferredCalendarAllowances || phase.countedActualTimes ||
       phase.prnOpportunityFrom || phase.explicitEventStatus || phase.explicitEventDateEligibility ||
       hasPeriodLimits(administration) || executableQuantityCaps(administration, capContext).length)
@@ -8585,7 +8587,10 @@ function visitClockOccurrences(
     ? new WeakMap<Set<number>, CalendarPeriodAllowance>() : undefined;
   // Shifted anchors can interlace adjacent source days. Keep their existing
   // chronological merge before either the period allowance or result limit.
-  const pending = firstShift !== expanded[expanded.length - 1].dayShift || elapsedRange?.differingOffsets
+  // A configured civil meal shift also needs occurrence-level origin merging:
+  // source-day admission happens below, before this existing queue coalesces ties.
+  const pending = firstShift !== expanded[expanded.length - 1].dayShift || elapsedRange?.differingOffsets ||
+      capture && expanded.length > 1 && expanded.some(entry => entry.eventTime !== undefined)
     ? new ChronologicalQueue<{ at: number; date: Date; serial: number; allowance?: Set<number>; origins?: DueDoseOrigin[] }>() : undefined;
   const admit = (
     date: Date, at: number, allowance?: Set<number>, coalescing = false, reuseAcceptedInstant = false
