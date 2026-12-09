@@ -5485,7 +5485,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || additionSequenceFragment(sign) ? 4 : 0),
       adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
-        (sign.type === "utterance-adjunct-phrase" || pendingConditionalTarget(sign.synsem) || generalEventOperandClosed(sign)),
+        (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
       terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
         sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)),
       features, adjMask, adjInstActions, hasAdminRoute, anatomicalCalendar: anatomical, canDistribute, frontedPendingRight
