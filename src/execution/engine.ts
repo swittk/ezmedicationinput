@@ -3221,6 +3221,8 @@ interface ResolvedAdministrationWindow {
   eventSourceDayEnd?: Date;
   eligibleFrom: Date;
   endExclusive: Date | null;
+  /** Independent actual fence; the source-day search horizon bounds starts only. */
+  actualEnd?: Date;
   /** A clipping horizon is not proof that the administration has completed. */
   completion?: AcceptedStageCompletion;
   /** Accepted source-prefix candidates from this window's own count probe.
@@ -3251,6 +3253,8 @@ interface PhaseDependencies {
 interface TreatmentStepWindow {
   start: Date;
   end?: Date;
+  /** Authored/replacement fence before a pending member contributes a search horizon. */
+  actualEnd?: Date;
   completionPoint?: Date;
   capClock?: TreatmentWallClock;
   administrations: ResolvedAdministrationWindow[];
@@ -3479,7 +3483,10 @@ function resolveAdministrationWindow(
     endExclusive,
     completion: completionEnd ? { end: completionEnd, point: completionPoint } : undefined,
   };
-  if (eventSourceDayEnd) window.eventSourceDayEnd = eventSourceDayEnd;
+  if (eventSourceDayEnd) {
+    window.eventSourceDayEnd = eventSourceDayEnd;
+    if (actualEnd) window.actualEnd = actualEnd;
+  }
   if (eventSourceDayEnd && durationEnd && !hasCountCompletion && !getQuantityComparator(duration)) {
     const completion = sourceDayClockAdministrationCompletion(window, durationEnd, actualEnd,
       countOptions ?? { from: cadence.origin, timeZone }, timeZone, capContext);
@@ -3774,6 +3781,7 @@ function treatmentStepWindow(
     (stage.end ? isPreviousPhaseAnchor(stage.end.anchor)
       ? previousPhaseInstant(stage.end, index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion ? previousEnd : undefined, timeZone)
       : treatmentRelativeInstant(stage.end, anchor, timeZone, sourceClock) : undefined);
+  let actualEnd = end;
   // An authored global fence bounds discovery inside this slice, not the
   // continuing member's count completion. Preserve any earlier query fence;
   // backward/uncertain dependencies retain the unrestricted completion path.
@@ -3897,6 +3905,7 @@ function treatmentStepWindow(
       if (!boundary) { replacement = undefined; break; }
       if (!replacement || boundary < replacement) replacement = boundary;
     }
+    if (replacement && (!actualEnd || replacement < actualEnd)) actualEnd = replacement;
     if (replacement && (!end || replacement < end)) {
       end = replacement;
       completionPoint = undefined;
@@ -3932,6 +3941,7 @@ function treatmentStepWindow(
         emptyAtKnownOrigin = end.getTime() === start.getTime();
       }
     }
+    actualEnd = end;
   }
   // A known end can already precede the query fallback without an authored
   // opening. Resolve that empty window before checking clinical stage order.
@@ -3948,6 +3958,7 @@ function treatmentStepWindow(
       "R6 treatment step end must be after its start"
     );
   return { start: actualStart, end, completionPoint, capClock, administrations,
+    ...(completionPending && actualEnd ? { actualEnd } : {}),
     ...(!stage.end && !repetitionWindow && completionPending ? { completionPending: true } : {}),
     ...(dependencies ? { dependencies } : {}) };
 }
@@ -4395,9 +4406,13 @@ function cycleOwnedAdministrationStart(member: ResolvedAdministrationWindow, cyc
 /** Absolute events use one cycle interval even when a separate authored
  * relative duration extends the phase. Relative recurrence keeps its overlap. */
 function cycleOwnedAdministrationEnd(
-  window: TreatmentStepWindow, member: ResolvedAdministrationWindow, cycleEnd?: Date
+  window: TreatmentStepWindow, member: ResolvedAdministrationWindow, cycleEnd?: Date,
+  acceptedCompletion = false
 ): Date | null {
-  return earlierDate(earlierDate(window.end ?? null, member.endExclusive),
+  const occupiedSourceDay = acceptedCompletion && member.eventSourceDayEnd;
+  return earlierDate(earlierDate(
+    occupiedSourceDay && window.completionPending ? window.actualEnd ?? null : window.end ?? null,
+    occupiedSourceDay ? member.actualEnd ?? null : member.endExclusive),
     absoluteEventCycleBoundary(member.administration, cycleEnd) ?? null);
 }
 
@@ -4629,6 +4644,8 @@ function scheduleTreatmentRelativeCourse(
           localOptions.priorDoseTimes = rollingPriorTimes(rollingUsage, key, options.priorDoseTimes);
         if (member.countEligibilityStart) localOptions.countEligibilityStart = member.countEligibilityStart;
         if ((deferred || shared) && collect) {
+          const completionLimit = member.eventSourceDayEnd
+            ? cycleOwnedAdministrationEnd(window, member, eventCycleEnd, true) : effectiveEnd;
           const completeMember = (completion: AcceptedStageCompletion) => {
             if (quota.shared) quota.advance = undefined;
             if (canComplete) finishMember(completion);
@@ -4658,7 +4675,7 @@ function scheduleTreatmentRelativeCourse(
               if (!completion) {
                 // The authored fence still completes this window when the
                 // accepted infusion cannot supply an exact completion point.
-                if (effectiveEnd) completeMember({ end: effectiveEnd });
+                if (completionLimit) completeMember({ end: completionLimit });
                 else if (canComplete && requiresCompleteSupplyTiming(options) && eventQueryEnd) {
                   const first = completionAfterAcceptedAdministration(original, new Date(at), timeZone, "earliest");
                   const last = completionAfterAcceptedAdministration(original, new Date(at), timeZone, "latest");
@@ -4672,7 +4689,7 @@ function scheduleTreatmentRelativeCourse(
                 return;
               }
               const end = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
-              completeMember(effectiveEnd && end > effectiveEnd ? { end: effectiveEnd } :
+              completeMember(completionLimit && end > completionLimit ? { end: completionLimit } :
                 { end, point: completion.point ? completion.end : undefined });
             } else emitNext(new Date(at + 1));
           };
