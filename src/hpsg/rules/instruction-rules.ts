@@ -447,10 +447,12 @@ function completeLexicalMaterialArgument(context: HpsgClauseContext, sign: HpsgS
     });
     if (!daughters.length) continue;
     const tokens = sign.tokens.slice(0, nominalStart - 1);
-    // A registered Method and this Action are two typed views of the same
-    // complete authored head. Retain that Method before adjoining its Material.
+    // A procedural Method and this Action are two typed views of the same
+    // complete authored head. A product-less administration accompaniment
+    // remains advice; it does not acquire an executable medication head here.
     const method = MODAL_METHOD_HEAD_RULE.match(context, sign.span.start).find(candidate =>
       candidate.span.end === governor.index && candidate.synsem.head.method &&
+      (candidate.synsem.head.method.headClass === "procedure" || candidate.synsem.head.method.procedureHead) &&
       candidate.synsem.valence.instructionActions?.some(action =>
         selectedActionOrigin(action) === selectedActionOrigin(frame)));
     const synsem = method ? unifySynsem(sign.synsem, method.synsem, context.deps) : sign.synsem;
