@@ -21,6 +21,7 @@ import { getUnitCategory } from "../utils/units";
 import {
   HpsgDoseFeature,
   HpsgMotherAcceptance,
+  HpsgInstructionRelationView,
   HpsgClinicalQuantityDimension,
   HpsgAdministrationTargetFeature,
   HpsgMethodFeature,
@@ -4279,11 +4280,12 @@ function hasUnownedProcedureSequenceEvent(eventRight: HpsgSynsem): boolean {
   return false;
 }
 
-/** A complete Site-only procedure and an actual omitted-head Amount are
- * distinct selected conjuncts. The native mother closes their own marker;
- * no synthetic administration Action or Method is required. */
-function completeAnonymousProcedureCoordination(
-  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem
+/** A complete Site-only procedure and an actual selected administration are
+ * distinct conjuncts. Their native relation closes the same local marker;
+ * an omitted head requires no synthetic administration Action or Method. */
+function completeSelectedProcedureCoordination(
+  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  relationView?: HpsgInstructionRelationView
 ): HpsgSynsem {
   const marker = synsem.cont.coordinationMarker, boundary = marker?.sourceRange;
   if (!boundary || marker!.coordination !== "conjunction" ||
@@ -4294,8 +4296,13 @@ function completeAnonymousProcedureCoordination(
   const ranges = a.valence.temporal?.doseRanges;
   const frame = b.valence.instructionActions?.length === 1 ? b.valence.instructionActions[0] : undefined;
   const site = frame?.args.length === 1 ? frame.args[0] : undefined;
-  if (dose.defaulted || dose.attachmentClass === "procedure" || dose.actionBinding ||
-      a.head.method || a.valence.instructionActions?.length || a.valence.instructionDirectives?.length ||
+  const binding = dose.actionBinding, owner = binding && (binding.administration ?? binding.frame);
+  const anonymous = !binding && !a.head.method && !a.valence.instructionActions?.length &&
+    !a.valence.instructionDirectives?.length;
+  const headed = owner && a.head.method && selectedActionOwnsMethod(owner, a.head.method) &&
+    owner.polarity !== AdvicePolarity.Negate && !owner.modality &&
+    a.valence.instructionActions?.some(current => selectedActionOrigin(current) === selectedActionOrigin(owner));
+  if (dose.defaulted || dose.attachmentClass === "procedure" || !anonymous && !headed ||
       ranges?.length !== 1 || !frame || frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frame.force !== AdviceForce.Sequence || frame.predicate.semanticClass !== "cleanse" ||
       site?.role !== AdviceArgumentRole.Site || !site.span || !(site.coding?.code || site.conceptId) ||
@@ -4318,14 +4325,25 @@ function completeAnonymousProcedureCoordination(
       !synsem.valence.instructionActions?.some(current =>
         selectedActionOrigin(current) === selectedActionOrigin(frame) &&
         frame.args.every(argument => current.args.indexOf(argument) >= 0))) return synsem;
-  if (marker!.implicit && !synsem.cont.instructionRelations?.some(relation => {
-    const procedural = before ? relation.from : relation.to;
-    const measured = before ? relation.to : relation.from;
-    return relation.kind === AdviceRelation.Then && relation.implicit &&
-      relation.sourceRange.start === boundary.start && relation.sourceRange.end === boundary.end &&
-      procedural.action && selectedActionOrigin(procedural.action) === selectedActionOrigin(frame) &&
-      measured.administration && measured.sourceRange.start === amount.start && measured.sourceRange.end === amount.end;
-  })) return synsem;
+  if (marker!.implicit) {
+    const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+    let closed = false;
+    for (let index = 0; index < count; index++) {
+      const relation = relationView ? relationView.relationAtSlot(index) : synsem.cont.instructionRelations![index];
+      if (!relation || relation.kind !== AdviceRelation.Then || !relation.implicit ||
+          relation.sourceRange.start !== boundary.start || relation.sourceRange.end !== boundary.end) continue;
+      const procedural = before ? relation.from : relation.to;
+      const measured = before ? relation.to : relation.from;
+      if (procedural.action && selectedActionOrigin(procedural.action) === selectedActionOrigin(frame) &&
+          (anonymous ? measured.administration && measured.sourceRange.start === amount.start &&
+            measured.sourceRange.end === amount.end
+            : measured.action && selectedActionOrigin(measured.action) === selectedActionOrigin(owner!))) {
+        closed = true;
+        break;
+      }
+    }
+    if (!closed) return synsem;
+  }
   return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
 }
 
@@ -4774,7 +4792,7 @@ function finalizeCombinedSynsem(
     if (!composedSynsem) return undefined;
     synsem = composedSynsem;
   }
-  synsem = completeAnonymousProcedureCoordination(left, right, synsem);
+  synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
   if (left.synsem.cont.administrationTechnique || right.synsem.cont.administrationTechnique ||
       (relationView?.relationSlots ?? synsem.cont.instructionRelations?.length) ||
       synsem.valence.instructionCoordinations?.length) {
