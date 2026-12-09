@@ -2273,13 +2273,35 @@ describe("round 28: retained phase origins and clinical meaning", () => {
     expect(states.map(state => state.primaryClause.schedule?.treatmentStartOffsetDays)).toEqual(expected);
     expect(states.map(state => state.primaryClause.dose?.value)).toEqual([1, 2, 3]);
     expect(states[2].primaryClause.schedule?.phaseStartReference).toBe("previous-phase-next-day");
+    const course = courseFromAdministrations(states.map((state, index) =>
+      administrationFromClause(state.primaryClause, plan.segments[index].text, index + 1)), source);
     if (!comparator) {
-      const course = courseFromAdministrations(states.map((state, index) =>
-        administrationFromClause(state.primaryClause, plan.segments[index].text, index + 1)), source);
       expect(nextDueDoses(course, { orderedAt: "2026-11-21T23:00:00Z",
         from: "2026-11-26T00:00:00Z", timeZone: "UTC", limit: 3 })).toEqual([
         "2026-11-26T09:00:00+00:00", "2026-11-27T06:00:00+00:00", "2026-11-28T07:00:00+00:00"
       ]);
+    } else {
+      // Preserve the established qualified-course contract across native and
+      // fresh wire inputs: a clipping horizon cannot open dependent next days.
+      const original = JSON.stringify(course);
+      const projected = projectCanonicalCourse(course);
+      const query = { orderedAt: "2026-11-21T23:00:00Z",
+        from: "2026-11-26T00:00:00Z", timeZone: "UTC", limit: 3 };
+      expect(course.instruction).toBe(source);
+      for (const input of [course, JSON.parse(JSON.stringify(toFhirR5Dosages(projected.fhir))),
+        JSON.parse(JSON.stringify(projected.fhirNext))]) {
+        const before = JSON.stringify(input);
+        expect(importCanonicalCourse(input).stages[0].administrations[0]
+          .schedule?.recurrence?.courseLength?.comparator).toBe(comparator);
+        expect(nextDueDoses(input, query)).toEqual(["2026-11-26T09:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query,
+          durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({
+          totalUnits: 1, unit: "tab",
+          explanation: "The total includes only the available earlier doses. Later stages were not counted because their start depends on an uncertain course end.",
+        });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(course)).toBe(original);
     }
   });
 
