@@ -12,12 +12,12 @@ import { memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type Hpsg
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
-import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeDisjunction, temporalArgument } from "./action-directives";
-import { selectClockDaughters, selectEventDaughters, selectedMethodScopePair } from "./action-scope";
+import { selectClockDaughters, selectEventDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -50,7 +50,7 @@ function movedLink(
 function sourceRange(sign: HpsgSign): TextRange {
   return { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
 }
-function closed(sign: HpsgSign, lateralComplement = false): boolean {
+function closedWithholding(sign: HpsgSign): boolean {
   const s = sign.synsem;
   // A withholding head cannot expose an independent clause while its actual
   // target or Time remains outside that constituent.
@@ -62,6 +62,9 @@ function closed(sign: HpsgSign, lateralComplement = false): boolean {
       if (head.frame.predicate.semanticClass === "withhold-administration") return false;
     break;
   }
+  return true;
+}
+function closedValence(s: HpsgSynsem, lateralComplement = false): boolean {
   return !s.nonlocal?.scopeRequirements?.length && !s.cont.coordinationMarker &&
     !s.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then &&
       !(link.implicit && pendingConditionalTarget(s) &&
@@ -72,6 +75,9 @@ function closed(sign: HpsgSign, lateralComplement = false): boolean {
     (lateralComplement || !s.valence.site?.lateralComplementRequired) &&
     !hasOpenActionDose(s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s) &&
     (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
+}
+function closed(sign: HpsgSign, lateralComplement = false): boolean {
+  return closedWithholding(sign) && closedValence(sign.synsem, lateralComplement);
 }
 function administrationDaughter(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
@@ -1407,14 +1413,20 @@ function selectedAdministrationRate(synsem: HpsgSynsem): boolean {
       quantity.denominators.some(term => term.dimension === "time")));
 }
 /** An elliptical head remains licensed as its actual complements compose. */
-function administrationHeadCompatible(target: HpsgSynsem, source: HpsgSynsem): boolean {
+function administrationHeadCompatible(
+  target: HpsgSynsem, source: HpsgSynsem,
+  method = selectedMethodScopePair(source.head.method, source.head.dose, target.head.dose, source.valence.instructionActions)
+): boolean {
   const sourceRate = selectedAdministrationRate(source), targetRate = selectedAdministrationRate(target);
   // An authored recipient Route must agree with the antecedent. A continued
   // rate can supply the antecedent's omitted Route, but an ordinary dose
   // cannot supply the Method of a new rate.
   const routeCompatible = !target.head.route || (source.head.route
     ? source.head.route.code === target.head.route.code : sourceRate && targetRate);
-  return routeCompatible && (!targetRate || sourceRate);
+  // Sequence licenses ordering, not argument sharing. The same selected
+  // Method/Amount constraint used by the native mother owns head ellipsis.
+  return routeCompatible && (!targetRate || sourceRate) &&
+    (!source.head.method || Boolean(method && method.headClass !== "procedure"));
 }
 /** The same actual donated head must agree with a later selected complement.
  * Explicit recipient heads and independently authored Sites retain their owners. */
@@ -1430,7 +1442,14 @@ function selectInheritedHeadAtAdjunction(
       administrationHeadCompatible(synsem, source)) return synsem;
   const site = synsem.valence.site;
   const donatedSite = site && site === prior.valence.site && site === source.valence.site;
-  return { ...synsem, head: { ...synsem.head, method: undefined },
+  const selectedMethod = selectedMethodScopePair(source.head.method, source.head.dose, synsem.head.dose,
+    source.valence.instructionActions);
+  const selectedRoute = scopeSelectedRoute(source.head.route, selectedMethod, source.valence.site,
+    source.valence.instructionActions, synsem.head.dose ?? source.head.dose);
+  const localRoute = synsem.head.route === prior.head.route && synsem.head.route === source.head.route &&
+    (!selectedRoute || selectedRoute.attachmentClass === "procedure");
+  return { ...synsem, head: { ...synsem.head, method: undefined,
+    ...(localRoute ? { route: undefined } : {}) },
     valence: donatedSite ? { ...synsem.valence, site: undefined } : synsem.valence };
 }
 function inheritHead(
@@ -1449,11 +1468,15 @@ function inheritHead(
   // used by native administration endpoints; the new cadence stays local.
   const inheritedDoseRanges = !targetSynsem.head.dose && !source.head.method && !amount?.actionBinding
     ? source.valence.temporal?.doseRanges : undefined;
-  const headCompatible = administrationHeadCompatible(targetSynsem, source);
+  const method = selectedMethodScopePair(source.head.method, source.head.dose, targetSynsem.head.dose,
+    source.valence.instructionActions);
+  const headCompatible = administrationHeadCompatible(targetSynsem, source, method);
+  const route = headCompatible ? source.head.route : scopeSelectedRoute(source.head.route, method,
+    source.valence.site, source.valence.instructionActions, amount);
   const synsem: HpsgSynsem = Object.assign({}, targetSynsem, {
     head: Object.assign({}, targetSynsem.head, {
-      method: headCompatible ? source.head.method : undefined,
-      route: targetSynsem.head.route ?? source.head.route,
+      method: headCompatible ? method : undefined,
+      route: targetSynsem.head.route ?? (route?.attachmentClass !== "procedure" ? route : undefined),
       dose: amount?.unit || !source.head.dose?.unit ? amount : Object.assign({}, amount, { unit: source.head.dose.unit })
     }),
     valence: Object.assign({}, targetSynsem.valence, {
@@ -2639,244 +2662,475 @@ function refineAnatomicalMembers(
   const adjuncts = value.adjuncts?.map(scope => movedScope(scope, first[scope.from], last[scope.to]));
   return { ...value, members, links, ...(adjuncts ? { adjuncts } : {}) };
 }
-/** The selected treatment locus closes against the actual following application.
- * Ordinary daughter unification retains the preparation Action and its Material. */
-function fuseTreatmentMembers(
-  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  context: HpsgClauseContext
-): HpsgUtteranceMember | undefined {
-  const a = left.synsem, b = right.synsem, site = a.valence.site, method = b.head.method;
-  if (link.kind !== "sequence" || link.implicit || a.head.dose || a.head.schedule ||
-      !site?.treatmentLocus || !site.actionOwner || site.administrationOwner || b.valence.site ||
-      !method?.applicationVerb || !equalStructuredValues(left.choice, right.choice)) return undefined;
-  const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
-  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
-  const marked = combineSigns(connector, second, context.deps, "hpsg.cx.utterance.marked-treatment-action");
-  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.treatment-application");
-  const recipient = selected?.synsem.valence.site;
-  if (!selected || !closed(selected) || !recipient?.actionOwner || !recipient.administrationOwner ||
-      selectedActionOrigin(recipient.actionOwner) !== selectedActionOrigin(site.actionOwner) ||
-      !selectedActionOwnsMethod(selectedActionOrigin(recipient.administrationOwner), method)) return undefined;
-  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
-    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
-  memberSigns.set(result, selected);
-  return result;
+/** These indexes retain one selected reading's actual occurrences. Origin
+ * lookup keeps its ordered fiber; it never substitutes one frame for another.
+ * Their lifetime is a single utterance composition, not a semantic-result cache. */
+interface ProcedureOccurrences {
+  actions: readonly AdviceFrame[];
+  frames: ReadonlySet<AdviceFrame>;
+  origins: ReadonlySet<AdviceFrame>;
+  byOrigin: ReadonlyMap<AdviceFrame, readonly AdviceFrame[]>;
+  arguments: ReadonlyMap<AdviceFrame, ReadonlySet<AdviceArgument>>;
+  explicitNext: ReadonlyMap<AdviceFrame, ReadonlySet<AdviceFrame>>;
+  explicitEnds: ReadonlyMap<AdviceFrame, readonly HpsgInstructionRelation[]>;
+  then: readonly HpsgInstructionRelation[];
+  conjunctions: ReadonlyMap<AdviceFrame, readonly HpsgInstructionCoordination[]>;
 }
-/** A measured Application closes the preceding selected procedural Site action.
- * The ordinary unifier owns Method and Site scope; the actual Then binds both heads. */
-function fusePreparationMembers(
-  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  context: HpsgClauseContext
-): HpsgUtteranceMember | undefined {
-  const a = left.synsem, b = right.synsem, preparation = a.valence.site?.actionOwner;
-  const priorMethod = a.head.method, method = b.head.method, binding = b.head.dose?.actionBinding;
-  const coordinated = link.kind === "coordination";
-  if (link.kind !== "sequence" && !coordinated || link.implicit || a.head.dose || a.head.schedule ||
-      !priorMethod?.procedureHead || !method?.applicationVerb || !preparation || !binding ||
-      preparation.args.some(argument => argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration) ||
-      !equalStructuredValues(left.choice, right.choice)) return undefined;
-  const before = selectedActionOrigin(preparation), after = selectedActionOrigin(binding.administration ?? binding.frame);
-  if (!selectedActionOwnsMethod(before, priorMethod) || !selectedActionOwnsMethod(after, method)) return undefined;
-  // In A AND (B THEN Application), the right daughter already owns the actual
-  // procedural endpoint and THEN. No new sequence is inferred from AND.
-  const rightSequences = coordinated ? b.cont.instructionRelations?.filter(relation => {
-    if (relation.kind !== AdviceRelation.Then || relation.implicit || !relation.from.action ||
-        !relation.to.action || selectedActionOrigin(relation.to.action) !== after) return false;
-    const action = b.valence.instructionActions?.find(candidate =>
-      selectedActionOrigin(candidate) === selectedActionOrigin(relation.from.action!));
-    return Boolean(action && !action.args.some(argument => argument.role === AdviceArgumentRole.Time ||
-      argument.role === AdviceArgumentRole.Duration) &&
-      selectedActionAttachment(action, b.head.dose, method) === "procedure");
-  }) : undefined;
-  if (coordinated && !rightSequences?.length) return undefined;
-  const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
-  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
-  const marked = combineSigns(connector, second, context.deps, "hpsg.cx.utterance.marked-preparation-action");
-  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.preparation-application");
-  const dose = selected?.synsem.head.dose, selectedBinding = dose?.actionBinding, selectedMethod = selected?.synsem.head.method;
-  if (!selected || !closed(selected) || !selectedBinding || !selectedMethod ||
-      selectedBinding.argument !== binding.argument ||
-      selectedActionOrigin(selectedBinding.administration ?? selectedBinding.frame) !== after ||
-      !selectedActionOwnsMethod(after, selectedMethod) ||
-      selectedActionAttachment(preparation, dose, selectedMethod) !== "procedure") return undefined;
-  // An actual conjunction can continue the procedural head before THEN. Its
-  // final selected action is the endpoint; the Site keeps its original owner.
-  const preparationHeads = new Set([before]);
-  const actions = selected.synsem.valence.instructionActions ?? [];
-  const priorActions = coordinated
-    ? [...(a.valence.instructionActions ?? []), ...(b.valence.instructionActions ?? [])]
-    : a.valence.instructionActions ?? [];
-  let added = true;
-  while (added) {
-    added = false;
-    for (const coordination of selected.synsem.valence.instructionCoordinations ?? []) {
-      if (coordination.coordination !== "conjunction") continue;
-      const from = selectedActionOrigin(coordination.left), to = selectedActionOrigin(coordination.right);
-      if (!preparationHeads.has(from) || preparationHeads.has(to) ||
-          !actions.some(action => selectedActionOrigin(action) === from) ||
-          !priorActions.some(action => selectedActionOrigin(action) === to)) continue;
-      const action = actions.find(candidate => selectedActionOrigin(candidate) === to);
-      if (!action || action.args.some(argument => argument.role === AdviceArgumentRole.Time ||
-          argument.role === AdviceArgumentRole.Duration) ||
-          selectedActionAttachment(action, dose, selectedMethod) !== "procedure") continue;
-      preparationHeads.add(to);
-      added = true;
+function procedureOccurrences(synsem: HpsgSynsem): ProcedureOccurrences {
+  const actions = synsem.valence.instructionActions ?? [];
+  const frames = new Set<AdviceFrame>(), origins = new Set<AdviceFrame>();
+  const byOrigin = new Map<AdviceFrame, AdviceFrame[]>(), argumentsByFrame = new Map<AdviceFrame, ReadonlySet<AdviceArgument>>();
+  for (const action of actions) {
+    const origin = selectedActionOrigin(action), fiber = byOrigin.get(origin);
+    frames.add(action); origins.add(origin);
+    if (fiber) fiber.push(action); else byOrigin.set(origin, [action]);
+    argumentsByFrame.set(action, new Set(action.args));
+  }
+  const explicitNext = new Map<AdviceFrame, Set<AdviceFrame>>();
+  const explicitEnds = new Map<AdviceFrame, HpsgInstructionRelation[]>();
+  const then: HpsgInstructionRelation[] = [];
+  for (const relation of synsem.cont.instructionRelations ?? []) {
+    if (relation.kind !== AdviceRelation.Then) continue;
+    then.push(relation);
+    const from = relation.from.action, to = relation.to.action;
+    if (relation.implicit || !from || from.span.end > relation.sourceRange.start) continue;
+    if (to && relation.sourceRange.end <= to.span.start) {
+      const next = explicitNext.get(from);
+      if (next) next.add(to); else explicitNext.set(from, new Set([to]));
+    }
+    if (relation.sourceRange.end <= relation.to.sourceRange.start) {
+      const ends = explicitEnds.get(from);
+      if (ends) ends.push(relation); else explicitEnds.set(from, [relation]);
     }
   }
-  if (coordinated && !selected.synsem.valence.instructionCoordinations?.some(coordination =>
-      coordination.coordination === "conjunction" && !coordination.implicit &&
-      coordination.sourceRange.start === link.sourceRange.start && coordination.sourceRange.end === link.sourceRange.end &&
-      preparationHeads.has(selectedActionOrigin(coordination.left)) && preparationHeads.has(selectedActionOrigin(coordination.right)) &&
-      a.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(coordination.left)) &&
-      b.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(coordination.right)))) return undefined;
-  if (!selected.synsem.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
-        relation.from.action && relation.to.action && preparationHeads.has(selectedActionOrigin(relation.from.action)) &&
-        selectedActionOrigin(relation.to.action) === after && (coordinated
-          ? rightSequences!.some(prior => selectedActionOrigin(prior.from.action!) === selectedActionOrigin(relation.from.action!) &&
-            prior.sourceRange.start === relation.sourceRange.start && prior.sourceRange.end === relation.sourceRange.end)
-          : relation.sourceRange.start === link.sourceRange.start && relation.sourceRange.end === link.sourceRange.end))) return undefined;
-  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
-    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
-  memberSigns.set(result, selected);
-  return result;
+  const conjunctions = new Map<AdviceFrame, HpsgInstructionCoordination[]>();
+  for (const relation of synsem.valence.instructionCoordinations ?? []) {
+    if (relation.coordination !== "conjunction") continue;
+    const origin = selectedActionOrigin(relation.left), edges = conjunctions.get(origin);
+    if (edges) edges.push(relation); else conjunctions.set(origin, [relation]);
+  }
+  return { actions, frames, origins, byOrigin, arguments: argumentsByFrame, explicitNext, explicitEnds, then, conjunctions };
 }
-/** A selected qualitative Amount licenses the actual Application head without
- * a numeric Dose. Its untimed procedural predecessor keeps its own local Site. */
-function fuseQualitativePreparationMembers(
-  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  context: HpsgClauseContext
-): HpsgUtteranceMember | undefined {
-  const a = left.synsem, b = right.synsem, preparation = a.valence.site?.actionOwner;
-  const priorMethod = a.head.method, method = b.head.method;
-  if (link.kind !== "sequence" || link.implicit || a.head.dose || a.head.schedule || b.head.dose ||
-      !priorMethod?.procedureHead || !method?.applicationVerb || !preparation ||
-      preparation.args.some(argument => argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration) ||
-      !equalStructuredValues(left.choice, right.choice)) return undefined;
-  const application = b.valence.instructionActions?.find(action => selectedActionOwnsMethod(action, method));
-  const amount = application?.args.find(argument => argument.role === AdviceArgumentRole.Amount && !argument.quantity &&
-    Boolean(argument.conceptId || argument.coding?.code));
-  if (!application || !amount || selectedActionAttachment(application, undefined, method) !== "administration") return undefined;
-  const before = selectedActionOrigin(preparation), after = selectedActionOrigin(application);
-  if (!selectedActionOwnsMethod(before, priorMethod)) return undefined;
-  const connector = connectiveSigns.get(link), original = memberSigns.get(left)!, second = memberSigns.get(right)!;
-  if (!connector || original.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
-  const scoped = changedMember(left, { ...a, head: { ...a.head, method: { ...priorMethod, headClass: "procedure" } } });
-  const first = memberSigns.get(scoped)!;
-  const marked = combineSigns(connector, second, context.deps, "hpsg.cx.utterance.marked-qualitative-application");
-  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.qualitative-preparation");
-  const selectedMethod = selected?.synsem.head.method;
-  if (!selected || !closed(selected) || selected.synsem.head.dose || !selectedMethod ||
-      !selectedActionOwnsMethod(after, selectedMethod) ||
-      selectedActionAttachment(preparation, undefined, selectedMethod) !== "procedure" ||
-      selectedActionAttachment(application, undefined, selectedMethod) !== "administration" ||
-      !selected.synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === after && action.args.indexOf(amount) >= 0) ||
-      !selected.synsem.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
-        relation.from.action && relation.to.action && selectedActionOrigin(relation.from.action) === before &&
-        selectedActionOrigin(relation.to.action) === after && relation.sourceRange.start === link.sourceRange.start &&
-        relation.sourceRange.end === link.sourceRange.end)) return undefined;
-  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
-    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
-  memberSigns.set(result, selected);
-  return result;
+function selectedMethodAction(actions: readonly AdviceFrame[], method: NonNullable<HpsgSynsem["head"]["method"]>): AdviceFrame | undefined {
+  for (const action of actions) if (selectedActionOwnsMethod(action, method)) return action;
+  return undefined;
 }
-/** An undosed administration with its selected Material can govern a following
- * measured procedure. The ordinary mother retains that Amount's local owner. */
-function fuseFollowingProcedureMembers(
+function hasProcedureTiming(action: AdviceFrame): boolean {
+  for (const argument of action.args)
+    if (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration) return true;
+  return false;
+}
+/** The same local-valence law applies to either bracketing. Only the first
+ * selected head can use its separate Site owner; subsequent heads need their
+ * own Site arguments. Each new edge is checked by exact occurrence identity. */
+function selectedProcedureChain(
+  index: ProcedureOccurrences, actions: readonly AdviceFrame[], head: AdviceFrame,
+  terminal?: HpsgSign
+): boolean {
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    if (action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate ||
+        action.modality || action.predicate.semanticClass !== head.predicate.semanticClass) return false;
+    let hasSite = !terminal && action === head;
+    const localDuration = selectedActionLocalDuration(action);
+    for (const argument of action.args) {
+      if (argument.role === AdviceArgumentRole.Site) hasSite = true;
+      if (argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Time ||
+          argument.role === AdviceArgumentRole.Duration && argument !== localDuration) return false;
+    }
+    if (!hasSite) return false;
+    const next = actions[i + 1];
+    if (next) {
+      if (!index.explicitNext.get(action)?.has(next)) return false;
+    } else if (terminal) {
+      let selected = false;
+      for (const relation of index.explicitEnds.get(action) ?? [])
+        if (ownsAdministrationAmount(terminal, relation.to)) { selected = true; break; }
+      if (!selected) return false;
+    }
+  }
+  return true;
+}
+interface ProcedureArgumentConstraint {
+  action: AdviceFrame;
+  arguments?: readonly AdviceArgument[];
+  attachment?: "administration" | "procedure";
+}
+interface ProcedureEndpointConstraint {
+  sourceRange: TextRange;
+  implicit?: boolean;
+  contained?: boolean;
+  from?: AdviceFrame;
+  to?: AdviceFrame;
+  /** A conjunction may extend a selected preparation before an existing Then.
+   * Its source witnesses and prior occurrence domain stay distinct. */
+  preparation?: {
+    seed: AdviceFrame;
+    prior: ReadonlySet<AdviceFrame>;
+    left: ReadonlySet<AdviceFrame>;
+    right?: ReadonlySet<AdviceFrame>;
+    then?: readonly HpsgInstructionRelation[];
+  };
+}
+interface ProcedureMotherConstraints {
+  recipient: HpsgUtteranceMember;
+  absentDose?: true;
+  amount?: {
+    value: NonNullable<HpsgSynsem["head"]["dose"]>;
+    exact?: true;
+    argument?: AdviceArgument;
+    owner?: AdviceFrame;
+    local?: true;
+  };
+  methodOwner?: AdviceFrame;
+  site?: { owner: AdviceFrame; administration: NonNullable<HpsgSynsem["head"]["method"]> };
+  arguments?: readonly ProcedureArgumentConstraint[];
+  cadence?: HpsgScheduleFeature;
+  course?: { value: HpsgScheduleFeature; recipient: HpsgScheduleFeature | undefined };
+  endpoint?: ProcedureEndpointConstraint;
+}
+interface ProcedureComposition {
+  first: HpsgUtteranceMember;
+  second: HpsgUtteranceMember;
+  markLeft?: true;
+  alternatives: readonly ProcedureMotherConstraints[];
+}
+function retainedProcedureArgument(index: ProcedureOccurrences, constraint: ProcedureArgumentConstraint): boolean {
+  if (!constraint.arguments) return true;
+  for (const frame of index.byOrigin.get(selectedActionOrigin(constraint.action)) ?? []) {
+    const actual = index.arguments.get(frame)!;
+    let retained = true;
+    for (const argument of constraint.arguments) if (!actual.has(argument)) { retained = false; break; }
+    if (retained) return true;
+  }
+  return false;
+}
+function selectedProcedureEndpoint(
+  synsem: HpsgSynsem, index: ProcedureOccurrences, constraint: ProcedureEndpointConstraint
+): boolean {
+  const preparation = constraint.preparation;
+  let fromOrigins: Set<AdviceFrame> | undefined;
+  let priorThen: Map<AdviceFrame, Set<string>> | undefined;
+  if (preparation) {
+    fromOrigins = new Set([selectedActionOrigin(preparation.seed)]);
+    const pending = [selectedActionOrigin(preparation.seed)];
+    // Each actual conjunction is visited from its source once. This replaces
+    // repeated fixed-point scans of every coordination and Action vector.
+    for (let i = 0; i < pending.length; i++) {
+      for (const relation of index.conjunctions.get(pending[i]) ?? []) {
+        const to = selectedActionOrigin(relation.right);
+        if (fromOrigins.has(to) || !index.origins.has(pending[i]) || !preparation.prior.has(to)) continue;
+        const action = index.byOrigin.get(to)?.[0];
+        if (!action || hasProcedureTiming(action) ||
+            selectedActionAttachment(action, synsem.head.dose, synsem.head.method) !== "procedure") continue;
+        fromOrigins.add(to); pending.push(to);
+      }
+    }
+    if (preparation.right) {
+      let crossed = false;
+      for (const origin of preparation.left) {
+        for (const relation of index.conjunctions.get(origin) ?? []) {
+          const to = selectedActionOrigin(relation.right);
+          if (!relation.implicit && relation.sourceRange.start === constraint.sourceRange.start &&
+              relation.sourceRange.end === constraint.sourceRange.end && fromOrigins.has(origin) &&
+              fromOrigins.has(to) && preparation.right.has(to)) { crossed = true; break; }
+        }
+        if (crossed) break;
+      }
+      if (!crossed) return false;
+      priorThen = new Map();
+      for (const relation of preparation.then ?? []) {
+        const origin = selectedActionOrigin(relation.from.action!);
+        const key = relation.sourceRange.start + ":" + relation.sourceRange.end, ranges = priorThen.get(origin);
+        if (ranges) ranges.add(key); else priorThen.set(origin, new Set([key]));
+      }
+    }
+  }
+  for (const relation of index.then) {
+    if (Boolean(relation.implicit) !== Boolean(constraint.implicit)) continue;
+    const from = relation.from.action, to = relation.to.action;
+    if (constraint.from && (!from || selectedActionOrigin(from) !== selectedActionOrigin(constraint.from)) ||
+        constraint.to && (!to || selectedActionOrigin(to) !== selectedActionOrigin(constraint.to))) continue;
+    if (fromOrigins && (!from || !fromOrigins.has(selectedActionOrigin(from)))) continue;
+    if (priorThen) {
+      if (!from || !priorThen.get(selectedActionOrigin(from))?.has(relation.sourceRange.start + ":" + relation.sourceRange.end)) continue;
+    } else if (constraint.contained
+      ? constraint.sourceRange.start > relation.sourceRange.start || relation.sourceRange.end > constraint.sourceRange.end
+      : relation.sourceRange.start !== constraint.sourceRange.start || relation.sourceRange.end !== constraint.sourceRange.end) continue;
+    return true;
+  }
+  return false;
+}
+function selectedProcedureMother(
+  synsem: HpsgSynsem, index: ProcedureOccurrences, constraint: ProcedureMotherConstraints
+): boolean {
+  const dose = synsem.head.dose, method = synsem.head.method, amount = constraint.amount;
+  if (constraint.absentDose && dose || constraint.methodOwner &&
+      (!method || !selectedActionOwnsMethod(constraint.methodOwner, method))) return false;
+  if (amount) {
+    const binding = dose?.actionBinding;
+    if (!dose || amount.exact && dose !== amount.value ||
+        amount.argument && binding?.argument !== amount.argument ||
+        amount.owner && (!binding || selectedActionOrigin(amount.local ? binding.frame : binding.administration ?? binding.frame) !==
+          selectedActionOrigin(amount.owner)) ||
+        amount.local && (dose.attachmentClass !== "procedure" || binding?.administration)) return false;
+  }
+  if (constraint.site) {
+    const site = synsem.valence.site;
+    if (!site?.actionOwner || !site.administrationOwner ||
+        selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(constraint.site.owner) ||
+        !selectedActionOwnsMethod(selectedActionOrigin(site.administrationOwner), constraint.site.administration)) return false;
+  }
+  for (const required of constraint.arguments ?? []) {
+    if (required.attachment && selectedActionAttachment(required.action, dose, method) !== required.attachment ||
+        !retainedProcedureArgument(index, required)) return false;
+  }
+  if (constraint.cadence) for (const key of CADENCE)
+    if (constraint.cadence[key] !== undefined && !equalStructuredValues(constraint.cadence[key], synsem.head.schedule?.[key])) return false;
+  if (constraint.course) {
+    if (!equalStructuredValues(synsem.head.schedule, constraint.course.recipient)) return false;
+    let retained = false;
+    for (const selected of synsem.valence.temporal?.constraints ?? [])
+      if (selected.value === constraint.course.value && selected.selectedScope === "procedure" &&
+          selected.owner && index.frames.has(selected.owner) && selected.argument &&
+          index.arguments.get(selected.owner)?.has(selected.argument)) { retained = true; break; }
+    if (!retained) return false;
+  }
+  return !constraint.endpoint || selectedProcedureEndpoint(synsem, index, constraint.endpoint);
+}
+/** Existing selected application/material valence, without local re-scoping.
+ * The treatment-locus and measured-application proofs can overlap; they share
+ * the same daughter operation and retain their original first valid proof. */
+function selectedProcedureRecipient(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  context: HpsgClauseContext
+  leftIndex: ProcedureOccurrences, rightIndex: ProcedureOccurrences
+): ProcedureComposition | undefined {
+  const a = left.synsem, b = right.synsem;
+  if (link.implicit || a.head.dose || a.head.schedule) return undefined;
+  const sequence = link.kind === "sequence", coordinated = link.kind === "coordination";
+  if (!sequence && !coordinated) return undefined;
+  const site = a.valence.site, priorMethod = a.head.method, method = b.head.method, binding = b.head.dose?.actionBinding;
+  const alternatives: ProcedureMotherConstraints[] = [];
+  if (sequence && site?.treatmentLocus && site.actionOwner && !site.administrationOwner &&
+      !b.valence.site && method?.applicationVerb)
+    alternatives.push({ recipient: left, site: { owner: site.actionOwner, administration: method } });
+  const preparation = site?.actionOwner;
+  if (priorMethod?.procedureHead && method?.applicationVerb && preparation && binding &&
+      !hasProcedureTiming(preparation) && selectedActionOwnsMethod(selectedActionOrigin(preparation), priorMethod)) {
+    const after = selectedActionOrigin(binding.administration ?? binding.frame);
+    if (selectedActionOwnsMethod(after, method)) {
+      const rightSequences: HpsgInstructionRelation[] = [];
+      if (coordinated) for (const relation of rightIndex.then) {
+        if (relation.implicit || !relation.from.action || !relation.to.action ||
+            selectedActionOrigin(relation.to.action) !== after) continue;
+        const action = rightIndex.byOrigin.get(selectedActionOrigin(relation.from.action))?.[0];
+        if (action && !hasProcedureTiming(action) &&
+            selectedActionAttachment(action, b.head.dose, method) === "procedure") rightSequences.push(relation);
+      }
+      if (!coordinated || rightSequences.length) {
+        const prior = coordinated ? new Set([...leftIndex.origins, ...rightIndex.origins]) : leftIndex.origins;
+        alternatives.push({ recipient: left, amount: { value: b.head.dose!, argument: binding.argument, owner: after },
+          methodOwner: after, arguments: [{ action: preparation, attachment: "procedure" }],
+          endpoint: { to: after, sourceRange: link.sourceRange,
+            preparation: { seed: preparation, prior, left: leftIndex.origins,
+              right: coordinated ? rightIndex.origins : undefined, then: rightSequences } } });
+      }
+    }
+  }
+  // A measured preparation can instead be a local argument of an undosed
+  // Material-owning administration. This is a distinct complement role.
+  if (sequence && priorMethod && !method && !b.head.schedule && binding?.preparation && !binding.administration) {
+    const primary = selectedMethodAction(leftIndex.actions, priorMethod);
+    const material = primary?.args.find(argument => argument.role === AdviceArgumentRole.Material);
+    const procedure = rightIndex.byOrigin.get(selectedActionOrigin(binding.frame))?.[0];
+    if (primary && material && procedure && rightIndex.arguments.get(procedure)?.has(binding.argument) &&
+        selectedActionAttachment(primary, undefined, priorMethod) === "administration" &&
+        selectedActionAttachment(procedure, b.head.dose, method) === "administration" &&
+        !hasProcedureTiming(primary) && !hasProcedureTiming(procedure))
+      alternatives.push({ recipient: left, amount: { value: b.head.dose!, argument: binding.argument, owner: procedure, local: true },
+        methodOwner: primary, arguments: [{ action: primary, arguments: [material] }, { action: procedure, arguments: [binding.argument] }],
+        endpoint: { from: primary, to: procedure, sourceRange: link.sourceRange } });
+  }
+  return alternatives.length ? { first: left, second: right, alternatives } : undefined;
+}
+function scopedProcedureMember(
+  member: HpsgUtteranceMember, synsem = member.synsem, route = true, site = false
+): HpsgUtteranceMember {
+  const method = synsem.head.method!, localSite = synsem.valence.site;
+  return changedMember(member, { ...synsem,
+    head: { ...synsem.head, method: method.headClass === "procedure" ? method : { ...method, headClass: "procedure" },
+      ...(route && synsem.head.route ? { route: { ...synsem.head.route, attachmentClass: "procedure" as const } } : {}) },
+    valence: site && localSite && localSite.attachmentClass !== "procedure"
+      ? { ...synsem.valence, site: { ...localSite, attachmentClass: "procedure" } } : synsem.valence });
+}
+/** Qualitative target and shared Site/cadence are independent nonnumeric
+ * recipient licenses. They use the same local-argument construction. */
+function selectedUndosedProcedure(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  leftIndex: ProcedureOccurrences, rightIndex: ProcedureOccurrences
+): ProcedureComposition | undefined {
+  const a = left.synsem, b = right.synsem;
+  if (a.head.dose || b.head.dose || link.implicit) return undefined;
+  if (link.kind === "sequence") {
+    const preparation = a.valence.site?.actionOwner, priorMethod = a.head.method, method = b.head.method;
+    if (a.head.schedule || !preparation || !priorMethod?.procedureHead || !method?.applicationVerb ||
+        hasProcedureTiming(preparation) || !selectedActionOwnsMethod(selectedActionOrigin(preparation), priorMethod)) return undefined;
+    const application = selectedMethodAction(rightIndex.actions, method);
+    const amount = application?.args.find(argument => argument.role === AdviceArgumentRole.Amount &&
+      !argument.quantity && Boolean(argument.conceptId || argument.coding?.code));
+    if (!application || !amount || selectedActionAttachment(application, undefined, method) !== "administration") return undefined;
+    return { first: scopedProcedureMember(left, a, false), second: right, alternatives: [{
+      recipient: left, absentDose: true, methodOwner: application,
+      arguments: [{ action: preparation, attachment: "procedure" },
+        { action: application, arguments: [amount], attachment: "administration" }],
+      endpoint: { from: preparation, to: application, sourceRange: link.sourceRange }
+    }] };
+  }
+  const method = a.head.method, procedure = b.head.method, site = a.valence.site;
+  if (link.kind !== "coordination" || left.phase !== right.phase || left.choice || right.choice ||
+      left.allowance || right.allowance || !method || method.headClass === "procedure" ||
+      !procedure?.procedureHead || procedure.doseReference || b.valence.site || !site?.actionOwner ||
+      !site.range || !unqualifiedRecipient(a) || !unqualifiedRecipient(b) || !rightIndex.actions.length ||
+      !hasScheduleKeys(b.head.schedule, CADENCE) || !b.valence.temporal?.recurrenceRanges?.length ||
+      b.valence.temporal.clocks?.length) return undefined;
+  if (b.head.route && (b.head.route.code !== site.routeHint || !b.head.route.sourceRange ||
+      b.head.route.sourceRange.start !== procedure.sourceRange?.start || b.head.route.sourceRange.end !== procedure.sourceRange?.end))
+    return undefined;
+  for (const range of b.head.route?.sourceRanges ?? [])
+    if (range.start !== procedure.sourceRange?.start || range.end !== procedure.sourceRange?.end) return undefined;
+  const owner = selectedMethodAction(leftIndex.actions, method), head = selectedMethodAction(rightIndex.actions, procedure);
+  if (!owner || !head || selectedActionOrigin(owner) !== selectedActionOrigin(site.actionOwner)) return undefined;
+  let ownsSite = false;
+  for (const argument of owner.args) if (argument.role === AdviceArgumentRole.Site && argument.span &&
+      argument.span.start === site.range.start && argument.span.end === site.range.end) { ownsSite = true; break; }
+  if (!ownsSite) return undefined;
+  for (const action of rightIndex.actions) {
+    if (action.polarity === AdvicePolarity.Negate || action.modality || action.force !== AdviceForce.Sequence) return undefined;
+    for (const argument of action.args)
+      if (argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Time) return undefined;
+  }
+  if (hasAnchors(b.head.schedule)) {
+    if (!b.cont.eventSelections?.length) return undefined;
+    const events = new Set(a.cont.eventSelections);
+    for (const event of b.cont.eventSelections) if (!events.has(event)) return undefined;
+  }
+  if (!closed(memberSigns.get(left)!) || !closed(memberSigns.get(right)!)) return undefined;
+  return { first: left, second: scopedProcedureMember(right), alternatives: [{
+    recipient: left, absentDose: true, methodOwner: owner, cadence: b.head.schedule,
+    arguments: rightIndex.actions.map(action => ({ action, arguments: action.args, attachment: "procedure" as const }))
+  }] };
+}
+/** A numeric recipient keeps its actual Amount; procedure sharing is licensed
+ * by selected local valence, not by temporal order or a donor's present fields. */
+function selectedMeasuredProcedure(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  leftIndex: ProcedureOccurrences, rightIndex: ProcedureOccurrences, context: HpsgClauseContext
+): ProcedureComposition | undefined {
+  const fronted = !left.synsem.head.dose && Boolean(right.synsem.head.dose);
+  const primary = fronted ? right : left, procedure = fronted ? left : right;
+  const primaryIndex = fronted ? rightIndex : leftIndex, localIndex = fronted ? leftIndex : rightIndex;
+  const a = primary.synsem, b = procedure.synsem, dose = a.head.dose, binding = dose?.actionBinding;
+  const method = b.head.method, site = b.valence.site, connector = connectiveSigns.get(link);
+  const sequence = link.kind === "sequence" && !link.implicit;
+  const comma = fronted && link.kind === "coordination" && link.implicit && connector?.tokens.length === 1 &&
+    connector.tokens[0].kind === LexKind.Separator && connector.tokens[0].original === ",";
+  const unheaded = !binding && !a.head.method;
+  if ((!sequence && (link.kind !== "coordination" || link.implicit && !comma || left.phase !== right.phase)) ||
+      left.choice || right.choice || left.allowance || right.allowance || !dose || dose.defaulted ||
+      dose.attachmentClass === "procedure" || (!binding || !a.head.method) && !unheaded ||
+      !method?.procedureHead || method.doseReference || b.head.dose ||
+      !unqualifiedRecipient(a) || !unqualifiedRecipient(b) || !site?.actionOwner) return undefined;
+  const owner = binding && (binding.administration ?? binding.frame);
+  const action = selectedMethodAction(localIndex.actions, method);
+  if (!action || owner && (owner.polarity === AdvicePolarity.Negate ||
+      !selectedActionOwnsMethod(owner, a.head.method!) || !primaryIndex.origins.has(selectedActionOrigin(owner))) ||
+      selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action)) return undefined;
+  const primaryProcedures = unheaded ? primaryIndex.actions : [];
+  if (unheaded && (primaryProcedures.length || a.valence.instructionDirectives?.length)) {
+    if (!fronted || !sequence || !primaryProcedures.length) return undefined;
+    for (const directive of a.valence.instructionDirectives ?? [])
+      if (!primaryIndex.frames.has(directive.frame)) return undefined;
+    if (!selectedProcedureChain(primaryIndex, primaryProcedures, action, memberSigns.get(primary)!)) return undefined;
+  }
+  const localActions: AdviceFrame[] = [];
+  for (const frame of localIndex.actions) if (frame === action || !primaryIndex.frames.has(frame)) localActions.push(frame);
+  if (localActions.length > 1 && (memberSigns.get(procedure)?.construction?.kind !== "procedure-sequence" ||
+      localActions[0] !== action)) return undefined;
+  if (!selectedProcedureChain(localIndex, localActions, action)) return undefined;
+  const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
+  if (!closed(first) || !closed(second)) return undefined;
+  const localCourse = !fronted && sequence && (b.head.schedule || b.valence.temporal)
+    ? bindSelectedProcedureCourse(second, action, context) : undefined;
+  if ((b.head.schedule || b.valence.temporal) && !localCourse) return undefined;
+  const scoped = scopedProcedureMember(procedure, localCourse ?? b, true, true);
+  const sequenceEndpoint = fronted ? localActions[localActions.length - 1] : action;
+  const required: ProcedureArgumentConstraint[] = [];
+  for (const frame of localActions) required.push({ action: frame, arguments: frame.args, attachment: "procedure" });
+  for (const frame of primaryProcedures) required.push({ action: frame, arguments: frame.args, attachment: "procedure" });
+  return { first: fronted ? scoped : left, second: fronted ? right : scoped, markLeft: fronted || undefined,
+    alternatives: [{ recipient: primary, amount: { value: dose, exact: true }, arguments: required,
+      course: localCourse ? { value: b.head.schedule!, recipient: a.head.schedule } : undefined,
+      endpoint: sequence || comma ? { from: fronted ? sequenceEndpoint : undefined,
+        to: fronted ? primaryProcedures[0] : sequenceEndpoint, sourceRange: link.sourceRange,
+        contained: true, implicit: comma } : undefined }] };
+}
+/** One native daughter operation owns boundary, acceptance, materialization
+ * and publication. Different local scope readings remain distinct; equivalent
+ * treatment/application proofs no longer repeat that operation. */
+function composeProcedureMembers(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
+  context: HpsgClauseContext, indexes: Map<HpsgSynsem, ProcedureOccurrences>
 ): HpsgUtteranceMember | undefined {
-  const a = left.synsem, b = right.synsem, method = a.head.method, binding = b.head.dose?.actionBinding;
-  if (link.kind !== "sequence" || link.implicit || a.head.dose || a.head.schedule || b.head.schedule ||
-      !method || b.head.method || !binding?.preparation || binding.administration ||
+  if (link.kind !== "sequence" && link.kind !== "coordination" ||
       !equalStructuredValues(left.choice, right.choice)) return undefined;
-  const primary = a.valence.instructionActions?.find(action => selectedActionOwnsMethod(action, method));
-  const material = primary?.args.find(argument => argument.role === AdviceArgumentRole.Material);
-  const procedure = b.valence.instructionActions?.find(action =>
-    selectedActionOrigin(action) === selectedActionOrigin(binding.frame));
-  if (!primary || !material || !procedure || procedure.args.indexOf(binding.argument) < 0 ||
-      selectedActionAttachment(primary, undefined, method) !== "administration" ||
-      selectedActionAttachment(procedure, b.head.dose, b.head.method) !== "administration" ||
-      [...primary.args, ...procedure.args].some(argument =>
-        argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration)) return undefined;
-  const before = selectedActionOrigin(primary), after = selectedActionOrigin(procedure);
+  const a = left.synsem, b = right.synsem;
+  // Necessary valence projections avoid indexing ordinary medication pairs.
+  if (!(a.valence.site?.actionOwner && b.head.method?.applicationVerb && !a.head.dose && !a.head.schedule ||
+      a.head.method && !a.head.dose && !a.head.schedule && b.head.dose?.actionBinding?.preparation && !b.head.method ||
+      a.head.dose && b.head.method?.procedureHead && !b.head.dose ||
+      b.head.dose && a.head.method?.procedureHead && !a.head.dose ||
+      !a.head.dose && !b.head.dose && a.valence.site?.actionOwner && b.head.method?.procedureHead)) return undefined;
   const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
-  const marked = combineSigns(connector, second, context.deps, "hpsg.cx.utterance.marked-following-procedure");
-  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.following-procedure");
-  const selectedDose = selected?.synsem.head.dose, selectedMethod = selected?.synsem.head.method;
-  if (!selected || !closed(selected) || !selectedMethod || !selectedDose?.actionBinding ||
-      selectedDose.attachmentClass !== "procedure" || selectedDose.actionBinding.administration ||
-      selectedDose.actionBinding.argument !== binding.argument ||
-      selectedActionOrigin(selectedDose.actionBinding.frame) !== after ||
-      !selectedActionOwnsMethod(before, selectedMethod) ||
-      !selected.synsem.valence.instructionActions?.some(action =>
-        selectedActionOrigin(action) === before && action.args.indexOf(material) >= 0) ||
-      !selected.synsem.valence.instructionActions?.some(action =>
-        selectedActionOrigin(action) === after && action.args.indexOf(binding.argument) >= 0) ||
-      !selected.synsem.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then && !relation.implicit &&
-        relation.from.action && relation.to.action && selectedActionOrigin(relation.from.action) === before &&
-        selectedActionOrigin(relation.to.action) === after && relation.sourceRange.start === link.sourceRange.start &&
-        relation.sourceRange.end === link.sourceRange.end)) return undefined;
-  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
-    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
-  memberSigns.set(result, selected);
-  return result;
+  let leftIndex = indexes.get(a), rightIndex = indexes.get(b);
+  if (!leftIndex) { leftIndex = procedureOccurrences(a); indexes.set(a, leftIndex); }
+  if (!rightIndex) { rightIndex = procedureOccurrences(b); indexes.set(b, rightIndex); }
+  const native = selectedProcedureRecipient(left, right, link, leftIndex, rightIndex);
+  // The second reading changes local argument scope, rather than retrying
+  // another label for the same unification. Its valence branches are disjoint.
+  for (let scope = 0; scope < 2; scope++) {
+    const composition = scope === 0 ? native : a.head.dose || b.head.dose
+      ? selectedMeasuredProcedure(left, right, link, leftIndex, rightIndex, context)
+      : selectedUndosedProcedure(left, right, link, leftIndex, rightIndex);
+    if (!composition) continue;
+    const selectedFirst = memberSigns.get(composition.first)!, selectedSecond = memberSigns.get(composition.second)!;
+    const marked = composition.markLeft
+      ? combineSigns(selectedFirst, connector, context.deps, "hpsg.cx.utterance.marked-procedure-complement")
+      : combineSigns(connector, selectedSecond, context.deps, "hpsg.cx.utterance.marked-procedure-complement");
+    if (!marked) continue;
+    let accepted: ProcedureMotherConstraints | undefined, currentIndex: ProcedureOccurrences | undefined;
+    const accepts: HpsgMotherAcceptance = (_type, _start, _end, synsem) => {
+      if (!closedValence(synsem)) return false;
+      currentIndex = procedureOccurrences(synsem);
+      for (const constraint of composition.alternatives) if (selectedProcedureMother(synsem, currentIndex, constraint)) {
+        accepted = constraint; return true;
+      }
+      return false;
+    };
+    const selected = composition.markLeft
+      ? combineSigns(marked, selectedSecond, context.deps, "hpsg.cx.utterance.procedure-complement", accepts)
+      : combineSigns(selectedFirst, marked, context.deps, "hpsg.cx.utterance.procedure-complement", accepts);
+    if (!selected || !accepted || !closedWithholding(selected)) continue;
+    const result: HpsgUtteranceMember = { ...accepted.recipient, synsem: selected.synsem,
+      daughters: undefined, daughterLinks: undefined,
+      sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
+    memberSigns.set(result, selected);
+    indexes.set(selected.synsem, currentIndex!);
+    return result;
+  }
+  return undefined;
 }
-/** A Site-bound administration and its unmeasured procedural conjunct close
- * through the ordinary Action mother. Independent targets and local Times do
- * not acquire the preceding administration's Site or recurrence. */
-function fuseSiteProcedureMembers(
-  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  context: HpsgClauseContext
-): HpsgUtteranceMember | undefined {
-  const a = left.synsem, b = right.synsem, method = a.head.method, procedure = b.head.method;
-  const site = a.valence.site, actions = b.valence.instructionActions;
-  if (link.kind !== "coordination" || link.implicit || left.phase !== right.phase ||
-      left.choice || right.choice || left.allowance || right.allowance ||
-      !method || method.headClass === "procedure" || !procedure?.procedureHead || procedure.doseReference ||
-      a.head.dose || b.head.dose || b.valence.site || !site?.actionOwner ||
-      !site.range || !unqualifiedRecipient(a) || !unqualifiedRecipient(b) ||
-      b.head.route && (b.head.route.code !== site.routeHint || !b.head.route.sourceRange ||
-        b.head.route.sourceRange.start !== procedure.sourceRange?.start ||
-        b.head.route.sourceRange.end !== procedure.sourceRange?.end ||
-        b.head.route.sourceRanges?.some(range => range.start !== procedure.sourceRange?.start ||
-          range.end !== procedure.sourceRange?.end)) ||
-      !actions?.length || !hasScheduleKeys(b.head.schedule, CADENCE) ||
-      !b.valence.temporal?.recurrenceRanges?.length || b.valence.temporal.clocks?.length) return undefined;
-  const owner = a.valence.instructionActions?.find(action => selectedActionOwnsMethod(action, method));
-  const head = actions.find(action => selectedActionOwnsMethod(action, procedure));
-  if (!owner || !head || selectedActionOrigin(owner) !== selectedActionOrigin(site.actionOwner) ||
-      !owner.args.some(argument => argument.role === AdviceArgumentRole.Site && argument.span &&
-        argument.span.start === site.range!.start && argument.span.end === site.range!.end) ||
-      actions.some(action => action.polarity === AdvicePolarity.Negate || action.modality ||
-        action.force !== AdviceForce.Sequence || action.args.some(argument =>
-          argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Time)) ||
-      hasAnchors(b.head.schedule) && (!b.cont.eventSelections?.length ||
-        b.cont.eventSelections.some(event => a.cont.eventSelections?.indexOf(event) === undefined ||
-          a.cont.eventSelections.indexOf(event) < 0))) return undefined;
-  const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
-  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
-      !closed(first) || !closed(second)) return undefined;
-  const scoped = changedMember(right, { ...b, head: { ...b.head,
-    method: { ...procedure, headClass: "procedure" },
-    route: b.head.route ? { ...b.head.route, attachmentClass: "procedure" } : undefined } });
-  const marked = combineSigns(connector, memberSigns.get(scoped)!, context.deps,
-    "hpsg.cx.utterance.marked-site-procedure");
-  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.site-procedure");
-  if (!selected || !closed(selected) || selected.synsem.head.dose || !selected.synsem.head.method ||
-      !selectedActionOwnsMethod(owner, selected.synsem.head.method) ||
-      !CADENCE.every(key => b.head.schedule?.[key] === undefined ||
-        equalStructuredValues(b.head.schedule[key], selected.synsem.head.schedule?.[key])) ||
-      actions.some(action => selectedActionAttachment(action, undefined, selected.synsem.head.method) !== "procedure" ||
-        !selected.synsem.valence.instructionActions?.some(frame =>
-          selectedActionOrigin(frame) === selectedActionOrigin(action) &&
-          action.args.every(argument => frame.args.indexOf(argument) >= 0)))) return undefined;
-  const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem,
-    daughters: undefined, daughterLinks: undefined,
-    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
-  memberSigns.set(result, selected);
-  return result;
-}
+
 /** A complete recurring procedure selects its own For-course as a local
  * Time. The existing constraint retains the actual schedule value and current
  * Action owner; those daughters cannot become the medication's recurrence. */
@@ -2923,132 +3177,6 @@ function bindSelectedProcedureCourse(
     ] } } };
 }
 
-/** An actual untimed procedure belongs beside the selected dose. Its Site
- * and Action remain local across the authored conjunction or sequence. */
-function fuseUnmeasuredProcedureMembers(
-  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  context: HpsgClauseContext
-): HpsgUtteranceMember | undefined {
-  const fronted = !left.synsem.head.dose && Boolean(right.synsem.head.dose);
-  const primary = fronted ? right : left, procedure = fronted ? left : right;
-  const a = primary.synsem, b = procedure.synsem, dose = a.head.dose, binding = dose?.actionBinding;
-  const method = b.head.method, site = b.valence.site, connector = connectiveSigns.get(link);
-  const sequence = link.kind === "sequence" && !link.implicit;
-  const comma = fronted && link.kind === "coordination" && link.implicit && connector?.tokens.length === 1 &&
-    connector.tokens[0].kind === LexKind.Separator && connector.tokens[0].original === ",";
-  // The selected Amount may be lexical here or already inherited by the
-  // preceding native phase construction; both are the same typed recipient.
-  const unheaded = !binding && !a.head.method;
-  if ((!sequence && (link.kind !== "coordination" || link.implicit && !comma || left.phase !== right.phase)) ||
-      left.choice || right.choice || left.allowance || right.allowance ||
-      !dose || dose.defaulted || dose.attachmentClass === "procedure" ||
-      (!binding || !a.head.method) && !unheaded || !method?.procedureHead || method.doseReference ||
-      b.head.dose ||
-      !unqualifiedRecipient(a) || !unqualifiedRecipient(b) || !site?.actionOwner) return undefined;
-  const owner = binding && (binding.administration ?? binding.frame);
-  const action = b.valence.instructionActions?.find(frame => selectedActionOwnsMethod(frame, method));
-  if (!action || action.polarity === AdvicePolarity.Negate || action.modality ||
-      action.force !== AdviceForce.Sequence ||
-      owner && (owner.polarity === AdvicePolarity.Negate ||
-        !selectedActionOwnsMethod(owner, a.head.method!) ||
-        !a.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(owner))) ||
-      selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
-      action.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
-        argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration &&
-        argument !== selectedActionLocalDuration(action))) return undefined;
-  const primaryProcedures = unheaded ? a.valence.instructionActions ?? [] : [];
-  // The anonymous recipient may already be the selected right daughter of a
-  // local procedure chain. Its actual Then endpoint owns this same Amount.
-  if (unheaded && (primaryProcedures.length || a.valence.instructionDirectives?.length)) {
-    if (!fronted || !sequence || !primaryProcedures.length ||
-        a.valence.instructionDirectives?.some(directive => primaryProcedures.indexOf(directive.frame) < 0))
-      return undefined;
-    for (let index = 0; index < primaryProcedures.length; index++) {
-      const frame = primaryProcedures[index], next = primaryProcedures[index + 1];
-      if (frame.force !== AdviceForce.Sequence || frame.polarity === AdvicePolarity.Negate || frame.modality ||
-          frame.predicate.semanticClass !== action.predicate.semanticClass ||
-          !frame.args.some(argument => argument.role === AdviceArgumentRole.Site) ||
-          frame.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
-            argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration &&
-            argument !== selectedActionLocalDuration(frame)) ||
-          !a.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then &&
-            !relation.implicit && relation.from.action === frame &&
-            frame.span.end <= relation.sourceRange.start &&
-            (next ? relation.to.action === next && relation.sourceRange.end <= next.span.start
-              : ownsAdministrationAmount(memberSigns.get(primary)!, relation.to) &&
-                relation.sourceRange.end <= relation.to.sourceRange.start)))
-        return undefined;
-    }
-  }
-  const localActions = b.valence.instructionActions!.filter(frame =>
-    frame === action || !a.valence.instructionActions?.some(previous => previous === frame));
-  // A complete selected procedure sequence already owns each local Site,
-  // Duration and authored Then. Its last Action precedes the medication.
-  if (localActions.length > 1) {
-    if (memberSigns.get(procedure)?.construction?.kind !== "procedure-sequence" ||
-        localActions[0] !== action) return undefined;
-    for (let index = 1; index < localActions.length; index++) {
-      const previous = localActions[index - 1], frame = localActions[index];
-      if (frame.force !== AdviceForce.Sequence || frame.polarity === AdvicePolarity.Negate || frame.modality ||
-          frame.predicate.semanticClass !== action.predicate.semanticClass ||
-          !frame.args.some(argument => argument.role === AdviceArgumentRole.Site) ||
-          frame.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
-            argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration &&
-            argument !== selectedActionLocalDuration(frame)) ||
-          !b.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then &&
-            !relation.implicit && relation.from.action === previous && relation.to.action === frame &&
-            previous.span.end <= relation.sourceRange.start && relation.sourceRange.end <= frame.span.start))
-        return undefined;
-    }
-  }
-  const sequenceEndpoint = fronted ? localActions[localActions.length - 1] : action;
-  const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
-  if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
-      !closed(first) || !closed(second)) return undefined;
-  const localCourse = !fronted && sequence && (b.head.schedule || b.valence.temporal)
-    ? bindSelectedProcedureCourse(second, action, context) : undefined;
-  if ((b.head.schedule || b.valence.temporal) && !localCourse) return undefined;
-  const selectedProcedure = localCourse ?? b, selectedSite = selectedProcedure.valence.site!;
-  // This construction selects the already complete local procedure. Its
-  // lexical Method, Site and locally bound course remain outside the Amount.
-  const scoped = changedMember(procedure, { ...selectedProcedure,
-    head: { ...selectedProcedure.head, method: method.headClass === "procedure" ? method : { ...method, headClass: "procedure" },
-      route: b.head.route ? { ...b.head.route, attachmentClass: "procedure" } : undefined },
-    valence: { ...selectedProcedure.valence,
-      site: selectedSite.attachmentClass === "procedure" ? selectedSite : { ...selectedSite, attachmentClass: "procedure" } } });
-  const selectedFirst = fronted ? memberSigns.get(scoped)! : first;
-  const selectedSecond = fronted ? second : memberSigns.get(scoped)!;
-  const marked = fronted
-    ? combineSigns(selectedFirst, connector, context.deps, "hpsg.cx.utterance.marked-procedural-conjunct")
-    : combineSigns(connector, selectedSecond, context.deps, "hpsg.cx.utterance.marked-procedural-conjunct");
-  const selected = marked && (fronted
-    ? combineSigns(marked, selectedSecond, context.deps, "hpsg.cx.utterance.procedural-conjunct")
-    : combineSigns(selectedFirst, marked, context.deps, "hpsg.cx.utterance.procedural-conjunct"));
-  if (!selected || !closed(selected) || selected.synsem.head.dose !== dose ||
-      localCourse && (!equalStructuredValues(selected.synsem.head.schedule, a.head.schedule) ||
-        !selected.synsem.valence.temporal?.constraints?.some(constraint =>
-          constraint.value === b.head.schedule && constraint.selectedScope === "procedure" &&
-          constraint.owner && selected.synsem.valence.instructionActions?.indexOf(constraint.owner) !== -1 &&
-          constraint.argument && constraint.owner.args.indexOf(constraint.argument) >= 0)) ||
-      localActions.concat(primaryProcedures).some(action =>
-        selectedActionAttachment(action, selected.synsem.head.dose, selected.synsem.head.method) !== "procedure" ||
-        !selected.synsem.valence.instructionActions?.some(frame =>
-          selectedActionOrigin(frame) === selectedActionOrigin(action) &&
-          action.args.every(argument => frame.args.indexOf(argument) >= 0))) ||
-      (sequence || comma) && !selected.synsem.cont.instructionRelations?.some(relation => {
-        const endpoint = fronted ? relation.from.action : relation.to.action;
-        return relation.kind === AdviceRelation.Then && Boolean(relation.implicit) === Boolean(comma) && endpoint &&
-          selectedActionOrigin(endpoint) === selectedActionOrigin(sequenceEndpoint) &&
-          (!primaryProcedures.length || relation.to.action &&
-            selectedActionOrigin(relation.to.action) === selectedActionOrigin(primaryProcedures[0])) &&
-          link.sourceRange.start <= relation.sourceRange.start && relation.sourceRange.end <= link.sourceRange.end;
-      })) return undefined;
-  const result: HpsgUtteranceMember = { ...primary, synsem: selected.synsem,
-    daughters: undefined, daughterLinks: undefined,
-    sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
-  memberSigns.set(result, selected);
-  return result;
-}
 /** A selected measured hydration nominal can accompany the preceding dose.
  * Its own Time remains an independent administration; only the complete,
  * untimed nominal licenses the procedural Amount at this actual boundary. */
@@ -3524,15 +3652,17 @@ function composeUtteranceDaughters(
   }
   if (value.pending || value.members.length < 2) return value;
   const sourceMembers = value.members, sourceLinks = value.links;
+  // Source order defines the first selected edge, even if other endpoints or
+  // duplicate adjacency witnesses are interleaved in the native vector.
+  const adjacent = new Array<HpsgUtteranceLink | undefined>(sourceMembers.length);
+  for (const edge of sourceLinks) if (edge.from === edge.to - 1 && edge.to >= 0 &&
+      edge.to < adjacent.length && adjacent[edge.to] === undefined) adjacent[edge.to] = edge;
+  const procedureIndexes = new Map<HpsgSynsem, ProcedureOccurrences>();
   const members: HpsgUtteranceMember[] = [], mapping = new Array<number>(sourceMembers.length);
   let changed = false, refined = false;
   for (let index = 0; index < sourceMembers.length; index++) {
     let current = sourceMembers[index];
-    let link: HpsgUtteranceLink | undefined;
-    for (let l = 0; l < sourceLinks.length; l++) {
-      const edge = sourceLinks[l];
-      if (edge.from === index - 1 && edge.to === index) { link = edge; break; }
-    }
+    const link = adjacent[index];
     // A later authored Time may complete the right daughter after its first
     // join. Refine the same selected complements once all source is present;
     // the early OR refinement still precedes inherited alternative Time.
@@ -3553,12 +3683,7 @@ function composeUtteranceDaughters(
       }
     }
     const fused = members.length && link
-      ? fuseTreatmentMembers(members[members.length - 1], current, link, context) ??
-        fusePreparationMembers(members[members.length - 1], current, link, context) ??
-        fuseQualitativePreparationMembers(members[members.length - 1], current, link, context) ??
-        fuseFollowingProcedureMembers(members[members.length - 1], current, link, context) ??
-        fuseSiteProcedureMembers(members[members.length - 1], current, link, context) ??
-        fuseUnmeasuredProcedureMembers(members[members.length - 1], current, link, context) ??
+      ? composeProcedureMembers(members[members.length - 1], current, link, context, procedureIndexes) ??
         (completeSource ? fuseSupplementalHydrationAdvice(members[members.length - 1], current, link, context) : undefined) ??
         (completeSource ? fuseMedicationReferenceAdvice(members[members.length - 1], current, link, context) : undefined) ??
         fuseSupportMembers(members[members.length - 1], current, link, context) ??
