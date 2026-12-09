@@ -3414,8 +3414,15 @@ function selectedUndosedProcedure(
  * still blocks procedure composition. No origin fiber substitutes for identity. */
 function unqualifiedProcedureRecipient(synsem: HpsgSynsem, recipient: AdviceFrame | undefined): boolean {
   if (unqualifiedRecipient(synsem)) return true;
-  if (!recipient || synsem.cont.guard || synsem.cont.condition || synsem.cont.clinicalAdjunct ||
+  if (!recipient || synsem.cont.guard || synsem.cont.condition ||
       synsem.valence.prn || !synsem.cont.scopedAdministrations?.length) return false;
+  // A completed warning can retain its actual punctuation boundary without
+  // qualifying this recipient. Clinical payload remains independently binding.
+  const clinical = synsem.cont.clinicalAdjunct;
+  if (clinical && (!clinical.programBoundary || clinical.courseStart || clinical.courseEnd ||
+      clinical.treatmentPause || clinical.condition || clinical.withholding || clinical.calendarDayCondition ||
+      clinical.conditionTarget || clinical.excludedDates?.length || clinical.excludedWeekdays?.length ||
+      clinical.unresolved || clinical.localRanges.length || clinical.evidence.length)) return false;
   const occurrences = selectedActionOccurrences(synsem.valence.instructionActions ?? []);
   const current = occurrences.current(recipient);
   if (!current) return false;

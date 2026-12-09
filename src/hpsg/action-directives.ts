@@ -8,19 +8,26 @@ import { coordinationConnectorKind } from "./lexical-classes";
 import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
 import { localizedValue } from "../localization";
 import { realizeSelectedOpaqueDirective } from "../instruction-graph";
-import type { HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
 
 /** Only the completed native tail's scope owner supplies its force. Keep its
  * raw row/source and unknown operand intact; locale wording carries that same
  * scope through ordinary additional-instruction export, including fresh wires. */
 export function scopeOpaqueDirectiveInstruction(
-  instruction: CanonicalAdditionalInstructionExpr, owner: AdviceFrame, argument: AdviceArgument
+  instruction: CanonicalAdditionalInstructionExpr, owner: AdviceFrame, argument: AdviceArgument,
+  conditions?: readonly HpsgConditionFeature[]
 ): CanonicalAdditionalInstructionExpr {
-  if (owner.polarity !== AdvicePolarity.Negate && !owner.modality) return instruction;
+  if (owner.polarity !== AdvicePolarity.Negate && !owner.modality && !conditions?.length) return instruction;
+  const selectedConditions = conditions?.map(condition => ({
+    kind: condition.relation, text: condition.text,
+    span: { start: condition.sourceStart, end: condition.sourceEnd },
+    ...(condition.predicate ? { condition: condition.predicate } : {}),
+    ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})
+  }));
   let i18n: Record<string, string> | undefined;
   for (const adapter of registeredInstructionActionLocaleAdapters()) {
     const body = localizedValue(argument.i18n, adapter.locale) ?? argument.text;
-    const text = realizeSelectedOpaqueDirective(owner, body, adapter.locale);
+    const text = realizeSelectedOpaqueDirective(owner, body, adapter.locale, selectedConditions);
     if (instruction.i18n?.[adapter.locale] !== text) {
       if (!i18n) i18n = { ...instruction.i18n };
       i18n[adapter.locale] = text;
@@ -673,7 +680,30 @@ function scopeDirectiveSynsem(
     }
     valence.instructionManners = nextManners;
   }
-  const result = Object.assign({}, synsem, { head, valence });
+  let cont = synsem.cont;
+  const scopes = cont.scopedAdministrations;
+  if (origRows && scopedRows && scopes) {
+    let selectedScopes: typeof scopes | undefined;
+    for (let i = 0; i < scopes.length; i++) {
+      const scope = scopes[i], rows = scope.instructions;
+      if (!rows) continue;
+      let instructions: typeof rows | undefined;
+      for (let j = 0; j < rows.length; j++) {
+        const index = origRows.indexOf(rows[j]);
+        if (index < 0 || scopedRows[index] === rows[j]) continue;
+        if (!instructions) instructions = rows.slice();
+        instructions[j] = scopedRows[index];
+      }
+      if (instructions) {
+        if (!selectedScopes) selectedScopes = scopes.slice();
+        selectedScopes[i] = { ...scope, instructions };
+      }
+    }
+    // This constructor revised these exact rows. Their selected scopes retain
+    // the same correspondence as the Directive tail and valence publication.
+    if (selectedScopes) cont = { ...cont, scopedAdministrations: selectedScopes };
+  }
+  const result = Object.assign({}, synsem, { head, valence, cont });
   return changedActions ? publishSelectedActionOccurrences(result) : result;
 }
 

@@ -1963,20 +1963,34 @@ export function realizeSelectedInstructionAction(
 /** A native directive can scope an opaque coordinate without inventing an
  * Action for its unknown body. The producer supplies that completed body and
  * its actual current scope owner; the locale receives its whole-body contract. */
+type SelectedInstructionCondition = Omit<CanonicalInstructionRelation, "toActionIndex">;
+
 export function realizeSelectedOpaqueDirective(
-  frame: AdviceFrame, body: string, locale: string
+  frame: AdviceFrame, body: string, locale: string,
+  conditions?: readonly SelectedInstructionCondition[]
 ): string {
   const adapter = getInstructionActionLocaleAdapter(locale);
   const modalityText = hasRegisteredAdviceWording(locale, "realizeModality")
     ? getAdviceLocaleAdapter(locale).realizeModality(frame.modality) : undefined;
-  if (frame.polarity !== AdvicePolarity.Negate)
-    return adapter.applyPositiveModality(body, frame, modalityText);
-  const definition = frameActionDefinition(frame);
-  return adapter.renderNegated({
-    frame, locale, label: actionLabel(frame, locale, definition), definition, modalityText,
-    translateArgumentConcept: argument => translatedArgumentConcept(argument, locale),
-    translateQuantity: quantity => translatedQuantity(quantity, locale)
-  }, body);
+  let text: string;
+  if (frame.polarity !== AdvicePolarity.Negate) {
+    text = adapter.applyPositiveModality(body, frame, modalityText);
+  } else {
+    const definition = frameActionDefinition(frame);
+    text = adapter.renderNegated({
+      frame, locale, label: actionLabel(frame, locale, definition), definition, modalityText,
+      translateArgumentConcept: argument => translatedArgumentConcept(argument, locale),
+      translateQuantity: quantity => translatedQuantity(quantity, locale)
+    }, body);
+  }
+  if (!conditions?.length) return text;
+  const selected: InstructionGraphPrimaryCondition[] = [];
+  for (const condition of conditions) {
+    const localized = instructionGraphCondition(condition, frame,
+      inferMedicationLocale(condition.text ?? "", "en"), locale);
+    if (localized) selected.push(localized);
+  }
+  return attachInstructionGraphPrimaryConditions(text, selected, locale);
 }
 
 /** A rich source action can carry its own Manner/Time but no Amount because a
@@ -2148,7 +2162,7 @@ function selectedConditionCoversBody(
 }
 
 function selectedConditionCoversRelationSource(
-  relation: CanonicalInstructionRelation, sourceLocale?: string
+  relation: SelectedInstructionCondition, sourceLocale?: string
 ): boolean {
   const selected = relation.condition;
   if (!selected?.text || !selected.span) return false;
@@ -2393,7 +2407,7 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
 /** A separately owned time does not authorize a partial predicate to replace
  * an authored qualifier. The realizer and wording audit share this decision. */
 export function instructionConditionRetainsAuthoredQualifier(
-  relation: CanonicalInstructionRelation, sourceLocale: string
+  relation: SelectedInstructionCondition, sourceLocale: string
 ): boolean {
   const condition = relation.condition;
   if (!relation.text || !condition) return false;
@@ -2405,7 +2419,7 @@ export function instructionConditionRetainsAuthoredQualifier(
 }
 
 function localizeConditionRelationText(
-  relation: CanonicalInstructionRelation,
+  relation: SelectedInstructionCondition,
   sourceLocale: string,
   targetLocale: string,
   selectedInlineBody?: string
@@ -2483,7 +2497,7 @@ export interface InstructionGraphPrimaryCondition {
 }
 
 function inlineConditionRelationCoversArgument(
-  relation: CanonicalInstructionRelation, argument: AdviceArgument, kind: AdviceRelation | undefined
+  relation: SelectedInstructionCondition, argument: AdviceArgument, kind: AdviceRelation | undefined
 ): boolean {
   return kind !== undefined && relation.kind === kind &&
     conditionRelationBody(relation.text ?? "", kind) === argument.text.trim();
@@ -2613,7 +2627,7 @@ function inlineInstructionConditions(
 /** Resolve the same typed external relation for complete graph or scoped
  * instruction realization. Unknown condition wording stays source-preserved. */
 function instructionGraphCondition(
-  relation: CanonicalInstructionRelation, target: AdviceFrame,
+  relation: SelectedInstructionCondition, target: AdviceFrame,
   sourceLocale: string, targetLocale: string, sourceReplayed = false
 ): InstructionGraphPrimaryCondition | undefined {
   if (!relation.text && !relation.condition) return undefined;

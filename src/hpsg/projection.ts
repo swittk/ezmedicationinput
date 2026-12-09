@@ -1,5 +1,6 @@
 import { selectedInstructionActions } from "./instruction-relations";
-import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin } from "./action-binding";
+import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOccurrences } from "./action-binding";
+import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
 import { sameInstructionSourceOccurrence } from "./unification";
@@ -439,9 +440,34 @@ function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]
   }
 }
 
+/** A selected condition may own a closed opaque coordinate without turning it
+ * into an Action or a direct Object. Only the actual scope/Directive row
+ * correspondence licenses its ordinary additional-instruction publication. */
+function projectScopedOpaqueInstruction(
+  instruction: CanonicalAdditionalInstructionExpr, synsem: HpsgSign["synsem"]
+): CanonicalAdditionalInstructionExpr {
+  const scopes = synsem.cont.scopedAdministrations, directives = synsem.valence.instructionDirectives;
+  if (instruction.frames?.length || !scopes?.length || !directives?.length) return instruction;
+  const occurrences = selectedActionOccurrences(synsem.valence.instructionActions ?? []);
+  for (const directive of directives) {
+    const tail = directive.unresolvedCoordinationTail;
+    if (!tail?.closed || tail.instruction !== instruction) continue;
+    const owner = occurrences.current(directive.frame);
+    if (!owner) continue;
+    const conditions = [];
+    for (const scope of scopes) {
+      if (scope.instructions?.indexOf(instruction) === -1 || !scope.instructions) continue;
+      if (scope.condition.frames.some(frame => occurrences.current(frame) === owner))
+        conditions.push(scope.condition);
+    }
+    if (conditions.length) return scopeOpaqueDirectiveInstruction(instruction, owner, tail.argument, conditions);
+  }
+  return instruction;
+}
+
 function projectInstructionsToState(
   instructions: readonly NonNullable<HpsgSign["synsem"]["valence"]["instructions"]>[number][],
-  state: ParserState
+  state: ParserState, synsem: HpsgSign["synsem"]
 ): void {
   const existing = state.additionalInstructions.slice();
   for (const instruction of instructions) {
@@ -452,9 +478,10 @@ function projectInstructionsToState(
         sameInstructionSourceOccurrence(candidate, instruction)
       )
     ) {
+      const selected = projectScopedOpaqueInstruction(instruction, synsem);
       const projected: CanonicalAdditionalInstructionExpr = {
         text: instruction.text,
-        i18n: instruction.i18n ? { ...instruction.i18n } : undefined,
+        i18n: selected.i18n ? { ...selected.i18n } : undefined,
         coding: instruction.coding,
         // Emitted shells receive occurrence IDs after clause projection.
         frames: instruction.frames?.map(frame => preserveSelectedActionOrigin(frame, { ...frame })),
@@ -574,7 +601,7 @@ export function projectHpsgSignToState(
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;
   if (instructions?.length) {
-    projectInstructionsToState(instructions, state);
+    projectInstructionsToState(instructions, state, sign.synsem);
   }
 
   const patientInstruction = sign.synsem.valence.patientInstruction;
