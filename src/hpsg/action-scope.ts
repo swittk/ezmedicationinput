@@ -511,19 +511,43 @@ export function bindSelectedRelativeClockDaughters(
   return selected;
 }
 
+/** A Clock inside the selected withholding Object is a target, not a new
+ * administration time. Keep its actual Clock arguments and current Action. */
+function selectedWithholdingClockOwner(
+  clock: HpsgClockDaughter, actions: readonly AdviceFrame[] | undefined,
+  withholding: HpsgSynsem["valence"]["instructionWithholding"]
+): AdviceFrame | undefined {
+  if (!withholding?.length || !actions?.length) return undefined;
+  let selected: AdviceFrame | undefined;
+  for (const daughter of withholding) {
+    if (daughter.adviceOnly || !daughter.target.timeOfDay?.length ||
+        !clock.values.every(value => daughter.target.timeOfDay!.indexOf(value) >= 0)) continue;
+    const owner = actions.find(action => selectedActionOrigin(action) === selectedActionOrigin(daughter.frame));
+    if (owner?.predicate.semanticClass !== "withhold-administration" || !owner.args.some(argument =>
+        argument.role === AdviceArgumentRole.Object && argument.span &&
+        argument.span.start <= clock.sourceRange.start && clock.sourceRange.end <= argument.span.end)) continue;
+    if (selected && selected !== owner) return undefined;
+    selected = owner;
+  }
+  return selected;
+}
+
 /** Scope is selected from actual daughters, never from other lexical candidates. */
 export function selectClockDaughters(
   clocks: HpsgClockDaughter[] | undefined, actions: readonly AdviceFrame[] | undefined,
-  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined
+  dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
+  withholding?: HpsgSynsem["valence"]["instructionWithholding"]
 ): HpsgClockDaughter[] | undefined {
   if (!clocks?.length) return clocks;
   return mapEventValues(clocks, clock => {
     const selected = selectedActionScope(clock.sourceRange, actions, dose, method, undefined, AdviceArgumentRole.Time);
+    const targetOwner = !selected.owner ? selectedWithholdingClockOwner(clock, actions, withholding) : undefined;
+    const owner = targetOwner ?? selected.owner;
     const relative = (clock.relation === "before" || clock.relation === "after") &&
       selected.argument?.role === AdviceArgumentRole.Time && selected.argument.relation === clock.relation;
-    const selectedScope = relative ? "procedure" : selected.attachmentClass;
-    if (clock.owner === selected.owner && clock.selectedScope === selectedScope) return clock;
-    return { ...clock, owner: selected.owner, selectedScope };
+    const selectedScope = targetOwner || relative ? "procedure" : selected.attachmentClass;
+    if (clock.owner === owner && clock.selectedScope === selectedScope) return clock;
+    return { ...clock, owner, selectedScope };
   });
 }
 

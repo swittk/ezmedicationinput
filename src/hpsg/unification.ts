@@ -2622,6 +2622,7 @@ function unifySelectedScheduleAndRelative(
   dose: HpsgSynsem["head"]["dose"],
   instructionActions: HpsgSynsem["valence"]["instructionActions"],
   instructionCondition: HpsgSynsem["valence"]["instructionCondition"],
+  instructionWithholding: HpsgSynsem["valence"]["instructionWithholding"],
   eventSelections: HpsgSynsem["cont"]["eventSelections"],
   selectedDoseTemporal: HpsgSynsem["valence"]["temporal"],
   context: HpsgUnificationContext
@@ -2638,7 +2639,7 @@ function unifySelectedScheduleAndRelative(
   let constraints = temporalContext?.constraints?.length
     ? selectScheduleConstraintDaughters(temporalContext.constraints, instructionActions, dose, method) : undefined;
   const clocks = temporalContext?.clocks?.length
-    ? selectClockDaughters(temporalContext.clocks, instructionActions, dose, method) : undefined;
+    ? selectClockDaughters(temporalContext.clocks, instructionActions, dose, method, instructionWithholding) : undefined;
   let eventAnchors = temporalContext?.eventAnchors?.length
     ? selectDirectEventAnchors(temporalContext.eventAnchors, eventSelections, instructionActions, dose, method) : undefined;
   const leftCadence = eventAnchors?.length ? selectDirectEventCadence(left, eventAnchors) : undefined;
@@ -3160,7 +3161,7 @@ export function unifySynsem(
   instructionActions = bindSelectedDoseArgument(instructionActions, dose, method,
     unboundDoseRanges?.length === 1 ? unboundDoseRanges[0] : undefined);
   const scheduled = unifySelectedScheduleAndRelative(
-    left, right, method, route, dose, instructionActions, instructionCondition,
+    left, right, method, route, dose, instructionActions, instructionCondition, instructionWithholding,
     eventSelections, selectedDoseTemporal, context
   );
   if (!scheduled) return undefined;
