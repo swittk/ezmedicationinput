@@ -5875,6 +5875,17 @@ function extend(
     // a procedure. That member must still satisfy its original administration
     // admission before an existing regimen relation can retain it.
     if (negativeAdjunct(adjunct) && administration(original) && !administration(selected)) return undefined;
+    // Completing an opaque coordinate cannot turn the earlier warning's bare
+    // action into an independent positive member. Recheck the same actual
+    // implicit boundary that admitted this member before its tail was closed.
+    if (index > 0 && selected.synsem.valence.instructionDirectives?.some(
+        directive => directive.unresolvedCoordinationTail?.closed)) {
+      for (const link of value.links) {
+        if (link.to === index && link.kind === "coordination" && link.implicit &&
+            hasUnresolvedWarningBoundary(members[link.from].synsem, selected.synsem, link.sourceRange))
+          return undefined;
+      }
+    }
     // Whole-phrase scope and inherited recipients do not own a local qualifier.
     // Otherwise the actual adjacent recipient retains its authored local range.
     let scoped = distribute && (entirePhrase || index !== edge) &&
