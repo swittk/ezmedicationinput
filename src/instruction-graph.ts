@@ -3928,13 +3928,14 @@ function realizeInstructionGraphInternal(
               : previous.warning && node.warning && selectedKind === "disjunction" ? selectedKind : undefined;
             const connector = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
             if (connector) actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
-            // The selected shared prefix prohibits both adjacent actions. A
-            // complete right row already owns that prohibition in its wording.
+            // The selected shared prefix prohibits both adjacent actions.
+            // Each complete emitted Action owns that prohibition, whether its
+            // wording came from a direct row or the typed graph.
             completeSharedNegativeRow = kind === "disjunction" &&
               ownerIndex === previous.actionIndex + 1 &&
               left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
               right.polaritySource === "shared" && previous.completeAction === true && node.completeAction === true &&
-              node.rowIndex !== undefined && !node.sharedGuardContinuation;
+              !node.sharedGuardContinuation;
           }
         }
         if (actionConnector) {
