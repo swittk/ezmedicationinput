@@ -269,14 +269,14 @@ function startsScheduledAdministration(context: HpsgClauseContext, index: number
   );
 }
 
-export /** A complete nominal keeps its registered role when its actual head selects
+/** A complete nominal keeps its registered role when its actual head selects
  * an independent directive. Container is not an untyped Object or an Amount. */
 function isDirectInstructionNominal(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
     argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Container;
 }
 
-function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
   const definition = frameActionDefinition(frame, context.options);
   const scopedDirective = frame.polarity === AdvicePolarity.Negate ||
     definition?.safetyScopeTarget === true || definition?.adviceClauseHead === true ||

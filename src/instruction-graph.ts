@@ -2967,7 +2967,15 @@ export function generateInstructionAdviceTranslations(
     const frame = instruction.frames[0];
     const labels: Array<Record<string, string> | undefined> = [frame.predicate.i18n];
     for (const arg of frame.args) labels.push(arg.i18n);
+    // The row already carries its authored source-language wording. A generated
+    // stock label must not replace that value only on a fresh wire roundtrip.
+    // Explicit row translations were retained above; other languages still use
+    // the selected provider and complete current frame below.
+    const rowLocale = graph?.sourceLocale
+      ? inferMedicationLocale(instruction.text, graph.sourceLocale) : undefined;
+    const sourceLanguage = rowLocale && (baseLanguageTag(rowLocale) ?? rowLocale.toLowerCase());
     for (const locale of localeKeys(...labels)) {
+      if (sourceLanguage && sourceLanguage === (baseLanguageTag(locale) ?? locale.toLowerCase())) continue;
       // A retained binding excludes actual administration/dose. Older
       // unbound graphs keep existing labels rather than guessing primary.
       if (graph?.primaryOwnership) {
