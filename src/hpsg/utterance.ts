@@ -424,6 +424,16 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
     ? { kind, sourceRange: relation[0].sourceRange, implicit: true }
     : { kind, sourceRange: relation[0].sourceRange });
 }
+/** An actual punctuation daughter delimits a following selected linker.
+ * The explicit connector continues to own the relation and source range. */
+function punctuationDelimitsSelectedLinker(
+  delimiter: HpsgUtterance["pending"], pending: HpsgUtterance["pending"]
+): boolean {
+  if (!delimiter?.implicit || !pending) return false;
+  if (pending.condition) return true;
+  return !pending.implicit && connectiveSigns.get(pending)?.type === "connector-sign" &&
+    delimiter.sourceRange.end <= pending.sourceRange.start;
+}
 /** A complete measured Event choice can repeat an administration head without
  * introducing another Amount. Its actual Event daughters own every argument;
  * the ordinary daughter unifier still checks the preceding Method and Dose. */
@@ -5708,7 +5718,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (bc?.terminal && end === context.limit && (!a || ac?.terminalBody))
       return make(left.pending, left.pendingIdentity);
     const connective = ac?.connective;
-    if (connective?.implicit && !b && right.pending?.condition)
+    if (!b && punctuationDelimitsSelectedLinker(connective, right.pending))
       return make(right.pending, right.pendingIdentity, right.members, right.envelope);
     if (connective && (bc ? Boolean(bc.acceptsMarker &
         (8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
@@ -5765,9 +5775,9 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
     const connective = marker(left);
-    // Punctuation is the actual delimiter of the following conditional linker.
-    // It does not create a separate regimen phase before that linker closes.
-    if (connective?.implicit && right.synsem.cont.utterance?.pending?.condition)
+    // Punctuation delimits the actual following linker; it does not create
+    // another regimen relation before that selected connector closes.
+    if (punctuationDelimitsSelectedLinker(connective, right.synsem.cont.utterance?.pending))
       return makeMother(left, right, right.synsem.cont.utterance, context, this.id, acceptMother);
     if (connective && (administration(right) || eventFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right)) ||
