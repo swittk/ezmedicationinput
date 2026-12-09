@@ -4644,8 +4644,11 @@ function blockedByPreposedGuardBoundary(left: HpsgSign, right: HpsgSign, synsem:
   if (!actions?.length) return false;
   let occurrences: ReturnType<typeof selectedActionOccurrences> | undefined;
   for (const antecedent of antecedents) {
-    if (!antecedent.clinicalGuard || antecedent.alternative ||
-        antecedent.sourceEnd > antecedent.targetStart || !antecedent.frames.length) continue;
+    // An adjacent UNLESS is the preceding Action's exception unless a native
+    // boundary separates it. IF can instead introduce its own following
+    // consequent, including an independent clinical instruction without punctuation.
+    if (!antecedent.clinicalGuard || antecedent.relation !== AdviceRelation.Unless ||
+        antecedent.alternative || antecedent.sourceEnd > antecedent.targetStart || !antecedent.frames.length) continue;
     occurrences ??= selectedActionOccurrences(actions);
     const recipients = antecedent.frames.map(frame => occurrences!.current(frame));
     if (recipients.some(frame => !frame)) continue;
