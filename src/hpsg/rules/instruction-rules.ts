@@ -7,7 +7,7 @@ import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator } from "./advice-nominal-rules";
 import { extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective } from "../action-binding";
-import { combineSigns } from "../unification";
+import { combineSigns, unifySynsem } from "../unification";
 import { preposedActionDaughters } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
@@ -447,8 +447,16 @@ function completeLexicalMaterialArgument(context: HpsgClauseContext, sign: HpsgS
     });
     if (!daughters.length) continue;
     const tokens = sign.tokens.slice(0, nominalStart - 1);
+    // A registered Method and this Action are two typed views of the same
+    // complete authored head. Retain that Method before adjoining its Material.
+    const method = MODAL_METHOD_HEAD_RULE.match(context, sign.span.start).find(candidate =>
+      candidate.span.end === governor.index && candidate.synsem.head.method &&
+      candidate.synsem.valence.instructionActions?.some(action =>
+        selectedActionOrigin(action) === selectedActionOrigin(frame)));
+    const synsem = method ? unifySynsem(sign.synsem, method.synsem, context.deps) : sign.synsem;
+    if (!synsem) return [];
     const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
-      synsem: sign.synsem, score: sign.score - (sign.tokens.length - tokens.length) });
+      synsem, score: sign.score - (sign.tokens.length - tokens.length) });
     const results: HpsgSign[] = [];
     for (const daughter of daughters) {
       const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.material-complement");
