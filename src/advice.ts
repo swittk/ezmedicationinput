@@ -687,7 +687,7 @@ function buildAdviceFrameTemplateArgument(
     relation: selectedRelation,
     sourceRelationCoding: adviceTemplateRelationCoding(selectedRelation),
     coding: codings?.[0], codings,
-    components: concept?.components,
+    components: concept ? concept.components : undefined,
     i18n: concept ? { en: concept.display, ...concept.i18n } : undefined
   };
 }
