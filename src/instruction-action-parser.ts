@@ -5688,6 +5688,7 @@ export function instructionActionLexicalCandidates(
     let governedNominal: ReturnType<typeof buildActionFrame>;
     let completedValence: ReturnType<typeof buildActionFrame>;
     let activityRelationStart: number | undefined;
+    let quantifiedActivity: ReturnType<typeof quantifiedWorkflowActivityAt>;
     const withholdingAlternative = !wholeNominal && definition.argumentParserConfig?.medicationConditionEffect === "withhold"
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
       : undefined;
@@ -5763,8 +5764,13 @@ export function instructionActionLexicalCandidates(
           member.start === index && member.end === nextHead!.argumentStart)
         ? coordinatedTypedArgumentFromParts(parts, activityRelationStart! + 1, end,
             sourceText, options, nominalMembers) : undefined;
+      // The same declared quantified Activity used by argument construction
+      // owns its internal bare head spelling. This retains the current head's
+      // complete nominal; the independent candidate remains in the outer list.
+      const quantifiedActivityOwnsHead = nextHead && !nextHead.prefix && quantifiedActivity &&
+        quantifiedActivity.start <= nextHead.start && nextHead.argumentStart <= quantifiedActivity.end;
       // A governed nominal keeps its extent; independent heads remain in the chart.
-      if (nextHead && nextHead.actionStart > actionStart && !governedAbility &&
+      if (nextHead && nextHead.actionStart > actionStart && !governedAbility && !quantifiedActivityOwnsHead &&
           governedList?.role !== AdviceArgumentRole.Substance &&
           !actionCandidateIsNominalComplement(parts, index, definition, options, argumentStart)) {
         // The same head may select a complete governed MIX nominal containing
@@ -5805,8 +5811,9 @@ export function instructionActionLexicalCandidates(
         end = activity?.end === end ? activityRelationStart! : index;
         break;
       }
-      if (relationHasSemanticClass(actionArgumentRelation(key(parts[index])), "temporal"))
-        activityRelationStart = index;
+      const argumentRelation = actionArgumentRelation(key(parts[index]));
+      if (relationHasSemanticClass(argumentRelation, "temporal")) activityRelationStart = index;
+      if (argumentRelation) quantifiedActivity = quantifiedWorkflowActivityAt(parts, index, end, options);
       // The complete measured nominal has closed this head's Object slot.
       // A registered PRN or marked count remains its own lexical daughter.
       if (primaryAmount?.unit && primaryAmount.end === index &&

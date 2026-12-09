@@ -2012,10 +2012,6 @@ function matchLicensedInstructionBody(
     }
 
     const bodyStart = cursor;
-    const selectedComplementEnd = firstBodyToken &&
-      selectedActionValenceAt(context, firstBodyToken.sourceStart, firstBodyToken.sourceEnd)?.complements
-        .find(complement => complement.span?.start === firstBodyToken.sourceStart &&
-          firstBodyToken.sourceEnd <= complement.span.end)?.span?.end;
     const implicitBodyNominal = !bodyRelation ? implicitInstructionNominalAt(context, bodyStart) : undefined;
     // A rejected course valence is still a complete detached instruction.
     // Keep its temporal words with that source body rather than exposing an
@@ -2031,6 +2027,14 @@ function matchLicensedInstructionBody(
     const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
     const opaqueBody = unresolvedSeparatedBody || !firstBodyAction && !selectedFrame && !bodyRelation &&
       FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower);
+    // An independently licensed opaque body is not an argument of an
+    // outside provisional Action. Only the non-opaque nominal path can inherit
+    // that candidate's complement boundary; the opaque body keeps its own
+    // ordinary clinical/connector boundaries below.
+    const selectedComplementEnd = !opaqueBody && firstBodyToken &&
+      selectedActionValenceAt(context, firstBodyToken.sourceStart, firstBodyToken.sourceEnd)?.complements
+        .find(complement => complement.span?.start === firstBodyToken.sourceStart &&
+          firstBodyToken.sourceEnd <= complement.span.end)?.span?.end;
     const opaqueNegative = opaqueBody && ACTION_COORDINATED_DIRECTIVE_PREFIXES.some(prefix => {
       if (prefix.requiresCoordination || prefix.complement || prefix.polarity !== AdvicePolarity.Negate) return false;
       const prefixTokens = tokensAvailable(context, bodyStart, prefix.parts.length);
