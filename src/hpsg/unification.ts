@@ -1678,7 +1678,8 @@ function scopedInstruction(
   for (const directive of target.valence.instructionDirectives ?? []) {
     const tail = directive.unresolvedCoordinationTail;
     const owner = occurrences.current(directive.frame);
-    if (tail?.closed && tail.instruction && owner && ownedFrames.has(owner))
+    if (tail?.closed && tail.instruction && owner && ownedFrames.has(owner) &&
+        owner.args.indexOf(tail.argument) >= 0)
       opaqueRows.add(tail.instruction);
   }
   let hasOwnedInstruction = false;
