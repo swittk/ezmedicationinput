@@ -2930,8 +2930,10 @@ function fuseUnmeasuredProcedureMembers(
   const sequence = link.kind === "sequence" && !link.implicit;
   const comma = fronted && link.kind === "coordination" && link.implicit && connector?.tokens.length === 1 &&
     connector.tokens[0].kind === LexKind.Separator && connector.tokens[0].original === ",";
+  // The selected Amount may be lexical here or already inherited by the
+  // preceding native phase construction; both are the same typed recipient.
   const unheaded = !binding && !a.head.method && !a.valence.instructionActions?.length &&
-    !a.valence.instructionDirectives?.length && a.valence.temporal?.doseRanges?.length === 1;
+    !a.valence.instructionDirectives?.length;
   if ((!sequence && (link.kind !== "coordination" || link.implicit && !comma || left.phase !== right.phase)) ||
       left.choice || right.choice || left.allowance || right.allowance ||
       !dose || dose.defaulted || dose.attachmentClass === "procedure" ||
