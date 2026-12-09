@@ -13259,17 +13259,32 @@ describe("complete coordinated directive temporal and modal scope", () => {
 describe("opaque authored warning group ownership", () => {
   it.each([
     { source: "Take 1 tablet daily. Do not drive, drink alcohol or operate machinery.",
-      warning: "Do not drive, drink alcohol or operate machinery" },
+      warning: "Do not drive, drink alcohol or operate machinery", known: ["drive", "drink"],
+      opaque: "operate machinery",
+      labels: { en: ["Do not drive", "Avoid alcoholic drinks", "Do not operate machinery"],
+        th: ["ห้ามขับรถ", "หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์", "ห้ามoperate machinery"] } },
     { source: "Take 1 tablet daily. Do not crush, chew the tablet or break.",
-      warning: "Do not crush, chew the tablet or break" },
+      warning: "Do not crush, chew the tablet or break", known: ["crush", "chew"], opaque: "break",
+      labels: { en: ["Do not crush", "Do not chew tablet", "Do not break"],
+        th: ["ห้ามบด", "ห้ามเคี้ยวยาเม็ด", "ห้ามbreak"] } },
     { source: "Take 1 tablet daily. Do not drive, crush, chew the tablet or break.",
-      warning: "Do not drive, crush, chew the tablet or break" },
+      warning: "Do not drive, crush, chew the tablet or break", known: ["drive", "crush", "chew"], opaque: "break",
+      labels: { en: ["Do not drive", "Do not crush", "Do not chew tablet", "Do not break"],
+        th: ["ห้ามขับรถ", "ห้ามบด", "ห้ามเคี้ยวยาเม็ด", "ห้ามbreak"] } },
     { source: "Take 1 tablet daily. Do not crush chew the tablet or break.",
-      warning: "Do not crush chew the tablet or break" },
+      warning: "Do not crush chew the tablet or break", known: ["crush", "chew"], opaque: "break",
+      labels: { en: ["Do not crush", "Do not chew tablet", "Do not break"],
+        th: ["ห้ามบด", "ห้ามเคี้ยวยาเม็ด", "ห้ามbreak"] } },
     { source: "Take 1 tablet daily. Do not crush, chew water or an unfamiliar material.",
-      warning: "Do not crush, chew water or an unfamiliar material" },
+      warning: "Do not crush, chew water or an unfamiliar material", known: ["crush", "chew"],
+      object: "water or an unfamiliar material",
+      labels: { en: ["Do not crush", "Do not chew water or an unfamiliar material"],
+        th: ["ห้ามบด", "ห้ามเคี้ยวwater or an unfamiliar material"] } },
     { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักร",
-      warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักร" }
+      warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักร", known: ["drive", "drink"],
+      opaque: "ทำงานกับเครื่องจักร",
+      labels: { en: ["Do not drive", "Avoid alcoholic drinks", "Do not ทำงานกับเครื่องจักร"],
+        th: ["ห้ามขับรถ", "หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์", "ห้ามทำงานกับเครื่องจักร"] } }
   ])("retains one unproved authored group without a positive daughter: $warning", fixture => {
     const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
     expect(resolvePublicAction("operate")).toBeUndefined();
@@ -13284,13 +13299,30 @@ describe("opaque authored warning group ownership", () => {
       expect(rows).toHaveLength(1);
       expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       const instructions = rows[0].additionalInstruction ?? [];
-      expect(instructions.map(item => item.text?.replace(/[.!?]+$/u, ""))).toEqual([fixture.warning]);
       expect(instructions.flatMap(item => item.coding?.map(coding => coding.code) ?? [])).not.toContain("418991002");
       const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
-      expect(actions.some(action => ["drink", "chew", "operate", "break"].includes(action.predicate.lemma))).toBe(false);
-      for (const locale of ["en", "th"]) {
+      // The authored list prohibits every known action. Its unknown command or
+      // nominal remains literal; it does not erase known negative daughters.
+      expect(actions.map(action => action.predicate.lemma)).toEqual(fixture.known);
+      expect(actions.every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+      expect(actions.some(action => ["operate", "break"].includes(action.predicate.lemma))).toBe(false);
+      if (fixture.opaque) {
+        const opaque = members[0].syntax?.additionalInstructions?.find(row =>
+          !(row.frames?.length) && row.text?.includes(fixture.opaque!));
+        expect(opaque).toBeDefined();
+        expect(opaque?.coding).toBeUndefined();
+        expect(opaque?.codings?.length ?? 0).toBe(0);
+      }
+      if (fixture.object) {
+        const object = actions.find(action => action.predicate.lemma === "chew")!.args[0];
+        expect(object).toMatchObject({ role: AdviceArgumentRole.Object, text: fixture.object });
+        expect(object.coding).toBeUndefined();
+        expect(object.codings?.length ?? 0).toBe(0);
+      }
+      for (const locale of ["en", "th"] as const) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(preview.split(fixture.warning)).toHaveLength(2);
+        for (const label of fixture.labels[locale]) expect(preview.split(label)).toHaveLength(2);
+        expect(preview).not.toMatch(/Do not an unfamiliar material|ห้ามan unfamiliar material/u);
       }
       const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
         frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
@@ -13922,7 +13954,22 @@ describe("selected opaque warning qualifier ownership", () => {
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.asNeeded).toBeTruthy();
-      expect(member.syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual([warning]);
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["drive", "drink", "wash"]);
+      expect(graph.actions.slice(0, 2).every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+      expect(graph.actions[2].polarity).not.toBe(AdvicePolarity.Negate);
+      expect(graph.relations?.some(relation => relation.kind === AdviceRelation.If ||
+        relation.kind === AdviceRelation.Unless)).not.toBe(true);
+      const opaque = member.syntax?.additionalInstructions?.find(row =>
+        !(row.frames?.length) && row.text?.includes("operate machinery"));
+      expect(opaque).toMatchObject({ i18n: { en: "Do not operate machinery", th: "ห้ามoperate machinery" } });
+      expect(opaque?.coding).toBeUndefined();
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(locale === "en" ? "as needed for pain" : "ใช้เมื่อปวด");
+        expect(text.split(locale === "en" ? "Do not operate machinery" : "ห้ามoperate machinery")).toHaveLength(2);
+        expect(text).toContain(locale === "en" ? "wash hands" : "ล้างมือ");
+      }
     }
   });
 
@@ -13932,9 +13979,22 @@ describe("selected opaque warning qualifier ownership", () => {
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const member = importCanonicalCourse(input).stages[0].administrations[0], graph = member.syntax!.instructionGraph!;
       expect(member.asNeeded).toBeUndefined();
-      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([warning]);
-      expect(graph.relations?.some(relation => relation.kind === "if" &&
-        graph.actions[relation.toActionIndex].predicate.lemma === "wash")).toBe(true);
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["drive", "drink", "wash"]);
+      expect(graph.actions.slice(0, 2).every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+      expect(graph.actions[2].polarity).not.toBe(AdvicePolarity.Negate);
+      const conditions = graph.relations?.filter(relation => relation.kind === AdviceRelation.If) ?? [];
+      expect(conditions).toHaveLength(1);
+      expect(graph.actions[conditions[0].toActionIndex].predicate.lemma).toBe("wash");
+      expect(conditions[0].condition).toMatchObject({ text: "dizzy" });
+      const opaque = member.syntax?.additionalInstructions?.find(row =>
+        !(row.frames?.length) && row.text?.includes("operate machinery"));
+      expect(opaque).toMatchObject({ i18n: { en: "Do not operate machinery", th: "ห้ามoperate machinery" } });
+      expect(opaque?.coding).toBeUndefined();
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.split(locale === "en" ? "Do not operate machinery" : "ห้ามoperate machinery")).toHaveLength(2);
+        expect(text).toContain(locale === "en" ? "wash hands if dizzy" : "ล้างมือถ้าเวียนศีรษะ");
+      }
     }
   });
 });
