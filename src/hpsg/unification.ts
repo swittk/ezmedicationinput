@@ -1846,6 +1846,14 @@ function scopeSynsem(
       const owner = occurrences.current(directive.frame);
       if (!owner || !scopedOwners.has(owner) || owner.args.indexOf(tail.argument) >= 0 ||
           tail.sourceRange.start < condition.targetStart || tail.sourceRange.end > condition.targetEnd) continue;
+      // The coordinated opaque directive does not supply a second direct
+      // nominal to a head which already selected its own material or object.
+      // Its actual row remains in this condition's scope; keep the known
+      // nominal on the Action instead of replacing it in ordinary realization.
+      if (owner.args.some(argument => !argument.relation &&
+          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+           argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material ||
+           argument.role === AdviceArgumentRole.Container))) continue;
       const position = targetActions.indexOf(owner);
       const previous = actions?.[position] ?? owner;
       const argument: AdviceArgument = { ...tail.argument, text: tail.instruction.text,
