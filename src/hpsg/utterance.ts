@@ -944,7 +944,7 @@ function makeMother(
 const CADENCE = ["frequency", "frequencyMax", "period", "periodMax", "periodUnit", "timingCode"] as const;
 const COURSE = ["duration", "durationMax", "durationComparator",
   "durationUnit", "durationMaxUnit", "boundsStart", "boundsEnd"] as const;
-const TIME = ["when", "timeOfDay", "offset", "offsetMin", "offsetMax", "activityTiming", "clockWindow"] as const;
+const TIME = ["when", "timeOfDay", "offset", "offsetMin", "offsetMax", "activityTiming", "clockWindow", "eventAlternatives"] as const;
 const CONTINUATION_TIME = [...TIME, "eventWindow"] as const;
 const CADENCE_VALUES = ["frequency", "frequencyMax", "period", "periodMax", "periodUnit"] as const;
 type SharedScheduleKey = typeof CADENCE[number] | typeof COURSE[number] | typeof CONTINUATION_TIME[number];
@@ -959,6 +959,148 @@ function evidenceRanges(evidence: readonly HpsgSign["evidence"][number][], conte
   }
   return ranges;
 }
+/** Time inheritance projects only Time fields, including each correlated option.
+ * A preceding option's finite count/course is not a successor's allowance. */
+function inheritedTimeSchedule(
+  source: HpsgScheduleFeature, keys: readonly SharedScheduleKey[]
+): HpsgScheduleFeature {
+  const result: HpsgScheduleFeature = {};
+  for (const key of keys) {
+    const value = source[key];
+    if (value === undefined) continue;
+    if (key !== "eventAlternatives") {
+      (result as Record<string, unknown>)[key] = value;
+      continue;
+    }
+    const original = source.eventAlternatives!;
+    let changed = false;
+    const options: NonNullable<HpsgScheduleFeature["eventAlternatives"]> = [];
+    for (const option of original) {
+      const selected = inheritedTimeSchedule(option as HpsgScheduleFeature, keys);
+      // Most Event options contain only Time. Retain those actual option objects
+      // and their array; only a genuinely distinct allowance needs a projection.
+      let exact = true;
+      for (const field of Object.keys(option))
+        if ((option as Record<string, unknown>)[field] !==
+            (selected as Record<string, unknown>)[field]) { exact = false; break; }
+      options.push(exact ? option : selected);
+      if (!exact) changed = true;
+    }
+    result.eventAlternatives = changed ? options : original;
+  }
+  return result;
+}
+
+/** Resolve the actual Amount's current administration, not an arbitrary head
+ * with the same origin. Other selected Actions retain independent occurrences. */
+function inheritedTimeOwner(synsem: HpsgSynsem): AdviceFrame | undefined {
+  const binding = synsem.head.dose?.actionBinding, actions = synsem.valence.instructionActions;
+  if (!binding || !actions?.length) return undefined;
+  const actual = binding.administration ?? binding.frame, origin = selectedActionOrigin(actual);
+  let owner: AdviceFrame | undefined;
+  for (const action of actions) {
+    if (selectedActionOrigin(action) !== origin) continue;
+    if (owner && owner !== action) return undefined;
+    owner = action;
+  }
+  if (!owner || !binding.preparation && owner.args.indexOf(binding.argument) < 0 ||
+      synsem.head.method && !selectedActionOwnsMethod(owner, synsem.head.method)) return undefined;
+  return owner;
+}
+
+/** A selected Time daughter is shared as a complement of the recipient's own
+ * Action. Argument/daughter/source identities stay with the antecedent; only
+ * the current owner envelope changes. No donor Action, Dose or Course is copied. */
+function inheritSelectedTime(
+  target: HpsgSynsem, donor: HpsgSynsem, keys: readonly SharedScheduleKey[],
+  referenceRanges: readonly TextRange[]
+): HpsgSynsem {
+  const sourceOwner = inheritedTimeOwner(donor), owner = inheritedTimeOwner(target);
+  const sourceOrigin = sourceOwner && selectedActionOrigin(sourceOwner);
+  const events: HpsgEventSelection[] = [], clocks: HpsgClockDaughter[] = [];
+  const arguments_: AdviceArgument[] = [], seenArguments = new Set<AdviceArgument>();
+  const addArgument = (argument: AdviceArgument) => {
+    if (!seenArguments.has(argument)) { seenArguments.add(argument); arguments_.push(argument); }
+  };
+  for (const event of donor.cont.eventSelections ?? []) {
+    if (event.representation !== "schedule" || !event.timing || !hasScheduleKeys(event.timing.schedule, keys) ||
+        event.owner && sourceOrigin && selectedActionOrigin(event.owner) !== sourceOrigin) continue;
+    events.push(event);
+    for (const argument of event.timing.arguments) addArgument(argument);
+  }
+  const sharesClock = keys.indexOf("timeOfDay") >= 0 || keys.indexOf("clockWindow") >= 0;
+  if (sharesClock) for (const clock of donor.valence.temporal?.clocks ?? []) {
+    if (clock.selectedScope !== "administration" ||
+        clock.owner && sourceOrigin && selectedActionOrigin(clock.owner) !== sourceOrigin) continue;
+    clocks.push(clock);
+    for (const argument of clock.arguments ?? []) addArgument(argument);
+  }
+  let frame = owner;
+  if (owner && arguments_.length) {
+    const args: AdviceArgument[] = [];
+    let referenceRelation = false;
+    for (const argument of owner.args) {
+      let resolvedReference = false;
+      // This generic Object was selected wholly inside the actual lexical
+      // PreviousTime daughter. Coded/quantified/custom clinical arguments stay.
+      if (argument.role === AdviceArgumentRole.Object && argument.span && !argument.quantity &&
+          !argument.conceptId && !argument.coding && !argument.codings?.length && !argument.components?.length)
+        for (const range of referenceRanges)
+          if (range.start <= argument.span.start && argument.span.end <= range.end) {
+            resolvedReference = true; break;
+          }
+      if (resolvedReference) {
+        if (argument.relation && argument.relation === owner.relation) referenceRelation = true;
+      } else args.push(argument);
+    }
+    for (const argument of arguments_) if (args.indexOf(argument) < 0) args.push(argument);
+    let retainsRelation = false;
+    if (referenceRelation) for (const argument of args)
+      if (argument.relation === owner.relation) { retainsRelation = true; break; }
+    frame = preserveSelectedActionOrigin(owner, { ...owner, args,
+      ...(referenceRelation && !retainsRelation ? { relation: undefined } : {}) });
+  }
+  const administration = frame ? { head: selectedActionOrigin(frame).span } : undefined;
+  let selectedEvents: HpsgEventSelection[] | undefined;
+  for (const event of events) {
+    if (!selectedEvents) selectedEvents = (target.cont.eventSelections ?? []).slice();
+    const projection = inheritedTimeSchedule(event.timing!.schedule, keys);
+    // The shared HEAD and its actual Event use the very same option array. This
+    // is the existing native partition contract, not a reconstructed choice.
+    if (event.timing!.schedule.eventAlternatives === donor.head.schedule?.eventAlternatives)
+      projection.eventAlternatives = target.head.schedule?.eventAlternatives;
+    selectedEvents.push({ ...event, owner: frame, administration, inheritedAdministration: true,
+      timing: { ...event.timing!, schedule: { ...projection,
+        sourceRanges: event.timing!.schedule.sourceRanges } } });
+  }
+  let selectedClocks: HpsgClockDaughter[] | undefined;
+  if (clocks.length) {
+    selectedClocks = (target.valence.temporal?.clocks ?? []).slice();
+    for (const clock of clocks) selectedClocks.push({ ...clock, owner: frame, selectedScope: "administration" });
+  }
+  let anchors: NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"];
+  for (const anchor of donor.valence.temporal?.eventAnchors ?? []) {
+    if (keys.indexOf("when") < 0 && keys.indexOf("eventAlternatives") < 0 ||
+        anchor.selectedScope === "procedure" ||
+        anchor.owner && sourceOrigin && selectedActionOrigin(anchor.owner) !== sourceOrigin) continue;
+    if (!anchors) anchors = (target.valence.temporal?.eventAnchors ?? []).slice();
+    anchors.push({ ...anchor, administration,
+      ...(anchor.owner ? { owner: frame, selectedScope: "administration" as const } : {}) });
+  }
+  let result: HpsgSynsem = { ...target,
+    valence: { ...target.valence, ...(selectedClocks || anchors ? {
+      temporal: { ...target.valence.temporal,
+        ...(selectedClocks ? { clocks: selectedClocks } : {}), ...(anchors ? { eventAnchors: anchors } : {}) }
+    } : {}) },
+    cont: selectedEvents ? { ...target.cont, eventSelections: selectedEvents } : target.cont };
+  if (frame && owner && frame !== owner) {
+    const actions = target.valence.instructionActions!.slice();
+    actions[actions.indexOf(owner)] = frame;
+    result = publishSelectedAdministrationAction(result, result.head.method, frame, actions);
+  }
+  return result;
+}
+
 function shareSchedule(
   target: HpsgUtteranceMember, donor: HpsgUtteranceMember, keys: readonly SharedScheduleKey[], context: HpsgClauseContext,
   proof?: { rule: string; tokenIndices: number[] }
@@ -967,19 +1109,40 @@ function shareSchedule(
   if (!schedule || !hasScheduleKeys(schedule, keys) || hasScheduleKeys(target.synsem.head.schedule, keys) ||
       keys === CADENCE && target.synsem.valence.temporal?.singleDayOnset &&
         target.synsem.head.schedule?.timingReference !== "previous") return target;
-  const shared: HpsgScheduleFeature = Object.assign({}, target.synsem.head.schedule);
-  for (const key of keys) if (schedule[key] !== undefined)
-    (shared as Record<string, unknown>)[key] = schedule[key];
   const original = memberSigns.get(target)!, source = memberSigns.get(donor)!;
-  const evidence = source.evidence.filter(item => item.scheduleFields?.some(field => keys.some(key => key === field)));
+  let sharesTime = false;
+  for (const key of keys) if ((CONTINUATION_TIME as readonly SharedScheduleKey[]).indexOf(key) >= 0) {
+    sharesTime = true; break;
+  }
+  const contribution = sharesTime ? inheritedTimeSchedule(schedule, keys) : schedule;
+  const shared: HpsgScheduleFeature = Object.assign({}, target.synsem.head.schedule);
+  for (const key of keys) if (contribution[key] !== undefined)
+    (shared as Record<string, unknown>)[key] = contribution[key];
+  const evidence: HpsgSign["evidence"] = [], referenceRanges: TextRange[] = [];
+  for (const item of source.evidence) {
+    let matches = false;
+    for (const field of item.scheduleFields ?? []) if ((keys as readonly string[]).indexOf(field) >= 0) {
+      matches = true; break;
+    }
+    if (matches) evidence.push(item);
+  }
   shared.sourceRanges = (shared.sourceRanges ?? []).concat(evidenceRanges(evidence, context));
+  if (sharesTime && shared.timingReference === "previous") {
+    for (const item of original.evidence)
+      if ((item.scheduleFields?.indexOf("timingReference") ?? -1) >= 0)
+        referenceRanges.push(...evidenceRanges([item], context));
+    delete shared.timingReference;
+  }
   const nextEvidence = original.evidence.concat(evidence);
   if (proof) nextEvidence.push(proof);
   const selected = Object.assign({}, original, { evidence: nextEvidence });
-  const nextSynsem = Object.assign({}, target.synsem, { head: Object.assign({}, target.synsem.head, { schedule: shared }) });
+  let nextSynsem: HpsgSynsem = { ...target.synsem, head: { ...target.synsem.head, schedule: shared } };
+  if (sharesTime) nextSynsem = inheritSelectedTime(nextSynsem, donor.synsem, keys, referenceRanges);
   const result = changedMember(target, nextSynsem, selected);
   if (!target.daughters) return result;
-  const scoped = Object.assign({}, result, { daughters: target.daughters.map(daughter => shareSchedule(daughter, donor, keys, context, proof)) });
+  const daughters: HpsgUtteranceMember[] = [];
+  for (const daughter of target.daughters) daughters.push(shareSchedule(daughter, donor, keys, context, proof));
+  const scoped = Object.assign({}, result, { daughters });
   memberSigns.set(scoped, memberSigns.get(result)!);
   return scoped;
 }
@@ -1195,11 +1358,34 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
   }
   return result;
 }
-/** A complete onset/cadence continuation can share its selected phase's Time.
- * Closing this valence at the complete source leaves every authored successor
- * Clock, Event, Activity and window in place before inheritance is considered. */
+/** A selected finite list of Event/Clock positions supplies its ordinary daily
+ * cardinality. Alternatives are choices, not extra daily doses; every option
+ * must have the same cardinality. Bounds/windows and Activity events do not
+ * manufacture a scalar frequency through this compatibility test. */
+function selectedDailyTimeCount(schedule: HpsgScheduleFeature): number | undefined {
+  if (hasScheduleKeys(schedule, CADENCE) || schedule.activityTiming?.length ||
+      schedule.clockWindow || schedule.eventWindow) return undefined;
+  const base = (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0);
+  if (!schedule.eventAlternatives?.length) return base || undefined;
+  let count: number | undefined;
+  for (const option of schedule.eventAlternatives) {
+    const selected = selectedDailyTimeCount(option as HpsgScheduleFeature);
+    if (selected === undefined || count !== undefined && count !== base + selected) return undefined;
+    count = base + selected;
+  }
+  return count;
+}
+
+/** Complete successor daughters select their local Time first. An explicit
+ * PreviousTime or compatible omitted-Time cadence can then select the preceding
+ * phase's actual Event/Clock domain. Course/allowance remains recipient-local. */
 function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
-  if (value.pending || !value.links.some(link => link.kind === "sequence" && link.phaseBoundary)) return value;
+  if (value.pending) return value;
+  const phases = new Map<number, number[]>();
+  for (let index = 0; index < value.members.length; index++) {
+    const phase = value.members[index].phase, members = phases.get(phase);
+    if (members) members.push(index); else phases.set(phase, [index]);
+  }
   let members = value.members;
   let changed: HpsgUtteranceMember[] | undefined;
   for (const link of value.links) {
@@ -1207,34 +1393,36 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
     const donor = members[link.from], source = donor.synsem.head.schedule;
     if (!source || source.attachmentClass === "procedure" || !hasScheduleKeys(source, CONTINUATION_TIME) ||
         (source.when?.indexOf(EventTiming.Immediate) ?? -1) >= 0) continue;
-    // A one-time clock does not establish an implicit continuation. An explicit
-    // previous-time reference still selects that actual authored clock.
     const singleOccurrence = source.count === 1 && source.countMax === undefined &&
       !hasScheduleKeys(source, CADENCE);
-    // A coordinated predecessor supplies a Time only when its actual members
-    // agree. No one branch or last-listed clock chooses for the whole phase.
+    // Index only phase membership. Time is read from current daughters on every
+    // edge, including an intermediate phase just completed by an earlier edge.
     let common = true;
-    for (const prior of members) {
-      if (prior.phase !== donor.phase) continue;
-      if (prior.choice || CONTINUATION_TIME.some(key =>
-          !equalStructuredValues(source[key], prior.synsem.head.schedule?.[key]))) { common = false; break; }
+    for (const index of phases.get(donor.phase)!) {
+      const prior = members[index];
+      if (prior.choice) { common = false; break; }
+      for (const key of CONTINUATION_TIME)
+        if (!equalStructuredValues(source[key], prior.synsem.head.schedule?.[key])) {
+          common = false; break;
+        }
+      if (!common) break;
     }
     if (!common) continue;
-    const phase = members[link.to].phase;
-    for (let index = 0; index < members.length; index++) {
+    const dailyCount = selectedDailyTimeCount(source);
+    for (const index of phases.get(members[link.to].phase)!) {
       const target = members[index], temporal = target.synsem.valence.temporal, schedule = target.synsem.head.schedule;
-      if (target.phase !== phase || target.choice ||
-          !temporal?.independentPhaseOrigin && !temporal?.independentFrequency ||
-          singleOccurrence && schedule?.timingReference !== "previous" ||
-          hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule)) continue;
-      // A selected list of daily Clock slots need not repeat a frequency
-      // scalar. An explicitly retained daily rate can select those same slots.
-      const sameClockCadence = source.timeOfDay?.length && !hasScheduleKeys(source, CADENCE) &&
-        CONTINUATION_TIME.every(key => key === "timeOfDay" || source[key] === undefined) &&
-        schedule?.frequency === source.timeOfDay.length && schedule.frequencyMax === undefined &&
-        schedule.period === 1 && schedule.periodMax === undefined && schedule.periodUnit === FhirPeriodUnit.Day;
-      if (temporal.independentFrequency && !sameClockCadence && CADENCE_VALUES.some(key =>
-          !equalStructuredValues(source[key], schedule?.[key]))) continue;
+      const reference = schedule?.timingReference === "previous";
+      if (target.choice || !reference && !temporal?.independentPhaseOrigin && !temporal?.independentFrequency ||
+          singleOccurrence && !reference || hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule)) continue;
+      if (temporal?.independentFrequency) {
+        const sameImplicitDailyCount = dailyCount !== undefined && schedule?.frequency === dailyCount &&
+          schedule.frequencyMax === undefined && schedule.period === 1 &&
+          schedule.periodMax === undefined && schedule.periodUnit === FhirPeriodUnit.Day;
+        let sameCadence = true;
+        if (!sameImplicitDailyCount) for (const key of CADENCE_VALUES)
+          if (!equalStructuredValues(source[key], schedule?.[key])) { sameCadence = false; break; }
+        if (!sameImplicitDailyCount && !sameCadence) continue;
+      }
       const selected = shareSchedule(target, donor, CONTINUATION_TIME, context);
       if (selected === target) continue;
       if (!changed) { changed = members.slice(); members = changed; }
