@@ -805,9 +805,10 @@ export function completeSelectedAdministrationNominal(
       amount?.role !== AdviceArgumentRole.Amount || !amount.quantity || !source ||
       method?.headClass !== "administration" || !route || !prn?.enabled || prn.conditional ||
       !prn.sourceRange || !actions?.length) return synsem;
-  const prnSource = prn.instructionArguments?.find(argument =>
+  const prnArgument = prn.instructionArguments?.find(argument =>
     argument.role === AdviceArgumentRole.Manner && argument.authoredPhrase &&
-    argument.span?.start === prn.sourceRange!.start && argument.span.end === prn.sourceRange!.end)?.span;
+    argument.span?.start === prn.sourceRange!.start && argument.span.end === prn.sourceRange!.end);
+  const prnSource = prnArgument?.span;
   if (!prnSource) return synsem;
   const origin = selectedActionOrigin(binding.frame);
   const ownerIndex = actions.findIndex(frame => selectedActionOrigin(frame) === origin &&
@@ -816,7 +817,27 @@ export function completeSelectedAdministrationNominal(
   const owner = actions[ownerIndex];
   const ranges = [source, ...(route.sourceRanges ?? (route.sourceRange ? [route.sourceRange] : [])), prnSource]
     .sort((left, right) => left.start - right.start);
+  // The complete selected PRN nominal also owns its exact registered FOR
+  // reason. Its lookup occurrence and constituent coding must both agree;
+  // another condition with the same code is not this occurrence.
+  const reasons = owner.args.filter(argument => {
+    const span = argument.span, coding = argument.coding;
+    if (argument.role !== AdviceArgumentRole.Object || argument.relation !== AdviceRelation.For ||
+        !span || !coding?.code || argument.conceptId !== coding.code ||
+        argument.quantity || argument.components?.length || argument.relationAlternatives?.length ||
+        argument.sourceRelationCoding || argument.sourceId || argument.sourceExtensions?.length ||
+        argument.administrationTargetCount !== undefined || argument.administrationSiteReference ||
+        argument.medicationReferenceI18n || argument.authoredPhrase ||
+        span.start < prnSource.start || span.end > prnSource.end ||
+        argument.codings?.some(value => !equalStructuredValues(value, coding))) return false;
+    const request = prn.lookupRequests?.find(value => value.range?.start === span.start &&
+      value.range.end === span.end && value.sourceText === argument.text);
+    return Boolean(request && prnArgument?.components?.some(component =>
+      component.role === "qualifier" && component.text === argument.text &&
+      equalStructuredValues(component.coding, coding)));
+  });
   const discharged = owner.args.filter(argument => {
+    if (reasons.indexOf(argument) >= 0) return true;
     const span = argument.span;
     if (argument.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(argument) || !span ||
         span.start !== source.start || span.end < source.end || prnSource.start >= span.end) return false;
@@ -831,7 +852,13 @@ export function completeSelectedAdministrationNominal(
     return false;
   });
   if (!discharged.length) return synsem;
-  const selected = actions.slice(), frame = selectActionArguments(owner, discharged);
+  const selected = actions.slice();
+  let frame = selectActionArguments(owner, discharged);
+  // Only the discharged reason supplied this summary relation. Complete
+  // lexical arguments remain in the existing private discharge/origin binding.
+  if (frame.relation && reasons.some(argument => argument.relation === frame.relation) &&
+      !frame.args.some(argument => argument.relation === frame.relation))
+    frame = preserveSelectedActionOrigin(frame, { ...frame, relation: undefined });
   selected[ownerIndex] = frame;
   return publishSelectedAdministrationAction(synsem, method, frame, selected);
 }
