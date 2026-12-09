@@ -5531,6 +5531,44 @@ export function actionActivityForm(
   return form;
 }
 
+/** A bare activity selected by a registered WITHOUT governor closes before
+ * an independently declared regimen nominal. Finite heads and actual local
+ * arguments do not inherit this lexical boundary. */
+function withoutActivityRegimenTail(
+  parts: Lexeme[], start: number, actionStart: number, argumentStart: number,
+  index: number, definition: ActionDefinition, options?: ParseOptions
+): boolean {
+  if (index !== argumentStart ||
+      !actionActivityForm(parts, actionStart, argumentStart, definition, options)) return false;
+  let governed = false;
+  for (let cursor = start - 1; cursor >= 0; cursor--) {
+    const token = key(parts[cursor]), relation = actionArgumentRelation(token);
+    if (relation === AdviceRelation.Without) { governed = true; break; }
+    if (relation || ACTION_SEQUENCE_MARKERS.has(token) || /^[;.!?:]$/u.test(token) ||
+        parts[cursor].kind === "NUMBER" || parts[cursor].kind === "NUMBER_RANGE") return false;
+    const prefix = prefixedActionAt(parts, cursor, options);
+    const head = prefix?.match ?? actionMatchAt(parts, cursor, options);
+    const headStart = prefix?.actionIndex ?? cursor;
+    if (head && !actionActivityForm(parts, headStart, headStart + head.length, head.definition, options))
+      return false;
+  }
+  if (!governed) return false;
+  const token = key(parts[index]), duration = DURATION_LEAD_TOKENS.has(token)
+    ? durationNominalAt(parts, index)?.synsem.head.schedule : undefined;
+  if (duration?.durationUnit && duration.durationUnit !== FhirPeriodUnit.Second &&
+      duration.durationUnit !== FhirPeriodUnit.Minute && duration.durationUnit !== FhirPeriodUnit.Hour)
+    return true;
+  const mealRelation = MEAL_RELATION_BY_TOKEN.get(token);
+  if (mealRelation && relatedEventTimingExpression(
+      parts.slice(index + 1, index + 1 + MAX_EVENT_TIMING_EXPRESSION_PARTS).map(key), mealRelation))
+    return true;
+  if ((EVENT_ARTICLE_TOKENS.has(token) || EVENT_PREPOSITIONS.has(token)) &&
+      eventTimingExpressionAt(parts, index + 1)) return true;
+  const event = eventTimingExpressionAt(parts, index);
+  return Boolean(event && resolveMedicationInstructionConcept(
+    canonicalTokenRange(parts, index, index + event.length), options)?.role === AdviceArgumentRole.Time);
+}
+
 /** A declared MIX medium can contain an action-shaped modifier. Its actual
  * nominal/source identity licenses that alternative without retiring the
  * independent action candidate or changing an opaque material's meaning. */
@@ -5624,6 +5662,10 @@ export function instructionActionLexicalCandidates(
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
       : undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
+      if (withoutActivityRegimenTail(parts, start, actionStart, argumentStart, index, definition, options)) {
+        end = index;
+        break;
+      }
       // A registered alternative cue is a separate condition-marker daughter,
       // outside this withholding target. The chart supplies its antecedent.
       const alternative = withholdingAlternative?.exec(" " + sourceText.slice(parts[index].sourceStart));
