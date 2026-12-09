@@ -15,7 +15,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeDisjunction, temporalArgument } from "./action-directives";
 import { selectClockDaughters, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
@@ -1965,6 +1965,49 @@ function clauseMother(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem, rule:
     evidence: [...left.evidence, ...right.evidence, { rule, tokenIndices: tokens.map(token => token.index) }],
     score: left.score + right.score + 1 };
 }
+/** A matched administration resolves the reference of the selected warning
+ * occurrence, including its independently retained advice copies. Its clinical
+ * condition still belongs only to the recipients selected below. */
+function bindConditionalTargetReferences(
+  adjunct: HpsgSynsem, matchedTargets: readonly SelectedCalendarTarget[]
+): HpsgSynsem {
+  const withheld = pendingConditionalTarget(adjunct)?.withholding?.frames;
+  const actions = adjunct.valence.instructionActions;
+  if (!withheld?.length || !actions?.length || !matchedTargets.length) return adjunct;
+  const occurrences = selectedActionOccurrences(actions);
+  let selected = actions;
+  for (const frame of withheld) {
+    const position = occurrences.get(frame);
+    if (position === undefined) continue;
+    let matched = false;
+    for (const target of matchedTargets) {
+      if (target.durationBounded || target.allocationUnresolved || target.hasUnconsumedSource) continue;
+      for (const range of target.sourceActionRanges ?? []) {
+        if (range.start === frame.span.start && range.end === frame.span.end) { matched = true; break; }
+      }
+      if (matched) break;
+    }
+    if (!matched) continue;
+    const current = selected[position];
+    let bound = current;
+    for (const argument of current.args) {
+      const labels = argument.medicationReferenceI18n;
+      if (!labels) continue;
+      let missing = false;
+      for (const locale of Object.keys(labels)) {
+        if (argument.i18n?.[locale] === undefined) { missing = true; break; }
+      }
+      if (missing) bound = selectActionArgument(bound, { ...argument,
+        i18n: { ...labels, ...argument.i18n } });
+    }
+    if (bound !== current) {
+      if (selected === actions) selected = actions.slice();
+      selected[position] = bound;
+    }
+  }
+  return selected === actions ? adjunct
+    : publishSelectedActionOccurrences(adjunct, adjunct.head.method, selected);
+}
 /** Clinical target selection keeps its binding distinct from the actual
  * independently attached warning and its selected condition/source. */
 function conditionalTargetDaughter(
@@ -1972,6 +2015,7 @@ function conditionalTargetDaughter(
 ): HpsgSynsem {
   const clinical = pendingConditionalTarget(adjunct)!;
   const withheld = clinical.withholding!.frames;
+  const withheldOccurrences = selectedActionOccurrences(withheld);
   const selected: AdviceFrame[] = [];
   for (const frame of withheld) {
     let matched = false, executable = false;
@@ -2011,7 +2055,8 @@ function conditionalTargetDaughter(
     }
   }
   const selectAdviceFrame = (frame: AdviceFrame): AdviceFrame | undefined =>
-    selectFrame(frame) ?? (independent.has(selectedActionOrigin(frame)) ? frame : undefined);
+    selectFrame(frame) ?? (independent.has(selectedActionOrigin(frame))
+      ? withheldOccurrences.current(frame) ?? frame : undefined);
   const boundFrames = (values: readonly AdviceFrame[] | undefined, advice = false): AdviceFrame[] | undefined => {
     if (!values) return undefined;
     const frames: AdviceFrame[] = [];
@@ -5605,6 +5650,7 @@ function extend(
   const hasPair = Boolean(targetHasBoth &&
     eventCalendarPair(value, domainStart, domainEnd, conditionalPair && entirePhrase ? undefined : phase));
   let unresolvedTargets: SelectedCalendarTarget[] | undefined;
+  let matchedConditionalTargets: SelectedCalendarTarget[] | undefined;
   if (conditionalTargets) {
     for (let i = 0; i < conditionalTargets.length; i++) {
       const t = conditionalTargets[i];
@@ -5613,7 +5659,13 @@ function extend(
         if (eventCalendarTargetMatches(t, value.members[m], hasPair, adjunct.synsem)) { matched = true; break; }
       }
       if (!matched) (unresolvedTargets ??= []).push(t);
+      else (matchedConditionalTargets ??= []).push(t);
     }
+  }
+  if (matchedConditionalTargets) {
+    const synsem = bindConditionalTargetReferences(adjunct.synsem, matchedConditionalTargets);
+    if (synsem !== adjunct.synsem) adjunct = { ...adjunct, synsem,
+      fs: { ...adjunct.fs, features: { ...adjunct.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
   }
   let incompatible = false;
   if (unresolvedTargets?.length) {
