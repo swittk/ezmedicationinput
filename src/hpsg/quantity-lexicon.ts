@@ -1,4 +1,5 @@
 import { LexKind } from "../lexer/token-types";
+import lexicalVocabulary from "./lexical-classes.json";
 import type { Token } from "../parser-state";
 import type { CanonicalDoseRange, ParseOptions } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
@@ -7,7 +8,7 @@ import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
   quantityTokenAvailable, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
-  DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
+  DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, type COMPOUND_DOSE_UNITS,
   ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS
 } from "./lexical-classes";
 
@@ -55,7 +56,8 @@ export function doseUnitIndexAfter(context: QuantityLexicalContext, start: numbe
 }
 
 const compoundDoseUnitsByHead = new Map<string, typeof COMPOUND_DOSE_UNITS>();
-for (const definition of COMPOUND_DOSE_UNITS) {
+// Build this data index without depending on the grammar module's initialization.
+for (const definition of lexicalVocabulary.compoundDoseUnits) {
   const definitions = compoundDoseUnitsByHead.get(definition.head) ?? [];
   definitions.push(definition);
   compoundDoseUnitsByHead.set(definition.head, definitions);

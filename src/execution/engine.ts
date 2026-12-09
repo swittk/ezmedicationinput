@@ -8888,6 +8888,13 @@ function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCad
   }
   const frequency = positiveInteger(repeat.frequency);
   const frequencyMax = positiveInteger(repeat.frequencyMax);
+  // A ceiling cannot add a second opportunity at one named meal. Retain
+  // any required lower count so unresolved authored multiplicity still
+  // reaches the shared clock-expansion check.
+  const maximumFrequency = !repeat.clocks?.length && repeat.anchors?.length === 1 &&
+      isSpecificMealTimingEvent(repeat.anchors[0]) &&
+      repeat.period === 1 && repeat.periodUnit === DurationUnit.Day
+    ? frequency ?? 1 : frequencyMax;
   // A compatible code supplies the concrete plan even when the authored
   // minimum is zero or absent. Resolve only this supply copy, retaining the upper plan.
   if (preserveCadence && (repeat.frequency === undefined || repeat.frequency === 0) && dosage.schedule?.code) {
@@ -8909,7 +8916,7 @@ function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCad
       preserveCadence = false;
     if (!preserveCadence) nextRepeat = {
       ...nextRepeat,
-      frequency: frequencyMax,
+      frequency: maximumFrequency,
       frequencyMax: undefined,
     };
     frequencyMaximum = true;
@@ -8961,7 +8968,7 @@ function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCad
     maximumRecurrence = { ...nextRepeat, frequency: repeat.frequency, frequencyMax: repeat.frequencyMax,
       period: repeat.period, periodMax: repeat.periodMax, periodUnit: repeat.periodUnit };
     if (frequencyMaximum) {
-      maximumRecurrence.frequency = frequencyMax;
+      maximumRecurrence.frequency = maximumFrequency;
       maximumRecurrence.frequencyMax = undefined;
     }
     if (periodMinimum) {
