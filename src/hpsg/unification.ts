@@ -4564,7 +4564,11 @@ function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): b
   }
   if (!hasImplicitThen) return false;
   const synsem = daughter.synsem;
-  if (synsem.head.schedule && (carried || !marker.synsem.cont.coordinationMarker) ||
+  // A delimiter retained by a completed constituent blocks backward Time
+  // attachment. Method, Dose and warning daughters still use their ordinary
+  // composition owners; the broader exclusions below belong to a bare linker.
+  if (carried) return !!synsem.head.schedule;
+  if (synsem.head.schedule && !marker.synsem.cont.coordinationMarker ||
       synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
       synsem.head.method?.headClass === "administration") return true;
   const actions = synsem.valence.instructionActions;
