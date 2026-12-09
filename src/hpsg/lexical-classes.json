@@ -3008,7 +3008,7 @@
       "additional"
     ]
   ],
-  "additionalDoseLeadSequences": [
+  "additionalDoseCoordinationSequences": [
     ["plus"]
   ],
   "trailingPhaseRelationAdverbs": [

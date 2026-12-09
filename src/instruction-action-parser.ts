@@ -23,7 +23,7 @@ import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning
 import { enforceHouseholdUnitPolicy, normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
-import { explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
+import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
@@ -5725,27 +5725,27 @@ export function instructionActionLexicalCandidates(
       if (index > argumentStart &&
           (definition.semanticClass === "stop" || definition.argumentParserConfig?.medicationConditionEffect === "withhold") &&
           (ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) || LIST_SEPARATORS.has(key(parts[index - 1]))) &&
-          phaseAdjustmentAt(parts, index, end, options)) {
+          phaseAdjustmentAt(parts, index, end)) {
         end = index;
         break;
       }
-      // The same additional-dose valence used by the chart closes a complete
-      // temporal complement before its independent Amount. Whole selected
-      // nominals above and unresolved Activity wording keep their own extent.
-      const addition = primaryAmount?.unit && activityRelationStart !== undefined &&
-          prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality
-        ? phaseAdjustmentAt(parts, index, end, options) : undefined;
-      if (addition?.kind === "add" && "additionalAmount" in addition &&
-          addition.boundaryStart > activityRelationStart! + 1) {
-        const relation = actionArgumentRelation(key(parts[activityRelationStart!]));
-        const nominalStart = activityRelationStart! + 1, nominalEnd = addition.boundaryStart;
-        const temporal = relationHasGrammarFeature(relation, "timeComplement") &&
-          (timeArgumentFromParts(parts, nominalStart, nominalEnd, sourceText, true, options, true, relation) ??
-            knownTemporalActivity(parts, nominalStart, nominalEnd, sourceText, options) ??
-            knownMealState(parts, nominalStart, nominalEnd, sourceText, options));
-        if (temporal) {
-          end = addition.boundaryStart;
-          break;
+      // The same measured-dose coordination used by the chart closes a
+      // complete temporal complement before its independent Amount. Whole
+      // selected nominals and unresolved Activity wording keep their extent.
+      if (primaryAmount?.unit && activityRelationStart !== undefined &&
+          prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality) {
+        const addition = additionalDoseCoordinationAt(parts, index, end, options);
+        if (addition && addition.boundaryStart > activityRelationStart + 1) {
+          const relation = actionArgumentRelation(key(parts[activityRelationStart]));
+          const nominalStart = activityRelationStart + 1, nominalEnd = addition.boundaryStart;
+          const temporal = relationHasGrammarFeature(relation, "timeComplement") &&
+            (timeArgumentFromParts(parts, nominalStart, nominalEnd, sourceText, true, options, true, relation) ??
+              knownTemporalActivity(parts, nominalStart, nominalEnd, sourceText, options) ??
+              knownMealState(parts, nominalStart, nominalEnd, sourceText, options));
+          if (temporal) {
+            end = addition.boundaryStart;
+            break;
+          }
         }
       }
       // An authored punctuation separator leaves a complete temporal daughter

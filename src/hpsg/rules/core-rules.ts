@@ -83,7 +83,7 @@ import {
   MEDICATION_OBJECT_FILLERS,
   PHASE_ADJUSTMENT_LEAD_SEQUENCES,
   PHASE_ADDITION_LEAD_SEQUENCES,
-  ADDITIONAL_DOSE_LEAD_SEQUENCES,
+  ADDITIONAL_DOSE_COORDINATION_SEQUENCES,
   MILLION_DOSE_MULTIPLIER_TOKENS,
   PERCENT_BODY_AREA_UNITS,
   RANGE_CONNECTORS,
@@ -162,35 +162,63 @@ function looksLikeCoordinatedNoun(context: HpsgClauseContext, start: number, ver
 }
 
 
+const ADDITIONAL_DOSE_COORDINATION_BY_FIRST = new Map<string, readonly string[][]>();
+for (const parts of ADDITIONAL_DOSE_COORDINATION_SEQUENCES) {
+  const previous = ADDITIONAL_DOSE_COORDINATION_BY_FIRST.get(parts[0]);
+  ADDITIONAL_DOSE_COORDINATION_BY_FIRST.set(parts[0], previous ? [...previous, parts] : [parts]);
+}
+
+/** A source-bound regimen connective selects its own complete medication Amount.
+ * Its lexical use is distinct from phase ADD, Site conjunction and Event offset.
+ * Both the Action boundary and the ordinary connector consume this same license;
+ * the chart supplies the selected left constituent and right Amount/Clock owners.
+ */
+export function additionalDoseCoordinationAt(
+  tokens: readonly Token[], start: number, limit = tokens.length, options?: ParseOptions
+) {
+  const first = tokens[start], previous = tokens[start - 1];
+  if (!first || !previous || start >= limit ||
+      !(LIST_SEPARATORS.has(normalizeTokenLower(previous)) ||
+        HARD_SEGMENT_BOUNDARY_TOKENS.has(normalizeTokenLower(previous)))) return undefined;
+  const candidates = ADDITIONAL_DOSE_COORDINATION_BY_FIRST.get(normalizeTokenLower(first));
+  if (!candidates) return undefined;
+  for (const parts of candidates) {
+    if (start + parts.length >= limit) continue;
+    let complete = true;
+    for (let index = 0; index < parts.length; index++) {
+      if (normalizeTokenLower(tokens[start + index]) !== parts[index]) {
+        complete = false;
+        break;
+      }
+    }
+    if (!complete) continue;
+    const end = start + parts.length;
+    const amount = medicationAmountAt({ tokens, options, limit }, end);
+    if (amount?.unit) return { end, boundaryStart: start - 1, amount };
+  }
+  return undefined;
+}
+
 const PHASE_ADJUSTMENTS_BY_FIRST = new Map<string, Array<{
-  kind: "replace" | "add"; parts: readonly string[]; requiresAmount: boolean;
+  kind: "replace" | "add"; parts: readonly string[];
 }>>();
 for (const inventory of [
-  { kind: "replace" as const, sequences: PHASE_ADJUSTMENT_LEAD_SEQUENCES, requiresAmount: false },
-  { kind: "add" as const, sequences: PHASE_ADDITION_LEAD_SEQUENCES, requiresAmount: false },
-  { kind: "add" as const, sequences: ADDITIONAL_DOSE_LEAD_SEQUENCES, requiresAmount: true }
+  { kind: "replace" as const, sequences: PHASE_ADJUSTMENT_LEAD_SEQUENCES },
+  { kind: "add" as const, sequences: PHASE_ADDITION_LEAD_SEQUENCES }
 ]) {
   for (const parts of inventory.sequences) {
     const bucket = PHASE_ADJUSTMENTS_BY_FIRST.get(parts[0]) ?? [];
-    bucket.push({ kind: inventory.kind, parts, requiresAmount: inventory.requiresAmount });
+    bucket.push({ kind: inventory.kind, parts });
     PHASE_ADJUSTMENTS_BY_FIRST.set(parts[0], bucket);
   }
 }
-
-type PhaseAdjustmentMatch =
-  | { kind: "replace-target"; end: number; targetStart: number }
-  | { kind: "replace" | "add"; end: number }
-  | { kind: "add"; end: number; boundaryStart: number;
-      additionalAmount: NonNullable<ReturnType<typeof medicationAmountAt>> };
 
 /** Bounded lexical recognition shared by chart and boundary candidacy.
  * @param tokens Source tokens with the existing locale normalization.
  * @param start Candidate head index; never searches arbitrary later text.
  * @param limit Exclusive end of the current constituent.
  */
-export function phaseAdjustmentAt(
-  tokens: readonly Token[], start: number, limit = tokens.length, options?: ParseOptions
-): PhaseAdjustmentMatch | undefined {
+export function phaseAdjustmentAt(tokens: readonly Token[], start: number, limit = tokens.length) {
   const first = tokens[start];
   if (!first || start >= limit) return undefined;
   const candidates = PHASE_ADJUSTMENTS_BY_FIRST.get(normalizeTokenLower(first));
@@ -233,7 +261,7 @@ export function phaseAdjustmentAt(
         explicitDoseLexicalEnd(tokens, linkerIndex + 1, undefined, limit) === undefined) continue;
     return { kind: "replace-target" as const, end: linkerIndex + 1, targetStart };
   }
-  for (const { kind, parts, requiresAmount } of candidates) {
+  for (const { kind, parts } of candidates) {
     if (start + parts.length >= limit) continue;
     if (parts.every((part, index) => tokens[start + index] &&
       normalizeTokenLower(tokens[start + index]) === part)) {
@@ -242,20 +270,7 @@ export function phaseAdjustmentAt(
       // may select that modifier without consuming overlapping source spans.
       const supplemental = kind === "add" && parts.length > 1 &&
         SUPPLEMENTAL_DOSE_MODIFIERS.has(parts[parts.length - 1]);
-      const end = start + parts.length - (supplemental ? 1 : 0);
-      if (requiresAmount) {
-        // This lexical sense is an additional administration, not generic AND
-        // or temporal displacement. Its separator and measured Amount are
-        // independent daughters; the chart still selects their actual owners.
-        const previous = tokens[start - 1];
-        if (!previous || !(LIST_SEPARATORS.has(normalizeTokenLower(previous)) ||
-            HARD_SEGMENT_BOUNDARY_TOKENS.has(normalizeTokenLower(previous)) ||
-            coordinationConnectorKind(normalizeTokenLower(previous)) !== "unknown")) continue;
-        const amount = medicationAmountAt({ tokens, options, limit }, end);
-        if (!amount?.unit) continue;
-        return { kind: "add" as const, end, additionalAmount: amount, boundaryStart: start - 1 };
-      }
-      return { kind, end };
+      return { kind, end: start + parts.length - (supplemental ? 1 : 0) };
     }
   }
   return undefined;
@@ -264,7 +279,7 @@ export function phaseAdjustmentAt(
 /** A typed ADD/REPLACE operator composes with ordinary dose/time daughters. */
 export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.regimen.phaseAdjustment", (context, start) => {
-    const match = phaseAdjustmentAt(context.tokens, start, context.limit, context.options);
+    const match = phaseAdjustmentAt(context.tokens, start, context.limit);
     if (!match) return [];
     const tokens = tokensAvailable(context, start, match.end - start);
     if (!tokens) return [];
@@ -2117,13 +2132,18 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const following = boundaryPunctuation
       ? (quantityTokenAvailable(context, start + 1) ? context.tokens[start + 1] : undefined)
       : undefined;
-    const followingCoordination = token.original === "," && following
+    const additionalDose = following
+      ? additionalDoseCoordinationAt(context.tokens, start + 1, context.limit, context.options) : undefined;
+    const followingCoordination = additionalDose ? "conjunction" : token.original === "," && following
       ? coordinationConnectorKind(normalizeTokenLower(following))
       : "unknown";
     const followingSequence = following && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(following));
-    const tokens = following && (followingCoordination !== "unknown" || followingSequence)
-      ? [token, following]
-      : [token];
+    const tokens = additionalDose
+      ? tokensAvailable(context, start, additionalDose.end - start)
+      : following && (followingCoordination !== "unknown" || followingSequence)
+        ? [token, following]
+        : [token];
+    if (!tokens) return [];
     const coordination = followingSequence ? "unknown" : followingCoordination !== "unknown"
       ? followingCoordination
       : token.original === "," || compactList
