@@ -1449,7 +1449,7 @@ interface IndependentMaximumDaughter {
 
 function intrinsicConditionSign(
   context: HpsgClauseContext, start: number, markerEnd: number, end: number,
-  relation: AdviceRelation, requiredPredicate?: "measurement" | "known",
+  relation: AdviceRelation, requiredPredicate?: "measurement" | "known" | "known-or-guard",
   followingMaximum?: { start: number; value: Parameters<typeof isIndependentMaximum>[2] },
   independentMaxima?: readonly IndependentMaximumDaughter[]
 ): HpsgSign | undefined {
@@ -1490,16 +1490,22 @@ function intrinsicConditionSign(
   if (followingMaximum && !isIndependentMaximum(context, followingMaximum.start,
       followingMaximum.value, expression
         ? guardFinalPredicateScope(expression, lexicon, context.options) : "unresolved")) return undefined;
+  let requiresGuardHead = false;
   if (requiredPredicate) {
     if (!expression) return undefined;
     const scope = guardFinalPredicateScope(expression, lexicon, context.options);
-    if (requiredPredicate === "measurement" ? scope !== "measurement" :
-        scope === "unresolved" && !(expression.kind === "predicate" && expression.instruction)) return undefined;
+    if (requiredPredicate === "measurement" && scope !== "measurement") return undefined;
+    if (requiredPredicate !== "measurement" && scope === "unresolved" &&
+        !(expression.kind === "predicate" && expression.instruction)) {
+      if (requiredPredicate === "known") return undefined;
+      requiresGuardHead = true;
+    }
   }
   // The registered marker composes with this exact predicate daughter through
   // the existing guard head, retaining UNLESS polarity and interval meaning.
   const guard = MEDICATION_GUARD_HEAD.combine({ source: context.state.input, lexicon, options: context.options,
     range: { start: first.sourceStart, end: sourceEnd } }, marker, selected.sign);
+  if (requiresGuardHead && !guard) return undefined;
   const adjunct = guard?.synsem.cont.clinicalAdjunct;
   const clinicalCondition = adjunct?.condition ?? selected.clinicalCondition;
   const calendarDayCondition = adjunct?.calendarDayCondition ?? selected.calendarDayCondition;
@@ -1620,11 +1626,12 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
         undefined, independentMaxima);
       if (predicate) signs.push(predicate);
     }
-    // An ambiguous alternative surface can close a recognized predicate.
-    // Opaque terminal wording retains its delimiter/action extents; the
-    // selected mother still binds the actual alternative and consequent.
+    // The actual alternative marker can close a registered predicate or one
+    // licensed by its complete guard head. Explicit state guards need no
+    // symptom code; bare IF keeps its existing eligibility. Longer predicate
+    // readings remain available, including a condition's terminal adverb.
     if (otherwiseConditionMarkerAt(context, cursor)) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "known",
+      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "known-or-guard",
         undefined, independentMaxima);
       if (predicate) signs.push(predicate);
     }
