@@ -5011,6 +5011,10 @@ function extend(
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : composeAdjunct(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible);
     if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
+    // A completed negative directive may reclassify the former command as
+    // a procedure. That member must still satisfy its original administration
+    // admission before an existing regimen relation can retain it.
+    if (negativeAdjunct(adjunct) && administration(original) && !administration(selected)) return undefined;
     // Whole-phrase scope and inherited recipients do not own a local qualifier.
     // Otherwise the actual adjacent recipient retains its authored local range.
     let scoped = distribute && (entirePhrase || index !== edge) &&
