@@ -4517,16 +4517,30 @@ export function generalConstructionDaughter(sign: HpsgSign): boolean {
 }
 
 function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): boolean {
-  if (marker.type !== "connector-sign") return false;
   const links = marker.synsem.cont.instructionRelationMarkers;
   if (!links?.length) return false;
+  const carried = marker.type !== "connector-sign";
+  const edge = carried ? marker.tokens[marker.tokens.length - 1] : undefined;
+  if (carried && (!edge || marker.span.end !== daughter.span.start)) return false;
   let hasImplicitThen = false;
   for (let i = 0; i < links.length; i++) {
-    if (links[i].kind === AdviceRelation.Then && links[i].implicit) { hasImplicitThen = true; break; }
+    const link = links[i];
+    if (link.kind !== AdviceRelation.Then || !link.implicit) continue;
+    if (carried) {
+      // A closed guard or exclusion can retain its actual final delimiter.
+      // That independent boundary still selects an utterance daughter; it
+      // cannot attach a following Time backwards through ordinary unification.
+      if (link.sourceRange.start !== edge!.sourceStart || link.sourceRange.end !== edge!.sourceEnd) continue;
+      const coordination = marker.synsem.cont.coordinationMarker;
+      if (coordination?.sourceRange?.start === link.sourceRange.start &&
+          coordination.sourceRange.end === link.sourceRange.end) continue;
+    }
+    hasImplicitThen = true;
+    break;
   }
   if (!hasImplicitThen) return false;
   const synsem = daughter.synsem;
-  if (synsem.head.schedule && !marker.synsem.cont.coordinationMarker ||
+  if (synsem.head.schedule && (carried || !marker.synsem.cont.coordinationMarker) ||
       synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
       synsem.head.method?.headClass === "administration") return true;
   const actions = synsem.valence.instructionActions;
