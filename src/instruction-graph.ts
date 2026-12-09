@@ -3219,7 +3219,9 @@ function realizeInstructionGraphInternal(
   for (const binding of preview?.bindings ?? []) {
     // A generated composite is a coverage summary, not another wording owner
     // for each action. Authored rows and selected translations keep their path.
-    if (binding.stockComposite) coveredConditions ??= new Set();
+    if (binding.stockComposite ||
+        binding.localizedStock && binding.codingProved && binding.actionIndices.length === 1)
+      coveredConditions ??= new Set();
     let displayed = 0;
     for (const index of binding.actionIndices) {
       const action = graph.actions[index];
