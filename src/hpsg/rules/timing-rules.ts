@@ -98,7 +98,6 @@ import {
   MEAL_TIMING_BY_RELATION,
   OCCURRENCE_COUNT_WORDS,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
-  MAXIMUM_COUNT_LEAD_TOKENS,
   INSTRUCTION_LEADING_SEPARATORS,
   OCCURRENCE_COUNT_MODIFIERS,
   PAIRED_REPEATED_DURATION_RULE,
@@ -123,9 +122,8 @@ import {
   maximumCountLeadAt,
   maximumCountValueIndex,
   maximumDosePerPeriodAt,
-  maximumDosePeriodAt,
-  compactMaximumPeriodAt,
-  occurrenceCapPeriodAt,
+  maximumOccurrenceAt,
+  exactCountCardinalValue,
   isAmPmLower,
   isClockLikeLower,
   isPunctuation,
@@ -661,76 +659,6 @@ function compactMarkedCountValue(token: Token | undefined): number | undefined {
   if (!token) return undefined;
   const matched = normalizeTokenLower(token).match(/^[x*]([0-9]+(?:\.[0-9]+)?)$/u);
   return matched ? Number(matched[1]) : undefined;
-}
-
-/** Counts are exact positive integers; unlike durations and frequencies they cannot be ranges. */
-function exactCountCardinalValue(token: Token | undefined): number | undefined {
-  if (!token || token.kind === LexKind.NumberRange) return undefined;
-  const value = token.kind === LexKind.Number
-    ? token.value
-    : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)];
-  return value !== undefined && Number.isFinite(value) && Number.isInteger(value) && value > 0
-    ? value
-    : undefined;
-}
-
-/** One complete occurrence maximum is shared by the schedule chart and guard scope. */
-export function maximumOccurrenceAt(
-  context: Parameters<typeof maximumCountLeadAt>[0], start: number,
-  lead = maximumCountLeadAt(context, start)
-): { tokens: Token[]; headStart: number; count: number; occurrenceScope: "generic" | "medication"; comparative: boolean;
-  period?: NonNullable<ReturnType<typeof maximumDosePeriodAt>> } | undefined {
-  if (!lead) return undefined;
-  const valueIndex = maximumCountValueIndex(context, lead);
-  const valueToken = context.tokens[valueIndex], occurrenceToken = context.tokens[valueIndex + 1];
-  // Once/twice/thrice lexicalize both the cardinal and occurrence noun.
-  const fusedCount = valueToken ? FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(valueToken)] : undefined;
-  const count = fusedCount ?? exactCountCardinalValue(valueToken);
-  const occurrenceSurface = occurrenceToken && normalizeTokenLower(occurrenceToken);
-  const compact = occurrenceSurface ? compactMaximumPeriodAt(context, valueIndex + 1, occurrenceSurface) : undefined;
-  const explicitOccurrence = occurrenceToken && !context.state?.consumed.has(occurrenceToken.index) &&
-    OCCURRENCE_COUNT_WORDS.has(compact?.unitSurface ?? occurrenceSurface!);
-  if (!valueToken || context.state?.consumed.has(valueToken.index) ||
-      count === undefined || !explicitOccurrence && fusedCount === undefined) return undefined;
-  const countTokens = explicitOccurrence ? [valueToken, occurrenceToken] : [valueToken];
-  const period = compact?.period ?? maximumDosePeriodAt(context, valueIndex + countTokens.length);
-  return { tokens: [...context.tokens.slice(lead.headStart, valueIndex), ...countTokens, ...(period?.tokens ?? [])],
-    headStart: lead.headStart, count, comparative: lead.comparative,
-    occurrenceScope: fusedCount !== undefined && !explicitOccurrence ||
-      explicitOccurrence && FREQUENCY_TIMES_WORDS.has(compact?.unitSurface ?? occurrenceSurface!)
-      ? "generic" : "medication",
-    ...(period ? { period } : {}) };
-}
-
-/** Evidence from the selected final predicate, without reparsing its text.
- * An ordinary condition can still take an episode count; a measurement or
- * lexical PRN condition has already supplied its complete complement. */
-export type MaximumPredicateScope = "unresolved" | "condition" | "measurement" | "prn";
-
-/** A comparative maximum needs a complete preceding predicate and its own
- * complete daughter. A conjunction alone cannot detach a count prefix from
- * an opaque Boolean predicate. Explicit separators/maximum heads retain their
- * independent instruction license. */
-export function isIndependentMaximum(
-  context: Parameters<typeof maximumCountLeadAt>[0], start: number,
-  maximum: NonNullable<ReturnType<typeof maximumOccurrenceAt> | ReturnType<typeof maximumDosePerPeriodAt>>,
-  predicateScope: MaximumPredicateScope = "unresolved", endSource?: number
-): boolean {
-  if (!maximum.comparative || MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[maximum.headStart])) ||
-      context.tokens.slice(start, maximum.headStart).some(token =>
-        INSTRUCTION_LEADING_SEPARATORS.has(token.original))) return true;
-  // Generic occurrences can qualify a condition's episodes. A medication
-  // noun, closed measurement or closed PRN predicate owns a separate limit.
-  if (predicateScope === "unresolved" ||
-      "occurrenceScope" in maximum && maximum.occurrenceScope === "generic" &&
-      predicateScope === "condition") return false;
-  const nextIndex = maximum.headStart + maximum.tokens.length;
-  const next = nextIndex < (context.limit ?? context.tokens.length) ? context.tokens[nextIndex] : undefined;
-  if (!next || endSource !== undefined && next.sourceStart >= endSource) return true;
-  const nextSurface = normalizeTokenLower(next);
-  // A selected indication and complete medication cap end before a sequence.
-  return isPunctuation(nextSurface) || coordinationConnectorKind(next.original) !== "unknown" ||
-    predicateScope === "prn" && ACTION_SEQUENCE_MARKERS.has(nextSurface);
 }
 
 function frequencyRangeConnector(token: Token | undefined): boolean {

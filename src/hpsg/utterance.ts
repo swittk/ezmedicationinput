@@ -536,7 +536,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     !right.synsem.cont.scopedAdministrations?.length &&
     prn.sourceRange.start === sourceRange(right).start && prn.sourceRange.end === sourceRange(right).end;
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || clock || temporal || indication || (limit || course || instruction || exclusion || support) && connective.implicit)) ||
+        (conditional || clock || temporal || indication || limit || (course || instruction || exclusion || support) && connective.implicit)) ||
       !negative && !withholding && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.

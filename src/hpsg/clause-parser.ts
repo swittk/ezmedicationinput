@@ -49,7 +49,6 @@ import {
   weekdayComplementReferenceLexicalRule,
   containsCalendarExclusionSourceCue,
   conditionLexicalRule,
-  medicationGuardLexicalRule,
   selectedWithholdingDaughter
 } from "./rules/condition-rules";
 import { prepareInstructionCandidates } from "./procedural-context";
@@ -136,10 +135,7 @@ function withLexicalArguments(
             .filter((value): value is NonNullable<typeof value> => Boolean(value));
           if (candidates.length) {
             valence = Object.assign({}, valence);
-            valence.instructionWithholding = candidates.map(value =>
-              value.targetSource?.every(range => sign.tokens.some(token =>
-                token.sourceStart === range.start && token.sourceEnd === range.end))
-                ? { ...value, targetComplete: true } : value);
+            valence.instructionWithholding = candidates;
           }
         }
         // Every lexical carrier of this same selected action exposes its complete
@@ -171,6 +167,8 @@ function withLexicalArguments(
             evidence: sign.evidence.map(value => ({ ...value,
               tokenIndices: value.tokenIndices.filter(index => !omitted.has(index)) })) };
         }
+        // Resolve coverage only after temporal daughters have been detached.
+        // The extraction above reads the withholding frame, not this flag.
         const withholding = valence.instructionWithholding;
         if (withholding?.some(value => value.targetSource)) {
           if (valence === original.valence) valence = Object.assign({}, valence);
@@ -199,7 +197,6 @@ function withLexicalArguments(
 // Rule definitions contain no clause state. Each invocation receives its own
 // context, so ordinary chart probes can share their immutable grammar inventory.
 const CONDITION_RULE = conditionLexicalRule();
-const MEDICATION_GUARD_RULE = medicationGuardLexicalRule();
 const CALENDAR_EXCLUSION_RULE = calendarExclusionLexicalRule();
 const WEEKDAY_COMPLEMENT_RULE = weekdayComplementReferenceLexicalRule();
 const BOUND_WEEKDAY_COMPLEMENT_RULE = withLexicalArguments(WEEKDAY_COMPLEMENT_RULE);
@@ -297,9 +294,10 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
       !context.options?.enableMealDashSyntax)
     return context.options?.routeMap ? withConfiguredRouteOwnership(base) : base;
 
-  const lexicalRules = [CONDITION_RULE];
-  if (context.options?.enableMealDashSyntax) lexicalRules.push(MEAL_PATTERN_RULE);
-  if (hasMedicationGuardLead) lexicalRules.push(MEDICATION_GUARD_RULE);
+  const mealPattern = context.options?.enableMealDashSyntax;
+  const lexicalRules = [hasMedicationGuardLead || mealPattern
+    ? conditionLexicalRule(hasMedicationGuardLead, mealPattern ? MEAL_PATTERN_RULE : undefined)
+    : CONDITION_RULE];
   if (hasCalendarExclusion) lexicalRules.push(CALENDAR_EXCLUSION_RULE);
   if (hasWeekdayComplement) lexicalRules.push(BOUND_WEEKDAY_COMPLEMENT_RULE);
   for (let index = 0; index < LEXICAL_RULES.length; index++) {

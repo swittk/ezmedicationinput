@@ -18,12 +18,12 @@ import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, 
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { AS_NEEDED_LEAD_PHRASES, ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
-import { clinicalDurationAt, maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
+import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
-import { closedCadenceNominalEnd, maximumOccurrenceAt, isIndependentMaximum, type MaximumPredicateScope } from "./rules/timing-rules";
+import { closedCadenceNominalEnd } from "./rules/timing-rules";
 import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
@@ -859,14 +859,15 @@ export function scopeMedicationGuardSign(guard: ParsedMedicationGuard, scope: Hp
 function guardMeasurementNominal(
   context: GuardConstituentContext, members: Token[], from: number, text: string,
   marker: MedicationGuardLeadLexeme, selected?: HpsgInstructionPredicateSelection
-): NonNullable<HpsgGuardFeature["nominalComplements"]>[number] | undefined {
+): NonNullable<HpsgGuardFeature["nominalComplements"]>[number] | { category: "registered" } | undefined {
   const numeric = text.match(context.lexicon.measurement);
   const nominal = numeric?.[1].trim();
-  if (!nominal || selected) return undefined;
+  if (!nominal) return undefined;
+  if (selected) return { category: "registered" };
   const name = nominal.replace(context.lexicon.measurementCopula, "").replace(/\s+/gu, " ").toLowerCase();
   if (context.lexicon.measurementNameAliases?.[name] !== undefined ||
       resolveSymptomDefinition(nominal, context.options?.prnReasonMap, context.options?.symptomMap) ||
-      resolveMedicationInstructionConcept(nominal, context.options)) return undefined;
+      resolveMedicationInstructionConcept(nominal, context.options)) return { category: "registered" };
   const markerStart = from + marker.start;
   const markerIndex = members.findIndex(token => token.sourceStart === markerStart);
   if (markerIndex <= 0 || marker.end > numeric![1].length) return undefined;
@@ -912,8 +913,7 @@ function completeGuardMaximumOperand(
   if (!preceding || guard?.licensesBareIf || expression?.kind !== "predicate" ||
       expression.instruction || expression.value.kind !== "state") return false;
   const lexical = { tokens: sign.tokens, options: context.options, limit: sign.tokens.length };
-  const head = maximumCountLeadAt(lexical, 0);
-  const maximum = head && (maximumDosePerPeriodAt(lexical, 0, head) ?? maximumOccurrenceAt(lexical, 0, head));
+  const maximum = maximumConstituentAt(lexical, 0);
   return Boolean(maximum && maximum.tokens.length === sign.tokens.length &&
     isIndependentMaximum(lexical, 0, maximum, guardFinalPredicateScope(preceding, context.lexicon, context.options)));
 }
@@ -966,7 +966,19 @@ function guardPredicateConstituent(
       const marker = medicationGuardLeadLexeme(text, true, context.lexicon);
       if (marker?.start === 0) return undefined;
       const nominal = marker && guardMeasurementNominal(context, members, from, text, marker, selected);
-      if (nominal) guard.nominalComplements = [nominal];
+      if (nominal?.category === "finite-administration") guard.nominalComplements = [nominal];
+      if (marker && !nominal) {
+        const prefixEnd = from + marker.start;
+        const preceding = atom(from, prefixEnd)?.synsem.cont.guard?.expression;
+        const following = atom(from + marker.end, to)?.synsem.cont.guard?.expression;
+        const prnTokens = tokens.filter(token => context.range.start <= token.sourceStart && token.sourceEnd <= prefixEnd);
+        const explicitPrn = prnTokens.length === 2 && AS_NEEDED_LEAD_PHRASES.has(
+          normalizeTokenLower(prnTokens[0]) + " " + normalizeTokenLower(prnTokens[1]));
+        // A complete selected PRN/Condition and a second complete marked
+        // predicate are separate scopes, not one measurement variable.
+        if ((explicitPrn || preceding && guardFinalPredicateScope(preceding, context.lexicon, context.options) !== "unresolved") &&
+            following && guardFinalPredicateScope(following, context.lexicon, context.options) !== "unresolved") return undefined;
+      }
     }
     // Known predicate coding and aspect are intrinsic lexical facts in both
     // medication guards and procedural conditions. The selected mother owns
@@ -1023,6 +1035,20 @@ function guardPredicateConstituent(
             guard.licensesBareIf = true;
           }
         }
+      }
+    }
+    // Unresolved prose cannot absorb a complete independent Maximum whose
+    // preceding predicate is already selected. Registered whole predicates,
+    // ability guards and condition-episode counts retain their own valence.
+    if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
+        guard.expression.value.kind === "state" && !guard.expression.instruction) {
+      const lexical = { tokens: members, options: context.options, limit: members.length };
+      for (let index = 1; index < members.length; index++) {
+        const maximum = maximumConstituentAt(lexical, index);
+        if (!maximum) continue;
+        const preceding = atom(from, members[index].sourceStart)?.synsem.cont.guard?.expression;
+        if (preceding && isIndependentMaximum(lexical, index, maximum,
+            guardFinalPredicateScope(preceding, context.lexicon, context.options))) return undefined;
       }
     }
     return lexicalSign({ type: "guard-predicate-sign", rule: "hpsg.lex.guard.predicate-atom", tokens: members,
@@ -1510,6 +1536,25 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
   return marker;
 }
 
+/** The same registered directive subject/prefix owns the consequent boundary
+ * for intrinsic condition daughters and the compatibility guard reader. */
+function guardConsequentPrefixAt(tokens: Token[], head: number, minimumSource: number) {
+  let start = head;
+  let prefix: typeof ACTION_DIRECTIVE_PREFIXES[number] | undefined;
+  for (const candidate of ACTION_DIRECTIVE_PREFIXES) {
+    const first = head - candidate.parts.length;
+    if (first >= 0 && tokens[first].sourceStart >= minimumSource &&
+        candidate.parts.every((part, offset) => normalizeTokenLower(tokens[first + offset]) === part)) {
+      start = first; prefix = candidate; break;
+    }
+  }
+  if (start > 0 && tokens[start - 1].sourceStart >= minimumSource &&
+      ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[start - 1]))) start--;
+  if (start > 0 && tokens[start - 1].sourceStart >= minimumSource &&
+      ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[start - 1]))) start--;
+  return { start, prefix };
+}
+
 /** Intrinsic predicate alternatives are shared by lookahead and the same main chart. */
 export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start: number): HpsgSign[] {
   const cache = context.clinicalCache.conditionLookahead ??= new Map();
@@ -1542,9 +1587,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     // A complete typed Maximum supplies another intrinsic predicate extent.
     // The main chart still selects its own Maximum/Amount daughter and owns
     // the limit; the longer predicate remains an independent alternative.
-    const maximumHead = maximumCountLeadAt(context, cursor);
-    const maximum = maximumHead && (maximumDosePerPeriodAt(context, cursor, maximumHead) ??
-      maximumOccurrenceAt(context, cursor, maximumHead));
+    const maximum = maximumConstituentAt(context, cursor);
     if (maximum) {
       const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation,
         undefined, { start: cursor, value: maximum });
@@ -1573,22 +1616,13 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     // the predicate. It cannot license a shorter predicate plus a consequent.
     if (action && token.sourceStart > markerEnd &&
         actionDirectiveLicenseAt(context.tokens, cursor) !== false) {
-      let boundary = cursor;
-      let explicitConsequent = false;
-      // The registered directive prefix is an intrinsic head daughter; its
-      // tokens are not part of the preceding predicate complement.
-      for (const directive of ACTION_DIRECTIVE_PREFIXES) {
-        const first = cursor - directive.parts.length;
-        if (first > start && context.tokens[first].sourceStart >= markerEnd &&
-            directive.parts.every((part, offset) => normalizeTokenLower(context.tokens[first + offset]) === part)) {
-          boundary = first;
-          explicitConsequent = !directive.polarity && !directive.modality && !directive.force;
-          break;
-        }
-      }
+      const consequent = guardConsequentPrefixAt(context.tokens, cursor, markerEnd);
+      let boundary = consequent.start;
+      const directive = consequent.prefix;
+      const explicitConsequent = Boolean(directive && !directive.polarity && !directive.modality && !directive.force);
       // A declared nonfinite Activity belongs to this predicate unless an
       // actual directive prefix licenses it as a consequent head.
-      if (boundary !== cursor || actionActivityForm(context.tokens, cursor,
+      if (directive || actionActivityForm(context.tokens, cursor,
           cursor + action.length, action.definition, context.options) !== "nonfinite") {
         while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
           ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
@@ -1904,26 +1938,14 @@ function parseMedicationGuardAt(
       const match = actionMatchAt(tokens, index, options);
       if (!match) continue;
       const administration = administrationMatch(match);
-      let consequentIndex = index;
-      let positiveDirective = false;
-      for (const directive of ACTION_DIRECTIVE_PREFIXES) {
-        const start = index - directive.parts.length;
-        if (start >= 0 && tokens[start].sourceStart >= lead.end &&
-            directive.parts.every((part, offset) => normalizeTokenLower(tokens[start + offset]) === part)) {
-          consequentIndex = start;
-          positiveDirective = !directive.polarity && !directive.modality && !directive.complement;
-          break;
-        }
-      }
+      const consequent = guardConsequentPrefixAt(tokens, index, lead.end);
+      const consequentIndex = consequent.start, directive = consequent.prefix;
+      const positiveDirective = Boolean(directive && !directive.polarity && !directive.modality && !directive.complement);
       // An overt procedural directive closes the same complete observation.
       // Its later coordinated withholding daughter owns any medication effect;
       // a Call-only consequent remains under ordinary procedural scope.
       if (!administration && (!match.definition.procedural || !positiveDirective)) continue;
       const doseEnd = contextualDoseLexicalEnd(tokens, index + match.length, options);
-      if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&
-          ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
-      if (consequentIndex > 0 && tokens[consequentIndex - 1].sourceStart >= lead.end &&
-          ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[consequentIndex - 1]))) consequentIndex--;
       const consequentStart = tokens[consequentIndex].sourceStart;
       const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker, range: { start: lead.start, end: consequentStart },
         ...(withholdingConsequent || match.definition.argumentParserConfig?.medicationConditionEffect
@@ -1990,9 +2012,7 @@ function parseMedicationGuardAt(
           : clinicalDurationAt(lexicalContext, header.valueIndex, true, courseDurationUnit)?.end ?? header.tokenEnd
         : courseContinuationDurationAt(tokens, index, lexicalContext.limit)?.end;
       const prospectiveCourse = prospectiveCourseEnd !== undefined && prospectiveCourseEnd <= lexicalContext.limit;
-      const maximumHead = prospectiveCourse ? undefined : maximumCountLeadAt(lexicalContext, index);
-      const maximum = maximumHead && (maximumDosePerPeriodAt(lexicalContext, index, maximumHead) ??
-        maximumOccurrenceAt(lexicalContext, index, maximumHead));
+      const maximum = prospectiveCourse ? undefined : maximumConstituentAt(lexicalContext, index);
       if (!prospectiveCourse && !maximum) continue;
       const boundary = token.sourceStart;
       const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker, range: { start: lead.start, end: boundary },

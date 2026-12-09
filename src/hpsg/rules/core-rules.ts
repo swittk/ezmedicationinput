@@ -8,7 +8,7 @@ import { selectedActionValenceAt } from "../procedural-context";
 import { intrinsicActionDirective } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import lexicalClasses from "../lexical-classes.json";
-import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule, maximumOccurrenceAt } from "./timing-rules";
+import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
 import { eventExpressionPartsAt, mealRelationFromToken, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
 import {
@@ -114,7 +114,7 @@ import {
   isPunctuation,
   joinTokenText,
   lexicalRule,
-  maximumDosePerPeriodAt,
+  maximumConstituentAt,
   medicationAmountAt, directDoseUnitAfter,
   compoundDoseUnitAt,
   normalizeTokenLower,
@@ -1341,7 +1341,8 @@ function comparativeDoseAt(
   if (!qualified) return undefined;
   // An explicit cumulative period belongs to the maximum. A bare daily
   // cadence can still modify an administered comparative dose.
-  if (maximumDosePerPeriodAt(context, start) || maximumOccurrenceAt(context, start)?.period) return undefined;
+  const maximum = maximumConstituentAt(context, start);
+  if (maximum?.kind === "quantity" || maximum?.period) return undefined;
   const { comparator, value, numericIndex, rawUnit } = qualified;
   const compactUnit = rawUnit ? normalizeUnit(rawUnit, context.options) : undefined;
   if (rawUnit && !compactUnit) return undefined;

@@ -19,7 +19,7 @@ import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirP
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
-import { FREQUENCY_NUMBER_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "./timing-lexicon";
+import { FREQUENCY_NUMBER_WORDS, FREQUENCY_SIMPLE_WORDS, FREQUENCY_TIMES_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "./timing-lexicon";
 import type { MedicationDateListMatch } from "../date-interpretation";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
@@ -44,6 +44,7 @@ import {
   EVENT_ARTICLE_TOKENS,
   INSTRUCTION_NOMINAL_ARTICLES,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
+  MAXIMUM_COUNT_LEAD_TOKENS,
   DOSE_COMPARATOR_PREFIXES,
   MAXIMUM_COUNT_LEAD_SEQUENCES,
   MAXIMUM_PERIOD_PREPOSITIONS,
@@ -595,33 +596,65 @@ export function maximumDosePeriodAt(
 
 }
 
-/** Shared lexical constituent: a dose limit owns both its amount and period. */
-export function maximumDosePerPeriodAt(
-  context: QuantityLexicalContext, start: number, maximumHead = maximumCountLeadAt(context, start)
-): {
-  tokens: Token[];
-  amount: number;
-  unit: string;
-  period: MaximumDosePeriod;
-  headStart: number;
-  comparative: boolean;
+/** Counts are exact positive integers; unlike durations and frequencies they cannot be ranges. */
+export function exactCountCardinalValue(token: Token | undefined): number | undefined {
+  if (!token || token.kind === LexKind.NumberRange) return undefined;
+  const value = token.kind === LexKind.Number
+    ? token.value
+    : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)];
+  return value !== undefined && Number.isFinite(value) && Number.isInteger(value) && value > 0
+    ? value
+    : undefined;
+}
+
+/** The registered Maximum head selects one complete quantity or occurrence
+ * complement. Scope consumers use this same constituent; they do not each
+ * recognize its head, cardinal and period again. */
+export type MaximumConstituent = {
+  tokens: Token[]; headStart: number; comparative: boolean;
+} & ({
+  kind: "quantity"; amount: number; unit: string; period: MaximumDosePeriod;
   rateDenominator: boolean;
-} | undefined {
+} | {
+  kind: "occurrence"; count: number; occurrenceScope: "generic" | "medication";
+  period?: MaximumDosePeriod;
+});
+
+export function maximumConstituentAt(
+  context: QuantityLexicalContext, start: number, maximumHead = maximumCountLeadAt(context, start)
+): MaximumConstituent | undefined {
   if (!maximumHead) return undefined;
   const { headStart, comparative } = maximumHead;
-
   let cursor = maximumCountValueIndex(context, maximumHead);
   const matched = context.tokens.slice(headStart, cursor);
-
   const leadingPeriod = occurrenceCapPeriodAt(context, cursor);
-  const periodFirst = leadingPeriod?.tokens.length === 1
-    ? leadingPeriod
-    : undefined;
+  const periodFirst = leadingPeriod?.tokens.length === 1 ? leadingPeriod : undefined;
   if (periodFirst) {
     matched.push(...periodFirst.tokens);
     cursor += periodFirst.tokens.length;
+  } else {
+    // Fused cardinal/count words and explicit occurrence nouns select their
+    // own category. Generic episode counts remain distinct from medication
+    // occurrences even when their period is structurally identical.
+    const valueToken = context.tokens[cursor], occurrenceToken = context.tokens[cursor + 1];
+    const fusedCount = valueToken ? FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(valueToken)] : undefined;
+    const count = fusedCount ?? exactCountCardinalValue(valueToken);
+    const occurrenceSurface = occurrenceToken && normalizeTokenLower(occurrenceToken);
+    const compact = occurrenceSurface ? compactMaximumPeriodAt(context, cursor + 1, occurrenceSurface) : undefined;
+    const explicitOccurrence = occurrenceToken && quantityTokenAvailable(context, cursor + 1) &&
+      OCCURRENCE_COUNT_WORDS.has(compact?.unitSurface ?? occurrenceSurface!);
+    if (valueToken && quantityTokenAvailable(context, cursor) && count !== undefined &&
+        (explicitOccurrence || fusedCount !== undefined)) {
+      const countTokens = explicitOccurrence ? [valueToken, occurrenceToken] : [valueToken];
+      const period = compact?.period ?? maximumDosePeriodAt(context, cursor + countTokens.length);
+      return { kind: "occurrence", tokens: [...matched, ...countTokens, ...(period?.tokens ?? [])],
+        headStart, count, comparative,
+        occurrenceScope: fusedCount !== undefined && !explicitOccurrence ||
+          explicitOccurrence && FREQUENCY_TIMES_WORDS.has(compact?.unitSurface ?? occurrenceSurface!)
+          ? "generic" : "medication",
+        ...(period ? { period } : {}) };
+    }
   }
-
   const valueToken = context.tokens[cursor];
   const initial = valueToken?.kind === LexKind.Number ? valueToken.value
     : valueToken ? FREQUENCY_NUMBER_WORDS[normalizeTokenLower(valueToken)] : undefined;
@@ -665,7 +698,52 @@ export function maximumDosePerPeriodAt(
   // Explicit noncomparative numeric windows are cumulative maxima. A bare
   // unit denominator or comparative flow constraint retains rate admission.
   const rateDenominator = Boolean(!("administration" in period) && period.unitDenominator && (comparative || !period.numericWindow));
-  return { tokens: matched, amount, unit, period, headStart, comparative, rateDenominator };
+  return { kind: "quantity", tokens: matched, amount, unit, period, headStart, comparative, rateDenominator };
+}
+
+/** Category projections preserve the existing lexical consumer interfaces. */
+export function maximumDosePerPeriodAt(
+  context: QuantityLexicalContext, start: number, maximumHead = maximumCountLeadAt(context, start)
+) {
+  const selected = maximumConstituentAt(context, start, maximumHead);
+  return selected?.kind === "quantity" ? selected : undefined;
+}
+export function maximumOccurrenceAt(
+  context: QuantityLexicalContext, start: number, maximumHead = maximumCountLeadAt(context, start)
+) {
+  const selected = maximumConstituentAt(context, start, maximumHead);
+  return selected?.kind === "occurrence" ? selected : undefined;
+}
+
+/** Evidence from the selected final predicate, without reparsing its text.
+ * An ordinary condition can still take an episode count; a measurement or
+ * lexical PRN condition has already supplied its complete complement. */
+export type MaximumPredicateScope = "unresolved" | "condition" | "measurement" | "prn";
+
+/** A comparative maximum needs a complete preceding predicate and its own
+ * complete daughter. A conjunction alone cannot detach a count prefix from
+ * an opaque Boolean predicate. Explicit separators/maximum heads retain their
+ * independent instruction license. */
+export function isIndependentMaximum(
+  context: Parameters<typeof maximumCountLeadAt>[0], start: number,
+  maximum: MaximumConstituent,
+  predicateScope: MaximumPredicateScope = "unresolved", endSource?: number
+): boolean {
+  if (!maximum.comparative || MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[maximum.headStart])) ||
+      context.tokens.slice(start, maximum.headStart).some(token =>
+        INSTRUCTION_LEADING_SEPARATORS.has(token.original))) return true;
+  // Generic occurrences can qualify a condition's episodes. A medication
+  // noun, closed measurement or closed PRN predicate owns a separate limit.
+  if (predicateScope === "unresolved" ||
+      "occurrenceScope" in maximum && maximum.occurrenceScope === "generic" &&
+      predicateScope === "condition") return false;
+  const nextIndex = maximum.headStart + maximum.tokens.length;
+  const next = nextIndex < (context.limit ?? context.tokens.length) ? context.tokens[nextIndex] : undefined;
+  if (!next || endSource !== undefined && next.sourceStart >= endSource) return true;
+  const nextSurface = normalizeTokenLower(next);
+  // A selected indication and complete medication cap end before a sequence.
+  return isPunctuation(nextSurface) || coordinationConnectorKind(next.original) !== "unknown" ||
+    predicateScope === "prn" && ACTION_SEQUENCE_MARKERS.has(nextSurface);
 }
 
 /** Numeric and locale-licensed named clocks share one end complement owner. */

@@ -30,7 +30,7 @@ import { ParserState } from "../src/parser-state";
 import { findMedicationDateListSpans } from "../src/date-interpretation";
 import {
   calendarExclusionLexicalRule,
-  medicationGuardLexicalRule
+  conditionLexicalRule
 } from "../src/hpsg/rules/condition-rules";
 
 function clinicalRuleContext(input: string) {
@@ -75,7 +75,7 @@ it("keeps a registered full route ahead of its shorter lexical alternative", () 
 });
 
 function firstLexicalMatch(
-  rule: ReturnType<typeof medicationGuardLexicalRule>,
+  rule: ReturnType<typeof conditionLexicalRule>,
   input: string
 ) {
   const context = clinicalRuleContext(input);
@@ -463,7 +463,7 @@ describe("formal HPSG typed feature structures", () => {
     expect(HPSG_TYPE_SYSTEM.isSubtype("clinical-adjunct-sign", "word-sign")).toBe(true);
 
     const guard = firstLexicalMatch(
-      medicationGuardLexicalRule(),
+      conditionLexicalRule(),
       "take 1 tab BID only if BP > 160, otherwise hold"
     );
     expect(guard?.type).toBe("medication-guard-phrase");

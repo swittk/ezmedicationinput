@@ -887,16 +887,6 @@ function clinicalRangeTokens(
     token.sourceStart < range.end && range.start < token.sourceEnd));
 }
 
-/** A positive alternative has its own marker daughter in the main chart.
- * Its earlier antecedent cannot reserve those distant tokens before the
- * selected withholding action and marker have actually composed. */
-export function medicationGuardLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.clinical.condition", (context, start) => {
-    return intrinsicConditionCandidatesAt(context, start).filter(sign =>
-      sign.synsem.valence.instructionCondition?.clinicalGuard);
-  });
-}
-
 /** Weekday/date omissions are typed adjuncts; projection applies them to cadence. */
 /** Recognize a complement adjective plus a calendar-day noun. Its weekday
  * antecedent belongs to regimen composition, not this local lexical rule.
@@ -1046,9 +1036,23 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
 
 function hasStrongBoundary(text: string): boolean { return /[.!?;]/u.test(text); }
 
-export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
+export function conditionLexicalRule(
+  allowOverlappingGuard = false,
+  nextLexicalRule?: HpsgLexicalRule<HpsgClauseContext>
+): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.condition", (context, start) => {
     const alternative = otherwiseConditionMarkerAt(context, start);
-    return alternative ? [alternative] : intrinsicConditionCandidatesAt(context, start);
+    const primary = alternative ? [alternative] : intrinsicConditionCandidatesAt(context, start);
+    const next = nextLexicalRule?.match(context, start);
+    // Clinical guards are already among the intrinsic candidates. The only
+    // extra readings are guards shadowed by an overlapping alternative cue.
+    // Keep the optional next rule in its original lexical receipt order.
+    const extra = alternative && allowOverlappingGuard
+      ? intrinsicConditionCandidatesAt(context, start).filter(sign =>
+        sign.synsem.valence.instructionCondition?.clinicalGuard)
+      : undefined;
+    if (next?.length) return extra?.length ? primary.concat(next, extra)
+      : primary.length ? primary.concat(next) : next;
+    return extra?.length ? primary.concat(extra) : primary;
   });
 }

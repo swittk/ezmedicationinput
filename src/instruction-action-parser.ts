@@ -25,11 +25,11 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
-  maximumDosePerPeriodAt,
+  maximumDosePerPeriodAt, maximumConstituentAt,
   maximumCountLeadAt,
   clinicalDurationAt,
   immediateTreatmentOriginAt,
@@ -5055,8 +5055,7 @@ function actionTailIsRegimenModifier(
   // an unknown object or a procedural count cannot supply that Time.
   if (!negatedAction && definitionCanRepresentPrimaryAdministration(definition) &&
       MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(token) &&
-      (maximumOccurrenceAt({ tokens: parts, options }, index) ||
-       maximumDosePerPeriodAt({ tokens: parts, options }, index)) &&
+      maximumConstituentAt({ tokens: parts, options }, index) &&
       argumentFromParts(parts, argumentStart, index, input, undefined, options)?.role === AdviceArgumentRole.Time) return true;
   // The complete typed maximum is a regimen adjunct after the preparation.
   // A comparator without a period still belongs to its own amount/material.
@@ -5793,8 +5792,7 @@ export function instructionActionLexicalCandidates(
       if (prefix?.polarity !== AdvicePolarity.Negate &&
           definitionCanRepresentPrimaryAdministration(definition) &&
           MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index])) &&
-          (maximumOccurrenceAt({ tokens: parts, options, limit: end }, index) ||
-           maximumDosePerPeriodAt({ tokens: parts, options, limit: end }, index)) &&
+          maximumConstituentAt({ tokens: parts, options, limit: end }, index) &&
           argumentFromParts(parts, argumentStart, index, sourceText, undefined, options)?.role === AdviceArgumentRole.Time) {
         end = index;
         break;
