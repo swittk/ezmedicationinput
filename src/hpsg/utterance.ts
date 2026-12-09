@@ -1186,7 +1186,7 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
         ? target : shareSchedule(target, donor, CADENCE, context);
       if (unboundedPoint(selected) && (selected.synsem.valence.relativeInterval ||
           selected.synsem.head.schedule?.relativeAdministrationInterval))
-        selected = selectSinglePoint(selected, link, context);
+        selected = selectOrderedPoints(selected, 1, link, context);
       if (selected === target) continue;
       if (!changed) { changed = members.slice(); members = changed; }
       changed[index] = selected;
@@ -2461,15 +2461,12 @@ function selectedClockTargetDomains(
     { ...schedule, timeOfDay: target.timeOfDay }) ? [selected] : fallback;
 }
 
-/** A target may distinguish an Event occurrence from an independently
- * coordinated Clock. A clock qualifying that same Event supplies no such
- * conjunction proof and must remain coupled. All positions keep their actual
- * selected owner and the existing Amount/allowance construction below. */
-function coordinatedEventClockPositions(
-  item: HpsgUtteranceMember, targets: readonly SelectedCalendarTarget[]
-): HpsgScheduleFeature[] | undefined {
+/** Selected temporal daughters license separate positions through their actual
+ * common administration owner and consumed conjunction. Their native values
+ * remain unchanged; this proof is shared by target partition and phase closure. */
+function selectedCoordinatedTimePositions(item: HpsgUtteranceMember): HpsgScheduleFeature[] | undefined {
   const { schedule, dose } = item.synsem.head, temporal = item.synsem.valence.temporal;
-  if (!schedule?.when?.length || !schedule.timeOfDay?.length || !temporal?.coordinationRanges?.length ||
+  if (!schedule?.timeOfDay?.length || !temporal?.coordinationRanges?.length ||
       schedule.eventAlternatives?.length || schedule.activityTiming?.length || schedule.clockWindow ||
       schedule.eventWindow || schedule.offset !== undefined || schedule.offsetMin !== undefined ||
       schedule.offsetMax !== undefined) return undefined;
@@ -2478,7 +2475,7 @@ function coordinatedEventClockPositions(
   const owner = binding && occurrences.current(binding.administration ?? binding.frame);
   if (!owner) return undefined;
   const eventSources: TextRange[] = [], clockSources: TextRange[] = [];
-  for (const when of schedule.when) {
+  for (const when of schedule.when ?? []) {
     let source: TextRange | undefined;
     for (const anchor of temporal.eventAnchors ?? []) {
       if (anchor.event !== when) continue;
@@ -2515,10 +2512,34 @@ function coordinatedEventClockPositions(
     }
     if (!separated) return undefined;
   }
+  // Pure Clock coordination carries the same selected source separator. A
+  // shared source range or an unclosed pair cannot be counted as two points.
+  if (!eventSources.length) for (let index = 0; index < clockSources.length; index++) {
+    for (let next = index + 1; next < clockSources.length; next++) {
+      const before = clockSources[index], after = clockSources[next];
+      let separated = false;
+      for (const coordinator of temporal.coordinationRanges) {
+        if (before.end <= coordinator.start && coordinator.end <= after.start ||
+            after.end <= coordinator.start && coordinator.end <= before.start) { separated = true; break; }
+      }
+      if (!separated) return undefined;
+    }
+  }
   const { when, timeOfDay, ...shared } = schedule;
   const candidates: HpsgScheduleFeature[] = [];
-  for (const event of when) candidates.push({ ...shared, when: [event] });
+  for (const event of when ?? []) candidates.push({ ...shared, when: [event] });
   for (const clock of timeOfDay) candidates.push({ ...shared, timeOfDay: [clock] });
+  return candidates.length > 1 ? candidates : undefined;
+}
+/** A target may distinguish an Event occurrence from an independently
+ * coordinated Clock. A qualifying Clock has no separate conjunction proof. */
+function coordinatedEventClockPositions(
+  item: HpsgUtteranceMember, targets: readonly SelectedCalendarTarget[]
+): HpsgScheduleFeature[] | undefined {
+  const schedule = item.synsem.head.schedule;
+  if (!schedule?.when?.length || !schedule.timeOfDay?.length) return undefined;
+  const candidates = selectedCoordinatedTimePositions(item);
+  if (!candidates) return undefined;
   const positions: HpsgScheduleFeature[] = [], matches: boolean[][] = [];
   for (const candidate of candidates) {
     const matching = targets.map(target => eventCalendarTargetMatches(target, item, false, undefined, candidate));
@@ -4557,8 +4578,21 @@ function unboundedPoint(item: HpsgUtteranceMember): boolean {
     !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length && !schedule.calendarEvents?.length &&
     !schedule.repeatCycle);
 }
-function selectSinglePoint(item: HpsgUtteranceMember, connective: NonNullable<HpsgUtterance["pending"]>,
-  context: HpsgClauseContext): HpsgUtteranceMember {
+/** A closed sequence may consume each proved predecessor position once.
+ * Generic meals expand through caller configuration and supply no fixed count. */
+function orderedPointCount(item: HpsgUtteranceMember): number | undefined {
+  const schedule = item.synsem.head.schedule;
+  if (!schedule?.timeOfDay?.length || !unboundedPoint(item)) return undefined;
+  if (schedule.when?.some(event => event === EventTiming.Meal ||
+      event === EventTiming["Before Meal"] || event === EventTiming["After Meal"])) return undefined;
+  const positions = selectedCoordinatedTimePositions(item);
+  if (positions) return positions.length;
+  // A lone Clock retains the existing single-point contract. An additional
+  // Event must instead carry the positive independent-position proof above.
+  return schedule.timeOfDay.length === 1 && !schedule.when?.length ? 1 : undefined;
+}
+function selectOrderedPoints(item: HpsgUtteranceMember, count: number,
+  connective: NonNullable<HpsgUtterance["pending"]>, context: HpsgClauseContext): HpsgUtteranceMember {
   const original = memberSigns.get(item)!;
   const tokenIndices = context.tokens.filter(token => connective.sourceRange.start <= token.sourceStart &&
     token.sourceEnd <= connective.sourceRange.end).map(token => token.index);
@@ -4566,9 +4600,9 @@ function selectSinglePoint(item: HpsgUtteranceMember, connective: NonNullable<Hp
     rule: "hpsg.cx.utterance.ordered-administration-point", tokenIndices, scheduleFields: ["count" as const]
   }] };
   return changedMember(item, { ...item.synsem, head: { ...item.synsem.head,
-    schedule: { ...item.synsem.head.schedule, count: 1 } } }, selected);
+    schedule: { ...item.synsem.head.schedule, count } } }, selected);
 }
-/** Close the existing initial clock point after the selected successor has all
+/** Close the selected initial Time positions after the successor has all
  * of its Time daughters, independent of the order of binary composition. */
 function closeOrderedAdministrationPoints(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
   if (value.pending) return value;
@@ -4576,10 +4610,11 @@ function closeOrderedAdministrationPoints(value: HpsgUtterance, context: HpsgCla
   for (const link of value.links) {
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const predecessor = (members ?? value.members)[link.from], successor = (members ?? value.members)[link.to];
-    if (predecessor.phase === successor.phase || predecessor.synsem.head.schedule?.timeOfDay?.length !== 1 ||
-        !unboundedPoint(predecessor) || !hasAnchors(successor.synsem.head.schedule)) continue;
+    if (predecessor.phase === successor.phase || !hasAnchors(successor.synsem.head.schedule)) continue;
+    const count = orderedPointCount(predecessor);
+    if (count === undefined) continue;
     members ??= value.members.slice();
-    members[link.from] = selectSinglePoint(predecessor, link, context);
+    members[link.from] = selectOrderedPoints(predecessor, count, link, context);
   }
   return members ? { ...value, members } : value;
 }
@@ -5192,9 +5227,11 @@ function join(
   }
   const leftMembers = a.members.slice();
   leftMembers[leftMembers.length - 1] = predecessor;
-  if (sequential && separate && predecessor.synsem.head.schedule?.timeOfDay?.length === 1 &&
-      unboundedPoint(predecessor) && hasAnchors(successor.synsem.head.schedule))
-    leftMembers[leftMembers.length - 1] = selectSinglePoint(predecessor, connective, context);
+  if (sequential && separate && hasAnchors(successor.synsem.head.schedule)) {
+    const count = orderedPointCount(predecessor);
+    if (count !== undefined)
+      leftMembers[leftMembers.length - 1] = selectOrderedPoints(predecessor, count, connective, context);
+  }
   let cadenceDonor: number | undefined;
   if (!separate && connective.kind !== "independent") {
     // The connected daughter may contain later phases; its trailing schedule
