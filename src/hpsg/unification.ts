@@ -2214,8 +2214,10 @@ function withholdingCalendarDaughters(
     // A partial weekday cannot discharge a longer authored Time complement.
     // The complete selected calendar reuses that exact argument identity.
     if (existing.some(argument => argument.span!.start < span.start || span.end < argument.span!.end)) return undefined;
+    // A registered day constituent owns its whole governor; preserve that
+    // complete Time phrase rather than add another point-time preposition.
     const argument = existing[0] ?? { role: AdviceArgumentRole.Time,
-      ...(weekdays ? { relation: AdviceRelation.On } : {}), span,
+      ...(weekdays ? { relation: AdviceRelation.On } : { authoredPhrase: true as const }), span,
       text: context.sourceText?.(span.start, span.end) ??
         tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end).map(token => token.original).join(" ") };
     const source = { start: Math.min(action.span.start, calendarStart), end: Math.max(action.span.end, calendarEnd) };
