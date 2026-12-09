@@ -1278,7 +1278,7 @@ export function expandRegimenAdjustmentPhases(
             if (projection) {
               clone.primaryClause.sourceProjectionVerified = false;
               clone.eventAlternativeProjection = { source: alternativeSource!,
-                alternativeIndex: projection.alternativeIndex, alternativeCount: alternatives.length };
+                alternativeIndex: projection.alternativeIndex, alternativeCount: alternatives!.length };
             }
             clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
             clone.warnings = [...donor.warnings];

@@ -1553,7 +1553,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (!match) return undefined;
     const subject = match[1].trim();
     const nominalSubject = this.qualifiedObjectNominal?.(subject, "")?.head;
-    return { subject, nominalSubject, ...(match[2].toLowerCase() !== "resolves" ? {
+    return { subject, nominalSubject, ...(/^(?:resolve|subside)$/iu.test(match[2]) ? {
       wording: lowerInitial(`${nominalSubject ?? subject} ${match[2]}`)
     } : {}) };
   },
