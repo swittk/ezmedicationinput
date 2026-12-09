@@ -2,6 +2,7 @@ import { getMedicationLexerLocalePack } from "./lexer/locale";
 import { inferMedicationLocale } from "./locale-detection";
 import adviceTerminologySource from "./advice-terminology.json";
 import adviceRulesSource from "./advice-rules.json";
+import relationTerminologySource from "./relation-terminology.json";
 import { lexInput } from "./lexer/lex";
 import type { LexToken } from "./lexer/token-types";
 import { resolveBodySitePhrase } from "./body-site-grammar";
@@ -36,8 +37,7 @@ import {
   localizeAdviceRelation,
   resolveActionRelationSurface,
   resolveAdviceRelationSurface,
-  relationHasSemanticClass,
-  getAdviceRelationDefinition
+  relationHasSemanticClass
 } from "./relation-terminology";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
@@ -231,6 +231,7 @@ interface AdviceFrameTemplate {
   modality?: AdviceModality;
   predicate: AdviceFrame["predicate"];
   relation?: AdviceRelation;
+  sourceRelationCoding?: FhirCoding;
   args: AdviceFrameTemplateArgument[];
 }
 
@@ -660,6 +661,14 @@ function mapAdviceArgumentRole(value: string): AdviceArgumentRole {
   return requiredEnumValue<AdviceArgumentRole>(AdviceArgumentRole, value, "advice argument role");
 }
 
+/** Match the registered wire identity while compiling immutable wording templates. */
+function adviceTemplateRelationCoding(relation: AdviceRelation | undefined): FhirCoding | undefined {
+  return relation
+    ? (relationTerminologySource.adviceRelations as Array<{ relation: string; coding?: FhirCoding }>)
+      .find(entry => entry.relation === relation)?.coding
+    : undefined;
+}
+
 function buildAdviceFrameTemplateArgument(
   source: AdviceFrameTemplateArgumentSource, relation?: AdviceRelation
 ): AdviceFrameTemplateArgument {
@@ -676,7 +685,7 @@ function buildAdviceFrameTemplateArgument(
     normalized: normalizeAdditionalInstructionKey(source.text),
     conceptId: source.conceptId,
     relation: selectedRelation,
-    sourceRelationCoding: selectedRelation ? getAdviceRelationDefinition(selectedRelation)?.coding : undefined,
+    sourceRelationCoding: adviceTemplateRelationCoding(selectedRelation),
     coding: codings?.[0], codings,
     components: concept?.components,
     i18n: concept ? { en: concept.display, ...concept.i18n } : undefined
@@ -704,7 +713,7 @@ function buildAdviceFrameTemplate(source: AdviceFrameTemplateSource): AdviceFram
       i18n: definition?.i18n
     },
     relation,
-    sourceRelationCoding: relation ? getAdviceRelationDefinition(relation)?.coding : undefined,
+    sourceRelationCoding: adviceTemplateRelationCoding(relation),
     args
   };
 }
