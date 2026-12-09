@@ -1008,9 +1008,10 @@ function inheritedTimeOwner(synsem: HpsgSynsem): AdviceFrame | undefined {
   return owner;
 }
 
-/** A selected Time daughter is shared as a complement of the recipient's own
- * Action. Argument/daughter/source identities stay with the antecedent; only
- * the current owner envelope changes. No donor Action, Dose or Course is copied. */
+/** A selected Time daughter retains its Event/Clock carrier when inherited.
+ * Only actual donor Action arguments can also become recipient Action arguments.
+ * Daughter/source identities stay with the antecedent; no donor Dose or Course
+ * is copied. */
 function inheritSelectedTime(
   target: HpsgSynsem, donor: HpsgSynsem, keys: readonly SharedScheduleKey[],
   referenceRanges: readonly TextRange[]
@@ -1025,7 +1026,12 @@ function inheritSelectedTime(
   const events: HpsgEventSelection[] = [], clocks: HpsgClockDaughter[] = [];
   const arguments_: AdviceArgument[] = [], seenArguments = new Set<AdviceArgument>();
   const addArgument = (argument: AdviceArgument) => {
-    if (!seenArguments.has(argument)) { seenArguments.add(argument); arguments_.push(argument); }
+    // A timing projection can contain arguments absent from its Action. Keeping
+    // that Event/Clock does not license promoting its local projection arguments.
+    if (sourceOwner && sourceOwner.args.indexOf(argument) >= 0 &&
+        !seenArguments.has(argument)) {
+      seenArguments.add(argument); arguments_.push(argument);
+    }
   };
   for (const event of donor.cont.eventSelections ?? []) {
     if (event.representation !== "schedule" || !event.timing || !hasScheduleKeys(event.timing.schedule, keys) ||
@@ -1041,9 +1047,9 @@ function inheritSelectedTime(
     for (const argument of clock.arguments ?? []) addArgument(argument);
   }
   let frame = owner;
-  if (owner && arguments_.length) {
+  if (owner && (arguments_.length || referenceRanges.length && (events.length || clocks.length))) {
     const args: AdviceArgument[] = [];
-    let referenceRelation = false;
+    let referenceRelation = false, changed = false;
     for (const argument of owner.args) {
       let resolvedReference = false;
       // This generic Object was selected wholly inside the actual lexical
@@ -1055,14 +1061,17 @@ function inheritSelectedTime(
             resolvedReference = true; break;
           }
       if (resolvedReference) {
+        changed = true;
         if (argument.relation && argument.relation === owner.relation) referenceRelation = true;
       } else args.push(argument);
     }
-    for (const argument of arguments_) if (args.indexOf(argument) < 0) args.push(argument);
+    for (const argument of arguments_) if (args.indexOf(argument) < 0) {
+      args.push(argument); changed = true;
+    }
     let retainsRelation = false;
     if (referenceRelation) for (const argument of args)
       if (argument.relation === owner.relation) { retainsRelation = true; break; }
-    frame = preserveSelectedActionOrigin(owner, { ...owner, args,
+    if (changed) frame = preserveSelectedActionOrigin(owner, { ...owner, args,
       ...(referenceRelation && !retainsRelation ? { relation: undefined } : {}) });
   }
   const administration = frame ? { head: selectedActionOrigin(frame).span } : undefined;
