@@ -746,11 +746,14 @@ function knownResolutionResult(text: string, options?: ParseOptions): AdviceArgu
     coding: complete.coding ? { ...complete.coding } : undefined,
     i18n: { en: complete.text ?? complete.coding?.display ?? text, ...complete.i18n }
   };
-  const sourceProvider = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
+  let sourceProvider = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
   let resolution = sourceProvider.parseConditionResolution?.(text);
   if (!resolution && options?.locale) {
     const configured = getInstructionActionLocaleAdapter(options.locale);
-    if (configured !== sourceProvider) resolution = configured.parseConditionResolution?.(text);
+    if (configured !== sourceProvider) {
+      resolution = configured.parseConditionResolution?.(text);
+      if (resolution) sourceProvider = configured;
+    }
   }
   if (!resolution) return undefined;
   const subject = resolveSymptomDefinition(resolution.subject, options?.prnReasonMap, options?.symptomMap) ??
@@ -758,14 +761,19 @@ function knownResolutionResult(text: string, options?: ParseOptions): AdviceArgu
       options?.prnReasonMap, options?.symptomMap) : undefined);
   if (!subject) return undefined;
   const labels = { en: subject.text ?? subject.coding?.display ?? resolution.subject, ...subject.i18n };
+  const sourceWording = resolution.wording;
   return {
     role: AdviceArgumentRole.Result, text, normalized: text,
     components: [
       { role: "head", text: resolution.subject, coding: subject.coding ? { ...subject.coding } : undefined },
       { role: "qualifier", text: "resolved" }
     ],
-    i18n: composeLocalizedRecords([labels], ([head], target) =>
-      getInstructionActionLocaleAdapter(target).renderConditionResolution?.(head))
+    i18n: composeLocalizedRecords([labels], ([head], target) => {
+      const adapter = getInstructionActionLocaleAdapter(target);
+      return target === sourceProvider.locale && sourceWording !== undefined
+        ? adapter.renderConditionResolution?.(head, sourceWording)
+        : adapter.renderConditionResolution?.(head);
+    })
   };
 }
 
