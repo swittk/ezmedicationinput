@@ -1599,9 +1599,12 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   bodySiteNominalModifiers: applyBodySiteNominalModifiersEnglish,
   bodySiteLaterality: (text, laterality) => {
     if (laterality === "both") return `both ${pluralizeBodySiteText(text)}`;
-    // Selected wording may own its article; laterality belongs after it.
     const article = /^the\s+/iu.exec(text)?.[0] ?? "";
-    return `${article}${laterality} ${text.slice(article.length)}`;
+    const nominal = text.slice(article.length);
+    // Only registered anatomy licenses placing the side inside its article.
+    // Opaque selected wording stays whole, with the inherited side outside it.
+    return article && Object.prototype.hasOwnProperty.call(DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey(nominal))
+      ? `${article}${laterality} ${nominal}` : `${laterality} ${text}`;
   },
   bodySiteSpatialText(relation, target, kind) {
     const direct = kind === "modifier" ? relation === "above" || relation === "below"

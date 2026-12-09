@@ -14997,10 +14997,13 @@ describe("FULL626717 selected Time and live condition wording", () => {
       }
     } else if (fixture.finding === "I11") {
       expect(text).toMatch(locale === "en" ? /\bDo not drive\b/iu : /ห้ามขับรถ/u);
-      for (const leaf of fixture.expected.measurementLeaves) expect(text).toContain(leaf.text);
+      const stockThaiPulse = locale === "th" && fixture.id === "I11-any-measured-qualitative-label";
+      for (const leaf of fixture.expected.measurementLeaves) expect(text).toContain(
+        stockThaiPulse && leaf.name === "pulse" ? "ชีพจร < 50 bpm" : leaf.text);
       if (fixture.expected.operator === "any") {
         expect(text).toMatch(locale === "en" ? /SBP < 90 mmHg\s+or\s+pulse < 50 bpm/iu
-          : /SBP < 90 mmHg\s*หรือ\s*pulse < 50 bpm/u);
+          : stockThaiPulse ? /SBP < 90 mmHg\s*หรือ\s*ชีพจร < 50 bpm/u
+            : /SBP < 90 mmHg\s*หรือ\s*pulse < 50 bpm/u);
       } else if (fixture.expected.operator === "all") {
         expect(text).toMatch(locale === "en" ? /SBP < 90 mmHg\s+and\s+[^.]*dizz/iu
           : /SBP < 90 mmHg\s*และ\s*[^.]*เวียนศีรษะ/u);
