@@ -1274,6 +1274,9 @@ describe("FULL6258152420 continuation allowance ownership", () => {
         expect(member.schedule?.recurrence?.countMax).toBeUndefined();
         expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: 7, unit: formIndex === 0 ? "d" : "days" });
       }
+      const expectedQuantity = formIndex === 0
+        ? { value: 1, unit: "tab" }
+        : { value: 1, unit: "tab", system: "http://standardterms.edqm.eu", code: "15054000" };
       for (const [index, clock] of ["07:30", "09:00"].entries()) {
         const choice = first[index].choice!;
         const options = {
@@ -1284,8 +1287,8 @@ describe("FULL6258152420 continuation allowance ownership", () => {
         expect(nextDueDosesDetailed(input, options).map(dose => ({
           time: dose.time, amounts: dose.administration.amounts?.map(amount => amount.quantity)
         }))).toEqual([
-          { time: "2027-01-05T" + clock + ":00+00:00", amounts: [{ value: 1, unit: "tab" }] },
-          { time: "2027-01-05T22:00:00+00:00", amounts: [{ value: 1, unit: "tab" }] }
+          { time: "2027-01-05T" + clock + ":00+00:00", amounts: [expectedQuantity] },
+          { time: "2027-01-05T22:00:00+00:00", amounts: [expectedQuantity] }
         ]);
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
           .toMatchObject({ totalUnits: 2, unit: "tab" });
