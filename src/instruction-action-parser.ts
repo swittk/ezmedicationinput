@@ -207,14 +207,18 @@ function directivePrefixIsLicensed(
     actionAtDirectiveBoundary(parts, ACTION_DIRECTIVE_SUBJECTS.has(key(parts[start - 1])) ? start - 1 : start);
 }
 
-/** An embedded modal predicate has a prefix but no independent directive
- * boundary. Keep that distinction from an ordinary bare imperative. */
+/** A declared prefix may lack its directive boundary or coordination license.
+ * Keep that negative evidence distinct from an ordinary bare imperative. */
 export function actionDirectiveLicenseAt(parts: Lexeme[], index: number): boolean | undefined {
   let licensed: boolean | undefined;
-  for (const prefix of ACTION_DIRECTIVE_PREFIXES) {
+  for (const prefix of ACTION_COORDINATED_DIRECTIVE_PREFIXES) {
     const start = index - prefix.parts.length;
     if (start < 0 || !directivePrefixMatches(parts, start, prefix)) continue;
-    if (directivePrefixIsLicensed(parts, start, prefix)) return true;
+    const directiveStart = ACTION_DIRECTIVE_SUBJECTS.has(key(parts[start - 1])) ? start - 1 : start;
+    const coordinated = !prefix.requiresCoordination ||
+      ACTION_COORDINATION_CONNECTORS.has(key(parts[directiveStart - 1])) ||
+      LIST_SEPARATORS.has(key(parts[directiveStart - 1]));
+    if (coordinated && directivePrefixIsLicensed(parts, start, prefix)) return true;
     licensed = false;
   }
   return licensed;
