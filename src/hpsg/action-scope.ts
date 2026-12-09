@@ -903,7 +903,7 @@ export function selectEventDaughters(
         if (d.quantity && d.nominal.temporalActivity) { isInstruction = true; break; }
       }
     }
-    if (!isInstruction && event.timing.schedule.activityTiming?.length) {
+    if (!isInstruction && event.timing!.schedule.activityTiming?.length) {
       if (!owner) {
         const availableAdministration = Boolean(
           event.inheritedAdministration ||
@@ -937,8 +937,8 @@ export function selectEventDaughters(
         selectedActionOwnsMethod(ownerOrigin!, method) &&
         event.daughters.length === 1 && !event.daughters[0].quantity) {
       let selectedTime = false;
-      for (let i = 0; i < event.timing.arguments.length; i++) {
-        const argument = event.timing.arguments[i];
+      for (let i = 0; i < event.timing!.arguments.length; i++) {
+        const argument = event.timing!.arguments[i];
         if (argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.In &&
             argument.span && sameRange(argument.span, localArgument.span)) {
           selectedTime = true;
@@ -995,8 +995,8 @@ export function selectEventDaughters(
     const next = Object.assign({}, event, {
       owner,
       representation,
-      arguments: representation === "instruction" ? event.timing.arguments : undefined,
-      instruction: representation === "instruction" ? event.instruction ?? event.timing.instruction : undefined,
+      arguments: representation === "instruction" ? event.timing!.arguments : undefined,
+      instruction: representation === "instruction" ? event.instruction ?? event.timing!.instruction : undefined,
       administration: representation === "schedule" && ownerOrigin ? { head: ownerOrigin.span } : undefined
     });
     if (event !== previousEvent) {
