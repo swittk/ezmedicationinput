@@ -334,13 +334,15 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   let tail = originalTail, argument = tail?.argument;
   if (!directive || !tail || tail.closed || !argument?.span ||
       head.tokens[head.tokens.length - 1].sourceEnd !== actions[0].span.end) return undefined;
+  const coordination = tail.coordination, coordinateStart = tail.sourceRange.start;
+  const argumentSpan = argument.span;
   const marker = OPAQUE_COORDINATION_RULE.match(context, head.span.end).find(sign =>
-    sign.synsem.cont.coordinationMarker?.coordination === tail.coordination &&
-    sign.tokens[0].sourceStart === tail.sourceRange.start &&
-    sign.tokens[sign.tokens.length - 1].sourceEnd <= argument.span!.start);
+    sign.synsem.cont.coordinationMarker?.coordination === coordination &&
+    sign.tokens[0].sourceStart === coordinateStart &&
+    sign.tokens[sign.tokens.length - 1].sourceEnd <= argumentSpan.start);
   if (!marker) return undefined;
   let tokens = context.tokens.slice(marker.span.end).filter(token => token.index < context.limit &&
-    token.sourceStart >= argument.span!.start && token.sourceEnd <= argument.span!.end);
+    token.sourceStart >= argumentSpan.start && token.sourceEnd <= argumentSpan.end);
   if (!tokens.length || tokens[0].index !== marker.span.end ||
       tokens[0].sourceStart !== argument.span.start || tokens[tokens.length - 1].sourceEnd !== argument.span.end ||
       tokens.some(token => context.state.consumed.has(token.index))) return undefined;
@@ -353,7 +355,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
         !intrinsicConditionCandidatesAt(context, start).some(sign => {
           const condition = sign.synsem.valence.instructionCondition;
           return condition?.predicate && condition.sourceStart === tokens[index].sourceStart &&
-            condition.sourceEnd === argument!.span!.end;
+            condition.sourceEnd === argumentSpan.end;
         })) continue;
     tokens = tokens.slice(0, index);
     const end = tokens[tokens.length - 1].sourceEnd;

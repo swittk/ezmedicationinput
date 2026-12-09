@@ -1,3 +1,4 @@
+import type { AdviceArgument } from "../types";
 import { composeAdministrationTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { LexKind } from "../lexer/token-types";
@@ -1818,9 +1819,10 @@ function scopeSynsem(
     const argumentsByDirective = new Map<number, AdviceArgument>();
     for (let index = 0; index < targetDirectives.length; index++) {
       const directive = targetDirectives[index], tail = directive.unresolvedCoordinationTail;
-      if (!tail?.closed || !tail.instruction || !target.valence.instructions?.includes(tail.instruction)) continue;
+      if (!tail?.closed || !tail.instruction?.text ||
+          (target.valence.instructions?.indexOf(tail.instruction) ?? -1) < 0) continue;
       const owner = occurrences.current(directive.frame);
-      if (!owner || !scopedOwners.has(owner) || owner.args.includes(tail.argument) ||
+      if (!owner || !scopedOwners.has(owner) || owner.args.indexOf(tail.argument) >= 0 ||
           tail.sourceRange.start < condition.targetStart || tail.sourceRange.end > condition.targetEnd) continue;
       const position = targetActions.indexOf(owner);
       const previous = actions?.[position] ?? owner;
