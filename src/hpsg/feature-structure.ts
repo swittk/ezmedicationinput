@@ -223,6 +223,7 @@ function eventNominalFeature(nominal: HpsgEventNominal): HpsgFeatureNode {
     END: featureAtom(nominal.end, "number"),
     ...(nominal.event ? { EVENT: featureAtom(nominal.event.timing) } : {}),
     ...(nominal.temporalActivity ? { ACTIVITY: featureAtom(nominal.temporalActivity, "json") } : {}),
+    ...(nominal.eventPhase ? { EVENT_PHASE: featureAtom(nominal.eventPhase, "boolean") } : {}),
     ...(nominal.action ? { ACTION: selectedActionFeature(nominal.action) } : {}),
     ...(nominal.actionSynsem ? { ACTION_SYNSEM: synsemFeatureStructure(nominal.actionSynsem) } : {}),
     ...(nominal.administrationRange ? { ADMINISTRATION_RANGE: featureAtom(nominal.administrationRange, "json") } : {}),

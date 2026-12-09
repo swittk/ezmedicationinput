@@ -683,6 +683,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "event-nominal-feature", parents: ["top"], features: {
     KIND: { valueType: "string", required: true }, START: { valueType: "number", required: true },
     END: { valueType: "number", required: true }, EVENT: { valueType: "string" }, ACTIVITY: { valueType: "json" },
+    EVENT_PHASE: { valueType: "boolean" },
     ADJUNCTS: { valueType: "event-head-list" }, LOCATIONS: { valueType: "json" },
     ACTION: { valueType: "selected-action-feature" }, ACTION_SYNSEM: { valueType: "synsem" },
     ADMINISTRATION_RANGE: { valueType: "json" },

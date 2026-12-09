@@ -56,6 +56,8 @@ export interface HpsgEventNominal {
   argument?: AdviceArgument;
   /** A registered activity or complete phase nominal selected by the lexical daughter. */
   temporalActivity?: CanonicalActivityTimingExpr["activity"];
+  /** An actual registered phase qualifier keeps an unresolved whole-activity trigger. */
+  eventPhase?: true;
   /** Registered compounds are more specific lexical entries than their event prefix. */
   specificity: number;
   /** Selected nominal-internal material adjuncts retain their complete daughter scope. */
@@ -306,20 +308,22 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
   if (registeredActivity && available(context, start, registeredActivity.end)) {
     const { activity, hasEventPhase, end } = registeredActivity;
     const text = source(context, start, end);
-    // Complete nominal extent and executable Activity authority are distinct.
-    // A phase qualifier retains its full authored argument without donating the
-    // underlying Activity's start anchor. Complete provider nominals keep their
-    // existing lexical authority (hasEventPhase is false for that whole match).
-    const temporalActivity = hasEventPhase ? undefined : activity
+    // The complete phase is an unresolved Activity trigger, never the coded
+    // start of its underlying noun. Keep the actual phase distinction so an
+    // offset consumer cannot turn that unresolved phase into a measured anchor.
+    const temporalActivity = activity && !hasEventPhase
       ? { text: activity.display, i18n: activity.i18n, coding: activity.coding }
       : { text };
     const existing = result.filter(nominal => nominal.kind === "activity" && nominal.end === end);
-    if (existing.length) for (const nominal of existing) nominal.temporalActivity = temporalActivity;
+    if (existing.length) for (const nominal of existing) {
+      nominal.temporalActivity = temporalActivity;
+      if (hasEventPhase) nominal.eventPhase = true;
+    }
     else {
       // Keep the registered noun's complete concept identity on its selected argument.
       const argument = activity && !hasEventPhase
         ? nominalArgument(context, registeredActivity.start, end) : undefined;
-      result.push({ start, end, kind: "activity", lead, temporalActivity,
+      result.push({ start, end, kind: "activity", lead, temporalActivity, ...(hasEventPhase ? { eventPhase: true as const } : {}),
         argument: argument ? { ...argument, text } : { role: AdviceArgumentRole.Activity, text,
           ...(activity && !hasEventPhase ? { normalized: activity.display,
             i18n: activity.i18n, coding: activity.coding } : {}) },
@@ -528,7 +532,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
       : source(context, daughters[0].nominal.start, selection.end),
     relation: AdviceRelation.Without, span: sourceRange(context, daughters[0].nominal.start, selection.end)
   }];
-  if (single?.nominal.temporalActivity && single.nominal.argument && quantity?.minutes !== undefined &&
+  if (single?.nominal.temporalActivity && !single.nominal.eventPhase && single.nominal.argument && quantity?.minutes !== undefined &&
       !single.immediateSource && (single.relation === "before" || single.relation === "after")) {
     // The actual measure daughter and registered nominal retain their separate
     // argument identities when the governing action selects local timing.
@@ -679,7 +683,7 @@ function selectedActivityTiming(selection: HpsgEventSelection): CanonicalActivit
   const daughter = selection.daughters[0], activity = daughter.nominal.temporalActivity;
   const relation = daughter.relation;
   const quantity = daughter.quantity;
-  if (!activity || daughter.unresolved || quantity && quantity.minutes === undefined ||
+  if (!activity || daughter.unresolved || quantity && (quantity.minutes === undefined || daughter.nominal.eventPhase) ||
       daughter.nominal.adjuncts?.length || daughter.nominal.locations?.length ||
       daughter.nominal.actionSynsem?.valence.instructionActions?.some(action => action.args.length) ||
       relation !== "before" && relation !== "after") return undefined;
