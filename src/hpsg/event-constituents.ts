@@ -1253,7 +1253,8 @@ function combineEventLeftWithClinicalRight(
       const synsem: HpsgSynsem = { ...calendar, valence: { ...calendar.valence,
         temporal: { ...calendar.valence.temporal, constraints: calendarConstraints.map(value =>
           value.sourceRange.start === first ? { ...value, sourceRange: {
-            start: context.tokens[left.span.start].sourceStart, end: value.sourceRange.end
+            start: context.tokens[left.span.start].sourceStart,
+            end: context.tokens[right.span.end - 1].sourceEnd
           } } : value) } } };
       const type = "head-marker-phrase";
       const fs = combineSignFeatureStructures(left.fs, right.fs, type, "right", synsem);
