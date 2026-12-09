@@ -190,6 +190,33 @@ export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem
   return Boolean(before && after && from && to && unresolvedWarningNominal(from, before, to, after));
 }
 
+/** The selected explicit negative directive owns its bare disjunct. The
+ * ordinary action constructor must close that domain before a regimen choice. */
+export function requiresSharedNegativeDisjunction(
+  left: HpsgSynsem, right: HpsgSynsem, range: TextRange,
+  leftSource: TextRange, rightSource: TextRange
+): boolean {
+  let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
+  let from: AdviceFrame | undefined, to: AdviceFrame | undefined;
+  for (const directive of left.valence.instructionDirectives ?? []) {
+    if (directive.head.start < leftSource.start || directive.head.end > leftSource.end ||
+        directive.head.end > range.start || before && before.head.end >= directive.head.end) continue;
+    const action = left.valence.instructionActions?.find(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(directive.frame));
+    if (action) { before = directive; from = action; }
+  }
+  for (const directive of right.valence.instructionDirectives ?? []) {
+    if (directive.head.start < rightSource.start || directive.head.end > rightSource.end ||
+        directive.head.start < range.end || after && after.head.start <= directive.head.start) continue;
+    const action = right.valence.instructionActions?.find(frame =>
+      selectedActionOrigin(frame) === selectedActionOrigin(directive.frame));
+    if (action) { after = directive; to = action; }
+  }
+  return Boolean(before?.explicit && !before.dependent && !before.complementRelation &&
+    from?.polarity === AdvicePolarity.Negate && after && !after.explicit &&
+    to && to.polarity !== AdvicePolarity.Negate);
+}
+
 /** An implicit negative list with an unproved final nominal keeps one source
  * domain. Neither an affirmative tail nor an invented negative action closes it. */
 function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,

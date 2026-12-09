@@ -15,7 +15,7 @@ import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAd
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
-import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, temporalArgument } from "./action-directives";
+import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeDisjunction, temporalArgument } from "./action-directives";
 import { selectClockDaughters, selectEventDaughters, selectedMethodScopePair } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -4232,6 +4232,12 @@ function join(
   const boundary = connectiveSigns.get(connective)?.synsem.cont.coordinationMarker;
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
+  // A delimiter-bearing right daughter has already closed the prior command.
+  // A directly selected OR still belongs to its actual negative directive.
+  if (!connective.condition && boundary?.coordination === "disjunction" && boundary.sourceRange &&
+      sourceRange(right).start === boundary.sourceRange.start &&
+      requiresSharedNegativeDisjunction(prior.synsem, next.synsem, boundary.sourceRange,
+        prior.sourceRange, next.sourceRange)) return undefined;
   // An implicit delimiter cannot turn the selected Amount owner's unmeasured,
   // untimed procedure into a second administration. The same Action/Amount
   // scope used by ordinary unification must admit this independent daughter.
