@@ -6,6 +6,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
+import { listMedicationSurfaceSegmenters } from "./lexer/surface-segmenter";
 import { LexKind, SurfaceTokenKind } from "./lexer/token-types";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import {
@@ -751,7 +752,31 @@ export function conditionWordingCoversTime(
     // An authoritative selected phrase can still own that whole wording.
     let retained = false;
     for (let index = 0; index < limit && !retained; index++) {
-      const start = tokens[index].sourceStart!;
+      const token = tokens[index], leadingNumber = ownContext.tokens[0];
+      let start = token.sourceStart!;
+      // A registered word segmenter can keep a preceding word and the next
+      // numeric daughter in one token. Refine only that proven numeric suffix.
+      if (measuredSourceCoversTime && token.kind === LexKind.Word && !token.canonical &&
+          leadingNumber?.kind === LexKind.Number && leadingNumber.sourceStart === 0) {
+        const numericStart = token.sourceEnd! - leadingNumber.sourceEnd!;
+        if (numericStart > start &&
+            wording.slice(numericStart, numericStart + ownedWording.length) === ownedWording) {
+          const prefix = wording.slice(start, numericStart);
+          // A preceding numeral, decimal, comparator or non-provider identifier
+          // belongs to a larger expression; it cannot donate this Time boundary.
+          if (/^[\p{Letter}\p{Mark}]+$/u.test(prefix)) {
+            for (const segmenter of listMedicationSurfaceSegmenters()) {
+              if (baseLanguageTag(segmenter.locale) !== baseLanguageTag(ownLocale)) continue;
+              let ownsPrefix = true;
+              for (const character of prefix) if (!segmenter.script.test(character)) {
+                ownsPrefix = false;
+                break;
+              }
+              if (ownsPrefix) { start = numericStart; break; }
+            }
+          }
+        }
+      }
       const end = start + ownedWording.length;
       if (!ownedWording || wording.slice(start, end) !== ownedWording) continue;
       for (let last = index; last < limit; last++) {
