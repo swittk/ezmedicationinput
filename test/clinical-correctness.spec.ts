@@ -5025,8 +5025,20 @@ describe("review3f conditional advisory timing ownership", () => {
       expect(member.predicate).toBeUndefined();
       expect(member.asNeeded).not.toBe(true);
       const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
-      if (advice.includes("may"))
-        expect(rows[0].additionalInstruction?.some(item => item.text?.includes("If") && item.text.includes("nausea") && item.text.includes("food"))).toBe(true);
+      if (advice.includes("may")) {
+        // A local Action row need not repeat its separately selected condition.
+        // Both wire versions must retain that condition on the optional Take.
+        const graph = member.syntax?.instructionGraph;
+        const conditional = graph?.relations?.find(relation =>
+          relation.kind === AdviceRelation.If && relation.condition?.text?.includes("nausea"));
+        expect(conditional?.toActionIndex).toBeDefined();
+        const recipient = conditional?.toActionIndex;
+        expect(recipient === undefined ? undefined : graph?.actions[recipient]).toMatchObject({
+          modality: "may", predicate: { lemma: "take" }
+        });
+        expect(member.patientInstruction).toBe(advice.replace(/\.$/u, ""));
+        expect(rows[0].additionalInstruction?.some(item => item.text?.includes("food"))).toBe(true);
+      }
       const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(preview).toContain(advice.replace(/\.$/u, ""));
       expect(preview).not.toContain("you, you");
