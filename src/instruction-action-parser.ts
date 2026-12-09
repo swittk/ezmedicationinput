@@ -2659,7 +2659,8 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     temporalTarget.span && c.amount?.span &&
     temporalTarget.span.start <= c.amount.span.start && c.amount.span.end <= temporalTarget.span.end;
   return { args: parsedArgs(temporalAmount ? undefined : c.amount,
-    c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])) };
+    c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])),
+    ...(temporalAmount ? { ownsAmount: true } : {}) };
 };
 const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, duration } = c;
