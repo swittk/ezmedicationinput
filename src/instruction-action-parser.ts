@@ -5686,7 +5686,7 @@ export function instructionActionLexicalCandidates(
       ? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let governedNominal: ReturnType<typeof buildActionFrame>;
-    let completedTime: ReturnType<typeof buildActionFrame>;
+    let completedValence: ReturnType<typeof buildActionFrame>;
     let activityRelationStart: number | undefined;
     const withholdingAlternative = !wholeNominal && definition.argumentParserConfig?.medicationConditionEffect === "withhold"
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
@@ -5704,17 +5704,12 @@ export function instructionActionLexicalCandidates(
         end = index;
         break;
       }
-      // A declared phase operator owns its following measured daughter. A
-      // complete registered nominal was already admitted above; an unresolved
-      // Activity tail cannot absorb this independent Amount and its Time.
-      const phase = index > argumentStart &&
-          (ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) || LIST_SEPARATORS.has(key(parts[index - 1])))
-        ? phaseAdjustmentAt(parts, index, end) : undefined;
-      const phaseAmount = phase && primaryAmount?.unit && prefix?.polarity !== AdvicePolarity.Negate
-        ? medicationAmountAt({ tokens: parts, options, limit: end }, phase.end) : undefined;
-      if (phase && (definition.semanticClass === "stop" ||
-          definition.argumentParserConfig?.medicationConditionEffect === "withhold" ||
-          phaseAmount?.unit && phaseAmount.end > phase.end)) {
+      // A registered phase operator after a coordinator closes the withholding
+      // head. Its Amount and timing remain independent chart daughters.
+      if (index > argumentStart &&
+          (definition.semanticClass === "stop" || definition.argumentParserConfig?.medicationConditionEffect === "withhold") &&
+          (ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) || LIST_SEPARATORS.has(key(parts[index - 1]))) &&
+          phaseAdjustmentAt(parts, index, end)) {
         end = index;
         break;
       }
@@ -5790,7 +5785,17 @@ export function instructionActionLexicalCandidates(
               : governedResultOwnsHead(complete.frame, parts, other.start, other.argumentStart, other.prefix);
             if (!owned) { ownsHeads = false; break; }
           }
-          if (ownsHeads) governedNominal = complete;
+          if (ownsHeads && complete) {
+            if (definition.argumentParser === "mix-substance") governedNominal = complete;
+            else {
+              // This overt Until governor has a complete Result daughter.
+              // Its lexical Action keeps that valence instead of also emitting
+              // the short reading made by treating the result as a new command.
+              // Every independent head is still enumerated by the outer loop.
+              completedValence = complete;
+              break;
+            }
+          }
         }
         // A complete registered event nominal keeps its internal action word.
         // Leave its governor and nominal to the actual event daughter; every
@@ -5837,7 +5842,7 @@ export function instructionActionLexicalCandidates(
           options, prefix, undefined, undefined, elapsed, match);
         if (complete?.frame.args.some(argument => argument.role === AdviceArgumentRole.Time &&
             argument.span?.start === parts[index].sourceStart && argument.span.end === parts[end - 1].sourceEnd)) {
-          completedTime = complete;
+          completedValence = complete;
           break;
         }
       }
@@ -5870,7 +5875,7 @@ export function instructionActionLexicalCandidates(
       // The coordinator and its nominal never become this head's direct Object.
       end = argumentStart;
     }
-    const built = completedTime ?? buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
+    const built = completedValence ?? buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
       options, prefix, undefined, undefined, elapsed, match);
     if (!built) continue;
     const candidates = governedNominal && governedNominal.frame.span.end > built.frame.span.end

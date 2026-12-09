@@ -1586,8 +1586,10 @@ function combineEventTail(
     // head; a separately headed Activity retains its independent construction.
     const sharedActivity = coordinationConnectorKind(r.connector) !== "unknown" &&
       (inherited === "before" || inherited === "after") &&
-      first.every(daughter => daughter.nominal.kind === "activity" && daughter.relation === inherited) &&
-      following.every(daughter => daughter.bare && !daughter.relation && daughter.nominal.kind === "activity");
+      first.every(daughter => daughter.nominal.kind === "activity" &&
+        daughter.nominal.argument?.role === AdviceArgumentRole.Activity && daughter.relation === inherited) &&
+      following.every(daughter => daughter.bare && !daughter.relation && daughter.nominal.kind === "activity" &&
+        daughter.nominal.argument?.role === AdviceArgumentRole.Activity);
     // One overt temporal head selects the complete coordinated nominal list,
     // including registered meals whose qualified meaning is not executable.
     const sharedTemporalNominal = coordinationConnectorKind(r.connector) !== "unknown" &&

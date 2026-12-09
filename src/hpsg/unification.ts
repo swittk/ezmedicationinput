@@ -3088,6 +3088,16 @@ export function unifySynsem(
   }
   let instructionActions = mergeInstructionActions(left.valence.instructionActions, right.valence.instructionActions);
   if (instructionActions === null) return undefined;
+  const inheritedActions = instructionActions;
+  let mergedActionChange = false;
+  // A binary Action merge can select a constructor refinement from either
+  // actual daughter. Ordinary borrowed lists have no publication obligation.
+  if (instructionActions && left.valence.instructionActions?.length && right.valence.instructionActions?.length) {
+    for (const action of left.valence.instructionActions)
+      if (instructionActions.indexOf(action) < 0) { mergedActionChange = true; break; }
+    if (!mergedActionChange) for (const action of right.valence.instructionActions)
+      if (instructionActions.indexOf(action) < 0) { mergedActionChange = true; break; }
+  }
   if (!selectedDurationAcceptsDose(instructionActions, left.head.dose, left.valence.temporal?.doseRanges) ||
       !selectedDurationAcceptsDose(instructionActions, right.head.dose, right.valence.temporal?.doseRanges))
     return undefined;
@@ -3225,8 +3235,12 @@ export function unifySynsem(
     manners?.manners?.length ? manners.manners : undefined, relativeInterval,
     instructions, eventSelections, adjunct
   );
-  result = publishSelectedActionOccurrences(result, method, instructionActions,
-    [...(bound.changes ?? []), ...(scheduled.eventChanges ?? [])]);
+  if (mergedActionChange || instructionActions !== inheritedActions ||
+      bound.changes?.length || scheduled.eventChanges?.length) {
+    const eventChanges = bound.changes?.length && scheduled.eventChanges?.length
+      ? bound.changes.concat(scheduled.eventChanges) : bound.changes ?? scheduled.eventChanges;
+    result = publishSelectedActionOccurrences(result, method, instructionActions, eventChanges);
+  }
   return completeSelectedAdministrationNominal(result, context.sourceText);
 }
 

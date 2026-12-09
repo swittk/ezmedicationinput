@@ -449,6 +449,13 @@ function scopeDirectiveSynsem(
     actions = new Array<AdviceFrame>(origActions.length);
     for (let i = 0; i < origActions.length; i++) actions[i] = replaceSelectedAction(selected, origActions[i]);
   }
+  // A full instruction row and its selected Action are the same occurrence.
+  // Local Event argument views are separate descendants and keep their subset.
+  const occurrences = actions?.length ? selectedActionOccurrences(actions) : undefined;
+  let changedActions = false;
+  if (actions && origActions) for (let i = 0; i < actions.length; i++) {
+    if (actions[i] !== origActions[i]) { changedActions = true; break; }
+  }
   let negativeMethod = false;
   if (synsem.head.method && actions) {
     for (let i = 0; i < actions.length; i++) {
@@ -488,10 +495,11 @@ function scopeDirectiveSynsem(
       for (let j = 0; j < rowFrames.length; j++) {
         const frame = rowFrames[j];
         const rep = replaceSelectedAction(selected, frame);
-        frames[j] = rep === frame ? frame : preserveSelectedActionOrigin(frame, Object.assign({}, frame, {
+        const current = occurrences?.current(frame);
+        frames[j] = current ?? (rep === frame ? frame : preserveSelectedActionOrigin(frame, Object.assign({}, frame, {
           polarity: rep.polarity, polaritySource: rep.polaritySource,
           force: rep.force, modality: rep.modality
-        }));
+        })));
       }
       const coding = row.coding;
       let dropCoding = false;
@@ -536,7 +544,8 @@ function scopeDirectiveSynsem(
     }
     valence.instructionManners = nextManners;
   }
-  return Object.assign({}, synsem, { head, valence });
+  const result = Object.assign({}, synsem, { head, valence });
+  return changedActions ? publishSelectedActionOccurrences(result) : result;
 }
 
 function appendImplicitCommaCoordinations(
@@ -784,17 +793,62 @@ function isConsumedSpan(
 
 /** Only the actual full selected Action rows receive support partitions here.
  * Local Event views and independently supplied rows keep their own authority. */
-function completeSelectedDirectiveRows(synsem: HpsgSynsem, locale?: string, changedArguments = false): HpsgSynsem {
+function completeSelectedDirectiveRows(
+  synsem: HpsgSynsem, locale?: string, changedArguments = false,
+  left?: HpsgSynsem, right?: HpsgSynsem
+): HpsgSynsem {
   const selected = changedArguments ? publishSelectedActionOccurrences(synsem) : synsem;
   const rows = selected.valence.instructions, actions = selected.valence.instructionActions;
   if (!rows?.length || !actions?.length) return selected;
   let result: CanonicalAdditionalInstructionExpr[] | undefined;
+  let occurrences: ReturnType<typeof selectedActionOccurrences> | undefined;
   for (let index = 0; index < rows.length; index++) {
-    const row = rows[index];
-    const next = row.frames?.length && row.frames.every(frame => actions.indexOf(frame) >= 0)
-      ? partitionSelectedAdviceInstruction(row, locale) : [row];
+    const row = rows[index], frames = row.frames;
+    // An unchanged daughter already retains its lexical or earlier composed
+    // support. Only this constructor's new row needs registered partitioning.
+    if (row.coding?.code || !frames?.length ||
+        !changedArguments && ((left?.valence.instructions?.indexOf(row) ?? -1) >= 0 ||
+          (right?.valence.instructions?.indexOf(row) ?? -1) >= 0)) {
+      if (result) result.push(row);
+      continue;
+    }
+    let current = true;
+    for (const frame of frames) if (actions.indexOf(frame) < 0) { current = false; break; }
+    if (!current) { if (result) result.push(row); continue; }
+    let scoped: AdviceFrame[] | undefined;
+    let unsupportedScope = false;
+    const applied: { frame: AdviceFrame; predicate: object; relation: AdviceRelation }[] = [];
+    const scope = (condition: {
+      frames: readonly AdviceFrame[]; predicate?: NonNullable<HpsgSynsem["cont"]["condition"]>["predicate"];
+      relation: AdviceRelation; sourceStart: number; sourceEnd: number
+    }) => {
+      if (!condition.frames.length) return;
+      occurrences ??= selectedActionOccurrences(actions);
+      for (const target of condition.frames) {
+        const frame = occurrences.current(target) ?? target, position = frames.indexOf(frame);
+        if (position < 0) continue;
+        const predicate = condition.predicate;
+        if (!predicate || "operator" in predicate) { unsupportedScope = true; continue; }
+        let repeated = false;
+        for (const value of applied) if (value.frame === frame && value.predicate === predicate &&
+            value.relation === condition.relation) { repeated = true; break; }
+        if (repeated) continue;
+        applied.push({ frame, predicate, relation: condition.relation });
+        scoped ??= frames.slice();
+        const previous = scoped[position];
+        scoped[position] = { ...previous, relation: condition.relation,
+          args: previous.args.concat({ ...predicate, relation: condition.relation,
+            span: predicate.span ?? { start: condition.sourceStart, end: condition.sourceEnd } }) };
+      }
+    };
+    // Coding reads the selected predicate occurrence. It does not change the
+    // Action's own arguments or infer conditional meaning from row wording.
+    for (const condition of selected.valence.instructionConditionAntecedents ?? []) scope(condition);
+    for (const value of selected.cont.scopedAdministrations ?? []) scope(value.condition);
+    if (unsupportedScope) { if (result) result.push(row); continue; }
+    const next = partitionSelectedAdviceInstruction(row, locale, scoped ?? frames);
     if (!result && (next.length !== 1 || next[0] !== row)) result = rows.slice(0, index);
-    if (result) result.push(...next);
+    if (result) for (const value of next) result.push(value);
   }
   return result ? { ...selected, valence: { ...selected.valence, instructions: result } } : selected;
 }
@@ -806,7 +860,7 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
   const coordinations = synsem.valence.instructionCoordinations;
   let directives = synsem.valence.instructionDirectives;
   const actions = synsem.valence.instructionActions;
-  if (!directives?.length || !actions?.length) return completeSelectedDirectiveRows(synsem, sourceLocale);
+  if (!directives?.length || !actions?.length) return completeSelectedDirectiveRows(synsem, sourceLocale, false, left.synsem, right.synsem);
   const occurrences = selectedActionOccurrences(actions);
   let hasSharedNegate = false;
   let hasIngestAction = false;
@@ -840,7 +894,7 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
       if (!blocked && matchedArg) (references ??= []).push({ index, frame, argument: matchedArg });
     }
   }
-  if ((!coordinations?.length || !hasSharedNegate) && !references?.length) return completeSelectedDirectiveRows(synsem, sourceLocale);
+  if ((!coordinations?.length || !hasSharedNegate) && !references?.length) return completeSelectedDirectiveRows(synsem, sourceLocale, false, left.synsem, right.synsem);
   const consumed = new Set<number>(left.consumedTokenIndices);
   for (let i = 0; i < right.consumedTokenIndices.length; i++) consumed.add(right.consumedTokenIndices[i]);
   const tokens = left.tokens.concat(right.tokens);
@@ -863,7 +917,7 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
     directives = resolvedDirectives;
     synsem = Object.assign({}, synsem, { valence: Object.assign({}, synsem.valence, { instructionDirectives: directives }) });
   }
-  if (!coordinations?.length || !hasSharedNegate) return completeSelectedDirectiveRows(synsem, sourceLocale);
+  if (!coordinations?.length || !hasSharedNegate) return completeSelectedDirectiveRows(synsem, sourceLocale, false, left.synsem, right.synsem);
   const selected = new Map<AdviceFrame, AdviceFrame>(), sources = new Map<AdviceFrame, AdviceFrame>();
   for (const action of actions) { selected.set(action, action); sources.set(action, action); }
   const occurrence = (frame: AdviceFrame) => sources.get(frame) ?? occurrences.current(frame);
@@ -997,9 +1051,9 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
       changed = true;
     }
   }
-  if (!changed) return completeSelectedDirectiveRows(synsem, sourceLocale);
+  if (!changed) return completeSelectedDirectiveRows(synsem, sourceLocale, false, left.synsem, right.synsem);
   const nextActions = changedArguments ? actions.map(action => selected.get(action)!) : actions;
   return completeSelectedDirectiveRows(
     { ...synsem, valence: { ...synsem.valence, instructions, instructionActions: nextActions } },
-    sourceLocale, changedArguments);
+    sourceLocale, changedArguments, left.synsem, right.synsem);
 }

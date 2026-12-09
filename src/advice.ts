@@ -1214,7 +1214,7 @@ function adviceMatcherRequiresComposedFrames(matcher: AdviceMatcher): boolean {
  * clinical instructions after FHIR projection.
  */
 export function matchComposedAdviceCodings(
-  frames: readonly AdviceFrame[], locale?: string
+  frames: readonly AdviceFrame[], locale?: string, supportingOccurrences?: AdviceFrame[][]
 ): AdditionalInstructionDefinition[] {
   const result: AdditionalInstructionDefinition[] = [];
   if (!frames.length) return result;
@@ -1225,7 +1225,13 @@ export function matchComposedAdviceCodings(
       const bit = mask & -mask;
       mask ^= bit;
       const rule = group.rules[31 - Math.clz32(bit)];
-      if (!matchesAdviceMatcher(frames, "", rule.matcher, undefined, locale)) continue;
+      const supporting: AdviceFrame[] | undefined = supportingOccurrences ? [] : undefined;
+      if (!matchesAdviceMatcher(frames, "", rule.matcher, supporting, locale)) continue;
+      if (supportingOccurrences && supporting) {
+        const distinct: AdviceFrame[] = [];
+        for (const frame of supporting) if (distinct.indexOf(frame) < 0) distinct.push(frame);
+        supportingOccurrences.push(distinct);
+      }
       result.push({
         ...rule.definition,
         coding: rule.definition.coding ? { ...rule.definition.coding } : undefined,
@@ -2830,14 +2836,17 @@ export function partitionSelectedAdviceInstruction(
   realize: (frame: AdviceFrame) => string = frame => realizeAdviceFramesText([frame], "en") ?? frame.sourceText
 ): CanonicalAdditionalInstructionExpr[] {
   if (selected.coding?.code || !selected.frames?.length || !scopedFrames?.length) return [selected];
-  const definitions = matchComposedAdviceCodings(scopedFrames, sourceLocale);
+  const supportingOccurrences: AdviceFrame[][] = [];
+  const definitions = matchComposedAdviceCodings(scopedFrames, sourceLocale, supportingOccurrences);
   if (!definitions.length) return [selected];
   const coded: CanonicalAdditionalInstructionExpr[] = [];
   const covered = new Set<AdviceFrame>();
-  for (const definition of definitions) {
+  for (let definitionIndex = 0; definitionIndex < definitions.length; definitionIndex++) {
+    const definition = definitions[definitionIndex];
     if (!definition.coding?.code) continue;
-    const supporting = composedCodedAdviceActions(scopedFrames, definition.coding, sourceLocale);
-    const frames = selected.frames.filter((_, index) => supporting.indexOf(scopedFrames[index]) >= 0);
+    const supporting = supportingOccurrences[definitionIndex], frames: AdviceFrame[] = [];
+    for (let index = 0; index < selected.frames.length; index++)
+      if (supporting.indexOf(scopedFrames[index]) >= 0) frames.push(selected.frames[index]);
     if (!frames.length) continue;
     const retainSelectedWording = frames.length === selected.frames.length &&
       adviceTemplateRepresentedActions(frames, definition.coding, sourceLocale).length !== frames.length;
