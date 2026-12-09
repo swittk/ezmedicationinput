@@ -3936,7 +3936,11 @@ function realizeInstructionGraphInternal(
         const selectedRelationCoordination = canCoordinate && explicitRelation?.span
           ? selectedCoordinationBetween(graph, explicitRelation.span.start, explicitRelation.span.end) : undefined;
         const coordinated = canCoordinate &&
-          (selectedRelationCoordination === "conjunction" ||
+          // A selected punctuation relation carries adjacency, not an authored
+          // order between prohibitions. Explicit THEN keeps its sequence.
+          (previous.warning && node.warning && explicitRelation?.implicit === true &&
+            relationHasSemanticClass(explicitRelation.kind, "sequence") ||
+            selectedRelationCoordination === "conjunction" ||
             selectedRelationCoordination === undefined && explicitRelation?.text &&
             coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
             !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part))));
