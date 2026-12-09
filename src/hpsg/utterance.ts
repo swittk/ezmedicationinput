@@ -463,6 +463,18 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const connective = marker(left);
   if (!connective || connective.kind !== "independent" && connective.kind !== "coordination") return undefined;
   const negative = negativeAdjunct(right);
+  const advice = right.synsem, actions = advice.valence.instructionActions;
+  // A complete independent withholding directive can remain advice without an
+  // executable calendar target. Its selected Action owns the whole daughter.
+  const withholding = connective.kind === "independent" &&
+    !advice.head.method && !advice.head.dose && !advice.head.schedule && !advice.valence.site &&
+    !advice.valence.prn && !advice.cont.utterance && !advice.cont.condition &&
+    !advice.cont.guard && !advice.cont.clinicalAdjunct && actions?.length === 1 &&
+    actions[0].predicate.semanticClass === "withhold-administration" &&
+    actions[0].span.start === right.tokens[0].sourceStart &&
+    actions[0].span.end === right.tokens[right.tokens.length - 1].sourceEnd &&
+    advice.valence.instructionDirectives?.some(directive =>
+      selectedActionOrigin(directive.frame) === selectedActionOrigin(actions[0]));
   const anatomical = anatomicalCalendarTargets(right);
   const eventCalendar = eventCalendarTargets(right), conditional = pendingConditionalTarget(right.synsem);
   const schedule = scheduleAdjunct(right);
@@ -497,7 +509,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
       Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right));
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
         (conditional || clock || temporal || (limit || course || instruction || exclusion || support) && connective.implicit)) ||
-      !negative && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal && !instruction && !support || !closed(right)) return undefined;
+      !negative && !withholding && !anatomical && !eventCalendar && !conditional && !limit && !calendar && !course && !clock && !temporal && !instruction && !support || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
@@ -506,7 +518,9 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const markers = (anatomical || negative) && left.synsem.cont.instructionRelationMarkers;
   const boundary = markers && markers.length === 1 ? markers[0] : undefined;
   return { type, programBoundary: boundary, rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
-        : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct" : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
+        : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
+        : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
+        : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
         : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct"
         : clock ? "hpsg.cx.utterance.postposed-clock-adjunct"
         : temporal ? "hpsg.cx.utterance.postposed-schedule-adjunct"
