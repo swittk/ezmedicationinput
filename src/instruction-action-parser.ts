@@ -5703,6 +5703,22 @@ export function instructionActionLexicalCandidates(
         end = index - 1;
         break;
       }
+      // A complete procedural Site closes before an independently measured
+      // administration. Keep the actual coordinator for chart composition;
+      // registered whole nominals and negative/modal targets keep their scope.
+      const separateAmount = index > argumentStart + 1 && definition.procedural &&
+          definition.argumentParser === "site-relation" && prefix?.polarity !== AdvicePolarity.Negate &&
+          !prefix?.modality &&
+          (coordinationConnectorKind(key(parts[index - 1])) === "conjunction" ||
+            isPunctuation(key(parts[index - 1])) && LIST_SEPARATORS.has(key(parts[index - 1])))
+        ? medicationAmountAt({ tokens: parts, options, limit: end }, index) : undefined;
+      if (separateAmount?.unit) {
+        const site = argumentFromParts(parts, argumentStart, index - 1, sourceText, undefined, options);
+        if (site?.role === AdviceArgumentRole.Site && (site.coding?.code || site.conceptId)) {
+          end = index - 1;
+          break;
+        }
+      }
       const nextHead = heads[index];
       // An Until result can select a finite ability predicate. Its actual
       // prefixed head lacks an independent directive boundary; internal bare
