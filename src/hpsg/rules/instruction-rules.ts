@@ -1,4 +1,5 @@
 import { directActionNominalSign } from "./core-rules";
+import { hasOpenInstructionDirective } from "../action-directives";
 import { intrinsicConditionCandidatesAt, otherwiseConditionMarkerAt } from "../constructions";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
@@ -940,226 +941,247 @@ function matchProceduralActionAt(
 
 export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.patientInstruction.procedure", (context, start) => {
-    let frameStart = start;
-    // Existing punctuation signs retain their connector evidence and scope.
-    // Only an otherwise unowned instruction separator joins this daughter.
-    while (frameStart < context.limit && isInstructionSeparator(context, frameStart) &&
-        !isPunctuation(normalizeTokenLower(context.tokens[frameStart]))) {
-      if (context.state.consumed.has(context.tokens[frameStart].index)) return [];
-      frameStart++;
-    }
-    const startToken = context.tokens[frameStart];
-    if (!startToken || context.state.consumed.has(startToken.index)) return [];
-    const candidates = getInstructionActionCandidates(context);
-    const selectedFrames = candidates.frames;
-    const durationOwner = selectedActionValenceAt(context, startToken.sourceStart, startToken.sourceEnd);
-    const durationRange = durationOwner && (localProcedureDurationSpan(durationOwner.frame, durationOwner.definition) ??
-      durationOwner.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
-        argument.span?.start === startToken.sourceStart)?.span);
-    const hasResultAtStart = Boolean(durationOwner?.frame.args.some(argument =>
-      argument.role === AdviceArgumentRole.Result && argument.span && argument.relation &&
-      context.tokens[frameStart + 1]?.sourceStart === argument.span.start &&
-      resolveAdviceRelationSurface(normalizeTokenLower(startToken)) === argument.relation));
-    if (durationRange?.start !== startToken.sourceStart && !hasResultAtStart) {
-      const startLower = normalizeTokenLower(startToken);
-      const subjectLead = ACTION_DIRECTIVE_SUBJECTS.has(startLower);
-      let hasEligibleAtStart = false;
-      for (let i = 0; i < selectedFrames.length; i++) {
-        const f = selectedFrames[i];
-        if (f.span.start !== startToken.sourceStart) continue;
-        if (f.modality !== undefined || subjectLead ||
-            isProceduralInstructionFrame(context, f) ||
-            Boolean(frameActionDefinition(f, context.options)?.procedural)) {
-          hasEligibleAtStart = true;
-          break;
-        }
-        if (f.args.length > 0) {
-          let hasAmount = false, hasDirectNominal = false, hasRef = false, hasTimeOrManner = false;
-          for (let a = 0; a < f.args.length; a++) {
-            const arg = f.args[a];
-            if (arg.role === AdviceArgumentRole.Amount) hasAmount = true;
-            else if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
-                arg.role === AdviceArgumentRole.Substance) hasDirectNominal = true;
-            else if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Manner) hasTimeOrManner = true;
-            if (isFirstAdministrationReference(arg) ||
-                arg.role === AdviceArgumentRole.Activity && arg.conceptId === "medication-administration") hasRef = true;
-          }
-          if (hasRef || hasTimeOrManner || (hasDirectNominal && !hasAmount)) {
-            hasEligibleAtStart = true;
-            break;
-          }
-        }
-      }
-      if (!hasEligibleAtStart) return [];
-    }
-    return matchProceduralActionAt(context, start, frameStart, startToken, candidates, durationOwner);
+    // Keep each native Action construction as its own lexical alternative.
+    // The workflow fallback receives those actual daughters, never a union of
+    // intrinsic frames that might belong to incompatible readings.
+    const daughters = proceduralActionDaughtersAt(context, start);
+    const opaque = workflowInstructionAt(context, start, daughters);
+    if (opaque) daughters.push(opaque);
+    return daughters;
   });
 }
 
-export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.patientInstruction.workflow", (context, start) => {
-    let cursor = start;
-    const consumed: Token[] = [];
-    while (cursor < context.limit) {
-      const token = context.tokens[cursor];
-      const lower = token ? normalizeTokenLower(token) : "";
-      if (!token || context.state.consumed.has(token.index) || !LIST_SEPARATORS.has(lower)) {
+function proceduralActionDaughtersAt(context: HpsgClauseContext, start: number): HpsgSign[] {
+  let frameStart = start;
+  // Existing punctuation signs retain their connector evidence and scope.
+  // Only an otherwise unowned instruction separator joins this daughter.
+  while (frameStart < context.limit && isInstructionSeparator(context, frameStart) &&
+      !isPunctuation(normalizeTokenLower(context.tokens[frameStart]))) {
+    if (context.state.consumed.has(context.tokens[frameStart].index)) return [];
+    frameStart++;
+  }
+  const startToken = context.tokens[frameStart];
+  if (!startToken || context.state.consumed.has(startToken.index)) return [];
+  const candidates = getInstructionActionCandidates(context);
+  const selectedFrames = candidates.frames;
+  const durationOwner = selectedActionValenceAt(context, startToken.sourceStart, startToken.sourceEnd);
+  const durationRange = durationOwner && (localProcedureDurationSpan(durationOwner.frame, durationOwner.definition) ??
+    durationOwner.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
+      argument.span?.start === startToken.sourceStart)?.span);
+  const hasResultAtStart = Boolean(durationOwner?.frame.args.some(argument =>
+    argument.role === AdviceArgumentRole.Result && argument.span && argument.relation &&
+    context.tokens[frameStart + 1]?.sourceStart === argument.span.start &&
+    resolveAdviceRelationSurface(normalizeTokenLower(startToken)) === argument.relation));
+  if (durationRange?.start !== startToken.sourceStart && !hasResultAtStart) {
+    const startLower = normalizeTokenLower(startToken);
+    const subjectLead = ACTION_DIRECTIVE_SUBJECTS.has(startLower);
+    let hasEligibleAtStart = false;
+    for (let i = 0; i < selectedFrames.length; i++) {
+      const f = selectedFrames[i];
+      if (f.span.start !== startToken.sourceStart) continue;
+      if (f.modality !== undefined || subjectLead ||
+          isProceduralInstructionFrame(context, f) ||
+          Boolean(frameActionDefinition(f, context.options)?.procedural)) {
+        hasEligibleAtStart = true;
         break;
       }
-      consumed.push(token);
-      cursor += 1;
+      if (f.args.length > 0) {
+        let hasAmount = false, hasDirectNominal = false, hasRef = false, hasTimeOrManner = false;
+        for (let a = 0; a < f.args.length; a++) {
+          const arg = f.args[a];
+          if (arg.role === AdviceArgumentRole.Amount) hasAmount = true;
+          else if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
+              arg.role === AdviceArgumentRole.Substance) hasDirectNominal = true;
+          else if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Manner) hasTimeOrManner = true;
+          if (isFirstAdministrationReference(arg) ||
+              arg.role === AdviceArgumentRole.Activity && arg.conceptId === "medication-administration") hasRef = true;
+        }
+        if (hasRef || hasTimeOrManner || (hasDirectNominal && !hasAmount)) {
+          hasEligibleAtStart = true;
+          break;
+        }
+      }
     }
+    if (!hasEligibleAtStart) return [];
+  }
+  return matchProceduralActionAt(context, start, frameStart, startToken, candidates, durationOwner);
+}
 
-    const first = context.tokens[cursor];
-    if (!first || context.state.consumed.has(first.index)) {
-      return [];
+function workflowInstructionAt(
+  context: HpsgClauseContext, start: number, actionDaughters: readonly HpsgSign[]
+): HpsgSign | undefined {
+  let cursor = start;
+  const consumed: Token[] = [];
+  while (cursor < context.limit) {
+    const token = context.tokens[cursor];
+    const lower = token ? normalizeTokenLower(token) : "";
+    if (!token || context.state.consumed.has(token.index) || !LIST_SEPARATORS.has(lower)) {
+      break;
     }
-    const firstLower = normalizeTokenLower(first);
-    if (sourceRangeOverlapsContextDate(context, first.sourceStart, first.sourceEnd)) return [];
-    if (administrationWindowTemplateAt(context, cursor, "activity")) return [];
-    if (siteModifierHasSign(context, cursor)) return [];
-    const frames = getProceduralFrames(context);
-    const firstFrame = frames.find((frame) =>
-      frame.span.start <= first.sourceStart && first.sourceEnd <= frame.span.end
-    );
-    // The registered complete head is already a lexical action daughter.
-    // Its sequels and connective must compose in the chart, not in an opaque
-    // workflow phrase that independently owns the same authored prose.
-    if (firstFrame?.span.start === first.sourceStart && isProceduralInstructionFrame(context, firstFrame)) return [];
-    const firstDefinition = firstFrame
-      ? frameActionDefinition(firstFrame, context.options)
-      : undefined;
-    const structurallyHeadedProcedure = Boolean(
-      firstFrame &&
-      firstDefinition?.procedural &&
-      firstFrame.args.some((arg) => arg.role === AdviceArgumentRole.Site)
-    );
-    if (structurallyHeadedProcedure) return [];
-    if (!WORKFLOW_START_WORDS.has(firstLower)) {
-      return [];
-    }
-    const second = context.tokens[cursor + 1];
-    const secondLower = second ? normalizeTokenLower(second) : "";
-    if (firstLower === MEAL_RELATION_BY_TOKEN.get("with") &&
-        !WORKFLOW_CONTINUATION_LICENSES.has(`${firstLower} ${secondLower}`)) {
-      return [];
-    }
-    if (isScheduleLead(context, cursor)) {
-      return [];
-    }
+    consumed.push(token);
+    cursor += 1;
+  }
 
-    const bodyTokens: Token[] = [];
-    for (; cursor < context.limit; cursor += 1) {
-      const token = context.tokens[cursor];
-      if (!token || context.state.consumed.has(token.index)) {
-        break;
-      }
-      const lower = normalizeTokenLower(token);
-      const previousLower = bodyTokens.length ? normalizeTokenLower(bodyTokens[bodyTokens.length - 1]) : "";
-      const nextLower = context.tokens[cursor + 1] ? normalizeTokenLower(context.tokens[cursor + 1]) : "";
-      const actionDefinition = resolveMedicationInstructionAction(lower, context.options);
-      // The selected measured procedure owns its head and amount. End the
-      // current workflow fragment before its head so both remain together.
-      if (bodyTokens.length && actionDefinition?.procedural && actionDefinition.definesDose &&
-          frames.some(frame => frame.span.start === token.sourceStart &&
-            frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity))) break;
-      if (
-        bodyTokens.length &&
-        actionDefinition &&
-        !actionDefinition.procedural &&
-        isMedicationAdministrationMethod(lower, context.options) &&
-        !WORKFLOW_ACTION_RELATION_LEADS.has(previousLower)
-      ) {
-        break;
-      }
-      if (
-        bodyTokens.length &&
-        (isExplicitDoseLead(context, cursor) || startsScheduledAdministration(context, cursor)) &&
-        !WORKFLOW_ACTION_RELATION_LEADS.has(previousLower)
-      ) {
-        break;
-      }
-      if (
-        bodyTokens.length &&
-        (isInstructionSeparator(context, cursor) || INSTRUCTION_START_WORDS.has(lower)) &&
-        !WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`)
-      ) {
-        break;
-      }
-      if (
-        bodyTokens.length &&
-        isScheduleLead(context, cursor) &&
-        !([LexKind.Number, LexKind.NumberRange].indexOf(bodyTokens[bodyTokens.length - 1]?.kind as LexKind) >= 0 && mapIntervalUnit(lower)) &&
-        !WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`) &&
-        !(
-          previousLower &&
-          WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} *event`) &&
-          EVENT_TIMING_TOKENS[lower]
-        ) &&
-        !WORKFLOW_CONTINUATION_LICENSES.has(`${lower} ${nextLower}`)
-      ) {
-        break;
-      }
-      if (LIST_SEPARATORS.has(lower) && bodyTokens.length && !WORKFLOW_NOUNS.has(normalizeTokenLower(context.tokens[cursor + 1] ?? token))) {
-        break;
-      }
-      bodyTokens.push(token);
+  const first = context.tokens[cursor];
+  if (!first || context.state.consumed.has(first.index)) {
+    return undefined;
+  }
+  const firstLower = normalizeTokenLower(first);
+  if (sourceRangeOverlapsContextDate(context, first.sourceStart, first.sourceEnd)) return undefined;
+  if (administrationWindowTemplateAt(context, cursor, "activity")) return undefined;
+  if (siteModifierHasSign(context, cursor)) return undefined;
+  const frames = getProceduralFrames(context);
+  const firstFrame = frames.find((frame) =>
+    frame.span.start <= first.sourceStart && first.sourceEnd <= frame.span.end
+  );
+  // The registered complete head is already a lexical action daughter.
+  // Its sequels and connective must compose in the chart, not in an opaque
+  // workflow phrase that independently owns the same authored prose.
+  if (firstFrame?.span.start === first.sourceStart && isProceduralInstructionFrame(context, firstFrame)) return undefined;
+  const firstDefinition = firstFrame
+    ? frameActionDefinition(firstFrame, context.options)
+    : undefined;
+  const structurallyHeadedProcedure = Boolean(
+    firstFrame &&
+    firstDefinition?.procedural &&
+    firstFrame.args.some((arg) => arg.role === AdviceArgumentRole.Site)
+  );
+  if (structurallyHeadedProcedure) return undefined;
+  if (!WORKFLOW_START_WORDS.has(firstLower)) {
+    return undefined;
+  }
+  const second = context.tokens[cursor + 1];
+  const secondLower = second ? normalizeTokenLower(second) : "";
+  if (firstLower === MEAL_RELATION_BY_TOKEN.get("with") &&
+      !WORKFLOW_CONTINUATION_LICENSES.has(`${firstLower} ${secondLower}`)) {
+    return undefined;
+  }
+  if (isScheduleLead(context, cursor)) {
+    return undefined;
+  }
+
+  const bodyTokens: Token[] = [];
+  for (; cursor < context.limit; cursor += 1) {
+    const token = context.tokens[cursor];
+    if (!token || context.state.consumed.has(token.index)) {
+      break;
     }
-    if (!bodyTokens.length) {
-      return [];
+    const lower = normalizeTokenLower(token);
+    const previousLower = bodyTokens.length ? normalizeTokenLower(bodyTokens[bodyTokens.length - 1]) : "";
+    const nextLower = context.tokens[cursor + 1] ? normalizeTokenLower(context.tokens[cursor + 1]) : "";
+    const actionDefinition = resolveMedicationInstructionAction(lower, context.options);
+    // The selected measured procedure owns its head and amount. End the
+    // current workflow fragment before its head so both remain together.
+    if (bodyTokens.length && actionDefinition?.procedural && actionDefinition.definesDose &&
+        frames.some(frame => frame.span.start === token.sourceStart &&
+          frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity))) break;
+    if (
+      bodyTokens.length &&
+      actionDefinition &&
+      !actionDefinition.procedural &&
+      isMedicationAdministrationMethod(lower, context.options) &&
+      !WORKFLOW_ACTION_RELATION_LEADS.has(previousLower)
+    ) {
+      break;
     }
-    // A complete registered temporal Activity is composed by the main-chart
-    // governor/nominal construction. The workflow fallback keeps only wording
-    // that has no such complete lexical daughter.
-    const temporalRelation = resolveActionRelationSurface(firstLower);
-    const activityNominal = temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After
-      ? activityEventNominalAt(context, first.index + 1) : undefined;
-    if (activityNominal?.end === bodyTokens[bodyTokens.length - 1].index + 1) return [];
-    // A temporal governor and its modifiers are not a closed workflow while
-    // their selected meal noun remains to the right. The Event construction
-    // owns that complete qualified nominal.
-    if ((temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After) &&
-        bodyTokens.length > 1 && context.tokens[cursor] &&
-        MEAL_TIMING_BY_RELATION.get("with")?.has(EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[cursor])]) &&
-        bodyTokens.slice(1).every(token => INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(token)) ||
-          opaqueNominalWord(context, token.index))) return [];
-    const range = rangeFromTokens(bodyTokens);
-    const text = range
-      ? context.state.input.slice(range.start, range.end).trim()
-      : joinTokenText(bodyTokens);
-    if (!text) {
-      return [];
+    if (
+      bodyTokens.length &&
+      (isExplicitDoseLead(context, cursor) || startsScheduledAdministration(context, cursor)) &&
+      !WORKFLOW_ACTION_RELATION_LEADS.has(previousLower)
+    ) {
+      break;
     }
-    const sign = lexicalSign({
-      type: "instruction-sign",
-      rule: "hpsg.lex.patientInstruction.workflow",
-      lexicalCategory: "workflow",
-      tokens: [...consumed, ...bodyTokens],
-      synsem: {
-        head: {},
-        valence: {
-          instructionActions: frames.filter(frame =>
-            bodyTokens.some(token => token.sourceStart === frame.span.start)),
-          // Complete selected frames own their prose. Only source not covered
-          // by an actual action daughter remains an opaque instruction.
-          ...(bodyTokens.every(token => frames.some(frame =>
-            bodyTokens.some(member => member.sourceStart === frame.span.start) &&
-            frame.span.start <= token.sourceStart && token.sourceEnd <= frame.span.end))
-            ? {} : { patientInstruction: { text } })
-        },
-        cont: { clauseKind: "administration" }
-      },
-      score: 12 + bodyTokens.length
-    });
-    // The selected workflow consumes its leading list separators as structure,
-    // not opaque instruction content. Retain that existing local ownership.
-    if (consumed.length) sign.evidence.push({
-      rule: "hpsg.lex.patientInstruction.workflow",
-      lexicalCategory: "connector",
-      tokenIndices: consumed.map(token => token.index)
-    });
-    return [sign];
+    if (
+      bodyTokens.length &&
+      (isInstructionSeparator(context, cursor) || INSTRUCTION_START_WORDS.has(lower)) &&
+      !WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`)
+    ) {
+      break;
+    }
+    if (
+      bodyTokens.length &&
+      isScheduleLead(context, cursor) &&
+      !([LexKind.Number, LexKind.NumberRange].indexOf(bodyTokens[bodyTokens.length - 1]?.kind as LexKind) >= 0 && mapIntervalUnit(lower)) &&
+      !WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} ${lower}`) &&
+      !(
+        previousLower &&
+        WORKFLOW_CONTINUATION_LICENSES.has(`${previousLower} *event`) &&
+        EVENT_TIMING_TOKENS[lower]
+      ) &&
+      !WORKFLOW_CONTINUATION_LICENSES.has(`${lower} ${nextLower}`)
+    ) {
+      break;
+    }
+    if (LIST_SEPARATORS.has(lower) && bodyTokens.length && !WORKFLOW_NOUNS.has(normalizeTokenLower(context.tokens[cursor + 1] ?? token))) {
+      break;
+    }
+    bodyTokens.push(token);
+  }
+  if (!bodyTokens.length) {
+    return undefined;
+  }
+  // A complete registered temporal Activity is composed by the main-chart
+  // governor/nominal construction. The workflow fallback keeps only wording
+  // that has no such complete lexical daughter.
+  const temporalRelation = resolveActionRelationSurface(firstLower);
+  const activityNominal = temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After
+    ? activityEventNominalAt(context, first.index + 1) : undefined;
+  if (activityNominal?.end === bodyTokens[bodyTokens.length - 1].index + 1) return undefined;
+  // A temporal governor and its modifiers are not a closed workflow while
+  // their selected meal noun remains to the right. The Event construction
+  // owns that complete qualified nominal.
+  if ((temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After) &&
+      bodyTokens.length > 1 && context.tokens[cursor] &&
+      MEAL_TIMING_BY_RELATION.get("with")?.has(EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[cursor])]) &&
+      bodyTokens.slice(1).every(token => INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(token)) ||
+        opaqueNominalWord(context, token.index))) return undefined;
+  const range = rangeFromTokens(bodyTokens);
+  const text = range
+    ? context.state.input.slice(range.start, range.end).trim()
+    : joinTokenText(bodyTokens);
+  if (!text) {
+    return undefined;
+  }
+  // A complete actual native daughter owns this whole local source. Retain
+  // every such alternative in the caller; an opaque sign must not replay its
+  // meaning or pool it with other candidates. An open directive is not complete.
+  for (const daughter of actionDaughters) {
+    if (!daughter.synsem.valence.instructionActions?.length ||
+        hasOpenInstructionDirective(daughter.synsem)) continue;
+    const offset = daughter.tokens.length - bodyTokens.length;
+    if (offset !== 0 && offset !== consumed.length) continue;
+    let ownsTokens = true;
+    for (let index = 0; index < offset; index++) {
+      if (daughter.tokens[index] !== consumed[index]) { ownsTokens = false; break; }
+    }
+    for (let index = 0; ownsTokens && index < bodyTokens.length; index++) {
+      if (daughter.tokens[offset + index] !== bodyTokens[index]) ownsTokens = false;
+    }
+    if (ownsTokens) return undefined;
+  }
+  const sign = lexicalSign({
+    type: "instruction-sign",
+    rule: "hpsg.lex.patientInstruction.workflow",
+    lexicalCategory: "workflow",
+    tokens: [...consumed, ...bodyTokens],
+    synsem: {
+      head: {},
+      // This licensed body has no complete local native Action daughter.
+      // Keep its authored meaning whole. Lexical candidates inside that body
+      // are alternatives, not conjuncts and not evidence of source coverage.
+      valence: { patientInstruction: { text } },
+      cont: { clauseKind: "administration" }
+    },
+    score: 12 + bodyTokens.length
   });
+  // The selected workflow consumes its leading list separators as structure,
+  // not opaque instruction content. Retain that existing local ownership.
+  if (consumed.length) sign.evidence.push({
+    rule: "hpsg.lex.patientInstruction.workflow",
+    lexicalCategory: "connector",
+    tokenIndices: consumed.map(token => token.index)
+  });
+  return sign;
 }
 
 /** A still-unowned lexical body after a medication amount remains source,
@@ -1338,27 +1360,18 @@ function parseTypedConceptInstruction(
 function selectInstructionRows(
   text: string, range: { start: number; end: number }, context: HpsgClauseContext
 ): CanonicalAdditionalInstructionExpr[] {
-  let frames = getProceduralFrames(context).filter(frame =>
-    range.start <= frame.span.start && frame.span.end <= range.end);
-  if (frames.length && context.tokens.some(token => range.start <= token.sourceStart &&
-      token.sourceEnd <= frames[0].span.start &&
-      !INSTRUCTION_LEADING_SEPARATORS.has(normalizeTokenLower(token)) &&
-      !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(token)) &&
-      coordinationConnectorKind(normalizeTokenLower(token)) === "unknown")) {
-    // A later command cannot license swallowing an earlier typed product,
-    // recipient, or unknown nominal as part of its complete instruction.
-    frames = [];
-  }
+  // Complete selected Actions are supplied by the native procedural
+  // constructor or the exact selected-frame branch in matchLicensedInstructionBody.
+  // This remaining lexical fallback owns literal registered advice or opaque
+  // prose. Contained intrinsic candidates cannot jointly select a reading.
   const selected: ReturnType<typeof selectAdditionalInstructionFromFrames> & CanonicalAdditionalInstructionExpr =
-    selectAdditionalInstructionFromFrames(text, frames);
+    selectAdditionalInstructionFromFrames(text, []);
   // A declared conjunction alone is an open grammatical daughter, not opaque
   // advice. Preserve any actual frame, code or caller-supplied nominal meaning.
-  if (!frames.length && !selected.coding?.code &&
+  if (!selected.coding?.code &&
       coordinationConnectorKind(text.trim().toLowerCase()) !== "unknown" &&
       !resolveMedicationInstructionConcept(text, context.options)) return [];
-  if (!selected.coding?.code && frames.length === 1)
-    selected.text = realizeSelectedInstructionAction(frames[0], "en") || text;
-  if (!frames.length && selected.coding?.code) {
+  if (selected.coding?.code) {
     const owner = selectedActionValenceAt(context, range.start, range.end);
     const nominal = owner?.complements.find(complement =>
       complement.span?.start === range.start && complement.span.end === range.end);
@@ -1372,10 +1385,8 @@ function selectInstructionRows(
         args: [nominal.argument], span: { ...range }, sourceText: text
       })];
   }
-  // These are authored lexical candidates wholly contained in this constituent.
-  // A modal or connector before their head does not turn them into an adjunct.
-  selected.attachment = frames.length ? "independent" : "administration";
-  if (!frames.length && !selected.coding?.code && !selected.evidence?.length)
+  selected.attachment = "administration";
+  if (!selected.coding?.code && !selected.evidence?.length)
     selected.evidence = [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
       spans: [{ ...range, text: context.state.input.slice(range.start, range.end) }] }];
   return selected.text || selected.coding || selected.frames.length ? [selected] : [];

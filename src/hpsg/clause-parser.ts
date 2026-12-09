@@ -41,8 +41,7 @@ import {
   instructionLexicalRule,
   negativeSiteEllipsisLexicalRule,
   NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE, PROCEDURE_DURATION_RULE,
-  proceduralActionLexicalRule,
-  workflowLexicalRule
+  proceduralActionLexicalRule
 } from "./rules/instruction-rules";
 import {
   calendarExclusionLexicalRule,
@@ -237,7 +236,6 @@ const LEXICAL_RULES = [
   symptomOnsetPrnRule(),
   prnLexicalRule(),
   PROCEDURAL_RULE,
-  workflowLexicalRule(),
   adviceNominalLexicalRule(),
   negativeSiteEllipsisLexicalRule(),
   instructionLexicalRule(),
