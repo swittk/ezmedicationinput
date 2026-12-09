@@ -1340,7 +1340,6 @@ export function expandRegimenAdjustmentPhases(
                 durationComparator: target.schedule?.durationComparator,
                 durationMaxComparator: target.schedule?.durationMaxComparator,
                 durationIsRange: target.schedule?.durationIsRange,
-                courseLengthReference: target.schedule?.courseLengthReference,
               });
               delete schedule.boundsStart; delete schedule.boundsEnd; delete schedule.calendarEvents;
               // Cloned continuation daughters take the explicit onset of THIS

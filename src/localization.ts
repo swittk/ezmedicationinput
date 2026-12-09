@@ -236,8 +236,8 @@ export interface CourseLanguage {
   calendarWindow(start?: string, end?: string): string;
   calendarEvents(events: readonly string[]): string;
   reviewTiming(source?: string, boundary?: "end"): string;
-  /** Optional source-day context only changes wording; absolute bounds stay authoritative. */
-  dayRange(first: number, last: number, reference?: "event-source-day"): string;
+  /** Optional relative NEXT wording; authored absolute bounds stay authoritative. */
+  dayRange(first: number, last: number, context?: "next-day"): string;
   fromDay(first: number): string;
   throughDay(last: number): string;
   noDoseDays(first: number, last: number): string;

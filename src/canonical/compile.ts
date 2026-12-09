@@ -215,7 +215,6 @@ export function administrationFromClause(
     recurrence.eventWindow = s.eventWindow;
     recurrence.occurrenceCap = s.occurrenceCap;
     if (s.sharedCount) recurrence.sharedCount = s.sharedCount;
-    if (s.courseLengthReference) recurrence.courseLengthReference = s.courseLengthReference;
     if (
       recurrence.frequency === undefined &&
       recurrence.period &&
@@ -730,8 +729,6 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     schedule.administrationDurationRange=r?.occurrenceDurationRange;
     schedule.duration=length?.value??range?.low?.value;schedule.durationMax=range?.high?.value;
     schedule.durationIsRange=range ? true : undefined;
-    if(r?.courseLengthReference)schedule.courseLengthReference=r.courseLengthReference;
-    else if(schedule.courseLengthReference)delete schedule.courseLengthReference;
     const duration = length ?? (range?.low?.value !== undefined ? range.low : range?.high);
     schedule.durationUnit=getQuantityDurationUnit(duration);
     schedule.durationMaxUnit=getQuantityDurationUnit(range?.high);

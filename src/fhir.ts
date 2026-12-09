@@ -242,9 +242,6 @@ export function cycleDayConstraintExtension(
 }
 
 export const TIMING_FREQUENCY_MIN_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-timing-frequency-min";
-/** Recognized course length is bounded by event source days, not shifted dose instants. */
-export const TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL =
-  "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference";
 /** Divided administrations share the active treatment day of a civil-day interval. */
 export const TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-timing-frequency-within-day";
@@ -1858,13 +1855,6 @@ export function serializeCanonicalSchedule(
     ];
     hasRepeat = true;
   }
-  if (schedule?.courseLengthReference === "event-source-day") {
-    repeat.extension = [
-      ...(repeat.extension ?? []),
-      { url: TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL, valueCode: schedule.courseLengthReference }
-    ];
-    hasRepeat = true;
-  }
   if (schedule?.frequencyWithinDay) {
     repeat.extension = [
       ...(repeat.extension ?? []),
@@ -2449,9 +2439,6 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   const frequencyMinExtension = repeat?.extension?.find(
     (extension) => extension.url === TIMING_FREQUENCY_MIN_EXTENSION_URL
   )?.valueInteger;
-  const courseLengthReference = repeat?.extension?.some(extension =>
-    extension.url === TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL &&
-    extension.valueCode === "event-source-day") ? "event-source-day" as const : undefined;
   const frequencyWithinDay = repeat?.extension?.some(extension =>
     extension.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && extension.valueBoolean === true) ? true : undefined;
   const offsetExactExtension = timingOffsetExtensionValue(
@@ -2496,7 +2483,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     repeat?.durationUnit !== undefined ||
     repeat?.frequency !== undefined ||
     frequencyMinExtension !== undefined ||
-    frequencyWithinDay !== undefined || courseLengthReference !== undefined ||
+    frequencyWithinDay !== undefined ||
     repeat?.frequencyMax !== undefined ||
     repeat?.period !== undefined ||
     repeat?.periodMax !== undefined ||
@@ -2558,7 +2545,6 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     };
     // Keep the fresh schedule literal free of ES6 spread descriptor copies.
     if (frequencyWithinDay) clause.schedule.frequencyWithinDay = frequencyWithinDay;
-    if (courseLengthReference) clause.schedule.courseLengthReference = courseLengthReference;
     if (sharedCount) clause.schedule.sharedCount = sharedCount;
     clause.warnings = appendWarning(clause.warnings, timingBounds.warning);
   }
@@ -2681,10 +2667,6 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
   state.frequency = repeat?.frequency ?? repeat?.extension?.find(
     extension => extension.url === TIMING_FREQUENCY_MIN_EXTENSION_URL)?.valueInteger;
   state.frequencyMax = dosage.timing?.repeat?.frequencyMax;
-  if (repeat?.extension?.some(extension =>
-      extension.url === TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL &&
-      extension.valueCode === "event-source-day"))
-    (state.primaryClause.schedule ??= {}).courseLengthReference = "event-source-day";
   if (repeat?.extension?.some(extension =>
       extension.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && extension.valueBoolean === true))
     (state.primaryClause.schedule ??= {}).frequencyWithinDay = true;

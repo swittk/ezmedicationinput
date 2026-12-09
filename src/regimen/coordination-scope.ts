@@ -205,7 +205,7 @@ const SCHEDULE_FEATURE_GROUPS = {
     'occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration', 'eventWindow', 'clockWindow', 'weekdayOrdinal'
   ],
   eventAnchor: ['when', 'offset', 'offsetMin', 'offsetMax', 'activityTiming', 'eventAlternatives'],
-  courseBounds: ['duration', 'durationMax', 'durationIsRange', 'courseLengthReference', 'durationUnit', 'durationMaxUnit', 'durationUnitLabel', 'durationMaxUnitLabel', 'durationComparator', 'durationMaxComparator', 'boundsStart', 'boundsEnd'],
+  courseBounds: ['duration', 'durationMax', 'durationIsRange', 'durationUnit', 'durationMaxUnit', 'durationUnitLabel', 'durationMaxUnitLabel', 'durationComparator', 'durationMaxComparator', 'boundsStart', 'boundsEnd'],
   administrationDuration: [
     'administrationDuration', 'administrationDurationMax', 'administrationDurationUnit', 'administrationDurationComparator', 'administrationDurationRange'
   ],
@@ -238,7 +238,7 @@ void scheduleFeatureCoverage;
 
 const COORDINATED_ANCHOR_FIELDS = ['when', 'timeOfDay'] as const;
 const COORDINATED_ANCHOR_CONTEXT_FIELDS = [
-  'duration', 'durationMax', 'durationIsRange', 'courseLengthReference', 'durationUnit', 'durationMaxUnit', 'durationUnitLabel', 'durationMaxUnitLabel', 'durationComparator', 'durationMaxComparator', 'boundsStart', 'boundsEnd',
+  'duration', 'durationMax', 'durationIsRange', 'durationUnit', 'durationMaxUnit', 'durationUnitLabel', 'durationMaxUnitLabel', 'durationComparator', 'durationMaxComparator', 'boundsStart', 'boundsEnd',
   'administrationDuration', 'administrationDurationMax', 'administrationDurationUnit', 'administrationDurationComparator', 'administrationDurationRange',
   'dayOfWeek', 'dayOfMonth', 'weekdayOrdinal', 'calendarEvents', 'cycleDayConstraint'
 ] as const satisfies readonly ScheduleSemanticField[];
@@ -2830,7 +2830,6 @@ export function scopeTrailingSharedDuration(
       durationMax: duration.durationMax,
       ...(duration.durationMaxUnit && { durationMaxUnit: duration.durationMaxUnit }),
       durationUnit: duration.durationUnit,
-      ...(duration.courseLengthReference && { courseLengthReference: duration.courseLengthReference })
     };
     const donorStart = segments[index + 1].start - segments[index].start;
     current.evidence.push({

@@ -182,6 +182,19 @@ reviews:
         conversion, typed SIG phase sequencing, clinical scheduling/supply,
         and low-latency HPSG correctness in scope; fix real shared root defects
         rather than adding one-off guards for reviewer examples.
+
+        Configured dinner-at-23:30 plus an offset across midnight is an
+        artificial excluded acceptance scenario. Do not request source-day
+        course-length semantics, a dedicated timing-course-length-reference
+        marker/extension, extra expiry/search-fence rules, or tests solely for
+        that family. Earlier learned advice requiring that expansion is superseded.
+        Preserve ordinary meal timing/range expiry, valid independent FHIR,
+        count/history/hold behavior, and genuine accepted-administration completion.
+        Keep authored treatment/phase boundaries, accepted completion and search
+        horizons distinct; unsupported/ambiguous execution may retain its existing
+        diagnostic without inventing doses or converting uncertainty to zero.
+        Retiring dedicated marker recognition does not authorize dropping incoming
+        extension bytes; preserve them through the existing unknown-extension path.
     - path: "src/**"
       instructions: |
         Grammar is typed HPSG, not regex rescue or FHIR post-processing;

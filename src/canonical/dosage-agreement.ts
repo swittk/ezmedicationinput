@@ -10,7 +10,6 @@ import {
   DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL,
   INFUSION_CARRIER_MATERIAL_EXTENSION_URL, INFUSION_CARRIER_VOLUME_EXTENSION_URL,
   TIMING_FREQUENCY_MIN_EXTENSION_URL, TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL,
-  TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL,
   TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL,
   TIMING_OFFSET_EXACT_EXTENSION_URL, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_EVENT_WINDOW_EXTENSION_URL,
   TIMING_ADDITIONAL_CLOCK_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL, TIMING_DAY_OF_MONTH_EXTENSION_URL,
@@ -437,7 +436,6 @@ function recurrenceDifference(left: CanonicalRecurrence, right: CanonicalRecurre
     sharedCount: (a, b) => equivalent(a, b, (x, y) => x.count === y.count && x.countMax === y.countMax),
     courseLength: (a, b) => sameDuration(a, b, state, comparisonPath(state, path, "courseLength")),
     courseLengthRange: (a, b) => sameDurationRange(a, b, state, comparisonPath(state, path, "courseLengthRange")),
-    courseLengthReference: (a, b) => a === b,
     occurrenceDurationRange: (a, b) => sameDurationRange(a, b, state, comparisonPath(state, path, "occurrenceDurationRange")),
     startOffset: (a, b) => sameDuration(a, b, state, comparisonPath(state, path, "startOffset")),
     endOffset: (a, b) => sameDuration(a, b, state, comparisonPath(state, path, "endOffset")),
@@ -828,7 +826,6 @@ const clinicalExtensions = new Set([
   R5_SOURCE_ONLY_MAXIMUM_URL, R6_DRAFT_STEPS_SOURCE_URL, R6_SINGLE_STEP_SAFETY_SOURCE_URL,
   INFUSION_CARRIER_MATERIAL_EXTENSION_URL, INFUSION_CARRIER_VOLUME_EXTENSION_URL,
   TIMING_FREQUENCY_MIN_EXTENSION_URL, TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL,
-  TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL,
   TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL,
   TIMING_OFFSET_EXACT_EXTENSION_URL, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_EVENT_WINDOW_EXTENSION_URL,
   TIMING_ADDITIONAL_CLOCK_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL, TIMING_DAY_OF_MONTH_EXTENSION_URL,
@@ -885,12 +882,7 @@ function retainedMetadataDifference(left: unknown, right: unknown, path: string,
             const selected = !selectedLogic; selectedLogic = true;
             if (selected && isModeledR6ConditionLogic(entry)) continue;
           }
-          if (entry.url === TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL && entry.valueCode === "event-source-day") {
-            // The reference value is typed; its primitive and extension annotations are not.
-            const { valueCode: _reference, ...annotations } = entry;
-            if (Object.keys(annotations).some(field => field !== "url")) retained.push(annotations);
-          } else if (!clinicalExtensions.has(entry.url) || entry.url === TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL)
-            retained.push(entry);
+          if (!clinicalExtensions.has(entry.url)) retained.push(entry);
         }
         return retained;
       };
@@ -915,8 +907,7 @@ const STAGE_CHILDREN = new Set(["component"]);
 
 type WireMetadata = Pick<FhirR6Dosage, "extension" | "modifierExtension">;
 function opaqueModifiers(owner: WireMetadata | undefined, state?: ComparisonState): FhirR6Extension[] | undefined {
-  return owner?.modifierExtension?.filter(entry => !(state ? clinicalExtensions : comparedModifiers).has(entry.url) ||
-    entry.url === TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL && entry.valueCode !== "event-source-day");
+  return owner?.modifierExtension?.filter(entry => !(state ? clinicalExtensions : comparedModifiers).has(entry.url));
 }
 
 function compareModifiers(

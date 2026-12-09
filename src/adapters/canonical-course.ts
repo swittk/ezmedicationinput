@@ -128,7 +128,6 @@ import {
   TIMING_EVENT_CALENDAR_SOURCE_EXTENSION_URL,
   TIMING_FREQUENCY_MIN_EXTENSION_URL,
   TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL,
-  TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL,
   TIMING_ADMINISTRATION_DURATION_EXTENSION_URL,
   parseTimingAdministrationDuration,
   TIMING_OFFSET_EXACT_EXTENSION_URL,
@@ -278,7 +277,6 @@ function timingAnnotations(
   | "eventWindow"
   | "frequency"
   | "frequencyWithinDay"
-  | "courseLengthReference"
   | "occurrenceDuration"
   | "occurrenceDurationMax"
   | "occurrenceDurationUnit"
@@ -300,7 +298,6 @@ function timingAnnotations(
     | "eventWindow"
     | "frequency"
     | "frequencyWithinDay"
-    | "courseLengthReference"
     | "occurrenceDuration"
     | "occurrenceDurationMax"
     | "occurrenceDurationUnit"
@@ -338,9 +335,6 @@ function timingAnnotations(
         break;
       case TIMING_FREQUENCY_MIN_EXTENSION_URL:
         if (out.frequency === undefined) out.frequency = e.valueInteger;
-        break;
-      case TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL:
-        if (e.valueCode === "event-source-day") out.courseLengthReference = "event-source-day";
         break;
       case TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL:
         if (e.valueBoolean === true) out.frequencyWithinDay = true;
@@ -449,8 +443,6 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
     if (out.recurrence.frequency === undefined && r.frequencyMax === undefined &&
         (native._frequency !== undefined || native._frequencyMax !== undefined)) out.recurrence.frequencyUnresolved = true;
     if (annotations?.frequencyWithinDay) out.recurrence.frequencyWithinDay = true;
-    if (annotations?.courseLengthReference)
-      out.recurrence.courseLengthReference = annotations.courseLengthReference;
     if (annotations?.sharedCount) out.recurrence.sharedCount = annotations.sharedCount;
   }
   return out;
@@ -1339,8 +1331,7 @@ function replaceOwnedAnnotations(
 ): FhirR6Extension[] | undefined {
   if (!changed.size) return before as FhirR6Extension[] | undefined;
   const next: FhirR6Extension[] = [];
-  for (const item of before ?? []) if (!changed.has(item.url) ||
-      item.url === TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL && item.valueCode !== "event-source-day")
+  for (const item of before ?? []) if (!changed.has(item.url))
     next.push(item);
   for (const item of generated ?? []) if (changed.has(item.url)) next.push(item);
   return next.length ? next : undefined;
@@ -1356,13 +1347,9 @@ function updateNativeTimingAnnotations(
   const raw = (a.provenance?.data ?? {}) as FhirR6Dosage;
   const live = a.schedule?.recurrence;
   const original = raw.timing?.repeat;
-  const oldCourseLengthReference = original?.extension?.some(item =>
-    item.url === TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL && item.valueCode === "event-source-day")
-    ? "event-source-day" : undefined;
-  const courseLengthReferenceChanged = oldCourseLengthReference !== live?.courseLengthReference;
   // The R5 boundary normally owns its annotations. Surviving duration
   // markers and superseded exact offsets still need shared reconciliation.
-  if (!nativeOwnsAnnotations && !original?.extension?.length && !courseLengthReferenceChanged) return target;
+  if (!nativeOwnsAnnotations && !original?.extension?.length) return target;
   if (
     !original?.extension?.length &&
     !raw.modifierExtension?.length &&
@@ -1374,7 +1361,6 @@ function updateNativeTimingAnnotations(
     !live?.clockWindow &&
     !live?.eventWindow &&
     !live?.frequencyWithinDay &&
-    !courseLengthReferenceChanged &&
     !live?.occurrenceDurationRange &&
     !live?.occurrenceDurationComparator &&
     live?.offset === original?.offset &&
@@ -1397,11 +1383,9 @@ function updateNativeTimingAnnotations(
     getExactTimingOffsetMinutes({ extension: [exactOffset] }) !== original?.offset;
   const frequencyMinimum = original?.extension?.find(item => item.url === TIMING_FREQUENCY_MIN_EXTENSION_URL);
   const supersededMinimum = frequencyMinimum?.valueInteger === 0 && live?.frequency !== 0;
-  if (!nativeOwnsAnnotations && !durationChanged && !supersededOffset && !supersededMinimum &&
-      !courseLengthReferenceChanged) return target;
+  if (!nativeOwnsAnnotations && !durationChanged && !supersededOffset && !supersededMinimum) return target;
   const oldMarkers = original ? { extension: original.extension, offset: original.offset } : undefined;
   const changes = new Set<string>();
-  if (courseLengthReferenceChanged) changes.add(TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL);
   if (supersededOffset) {
     changes.add(TIMING_OFFSET_EXACT_EXTENSION_URL);
     output.extension = [...((output.extension as FhirExtension[] | undefined) ?? []),

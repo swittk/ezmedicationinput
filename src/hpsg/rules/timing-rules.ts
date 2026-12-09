@@ -1908,13 +1908,15 @@ export function qualifiedEventAdviceAt(context: HpsgClauseContext, index: number
       const preceding = qualifiedEventAdvicePredecessorStart(context, boundary, nominalParts);
       if (preceding !== undefined) {
         boundary = preceding;
-        const governor = context.tokens[boundary - 1];
+        const nominalStart = EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(context.tokens[boundary]))
+          ? boundary + 1 : boundary;
+        const governor = context.tokens[nominalStart - 1];
         if (governor && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(governor))) {
           const end = qualifiedMealStateNominalEnd(
-            context.tokens, boundary, context.options, context.state.input);
+            context.tokens, nominalStart, context.options, context.state.input);
           if (end !== undefined && end > index &&
-              tokensAvailable(context, boundary - 1, end - boundary + 1))
-            return completeQualifiedEventAdvice(context, boundary - 1, end);
+              tokensAvailable(context, nominalStart - 1, end - nominalStart + 1))
+            return completeQualifiedEventAdvice(context, nominalStart - 1, end);
         }
       } else {
         if (!fallbackRead) {

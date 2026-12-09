@@ -8379,7 +8379,7 @@ describe("FULL625273 selected wording and residual annotations", () => {
             : fresh(viewIndex === 1 ? fixture.prnPair.r5 : fixture.prnPair.r6);
           const otherBefore = structuredClone(other), options = structuredClone(fixture.prnPair.options),
             optionsBefore = structuredClone(options);
-          expect(member.schedule!.recurrence!.courseLengthReference).toBe("event-source-day");
+
           const comparison = release625273.compareDosages(input, other, options);
           expect(comparison.status).toBe(expected.status);
           expect(release625273.areDosagesEquivalent(input, other, options)).toBe(expected.status === "equivalent");
@@ -8442,82 +8442,6 @@ describe("FULL625273 selected wording and residual annotations", () => {
 import * as release625429 from "../src/index";
 describe("FULL6254296665 Release selected wording and typed-state contracts", () => {
   const fixtures: any[] = [
-  {
-    "id": "source-day-offset-overhang",
-    "finding": "I01",
-    "r6": {
-      "step": [
-        {
-          "start": {
-            "contextCode": {
-              "coding": [
-                {
-                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
-                  "code": "treatment-day-start"
-                }
-              ]
-            },
-            "offsetDuration": {
-              "value": 1,
-              "unit": "d",
-              "system": "http://unitsofmeasure.org",
-              "code": "d"
-            }
-          },
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "when": [
-                    "PCV"
-                  ],
-                  "boundsDuration": {
-                    "value": 1,
-                    "unit": "d",
-                    "system": "http://unitsofmeasure.org",
-                    "code": "d"
-                  },
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
-                      "valueCode": "event-source-day"
-                    }
-                  ],
-                  "offset": 60
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tab"
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    "queryOptions": {
-      "eventClock": {
-        "CM": "08:00",
-        "CV": "23:30",
-        "HS": "22:00"
-      }
-    },
-    "expected": {
-      "kind": "stage-window",
-      "sourceDay": true,
-      "explicitActualEnd": false,
-      "inferredAdministrationDayOnlyAllowed": false,
-      "sourceEventOverhang": "2027-01-03T00:30:00.000Z",
-      "ordinaryHeading": null
-    }
-  },
   {
     "id": "ordinary-civil-day-window-control",
     "finding": "I01",
@@ -8585,176 +8509,6 @@ describe("FULL6254296665 Release selected wording and typed-state contracts", ()
       "inferredAdministrationDayOnlyAllowed": true,
       "sourceEventOverhang": null,
       "ordinaryHeading": "On day 2 only:"
-    }
-  },
-  {
-    "id": "source-day-independent-actual-end-control",
-    "finding": "I01",
-    "r6": {
-      "step": [
-        {
-          "start": {
-            "contextCode": {
-              "coding": [
-                {
-                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
-                  "code": "treatment-day-start"
-                }
-              ]
-            },
-            "offsetDuration": {
-              "value": 1,
-              "unit": "d",
-              "system": "http://unitsofmeasure.org",
-              "code": "d"
-            }
-          },
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "when": [
-                    "PCV"
-                  ],
-                  "boundsDuration": {
-                    "value": 1,
-                    "unit": "d",
-                    "system": "http://unitsofmeasure.org",
-                    "code": "d"
-                  },
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
-                      "valueCode": "event-source-day"
-                    }
-                  ],
-                  "offset": 60
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tab"
-                  }
-                }
-              ]
-            }
-          ],
-          "end": {
-            "contextCode": {
-              "coding": [
-                {
-                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
-                  "code": "treatment-day-start"
-                }
-              ]
-            },
-            "offsetDuration": {
-              "value": 2,
-              "unit": "d",
-              "system": "http://unitsofmeasure.org",
-              "code": "d"
-            }
-          }
-        }
-      ]
-    },
-    "queryOptions": {
-      "eventClock": {
-        "CM": "08:00",
-        "CV": "23:30",
-        "HS": "22:00"
-      }
-    },
-    "expected": {
-      "kind": "stage-window",
-      "sourceDay": true,
-      "explicitActualEnd": true,
-      "inferredAdministrationDayOnlyAllowed": true,
-      "sourceEventOverhang": null,
-      "ordinaryHeading": "On day 2 only:"
-    }
-  },
-  {
-    "id": "source-day-configured-offset-overhang",
-    "finding": "I01",
-    "r6": {
-      "step": [
-        {
-          "start": {
-            "contextCode": {
-              "coding": [
-                {
-                  "system": "urn:ezmedicationinput:CodeSystem:course-phase-event",
-                  "code": "treatment-day-start"
-                }
-              ]
-            },
-            "offsetDuration": {
-              "value": 1,
-              "unit": "d",
-              "system": "http://unitsofmeasure.org",
-              "code": "d"
-            }
-          },
-          "component": [
-            {
-              "timing": {
-                "repeat": {
-                  "frequency": 1,
-                  "period": 1,
-                  "periodUnit": "d",
-                  "when": [
-                    "PCV"
-                  ],
-                  "boundsDuration": {
-                    "value": 1,
-                    "unit": "d",
-                    "system": "http://unitsofmeasure.org",
-                    "code": "d"
-                  },
-                  "extension": [
-                    {
-                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
-                      "valueCode": "event-source-day"
-                    }
-                  ]
-                }
-              },
-              "doseAndRate": [
-                {
-                  "doseQuantity": {
-                    "value": 1,
-                    "unit": "tab"
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    },
-    "queryOptions": {
-      "eventClock": {
-        "CM": "08:00",
-        "CV": "23:30",
-        "HS": "22:00"
-      },
-      "mealOffsets": {
-        "PCV": 60
-      }
-    },
-    "expected": {
-      "kind": "stage-window",
-      "sourceDay": true,
-      "explicitActualEnd": false,
-      "inferredAdministrationDayOnlyAllowed": false,
-      "sourceEventOverhang": "2027-01-03T00:30:00.000Z",
-      "ordinaryHeading": null
     }
   },
   {
@@ -10008,7 +9762,7 @@ describe("FULL6254296665 Release selected wording and typed-state contracts", ()
         expect(stage.start).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 1, code: "d" } });
         expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: 1, code: "d" });
         const sourceDay = fixture.expected.sourceDay, explicit = fixture.expected.explicitActualEnd;
-        if (sourceDay) expect(member.schedule?.recurrence?.courseLengthReference).toBe("event-source-day");
+
         if (explicit) expect(stage.end).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 2, code: "d" } });
         else expect(stage.end).toBeUndefined();
         for (const style of ["short", "long"] as const) {

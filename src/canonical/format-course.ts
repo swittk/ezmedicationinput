@@ -256,7 +256,7 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
     member && !member.choice && !member.phaseStart && !member.phaseEnd &&
     !member.phaseOrigin?.value && !member.phasePredecessors?.length && !member.delayMinutes &&
     !administrationHasDatedStart(member) && !administrationHasDatedSelectedStart(member) &&
-    !recurrence?.calendarWindow && !recurrence?.courseLengthRange && !recurrence?.courseLengthReference &&
+    !recurrence?.calendarWindow && !recurrence?.courseLengthRange &&
     !recurrence?.startOffset && !recurrence?.endOffset
     ? formatCourseTimeQuantity({ value: cycleDays - activeDays, unit: "d" }, words) : undefined;
   const repetition = words.repeatCycle(formatCourseTimeQuantity(cycle, words),
@@ -1392,13 +1392,11 @@ function formatStageScope(
     } else if (startAnchor === "treatment-day-start" &&
         (endAnchor === undefined || endAnchor === "treatment-day-start")) {
       let finiteEnd = endDays;
-      let sourceDayEnd: number | undefined;
-      // Civil member lengths can supply an administration end. A NEXT
-      // source-day window instead labels its events without limiting doses
-      // shifted by their event offsets to another civil day.
+      let nextDayWindow = false;
+      // Equal finite member lengths share this civil-day opening. An
+      // authored stage end remains authoritative; only an inferred first
+      // one-day window retains the ordinary relative NEXT wording.
       const memberDays = exactCourseDays(step.administrations[0]?.schedule?.recurrence?.courseLength);
-      const nextDaySourceWindow = index === 0 && !displayEnd && startDays === 1 && memberDays === 1 &&
-        step.administrations[0]?.schedule?.recurrence?.courseLengthReference === "event-source-day";
       if (finiteEnd === undefined && startDays !== undefined && memberDays !== undefined && memberDays > 0 &&
           !step.countUnresolved && (step.count === undefined || step.count === 1) &&
           step.administrations.every(member => {
@@ -1407,18 +1405,14 @@ function formatStageScope(
               (member.onsetDays === undefined ? member.onsetReference === undefined
                 : member.onsetDays === startDays && member.onsetReference === startAnchor) &&
               !repeat?.calendarWindow && !repeat?.courseLengthRange &&
-              (nextDaySourceWindow ? repeat?.courseLengthReference === "event-source-day"
-                : repeat?.courseLengthReference !== "event-source-day") &&
               exactCourseDays(repeat?.courseLength) === memberDays;
             return fitsWindow;
           })) {
-        if (nextDaySourceWindow) sourceDayEnd = startDays + memberDays;
-        else finiteEnd = startDays + memberDays;
+        finiteEnd = startDays + memberDays;
+        nextDayWindow = index === 0 && !displayEnd && startDays === 1 && memberDays === 1;
       }
-      timing = sourceDayEnd !== undefined && startDays !== undefined
-        ? words.dayRange(startDays + 1, sourceDayEnd, "event-source-day")
-        : finiteEnd !== undefined && startDays !== undefined
-        ? words.dayRange(startDays + 1, finiteEnd)
+      timing = finiteEnd !== undefined && startDays !== undefined
+        ? nextDayWindow ? words.dayRange(startDays + 1, finiteEnd, "next-day") : words.dayRange(startDays + 1, finiteEnd)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : finiteEnd !== undefined ? words.throughDay(finiteEnd) : "";
       if (index > 0 && !step.start && startDays === undefined)

@@ -718,9 +718,6 @@ export function projectHpsgSignToState(
     }
   }
 
-  if (nextDayCourseDuration)
-    state.primaryClause.schedule!.courseLengthReference = "event-source-day";
-
   const clinicalDuration = dose?.attachmentClass !== "procedure"
     ? dose?.clinicalQuantity?.administrationDuration
     : undefined;
