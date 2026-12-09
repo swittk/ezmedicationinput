@@ -5395,6 +5395,18 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
           const en = text("en", style), th = text("th", style);
           expect(en).toContain("a total of 3 administrations");
           expect(th).toContain("ให้ยา 3 ครั้งรวมทั้งชุด");
+          if (fixture.id === "nested-exclusive") {
+            const enPlans = en.match(/\([^()]+\)/gu) ?? [];
+            const thPlans = th.match(/\([^()]+\)/gu) ?? [];
+            expect(enPlans).toHaveLength(2);
+            expect(thPlans).toHaveLength(2);
+            expect(enPlans[0]).toMatch(style === "short" ? /08:00.*\bor\b.*09:00/u : /8:00 am.*\bor\b.*9:00 am/u);
+            expect(enPlans[1]).toMatch(style === "short" ? /18:00.*\bor\b.*19:00/u : /6:00 pm.*\bor\b.*7:00 pm/u);
+            expect(thPlans[0]).toMatch(/08:00.*หรือ.*09:00/u);
+            expect(thPlans[1]).toMatch(/18:00.*หรือ.*19:00/u);
+            for (const plan of enPlans) expect(plan.match(/\bor\b/gu)).toHaveLength(1);
+            for (const plan of thPlans) expect(plan.match(/หรือ/gu)).toHaveLength(1);
+          }
           if (fixture.globalLabel) {
             expect(en.match(/a total of 3 administrations/g)).toHaveLength(1);
             expect(th.match(/ให้ยา 3 ครั้งรวมทั้งชุด/g)).toHaveLength(1);
@@ -12808,5 +12820,2155 @@ describe("FULL6258152420 measured Time numeric boundaries", () => {
       "เวียนศีรษะx30 นาทีหลังอาหารเช้าพร้อมนม"
     ]) expect(conditionWordingCoversTime(wording, selected, "th")).toBe(false);
     expect(selected).toStrictEqual(before);
+  });
+});
+
+
+// FULL626347 keeps the selected wording and its independent live meanings.
+import {
+  buildInstructionGraphExtension as n6ReviewBuildGraph,
+  importCanonicalCourse as n6ReviewImportCourse,
+  projectCanonicalCourse as n6ReviewProjectCourse,
+  toFhirR5Dosages as n6ReviewToR5,
+  formatSig as n6ReviewFormat,
+  hasUntranslatedText as n6ReviewUntranslated,
+  nextDueDoses as n6ReviewDue,
+  calculateTotalUnits as n6ReviewTotal,
+  type FhirDosage as N6ReviewR5,
+  type FhirR6DosageInstruction as N6ReviewR6,
+  type CanonicalInstructionGraph as N6ReviewGraph,
+  type AdviceArgument as N6ReviewArgument,
+  AdviceArgumentRole as N6ReviewArgumentRole
+} from "../src";
+
+type N6ReviewFixture = {
+  id: string; finding: string; kind: string; scenario: string;
+  r5?: N6ReviewR5; r6?: N6ReviewR6; graph?: N6ReviewGraph;
+  expectedTime?: N6ReviewArgument; expectedTiming?: N6ReviewArgument;
+  expectedMeasurement?: Record<string, unknown>;
+  expected: {
+    targetLocale?: string; minutes?: number; relation?: string; clock?: string;
+    completeSuppliedWording?: string | null; retainedQualifier?: string | null;
+    conditionBody?: string; qualifier?: string; valueOccurrences?: number;
+    observation?: string; operation?: string; value?: number; unit?: string;
+    reasonText?: string; thaiContains?: string; thaiAudit?: boolean;
+    retainedEnglish?: string; englishBreakfastOccurrences?: number;
+    wholeInstruction?: unknown; clinical: string;
+  };
+};
+const n6ReviewFixtures = [
+  {
+    "id": "I03-slash-duration-label",
+    "finding": "I03",
+    "kind": "inline-condition",
+    "scenario": "measured-time-label",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "1/2 hour",
+              "normalized": "08:00",
+              "relation": "before",
+              "quantity": {
+                "value": 30,
+                "unit": "min"
+              },
+              "i18n": {
+                "en": "1/2 hour"
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:full626347-source-note",
+                  "valueString": "retain the complete authored annotation"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ]
+    },
+    "expectedTime": {
+      "role": "time",
+      "text": "1/2 hour",
+      "normalized": "08:00",
+      "relation": "before",
+      "quantity": {
+        "value": 30,
+        "unit": "min"
+      },
+      "i18n": {
+        "en": "1/2 hour"
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "targetLocale": "en",
+      "minutes": 30,
+      "relation": "before",
+      "clock": "08:00",
+      "completeSuppliedWording": null,
+      "retainedQualifier": null,
+      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    }
+  },
+  {
+    "id": "I03-decimal-duration-control",
+    "finding": "I03",
+    "kind": "inline-condition",
+    "scenario": "measured-time-label",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "0.5 hour",
+              "normalized": "08:00",
+              "relation": "before",
+              "quantity": {
+                "value": 30,
+                "unit": "min"
+              },
+              "i18n": {
+                "en": "0.5 hour"
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:full626347-source-note",
+                  "valueString": "retain the complete authored annotation"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ]
+    },
+    "expectedTime": {
+      "role": "time",
+      "text": "0.5 hour",
+      "normalized": "08:00",
+      "relation": "before",
+      "quantity": {
+        "value": 30,
+        "unit": "min"
+      },
+      "i18n": {
+        "en": "0.5 hour"
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "targetLocale": "en",
+      "minutes": 30,
+      "relation": "before",
+      "clock": "08:00",
+      "completeSuppliedWording": null,
+      "retainedQualifier": null,
+      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    }
+  },
+  {
+    "id": "I03-complete-fraction-control",
+    "finding": "I03",
+    "kind": "inline-condition",
+    "scenario": "measured-time-label",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "1/2 hour before 08:00",
+              "normalized": "08:00",
+              "relation": "before",
+              "quantity": {
+                "value": 30,
+                "unit": "min"
+              },
+              "i18n": {
+                "en": "1/2 hour before 08:00"
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:full626347-source-note",
+                  "valueString": "retain the complete authored annotation"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ]
+    },
+    "expectedTime": {
+      "role": "time",
+      "text": "1/2 hour before 08:00",
+      "normalized": "08:00",
+      "relation": "before",
+      "quantity": {
+        "value": 30,
+        "unit": "min"
+      },
+      "i18n": {
+        "en": "1/2 hour before 08:00"
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "targetLocale": "en",
+      "minutes": 30,
+      "relation": "before",
+      "clock": "08:00",
+      "completeSuppliedWording": "1/2 hour before 08:00",
+      "retainedQualifier": null,
+      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    }
+  },
+  {
+    "id": "I04-thai-clock-dot",
+    "finding": "I04",
+    "kind": "inline-condition",
+    "scenario": "measured-time-label",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "ก่อน 8 น.",
+              "normalized": "08:00",
+              "relation": "before",
+              "quantity": {
+                "value": 15,
+                "unit": "min"
+              },
+              "i18n": {
+                "th": "ก่อน 8 น."
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:full626347-source-note",
+                  "valueString": "retain the complete authored annotation"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ]
+    },
+    "expectedTime": {
+      "role": "time",
+      "text": "ก่อน 8 น.",
+      "normalized": "08:00",
+      "relation": "before",
+      "quantity": {
+        "value": 15,
+        "unit": "min"
+      },
+      "i18n": {
+        "th": "ก่อน 8 น."
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "targetLocale": "th",
+      "minutes": 15,
+      "relation": "before",
+      "clock": "08:00",
+      "completeSuppliedWording": null,
+      "retainedQualifier": null,
+      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    }
+  },
+  {
+    "id": "I04-thai-clock-word-control",
+    "finding": "I04",
+    "kind": "inline-condition",
+    "scenario": "measured-time-label",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "ก่อน 8 นาฬิกา",
+              "normalized": "08:00",
+              "relation": "before",
+              "quantity": {
+                "value": 15,
+                "unit": "min"
+              },
+              "i18n": {
+                "th": "ก่อน 8 นาฬิกา"
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:full626347-source-note",
+                  "valueString": "retain the complete authored annotation"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ]
+    },
+    "expectedTime": {
+      "role": "time",
+      "text": "ก่อน 8 นาฬิกา",
+      "normalized": "08:00",
+      "relation": "before",
+      "quantity": {
+        "value": 15,
+        "unit": "min"
+      },
+      "i18n": {
+        "th": "ก่อน 8 นาฬิกา"
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "targetLocale": "th",
+      "minutes": 15,
+      "relation": "before",
+      "clock": "08:00",
+      "completeSuppliedWording": null,
+      "retainedQualifier": null,
+      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    }
+  },
+  {
+    "id": "I04-thai-complete-control",
+    "finding": "I04",
+    "kind": "inline-condition",
+    "scenario": "measured-time-label",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "15 นาทีก่อน 8 น.",
+              "normalized": "08:00",
+              "relation": "before",
+              "quantity": {
+                "value": 15,
+                "unit": "min"
+              },
+              "i18n": {
+                "th": "15 นาทีก่อน 8 น."
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:full626347-source-note",
+                  "valueString": "retain the complete authored annotation"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ]
+    },
+    "expectedTime": {
+      "role": "time",
+      "text": "15 นาทีก่อน 8 น.",
+      "normalized": "08:00",
+      "relation": "before",
+      "quantity": {
+        "value": 15,
+        "unit": "min"
+      },
+      "i18n": {
+        "th": "15 นาทีก่อน 8 น."
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "targetLocale": "th",
+      "minutes": 15,
+      "relation": "before",
+      "clock": "08:00",
+      "completeSuppliedWording": "15 นาทีก่อน 8 น.",
+      "retainedQualifier": null,
+      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    }
+  },
+  {
+    "id": "I05-parenthesized-day-qualifier",
+    "finding": "I05",
+    "kind": "inline-condition",
+    "scenario": "measured-time-label",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "before 08:00 (on dialysis days)",
+              "normalized": "08:00",
+              "relation": "before",
+              "quantity": {
+                "value": 15,
+                "unit": "min"
+              },
+              "i18n": {
+                "en": "before 08:00 (on dialysis days)"
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:full626347-source-note",
+                  "valueString": "retain the complete authored annotation"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ]
+    },
+    "expectedTime": {
+      "role": "time",
+      "text": "before 08:00 (on dialysis days)",
+      "normalized": "08:00",
+      "relation": "before",
+      "quantity": {
+        "value": 15,
+        "unit": "min"
+      },
+      "i18n": {
+        "en": "before 08:00 (on dialysis days)"
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "targetLocale": "en",
+      "minutes": 15,
+      "relation": "before",
+      "clock": "08:00",
+      "completeSuppliedWording": null,
+      "retainedQualifier": "(on dialysis days)",
+      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    }
+  },
+  {
+    "id": "I05-plain-day-qualifier-control",
+    "finding": "I05",
+    "kind": "inline-condition",
+    "scenario": "measured-time-label",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "before 08:00 on dialysis days",
+              "normalized": "08:00",
+              "relation": "before",
+              "quantity": {
+                "value": 15,
+                "unit": "min"
+              },
+              "i18n": {
+                "en": "before 08:00 on dialysis days"
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:full626347-source-note",
+                  "valueString": "retain the complete authored annotation"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ]
+    },
+    "expectedTime": {
+      "role": "time",
+      "text": "before 08:00 on dialysis days",
+      "normalized": "08:00",
+      "relation": "before",
+      "quantity": {
+        "value": 15,
+        "unit": "min"
+      },
+      "i18n": {
+        "en": "before 08:00 on dialysis days"
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "targetLocale": "en",
+      "minutes": 15,
+      "relation": "before",
+      "clock": "08:00",
+      "completeSuppliedWording": null,
+      "retainedQualifier": "on dialysis days",
+      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    }
+  },
+  {
+    "id": "I05-complete-parenthesized-control",
+    "finding": "I05",
+    "kind": "inline-condition",
+    "scenario": "measured-time-label",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "15 minutes before 08:00 (on dialysis days)",
+              "normalized": "08:00",
+              "relation": "before",
+              "quantity": {
+                "value": 15,
+                "unit": "min"
+              },
+              "i18n": {
+                "en": "15 minutes before 08:00 (on dialysis days)"
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:full626347-source-note",
+                  "valueString": "retain the complete authored annotation"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ]
+    },
+    "expectedTime": {
+      "role": "time",
+      "text": "15 minutes before 08:00 (on dialysis days)",
+      "normalized": "08:00",
+      "relation": "before",
+      "quantity": {
+        "value": 15,
+        "unit": "min"
+      },
+      "i18n": {
+        "en": "15 minutes before 08:00 (on dialysis days)"
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "targetLocale": "en",
+      "minutes": 15,
+      "relation": "before",
+      "clock": "08:00",
+      "completeSuppliedWording": "15 minutes before 08:00 (on dialysis days)",
+      "retainedQualifier": "(on dialysis days)",
+      "clinical": "The Call is before 08:00 by the selected number of minutes; any authored day qualifier remains. The tablet schedule remains independent."
+    }
+  },
+  {
+    "id": "I07-qualified-qualitative-condition",
+    "finding": "I07",
+    "kind": "inline-condition",
+    "scenario": "qualified-measurement",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if your blood pressure is low while standing",
+          "condition": {
+            "role": "condition",
+            "text": "low blood pressure",
+            "normalized": "low blood pressure",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP < 90 mmHg"
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:full626347-source-note",
+                "valueString": "retain the complete authored annotation"
+              }
+            ]
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:full626347-source-note",
+              "valueString": "retain the complete authored annotation"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "text": "SBP < 90 mmHg"
+    },
+    "expected": {
+      "conditionBody": "your blood pressure is low while standing",
+      "qualifier": "while standing",
+      "observation": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "valueOccurrences": 1,
+      "clinical": "The full relation wording and independently supplied SBP < 90 mmHg both belong to the conditional Call. A complete existing comparison is represented once."
+    }
+  },
+  {
+    "id": "I07-qualified-comparison-control",
+    "finding": "I07",
+    "kind": "inline-condition",
+    "scenario": "qualified-measurement",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if SBP < 90 mmHg while standing",
+          "condition": {
+            "role": "condition",
+            "text": "low blood pressure",
+            "normalized": "low blood pressure",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP < 90 mmHg"
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:full626347-source-note",
+                "valueString": "retain the complete authored annotation"
+              }
+            ]
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:full626347-source-note",
+              "valueString": "retain the complete authored annotation"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "text": "SBP < 90 mmHg"
+    },
+    "expected": {
+      "conditionBody": "SBP < 90 mmHg while standing",
+      "qualifier": "while standing",
+      "observation": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "valueOccurrences": 1,
+      "clinical": "The full relation wording and independently supplied SBP < 90 mmHg both belong to the conditional Call. A complete existing comparison is represented once."
+    }
+  },
+  {
+    "id": "B06-presence",
+    "finding": "B06",
+    "kind": "inline-condition",
+    "scenario": "prn-presence",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "asNeeded": true,
+      "asNeededFor": [
+        {
+          "text": "you have a headache"
+        }
+      ]
+    },
+    "expected": {
+      "reasonText": "you have a headache",
+      "thaiContains": "ปวดศีรษะ",
+      "thaiAudit": false,
+      "clinical": "Only the complete registered presence phrase may use the stock headache translation; onset remains authored unless the whole onset translation is supplied."
+    }
+  },
+  {
+    "id": "B06-onset",
+    "finding": "B06",
+    "kind": "inline-condition",
+    "scenario": "prn-presence",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "asNeeded": true,
+      "asNeededFor": [
+        {
+          "text": "you develop a headache"
+        }
+      ]
+    },
+    "expected": {
+      "reasonText": "you develop a headache",
+      "thaiContains": "you develop a headache",
+      "thaiAudit": true,
+      "clinical": "Only the complete registered presence phrase may use the stock headache translation; onset remains authored unless the whole onset translation is supplied."
+    }
+  },
+  {
+    "id": "B06-translated-onset",
+    "finding": "B06",
+    "kind": "inline-condition",
+    "scenario": "prn-presence",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "asNeeded": true,
+      "asNeededFor": [
+        {
+          "text": "you develop a headache",
+          "_text": {
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                "extension": [
+                  {
+                    "url": "lang",
+                    "valueCode": "th"
+                  },
+                  {
+                    "url": "content",
+                    "valueString": "เริ่มมีอาการปวดศีรษะ"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expected": {
+      "reasonText": "you develop a headache",
+      "thaiContains": "เริ่มมีอาการปวดศีรษะ",
+      "thaiAudit": false,
+      "clinical": "Only the complete registered presence phrase may use the stock headache translation; onset remains authored unless the whole onset translation is supplied."
+    }
+  },
+  {
+    "id": "B07-spanless-complete-timing",
+    "finding": "B07",
+    "kind": "inline-condition",
+    "scenario": "spanless-condition-time",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if dizziness persists after breakfast",
+          "condition": {
+            "role": "condition",
+            "text": "dizziness",
+            "normalized": "Dizziness",
+            "aspect": "persists",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            }
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:full626347-source-note",
+                "valueString": "retain the complete authored annotation"
+              }
+            ]
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:full626347-source-note",
+              "valueString": "retain the complete authored annotation"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedTiming": {
+      "role": "time",
+      "text": "breakfast",
+      "normalized": "CM",
+      "relation": "after",
+      "i18n": {
+        "en": "breakfast",
+        "th": "อาหารเช้า"
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "retainedEnglish": "dizziness persists after breakfast",
+      "englishBreakfastOccurrences": 1,
+      "clinical": "The complete persistence condition and selected After breakfast Time are stated once, without requiring source offsets."
+    }
+  },
+  {
+    "id": "B07-spanless-independent-timing-control",
+    "finding": "B07",
+    "kind": "inline-condition",
+    "scenario": "spanless-condition-time",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": ""
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if dizziness persists",
+          "condition": {
+            "role": "condition",
+            "text": "dizziness",
+            "normalized": "Dizziness",
+            "aspect": "persists",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            }
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:full626347-source-note",
+                "valueString": "retain the complete authored annotation"
+              }
+            ]
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:full626347-source-note",
+              "valueString": "retain the complete authored annotation"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedTiming": {
+      "role": "time",
+      "text": "breakfast",
+      "normalized": "CM",
+      "relation": "after",
+      "i18n": {
+        "en": "breakfast",
+        "th": "อาหารเช้า"
+      },
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:full626347-source-note",
+          "valueString": "retain the complete authored annotation"
+        }
+      ]
+    },
+    "expected": {
+      "retainedEnglish": "dizziness persists",
+      "englishBreakfastOccurrences": 1,
+      "clinical": "The complete persistence condition and selected After breakfast Time are stated once, without requiring source offsets."
+    }
+  },
+  {
+    "id": "B20-display-translation",
+    "finding": "B20",
+    "kind": "inline-condition",
+    "scenario": "coding-display-translation",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "additionalInstruction": [
+                {
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "21029003",
+                      "display": "30 minutes before bedtime",
+                      "_display": {
+                        "extension": [
+                          {
+                            "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                            "extension": [
+                              {
+                                "url": "lang",
+                                "valueCode": "th"
+                              },
+                              {
+                                "url": "content",
+                                "valueString": "ก่อนนอน 30 นาที"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "extension": [
+                        {
+                          "url": "urn:clinic:full626347-source-note",
+                          "valueString": "retain the complete authored annotation"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "wholeInstruction": {
+        "coding": [
+          {
+            "system": "http://snomed.info/sct",
+            "code": "21029003",
+            "display": "30 minutes before bedtime",
+            "_display": {
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                  "extension": [
+                    {
+                      "url": "lang",
+                      "valueCode": "th"
+                    },
+                    {
+                      "url": "content",
+                      "valueString": "ก่อนนอน 30 นาที"
+                    }
+                  ]
+                }
+              ]
+            },
+            "extension": [
+              {
+                "url": "urn:clinic:full626347-source-note",
+                "valueString": "retain the complete authored annotation"
+              }
+            ]
+          }
+        ]
+      },
+      "thaiContains": "ก่อนนอน 30 นาที",
+      "thaiAudit": false,
+      "clinical": "A selected Coding._display translation covers only that display. Whole-concept translation takes precedence; a longer independent concept text cannot be reduced to the Coding display."
+    }
+  },
+  {
+    "id": "B20-whole-concept-control",
+    "finding": "B20",
+    "kind": "inline-condition",
+    "scenario": "coding-display-translation",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "additionalInstruction": [
+                {
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "21029003",
+                      "display": "30 minutes before bedtime",
+                      "_display": {
+                        "extension": [
+                          {
+                            "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                            "extension": [
+                              {
+                                "url": "lang",
+                                "valueCode": "th"
+                              },
+                              {
+                                "url": "content",
+                                "valueString": "ก่อนนอน 30 นาที"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "extension": [
+                        {
+                          "url": "urn:clinic:full626347-source-note",
+                          "valueString": "retain the complete authored annotation"
+                        }
+                      ]
+                    }
+                  ],
+                  "text": "30 minutes before bedtime",
+                  "_text": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "th"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "ก่อนเข้านอนครึ่งชั่วโมง"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "wholeInstruction": {
+        "coding": [
+          {
+            "system": "http://snomed.info/sct",
+            "code": "21029003",
+            "display": "30 minutes before bedtime",
+            "_display": {
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                  "extension": [
+                    {
+                      "url": "lang",
+                      "valueCode": "th"
+                    },
+                    {
+                      "url": "content",
+                      "valueString": "ก่อนนอน 30 นาที"
+                    }
+                  ]
+                }
+              ]
+            },
+            "extension": [
+              {
+                "url": "urn:clinic:full626347-source-note",
+                "valueString": "retain the complete authored annotation"
+              }
+            ]
+          }
+        ],
+        "text": "30 minutes before bedtime",
+        "_text": {
+          "extension": [
+            {
+              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+              "extension": [
+                {
+                  "url": "lang",
+                  "valueCode": "th"
+                },
+                {
+                  "url": "content",
+                  "valueString": "ก่อนเข้านอนครึ่งชั่วโมง"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "thaiContains": "ก่อนเข้านอนครึ่งชั่วโมง",
+      "thaiAudit": false,
+      "clinical": "A selected Coding._display translation covers only that display. Whole-concept translation takes precedence; a longer independent concept text cannot be reduced to the Coding display."
+    }
+  },
+  {
+    "id": "B20-independent-text-control",
+    "finding": "B20",
+    "kind": "inline-condition",
+    "scenario": "coding-display-translation",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "additionalInstruction": [
+                {
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "21029003",
+                      "display": "30 minutes before bedtime",
+                      "_display": {
+                        "extension": [
+                          {
+                            "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                            "extension": [
+                              {
+                                "url": "lang",
+                                "valueCode": "th"
+                              },
+                              {
+                                "url": "content",
+                                "valueString": "ก่อนนอน 30 นาที"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "extension": [
+                        {
+                          "url": "urn:clinic:full626347-source-note",
+                          "valueString": "retain the complete authored annotation"
+                        }
+                      ]
+                    }
+                  ],
+                  "text": "30 minutes before bedtime on dialysis days"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "wholeInstruction": {
+        "coding": [
+          {
+            "system": "http://snomed.info/sct",
+            "code": "21029003",
+            "display": "30 minutes before bedtime",
+            "_display": {
+              "extension": [
+                {
+                  "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                  "extension": [
+                    {
+                      "url": "lang",
+                      "valueCode": "th"
+                    },
+                    {
+                      "url": "content",
+                      "valueString": "ก่อนนอน 30 นาที"
+                    }
+                  ]
+                }
+              ]
+            },
+            "extension": [
+              {
+                "url": "urn:clinic:full626347-source-note",
+                "valueString": "retain the complete authored annotation"
+              }
+            ]
+          }
+        ],
+        "text": "30 minutes before bedtime on dialysis days"
+      },
+      "thaiContains": "30 minutes before bedtime on dialysis days",
+      "thaiAudit": true,
+      "clinical": "A selected Coding._display translation covers only that display. Whole-concept translation takes precedence; a longer independent concept text cannot be reduced to the Coding display."
+    }
+  }
+] as unknown as N6ReviewFixture[];
+
+const n6ReviewFresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+function n6ReviewInputs(fixture: N6ReviewFixture) {
+  if (fixture.r6) {
+    const wire = n6ReviewFresh(fixture.r6), before = structuredClone(wire);
+    const native = n6ReviewImportCourse(wire), r5 = n6ReviewToR5(wire);
+    expect(wire).toStrictEqual(before);
+    return [native, n6ReviewFresh(r5), n6ReviewFresh(wire)];
+  }
+  const row = n6ReviewFresh(fixture.r5!);
+  if (fixture.graph) {
+    const graph = n6ReviewFresh(fixture.graph), before = structuredClone(graph);
+    (row.extension ??= []).push(n6ReviewBuildGraph(graph)!);
+    expect(graph).toStrictEqual(before);
+  }
+  const before = structuredClone(row), native = n6ReviewImportCourse(row);
+  const projection = n6ReviewProjectCourse(native);
+  expect(row).toStrictEqual(before);
+  return [native, n6ReviewFresh(row), n6ReviewFresh(projection.fhirNext)];
+}
+const n6ReviewQuery = {
+  from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+};
+
+describe("FULL626347 Review selected Time and condition wording", () => {
+  for (const fixture of n6ReviewFixtures) it(fixture.id, () => {
+    const fixtureBefore = structuredClone(fixture);
+    for (const input of n6ReviewInputs(fixture)) {
+      const before = structuredClone(input), course = n6ReviewImportCourse(input);
+      const member = course.stages[0].administrations[0], graph = member.syntax?.instructionGraph;
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const en = n6ReviewFormat(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = n6ReviewFormat(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.scenario === "measured-time-label") {
+        const time = graph?.actions[0].args.find(argument => argument.role === N6ReviewArgumentRole.Time);
+        expect(time).toMatchObject(fixture.expectedTime!);
+        const text = fixture.expected.targetLocale === "th" ? th : en;
+        if (fixture.expected.completeSuppliedWording) {
+          expect(text.split(fixture.expected.completeSuppliedWording)).toHaveLength(2);
+        } else if (fixture.expected.targetLocale === "th") {
+          expect(text).toMatch(/15\s*นาที/u);
+          expect(text).toMatch(/ก่อน\s*(?:0?8(?::00(?::00)?)?\s*(?:น\.|นาฬิกา)?)/u);
+        } else {
+          expect(text).toMatch(/\bbefore\s+08:00\b/iu);
+          expect(text).toMatch(fixture.expected.minutes === 30
+            ? /(?:30\s+minutes?|(?:0\.5|1\s*\/\s*2|half(?:\s+an?)?)\s+hours?)/iu
+            : /15\s+minutes?/iu);
+        }
+        if (fixture.expected.retainedQualifier)
+          expect(text.split(fixture.expected.retainedQualifier)).toHaveLength(2);
+        expect(graph?.actions[0].predicate.lemma).toBe("call");
+      } else if (fixture.scenario === "qualified-measurement") {
+        const condition = graph?.relations?.[0].condition;
+        expect(condition && !("operator" in condition) && condition.measurement)
+          .toMatchObject(fixture.expectedMeasurement!);
+        expect(en).toContain(fixture.expected.conditionBody!);
+        for (const text of [en, th]) {
+          expect(text).toContain(fixture.expected.qualifier!);
+          expect(text).toMatch(/\bSBP\s*<\s*90\s*mmHg\b/iu);
+          expect(text.match(/\b90\b/gu)).toHaveLength(1);
+        }
+      } else if (fixture.scenario === "prn-presence") {
+        expect(member.asNeeded).toBe(true);
+        expect(member.syntax?.prn?.reason?.text).toBe(fixture.expected.reasonText);
+        expect(th).toContain(fixture.expected.thaiContains!);
+        expect(n6ReviewUntranslated(input, "th")).toBe(fixture.expected.thaiAudit);
+        if (fixture.id === "B06-presence") expect(th).not.toContain("you have a headache");
+        if (fixture.id === "B06-onset") expect(th).toContain("you develop a headache");
+      } else if (fixture.scenario === "spanless-condition-time") {
+        const relation = graph?.relations?.[0];
+        expect(relation?.conditionTiming).toMatchObject(fixture.expectedTiming!);
+        expect(relation?.conditionTiming?.span).toBeUndefined();
+        expect(relation?.span).toBeUndefined();
+        expect(en.toLowerCase()).toContain(fixture.expected.retainedEnglish!);
+        expect(en.match(/\bbreakfast\b/giu)).toHaveLength(1);
+      } else if (fixture.scenario === "coding-display-translation") {
+        expect(th).toContain(fixture.expected.thaiContains!);
+        expect(n6ReviewUntranslated(input, "th")).toBe(fixture.expected.thaiAudit);
+        if (fixture.id === "B20-display-translation") expect(th).not.toContain("30 minutes before bedtime");
+        if (fixture.id === "B20-whole-concept-control") expect(th).not.toContain("ก่อนนอน 30 นาที");
+      }
+      if (fixture.scenario !== "prn-presence") {
+        expect(n6ReviewDue(input, n6ReviewQuery)).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(n6ReviewTotal({ dosage: input, ...n6ReviewQuery, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(fixture).toStrictEqual(fixtureBefore);
   });
 });

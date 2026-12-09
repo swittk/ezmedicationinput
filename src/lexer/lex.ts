@@ -3,7 +3,7 @@ import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
-  parseClockToken, parseClockAt, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
+  parseClockToken, parseClockAt, attachedNumberUnitAt, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
   INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS, doseRangeNumberAt } from "../hpsg/lexical-classes";
 import { directDoseUnitAfter, doseNumberValue, medicationAmountAt, normalizeClinicalDoseUnit,
@@ -17,7 +17,7 @@ import { eventTimingExpressionAt } from "../event-timing-expression";
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
 const TYPOGRAPHIC_APOSTROPHES = /[‘’ʼ]/gu;
 // An optional partitive/article can precede the longest declared compound unit.
-const ADJACENT_DOSE_UNIT_TOKEN_LIMIT = 2 + COMPOUND_DOSE_UNITS.reduce((longest, unit) =>
+const ADJACENT_DOSE_UNIT_TOKEN_LIMIT = 2 + lexicalVocabulary.compoundDoseUnits.reduce((longest, unit) =>
   Math.max(longest, 2, ...(unit.tailSequences ?? []).map(tail => tail.length + 1)), 1);
 
 const COMPACT_DISCRETE_UNITS_PATTERN = new RegExp(lexicalVocabulary.compactLexicalFeatures.discreteUnits, "i");
@@ -1094,7 +1094,7 @@ function tryTimeLikeToken(
   };
 }
 
-function pushTextToken(output: LexToken[], surface: SurfaceToken, input: string): void {
+export function pushTextToken(output: LexToken[], surface: SurfaceToken, input: string): void {
   // A slash attached to its right daughter is the same separator as a spaced
   // slash. Reuse ordinary compact-token expansion for the remaining term.
   if (surface.original.startsWith("/") && surface.original.length > 1 &&

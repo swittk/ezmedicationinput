@@ -1273,9 +1273,84 @@ describe("FULL625815 clock-only withholding target", () => {
           dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day
         })).toStrictEqual({ totalUnits: dizzy ? 2 : 4, unit: "tab", quantityKind: "scheduled" });
       }
-      for (const locale of ["en", "th"] as const)
-        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).not.toBe("");
+        if (locale === "en") {
+          expect(text.startsWith("Take 1 tablet orally at 8:00 am.")).toBe(true);
+          expect(text).toContain(row.source.includes("in the evening")
+            ? "If dizzy, do not take it in the evening at 8 PM"
+            : "If dizzy, do not take it at 8 PM");
+          expect(text).toContain("Take 1 tablet orally at 8:00 pm unless dizziness");
+        } else {
+          expect(text.startsWith("รับประทานครั้งละ 1 เม็ด เวลา 08:00.")).toBe(true);
+          expect(text).toMatch(/ถ้าเวียนศีรษะห้ามรับประทาน[^.;]*20:00/);
+          expect(text).toContain("รับประทานครั้งละ 1 เม็ด เวลา 20:00 เว้นแต่ เวียนศีรษะ");
+        }
+      }
       expect(input).toStrictEqual(before);
+    }
+  });
+});
+
+
+describe("FULL626347 elapsed procedure clock ownership", () => {
+  it("I06 retains every relative rinse clock without converting it to an absolute administration time", () => {
+    const rows = [
+      { source: "Rinse 10 mL for 30 seconds twice daily before 8 am and before 8 pm",
+        times: ["08:00:00", "20:00:00"], text: ["8 am", "8 pm"] },
+      { source: "Rinse 10 mL for 30 seconds twice daily before 8 am",
+        times: ["08:00:00"], text: ["8 am"] }
+    ];
+    for (const row of rows) {
+      const parsed = parseSig(row.source), original = structuredClone(parsed);
+      expect(parsed.warnings).toStrictEqual([]);
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        const member = course.stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+        const actions = member.syntax?.instructionGraph?.actions;
+        expect(actions).toHaveLength(1);
+        expect(actions?.[0].predicate.lemma).toBe("rinse");
+        const args = actions![0].args;
+        expect(args.filter(argument => argument.role === AdviceArgumentRole.Duration))
+          .toMatchObject([{ text: "for 30 seconds", relation: AdviceRelation.For, quantity: { value: 30, unit: "s" } }]);
+        const times = args.filter(argument => argument.role === AdviceArgumentRole.Time);
+        expect(times.map(argument => ({ text: argument.text, normalized: argument.normalized, relation: argument.relation })))
+          .toStrictEqual(row.times.map((normalized, index) => ({ text: row.text[index], normalized, relation: AdviceRelation.Before })));
+        for (const time of times) {
+          expect(time.span).toBeDefined();
+          expect(row.source.slice(time.span!.start, time.span!.end)).toBe(time.text);
+        }
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).toContain("Rinse 10 mL for 30 seconds");
+        expect(en).toContain("twice daily");
+        expect(th).toContain("30 วินาที");
+        expect(th).toContain("วันละ 2 ครั้ง");
+        for (const time of row.times) {
+          expect(en).toContain("before " + time);
+          expect(th.replace(/\s+/g, "")).toContain("ก่อน" + time);
+        }
+        const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", limit: 4, frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+        const expected = ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+          "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"];
+        expect(nextDueDoses(input, options)).toStrictEqual(expected);
+        const detailed = nextDueDosesDetailed(input, options);
+        expect(detailed.map(dose => dose.time)).toStrictEqual(expected);
+        for (const dose of detailed)
+          expect(dose.administration.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toStrictEqual({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
+        expect(course.instruction).toBe(row.source);
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(original);
     }
   });
 });

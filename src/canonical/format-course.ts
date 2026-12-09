@@ -173,10 +173,8 @@ export function unevaluatedExpressionText(
   locale?: string
 ): string {
   const detail = expression.expression ?? expression.reference ??
-    (expression.description !== undefined
-      ? getPrimitiveTranslation((expression as CanonicalExpression & { _description?: FhirR6PrimitiveElement })._description, locale) ??
-        expression.description
-      : expression.name);
+    getPrimitiveTranslation((expression as CanonicalExpression & { _description?: FhirR6PrimitiveElement })._description, locale) ??
+    expression.description ?? expression.name;
   return (words ?? resolveCourseLanguage()).expression(kind, detail);
 }
 /** Preserve temporal units exactly. Locale rules own wording; calendar

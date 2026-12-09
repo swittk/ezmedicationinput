@@ -132,6 +132,12 @@ describe("complete clinical owners after measured and selected nominals", () => 
           if ((index ? 60 : 30) === held) {
             expect(option).toMatch(dizziness);
             expect(option).toMatch(locale === "en" ? /\b(?:unless|hold|omit|skip)\b|only if\s+not/iu : /เว้นแต่|งด|ห้าม|เฉพาะเมื่อไม่/u);
+            expect(option).toMatch(locale === "en"
+              ? /\b(?:(?:hold|omit|skip)\b[^.;\n]*\b(?:if|when)\b|(?:take|use)\b[^.;\n]*(?:\bunless\b|only if\s+not))[^.;\n]*\bdizz(?:y|iness)\b/iu
+              : /(?:(?:งด|ห้าม|อย่า|ไม่)รับประทาน[^.;\n]*(?:ถ้า|หาก|เมื่อ)|รับประทาน[^.;\n]*(?:เว้นแต่|เฉพาะเมื่อไม่))[^.;\n]*เวียนศีรษะ/u);
+            expect(option).not.toMatch(locale === "en"
+              ? /\b(?:hold|omit|skip)\b[^.;\n]*\bunless\b[^.;\n]*\bdizz(?:y|iness)\b/iu
+              : /(?:งด|ห้าม|อย่า|ไม่)รับประทาน[^.;\n]*เว้นแต่[^.;\n]*เวียนศีรษะ/u);
           } else expect(option).not.toMatch(dizziness);
         }
       }

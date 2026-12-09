@@ -202,6 +202,7 @@ it.each(["native", "r5", "r6"] as const)(
       const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
       const en = formatSig(single, "long", { locale: "en", realizationMode: "normalized" });
       expect(en.toLowerCase()).toContain("call the clinic");
+      expect(en.match(/\bcall\b/giu)).toHaveLength(1);
       const guard = "(?:if|when)[^.;]*(?:systolic\\s+(?:BP|blood pressure)|SBP)[^.;]*(?:over|above|>)[^.;]*100";
       expect(en).toMatch(new RegExp("(?:" + guard + "[^.;]*call the clinic|call the clinic[^.;]*" + guard + ")", "iu"));
       expect(en.toLowerCase()).toContain("swallow whole");

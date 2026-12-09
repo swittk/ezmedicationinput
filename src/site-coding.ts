@@ -315,7 +315,7 @@ function applySiteDefinition(
     // remains its own annotation and cannot become the complete nominal.
     // Only the supplied label's registered wording provider may realize its
     // inherited side. A missing capability retains the complete label.
-    const wholeI18n = suppliedI18n && selectedText !== definition.text
+    const wholeI18n = suppliedI18n
       ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => {
         const adapter = getInstructionActionLocaleAdapter(locale);
         const registered = adapter.locale === (baseLanguageTag(locale) ?? locale.toLowerCase());

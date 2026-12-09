@@ -87,7 +87,7 @@ export function resolveWholePrnSymptom(
   if (!definition) {
     // Identifying a finding does not make an onset qualifier presence wording.
     const lexicon = medicationConditionLexicalFeatures(inferMedicationLocale(text, "en"));
-    const stateText = normalizeMedicationConditionStateText(text, lexicon);
+    const stateText = normalizeMedicationConditionStateText(text, lexicon, true);
     if (stateText !== text && medicationConditionStateWordingCovered(text, stateText, lexicon))
       definition = lookup(stateText);
   }

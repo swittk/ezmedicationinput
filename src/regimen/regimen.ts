@@ -742,22 +742,43 @@ export function scopeSequentialPhaseSemantics(
         const projection = states[index]?.eventAlternativeProjection, schedule = schedules[position];
         const first = prior.findIndex(member =>
           states[member]?.eventAlternativeProjection?.alternativeIndex === projection?.alternativeIndex);
-        if (first === position) projectedAlternativeCount++;
+        if (projection?.alternativeIndex !== undefined && first === position) projectedAlternativeCount++;
         const sibling = schedules[first];
         return projection !== undefined && projection.source === projectedSource.source &&
           projection.alternativeCount === projectedSource.alternativeCount &&
-          projection.alternativeIndex !== undefined && projection.alternativeIndex >= 0 &&
-          projection.alternativeIndex < projectedSource.alternativeCount &&
-          schedule !== undefined && !schedule.eventAlternatives?.length && !schedule.timeOfDay?.length &&
+          (projection.alternativeIndex === undefined ||
+            projection.alternativeIndex >= 0 && projection.alternativeIndex < projectedSource.alternativeCount) &&
+          schedule !== undefined && !schedule.eventAlternatives?.length &&
+          (projection.alternativeIndex === undefined || !schedule.timeOfDay?.length) &&
           schedule.offset === sibling?.offset && schedule.offsetMin === sibling?.offsetMin &&
           schedule.offsetMax === sibling?.offsetMax;
       }) && projectedAlternativeCount === projectedSource.alternativeCount);
+    // The unindexed daughters are concurrent positions, not another choice.
+    // Keep only their current anchors; the source identity never restores old timing.
+    const independentIndex = completeProjectedChoice ? prior.findIndex(member =>
+      states[member]?.eventAlternativeProjection?.alternativeIndex === undefined) : -1;
+    const independent = independentIndex < 0 ? undefined : schedules[independentIndex];
+    let independentWhen = independent?.when, independentTimes = independent?.timeOfDay;
+    if (independent) for (let position = independentIndex + 1; position < prior.length; position++) {
+      if (states[prior[position]]?.eventAlternativeProjection?.alternativeIndex !== undefined) continue;
+      const schedule = schedules[position]!;
+      if (schedule.when?.length) {
+        if (independentWhen === independent.when) independentWhen = independent.when ? [...independent.when] : [];
+        for (const event of schedule.when) if (independentWhen!.indexOf(event) < 0) independentWhen!.push(event);
+      }
+      if (schedule.timeOfDay?.length) {
+        if (independentTimes === independent.timeOfDay) independentTimes = independent.timeOfDay ? [...independent.timeOfDay] : [];
+        for (const clock of schedule.timeOfDay) if (independentTimes!.indexOf(clock) < 0) independentTimes!.push(clock);
+      }
+    }
     // A recurring event and its offset form one donated anchor in both
     // explicit timing references and ordinary sequential ellipsis.
-    const recurringAnchors = completeProjectedChoice ? undefined
-      : shared?.when?.filter(event => event !== SequenceEventTiming.Immediate);
+    const recurringAnchors = (completeProjectedChoice ? independentWhen : shared?.when)
+      ?.filter(event => event !== SequenceEventTiming.Immediate);
+    const donorTimes = completeProjectedChoice ? independentTimes : shared?.timeOfDay;
+    const eventDonor = completeProjectedChoice ? independent : shared;
     const eventTiming = recurringAnchors?.length ? { when: recurringAnchors,
-      offset: shared?.offset, offsetMin: shared?.offsetMin, offsetMax: shared?.offsetMax } : undefined;
+      offset: eventDonor?.offset, offsetMin: eventDonor?.offsetMin, offsetMax: eventDonor?.offsetMax } : undefined;
     const eventAlternatives = completeProjectedChoice
       ? Array.from({ length: projectedSource!.alternativeCount }, (_, alternativeIndex) => {
         const index = prior.find(member =>
@@ -792,7 +813,7 @@ export function scopeSequentialPhaseSemantics(
         alternative.offsetMin === eventAlternatives?.[index].offsetMin &&
         alternative.offsetMax === eventAlternatives?.[index].offsetMax) ?? true)) &&
       (completeProjectedChoice || sameSet(schedule?.when, shared?.when)) &&
-      sameSet(schedule?.timeOfDay, shared?.timeOfDay) &&
+      (completeProjectedChoice || sameSet(schedule?.timeOfDay, shared?.timeOfDay)) &&
       equalStructuredValues(schedule?.clockWindow, shared?.clockWindow) &&
       equalStructuredValues(schedule?.eventWindow, shared?.eventWindow) &&
       equalStructuredValues(schedule?.activityTiming, shared?.activityTiming) &&
@@ -883,7 +904,7 @@ export function scopeSequentialPhaseSemantics(
       // A local cadence owns compatibility of the complete recurring anchor set.
       // Both the timing anaphor and ordinary ellipsis use the same decision
       // before copying clocks or events and their offsets.
-      const donorAnchorCount = (shared?.timeOfDay?.length ?? 0) + (recurringAnchors?.length ?? 0) + alternativeAnchorCount;
+      const donorAnchorCount = (donorTimes?.length ?? 0) + (recurringAnchors?.length ?? 0) + alternativeAnchorCount;
       const calendarPeriod = schedule?.period ?? 1;
       const singleCalendarAnchor = donorAnchorCount === 1 &&
         Number.isInteger(calendarPeriod) && calendarPeriod > 0 &&
@@ -916,8 +937,8 @@ export function scopeSequentialPhaseSemantics(
         const hasLocalAnchor = Boolean(schedule.clockWindow || schedule.eventWindow || schedule.activityTiming?.length ||
           schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length);
         const anchors = !hasLocalAnchor && matchesSuccessorCadence &&
-          (eventTiming || shared?.timeOfDay?.length || eventAlternatives?.length)
-          ? { ...eventTiming, timeOfDay: shared?.timeOfDay, eventAlternatives } : undefined;
+          (eventTiming || donorTimes?.length || eventAlternatives?.length)
+          ? { ...eventTiming, timeOfDay: donorTimes, eventAlternatives } : undefined;
         // Only an explicit reference or licensed onset-only continuation
         // inherits cadence/windows. Ordinary ellipsis retains its local cadence.
         const recurrence: Partial<CanonicalScheduleExpr> | undefined = inheritsReference ? {

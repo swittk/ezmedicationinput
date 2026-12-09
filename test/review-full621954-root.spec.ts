@@ -2713,6 +2713,7 @@ describe("FULL621954 complete clinical preview oracles", () => {
       const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
       const text = formatSig(single, "long", { locale: "en", realizationMode: "normalized" });
       const guard = "(?:if|when)[^.;]*(?:systolic\\s+(?:BP|blood pressure)|SBP)[^.;]*(?:over|above|>)[^.;]*(?<![\\d.])100(?!\\d|\\.\\d)";
+      expect(text.match(/\bcall\b/giu)).toHaveLength(1);
       expect(text).toMatch(new RegExp("(?:" + guard + "[^.;]*call the clinic|call the clinic[^.;]*" + guard + ")", "iu"));
     }
     expect(input).toStrictEqual(saved);
@@ -2789,6 +2790,7 @@ describe("FULL622901 complete affirmative SBP call guards", () => {
     for (const member of members) {
       const text = formatSig({ kind: "course", stages: [{ administrations: [member] }] }, "long",
         { locale: "en", realizationMode: "normalized" });
+      expect(text.match(/\bcall\b/giu)).toHaveLength(1);
       expect(text).toMatch(new RegExp("(?:" + guard + "[^.;]*\\bcall the clinic\\b|\\bcall the clinic\\b[^.;]*" + guard + ")", "iu"));
     }
     expect(input).toStrictEqual(saved);

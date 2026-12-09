@@ -1,7 +1,7 @@
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
 
 
-import { ROUTE_TEXT, EVENT_TIMING_TOKENS, findPrnReasonDefinitionByCoding } from "../../maps";
+import { ROUTE_TEXT, findPrnReasonDefinitionByCoding } from "../../maps";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
 import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
@@ -22,7 +22,7 @@ import { getPrimitiveTranslation } from "../../fhir-translations";
 import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, localizedTemporalInstruction } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
-import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
+import { localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteTextWithInheritedLaterality, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
@@ -864,9 +864,10 @@ function formatSite(
   clause: CanonicalSigClause,
   grammar: RouteGrammar,
   directObject = false,
-  words: CourseLanguage = ENGLISH_COURSE, locale = "en", explicitPair = false
+  words: CourseLanguage = ENGLISH_COURSE, locale = "en", explicitPair = false,
+  wordingLocale = locale
 ): RenderedBodySite | undefined {
-  const translated = localizedValue(clause.site?.i18n, locale);
+  const translated = localizedValue(clause.site?.i18n, wordingLocale);
   const authored = clause.site?.text?.trim();
   let text = (translated ?? authored)?.trim();
   if (translated && authored && translated !== authored) {
@@ -1297,7 +1298,6 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
   let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
-  let qualifierPositions: EventTiming[] | undefined;
   let independentTemporalInstructions: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   if (options?.realizationMode !== "roundtrip") for (const instruction of clause.additionalInstructions ?? []) {
     const temporal = localizedTemporalInstruction(instruction, adviceLocale);
@@ -1307,13 +1307,6 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     }
     if (temporal && hasCanonicalAdministration) {
       (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
-      // The selected Time concept owns its complete provider wording. Omit
-      // only an identical unshifted schedule position, never arbitrary prose.
-      const concept = getMedicationInstructionConcept(instruction.coding!.code!, instruction.coding!.system);
-      const position = concept && EVENT_TIMING_TOKENS[concept.code];
-      if (position && (schedule.when?.indexOf(position) ?? -1) >= 0 &&
-          schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
-        (qualifierPositions ??= []).push(position);
       continue;
     }
     if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
@@ -1335,7 +1328,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
   );
   const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale,
-    Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options));
+    Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options),
+    resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n));
   const sitePart = renderedSite?.text;
   const roundTrip = options?.realizationMode === "roundtrip";
   const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
@@ -1382,14 +1376,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       describeFrequency(schedule, words) ??
       standaloneOccurrenceCount ??
       describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
-    let eventSchedule = schedule;
-    if (qualifierPositions) {
-      const when: EventTiming[] = [];
-      for (const event of schedule.when ?? [])
-        if (qualifierPositions.indexOf(event) < 0) when.push(event);
-      eventSchedule = { ...schedule, when };
-    }
-    const eventParts = alternateEventCadence ? [] : collectWhenPhrases(eventSchedule, options);
+    const eventParts = alternateEventCadence ? [] : collectLocalizedWhenPhrases(
+      timingEventPreviewSchedule(schedule), EN_TIMING_GRAMMAR, options, temporalQualifiers);
     timingText = schedule.timingTextIsLiteral ? schedule.timingText
       : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
     const eventWindowPart = describeEventWindowEnglish(schedule, words);

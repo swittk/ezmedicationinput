@@ -1348,6 +1348,11 @@ describe("FULL624627 clinical offset, denominator and wording boundaries", () =>
         expect(member.asNeeded).not.toBe(true);
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).not.toMatch(new RegExp(
+          "(?:^|[.;\\n])\\s*Take\\b(?:(?!\\b(?:not|unless)\\b)[^.;\\n])*\\b(?:if|when)\\b[^.;\\n]*" + expected.english, "iu"));
+        expect(en).not.toMatch(new RegExp(
+          "(?:^|[.;\\n])\\s*(?:If|When)\\b[^.;\\n]*" + expected.english +
+          "(?:(?!\\b(?:not|unless)\\b)[^.;\\n])*\\bTake\\b", "iu"));
         expect(en.toLowerCase()).toContain(expected.english); expect(th).toContain(expected.thai);
         expect(en).toMatch(new RegExp("(?:unless|do not[^.]*if)[^.]*" + expected.english, "iu"));
         expect(th).toMatch(new RegExp("(?:เว้นแต่|ห้าม[^.]*ถ้า|ห้าม[^.]*หาก)[^.]*" + expected.thai, "u"));
@@ -1884,6 +1889,111 @@ describe("FULL6254296665 hold, continuation and qualified timing ownership", () 
             .toStrictEqual({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
         }
         expect(course.instruction).toBe(fixture.source);
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(original);
+    }
+  });
+});
+
+
+describe("FULL626347 complete continuation and fractional reference", () => {
+  it("I08 retains the independent bedtime dose alongside the original breakfast choices after a selective hold", () => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast at bedtime for 7 days; hold the before-breakfast dose if dizzy; then take 2 tablets at the same times for 7 days.";
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    expect(parsed.warnings).toStrictEqual([]);
+    for (const input of q589Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages.map(stage => stage.administrations.length)).toStrictEqual([3, 3]);
+      const first = course.stages[0].administrations, next = course.stages[1].administrations;
+      expect(first.map(member => member.schedule?.recurrence?.anchors)).toStrictEqual([["HS"], ["ACM"], ["PCM"]]);
+      expect(next.map(member => member.schedule?.recurrence?.anchors)).toStrictEqual([["HS"], ["ACM"], ["PCM"]]);
+      expect(next.map(member => member.schedule?.recurrence?.offset)).toStrictEqual([undefined, 30, 60]);
+      expect(next.map(member => member.schedule?.recurrence?.courseLength?.value)).toStrictEqual([7, 7, 7]);
+      expect(next.map(member => member.amounts?.[0].quantity?.value)).toStrictEqual([2, 2, 2]);
+      expect(first[0].choice).toBeUndefined();
+      expect(next[0].choice).toBeUndefined();
+      expect(next.slice(1).map(member => member.choice)).toStrictEqual(first.slice(1).map(member => member.choice));
+      expect(first[1].choice).toBeDefined();
+      expect(first[2].choice).toBeDefined();
+      expect(first[1].choice!.groupId).toBe(first[2].choice!.groupId);
+      expect(first[1].choice!.branchId).not.toBe(first[2].choice!.branchId);
+      expect(first[0].predicate).toBeUndefined();
+      expect(first[1].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
+      expect(first[2].predicate).toBeUndefined();
+      for (const [branch, member] of first.slice(1).entries()) {
+        const choice = member.choice!, breakfast = branch ? "09:00" : "07:30";
+        const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-08T00:00:00Z",
+          timeZone: "UTC", limit: 4, eventClock: { CM: "08:00", HS: "22:00" },
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const expected = ["08", "09"].flatMap(day =>
+          [breakfast, "22:00"].map(clock => "2027-01-" + day + "T" + clock + ":00+00:00"));
+        expect(nextDueDoses(input, options)).toStrictEqual(expected);
+        expect(nextDueDosesDetailed(input, options).map(dose => ({
+          time: dose.time, amount: dose.administration.amounts?.[0].quantity?.value,
+          choice: dose.administration.choice
+        }))).toStrictEqual(expected.map((time, index) => ({ time, amount: 2, choice: index % 2 ? next[0].choice : choice })));
+        for (const dizzy of [false, true]) {
+          const phaseOne = { ...options, from: "2027-01-01T00:00:00Z",
+            evaluateCondition: (condition: Parameters<typeof q589Evaluate>[0]) => q589Evaluate(condition, { dizzy }) };
+          const clocks = !branch && dizzy ? ["22:00"] : [breakfast, "22:00"];
+          const dayOne = clocks.map(clock => "2027-01-01T" + clock + ":00+00:00");
+          expect(nextDueDoses(input, phaseOne).filter(time => time.startsWith("2027-01-01T"))).toStrictEqual(dayOne);
+          expect(nextDueDosesDetailed(input, phaseOne).filter(dose => dose.time.startsWith("2027-01-01T"))
+            .map(dose => ({ time: dose.time, amount: dose.administration.amounts?.[0].quantity?.value })))
+            .toStrictEqual(dayOne.map(time => ({ time, amount: 1 })));
+          expect(calculateTotalUnits({ dosage: input, ...phaseOne, durationValue: 1, durationUnit: "d" }))
+            .toStrictEqual({ totalUnits: clocks.length, unit: "tab", quantityKind: "scheduled" });
+        }
+        expect(calculateTotalUnits({ dosage: input, ...options, from: "2027-01-01T00:00:00Z",
+          durationValue: 14, durationUnit: "d",
+          evaluateCondition: (condition: Parameters<typeof q589Evaluate>[0]) => q589Evaluate(condition, { dizzy: false }) }))
+          .toStrictEqual({ totalUnits: 42, unit: "tab", quantityKind: "scheduled" });
+      }
+      expect(course.instruction).toBe(source);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+
+  it("B03 retains the complete fractional range through an of-unit complement", () => {
+    const rows = [
+      { source: "Reinsert the ring breakfast with juice minus a quarter to 0.5 of an hour",
+        quantity: { range: { low: 0.25, high: 0.5 }, unit: "h" } },
+      { source: "Reinsert the ring breakfast with juice minus a quarter to half an hour",
+        quantity: { range: { low: 0.25, high: 0.5 }, unit: "h" } },
+      { source: "Reinsert the ring breakfast with juice minus 0.5 of an hour",
+        quantity: { value: 0.5, unit: "h" } }
+    ];
+    for (const row of rows) {
+      const parsed = parseSig(row.source), original = structuredClone(parsed);
+      expect(parsed.warnings).toStrictEqual([]);
+      for (const input of q589Views(parsed)) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        const member = course.stages[0].administrations[0], actions = member.syntax?.instructionGraph?.actions;
+        expect(actions).toHaveLength(1);
+        expect(actions![0].predicate.lemma).toBe("reinsert");
+        const objects = actions![0].args.filter(argument => argument.role === AdviceArgumentRole.Object);
+        expect(objects).toHaveLength(1);
+        expect(objects[0].text).toBe("the ring");
+        const times = actions![0].args.filter(argument => argument.role === AdviceArgumentRole.Time);
+        expect(times).toHaveLength(1);
+        expect(times[0]).toMatchObject({ relation: AdviceRelation.Before, normalized: "CM" });
+        expect({ value: times[0].quantity?.value, range: times[0].quantity?.range, unit: times[0].quantity?.unit })
+          .toStrictEqual({ value: undefined, range: undefined, ...row.quantity });
+        expect(times[0].text).toBe(row.source.slice(row.source.indexOf("breakfast")));
+        expect(times[0].span).toBeDefined();
+        expect(row.source.slice(times[0].span!.start, times[0].span!.end)).toBe(times[0].text);
+        expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+        expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+        expect(member.amounts).toBeUndefined();
+        for (const locale of ["en", "th"] as const)
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(row.source + ".");
+        expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", limit: 4 })).toStrictEqual([]);
+        expect(course.instruction).toBe(row.source);
         expect(input).toStrictEqual(before);
       }
       expect(parsed).toStrictEqual(original);

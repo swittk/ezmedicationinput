@@ -150,6 +150,16 @@ describe("registered condition wording preserves the selected symptom", () => {
       expect(members[0].asNeeded).not.toBe(true);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).not.toMatch(new RegExp(
+        "(?:^|[.;\\n])\\s*Take\\b(?:(?!\\b(?:not|unless)\\b)[^.;\\n])*\\b(?:if|when)\\b[^.;\\n]*" + english, "iu"));
+      expect(en).not.toMatch(new RegExp(
+        "(?:^|[.;\\n])\\s*(?:If|When)\\b[^.;\\n]*" + english +
+        "(?:(?!\\b(?:not|unless)\\b)[^.;\\n])*\\bTake\\b", "iu"));
+      expect(th).not.toMatch(new RegExp(
+        "(?:^|[.;\\n])\\s*รับประทาน(?:(?!ห้าม|อย่า|งด|ไม่|เว้นแต่)[^.;\\n])*(?:ถ้า|หาก)\\s*(?:มี(?:อาการ)?\\s*)?" + thai, "u"));
+      expect(th).not.toMatch(new RegExp(
+        "(?:^|[.;\\n])\\s*(?:ถ้า|หาก)\\s*(?:มี(?:อาการ)?\\s*)?" + thai +
+        "(?:(?!ห้าม|อย่า|งด|ไม่|เว้นแต่)[^.;\\n])*รับประทาน", "u"));
       // The positive daily administration remains present beside its withholding condition.
       expect(en).toMatch(/(?:^|[.;\n])\s*Take\s+(?:1|one)\s+tablet\b[^.;\n]*\b(?:daily|once (?:a|per) day|every day)\b/i);
       expect(th).toMatch(/(?:^|[.;\n])\s*รับประทาน(?:ยา)?\s*(?:ครั้งละ\s*)?(?:1|หนึ่ง)\s*เม็ด[^.;\n]*(?:วันละ\s*(?:(?:1|หนึ่ง)\s*)?ครั้ง|ทุกวัน)/u);

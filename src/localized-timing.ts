@@ -1,4 +1,6 @@
 import { CanonicalAdditionalInstructionExpr, CanonicalScheduleExpr, EventTiming, FhirPeriodUnit } from "./types";
+import { EVENT_TIMING_TOKENS } from "./maps";
+import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
   getMealTimingGroup,
   inferDailyOccurrenceCount,
@@ -106,9 +108,23 @@ function applyLocalizedEventOffset(
 export function collectLocalizedWhenPhrases(
   schedule: CanonicalScheduleExpr | undefined,
   grammar: LocalizedTimingGrammar,
-  options?: TimingSummaryOptions
+  options?: TimingSummaryOptions,
+  inlineQualifiers?: ReadonlyMap<CanonicalAdditionalInstructionExpr, string>
 ): string[] {
-  const filtered = filterLocalizedWhenEvents(schedule);
+  // The caller has already resolved Timing.code into effective event positions.
+  // A complete inline Time owns only the same unshifted typed position.
+  let eventSchedule = schedule;
+  if (inlineQualifiers?.size && schedule?.when?.length &&
+      schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined) {
+    const covered = new Set<EventTiming>();
+    for (const instruction of inlineQualifiers.keys()) {
+      const concept = getMedicationInstructionConcept(instruction.coding!.code!, instruction.coding!.system);
+      const position = concept && EVENT_TIMING_TOKENS[concept.code];
+      if (position) covered.add(position);
+    }
+    if (covered.size) eventSchedule = { ...schedule, when: schedule.when.filter(event => !covered.has(event)) };
+  }
+  const filtered = filterLocalizedWhenEvents(eventSchedule);
   if (!filtered.length) {
     return filtered;
   }

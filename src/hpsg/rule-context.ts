@@ -286,7 +286,9 @@ export function administrationWindowTemplateAt(
   context: QuantityLexicalContext, start: number, use: "instruction" | "activity" | "offset"
 ): typeof ADMINISTRATION_WINDOW_INSTRUCTIONS[number] | undefined {
   if (!quantityTokenAvailable(context, start)) return undefined;
-  const candidates = ADMINISTRATION_WINDOWS_BY_FIRST.get(normalizeTokenLower(context.tokens[start]));
+  const head = context.tokens[start];
+  const candidates = head.canonical === undefined ? undefined
+    : ADMINISTRATION_WINDOWS_BY_FIRST.get(normalizeTokenLower(head));
   if (!candidates) return undefined;
   const limit = context.limit ?? context.tokens.length;
   candidate: for (const definition of candidates) {
@@ -295,7 +297,7 @@ export function administrationWindowTemplateAt(
         start + definition.parts.length > limit) continue;
     for (let offset = 1; offset < definition.parts.length; offset++) {
       const token = context.tokens[start + offset];
-      if (!token || context.state?.consumed.has(token.index) ||
+      if (!token || token.canonical === undefined || context.state?.consumed.has(token.index) ||
           normalizeTokenLower(token) !== definition.parts[offset]) continue candidate;
     }
     return definition;

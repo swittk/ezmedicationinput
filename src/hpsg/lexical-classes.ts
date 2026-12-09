@@ -1337,6 +1337,12 @@ function clinicalDurationUnitComplementBoundary(
   return index;
 }
 
+/** A fractional value or selected fraction noun owns its unit complement. */
+function fractionalDurationUnitComplement(value: number, token?: LexToken): boolean {
+  return value > 0 && (value < 1 || token !== undefined &&
+    DOSE_FRACTION_DENOMINATOR_WORDS.has(normalizeTokenLower(token)));
+}
+
 /** One elapsed-duration daughter shared by infusion amounts and dose-limit periods. */
 export function clinicalDurationAt(
   context: QuantityLexicalContext, start: number, allowRange = false,
@@ -1352,7 +1358,7 @@ export function clinicalDurationAt(
   if (ranged) {
     let unitIndex = ranged.numericIndex + 1;
     // The upper fractional endpoint selects the same unit complement as a scalar.
-    if (DOSE_FRACTION_DENOMINATOR_WORDS.has(normalizeTokenLower(context.tokens[ranged.numericIndex]))) {
+    if (fractionalDurationUnitComplement(ranged.range.high, context.tokens[ranged.numericIndex])) {
       unitIndex = clinicalDurationUnitComplementBoundary(context, unitIndex, 1);
     }
     for (let index = start + 1; index <= unitIndex; index++) {
@@ -1391,8 +1397,8 @@ export function clinicalDurationAt(
   // The fraction selects its unit complement, including "of an hour".
   // Whole duration numbers retain their direct unit boundary.
   if (!rawUnit && value > 0 &&
-      (value < 1 || mixed !== undefined || denominator !== undefined || qualified &&
-        DOSE_FRACTION_DENOMINATOR_WORDS.has(normalizeTokenLower(context.tokens[qualified.numericIndex])))) {
+      (mixed !== undefined || denominator !== undefined ||
+        fractionalDurationUnitComplement(value, qualified ? context.tokens[qualified.numericIndex] : undefined))) {
     unitIndex = clinicalDurationUnitComplementBoundary(context, unitIndex, 1);
   }
   const unitToken = context.tokens[unitIndex];

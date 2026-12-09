@@ -28,7 +28,7 @@ import {
   frequencyDisplay, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
+import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { normalizeUnit } from "./unit-lexicon";
@@ -1631,6 +1631,14 @@ type ThaiRenderedSiteMeaning = {
   pairedDoseScope?: string;
 };
 
+function applyRegisteredBodySiteNominalModifiersThai(
+  head: string, modifiers: readonly string[] | undefined, sourceText: string
+): string {
+  if (!modifiers?.length) return head;
+  // A missing optional capability keeps the complete authored nominal.
+  return getInstructionActionLocaleAdapter("th").bodySiteNominalModifiers?.(head, modifiers) ?? sourceText;
+}
+
 function formatSiteThai(
   clause: CanonicalSigClause, grammar: ThaiRouteGrammar, words: CourseLanguage,
   perTarget: string | undefined, wording?: ThaiRenderedSiteMeaning, explicitPair = false
@@ -1691,7 +1699,7 @@ function formatSiteThai(
       clause.site?.coding && bodySiteWordingIncludesTarget(text, clause.site.coding, resolvedSite?.coding)
     ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
     : authoredTranslation && nominalBaseTranslation === authoredTranslation
-    ? applyBodySiteNominalModifiersThai(authoredTranslation, resolvedSite?.nominalModifiers)
+    ? applyRegisteredBodySiteNominalModifiersThai(authoredTranslation, resolvedSite?.nominalModifiers, text!)
     : authoredTranslation && unqualifiedBaseTranslation === authoredTranslation && selectedLaterality &&
       !authoredTranslation.endsWith(selectedSuffix) ? authoredTranslation + selectedSuffix : authoredTranslation;
   // A supplied complete translation owns this concept's visible wording.
@@ -1880,8 +1888,8 @@ function translateSiteThai(
   const definitionTranslation = exactTranslation ?? (baseTranslation
     ? baseTranslation + (baseTranslation.endsWith(lateralSuffix) ? "" : lateralSuffix) : undefined);
   if (definitionTranslation && (!code || !bodySiteTextConflictsWithCoding(nominal, { code }))) {
-    return composed(applyBodySiteNominalModifiersThai(
-      definitionTranslation, resolvedPhrase?.nominalModifiers
+    return composed(applyRegisteredBodySiteNominalModifiersThai(
+      definitionTranslation, resolvedPhrase?.nominalModifiers, site
     ));
   }
   if (code) {
@@ -1893,21 +1901,21 @@ function translateSiteThai(
       const codedObject = codedText ? resolveBodySitePhrase(codedText)?.englishObjectText : undefined;
       if (resolvedPhrase?.coding?.code || codedObject &&
           resolvedPhrase?.englishObjectText.toLowerCase() === codedObject.toLowerCase()) {
-        return composed(applyBodySiteNominalModifiersThai(
-          translatedByCode, resolvedPhrase?.nominalModifiers
+        return composed(applyRegisteredBodySiteNominalModifiersThai(
+          translatedByCode, resolvedPhrase?.nominalModifiers, site
         ));
       }
     }
   }
   const resolvedDefinitionTranslation = resolvedPhrase?.siteI18n?.th ?? resolvedPhrase?.definition?.i18n?.th;
   if (resolvedDefinitionTranslation) {
-    return composed(applyBodySiteNominalModifiersThai(
-      resolvedDefinitionTranslation, resolvedPhrase?.nominalModifiers
+    return composed(applyRegisteredBodySiteNominalModifiersThai(
+      resolvedDefinitionTranslation, resolvedPhrase?.nominalModifiers, site
     ));
   }
   if (definitionTranslation) {
-    return composed(applyBodySiteNominalModifiersThai(
-      definitionTranslation, resolvedPhrase?.nominalModifiers
+    return composed(applyRegisteredBodySiteNominalModifiersThai(
+      definitionTranslation, resolvedPhrase?.nominalModifiers, site
     ));
   }
   return composed(site);
@@ -2433,7 +2441,8 @@ function formatLongThai(
     describeFrequencyThai(schedule, words) ??
     standaloneOccurrenceCount ??
     describeFrequencyCountThai(inferDailyOccurrenceCount(schedule, options));
-  const eventParts = alternateEventCadence ? [] : collectWhenPhrasesThai(schedule, options);
+  const eventParts = alternateEventCadence ? [] : collectLocalizedWhenPhrases(
+    timingEventPreviewSchedule(schedule), TH_TIMING_GRAMMAR, options, temporalQualifiers);
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
   const eventWindowPart = describeEventWindowThai(schedule, words);

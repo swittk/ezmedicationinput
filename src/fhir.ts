@@ -2387,7 +2387,9 @@ export function deserializeCanonicalContext(
             display: coding.display,
             system: coding.system,
             _system: clonePrimitiveElement(coding._system),
-            version: coding.version
+            version: coding.version,
+            ...(coding._display ? { i18n: getPrimitiveTranslations(coding._display, coding.i18n) }
+              : coding.i18n ? { i18n: coding.i18n } : {})
           }
           : undefined,
         frames: ownedFrames?.length ? ownedFrames : coding?.code && system !== undefined
@@ -2811,7 +2813,9 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
             display: coding.display,
             system: coding.system,
             _system: clonePrimitiveElement(coding._system),
-            i18n: defaultDef?.i18n
+            i18n: coding._display
+              ? getPrimitiveTranslations(coding._display, coding.i18n ?? defaultDef?.i18n)
+              : coding.i18n ?? defaultDef?.i18n
           }
           : undefined,
         frames: ownedFrames?.length ? ownedFrames : coding?.code && system !== undefined

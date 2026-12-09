@@ -3381,8 +3381,11 @@ function resolveAdministrationWindow(
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
       if (captureCompletion || retainedCompletion)
         ownedCompletion = { end: fence, point: completion.point ? completion.end : undefined };
-      if (!endExclusive || fence <= endExclusive) {
-        endExclusive = completionEnd = fence;
+      // Admission clipping does not shorten an already accepted infusion.
+      // Independently authored completion bounds still end the phase.
+      endExclusive = earlierDate(endExclusive, fence);
+      if (!completionEnd || fence <= completionEnd) {
+        completionEnd = fence;
         if (completion.point) completionPoint = completion.end;
       }
     }
@@ -3393,6 +3396,9 @@ function resolveAdministrationWindow(
     ownedCompletion = retained;
     if (!endExclusive || retained.end <= endExclusive) {
       endExclusive = completionEnd = retained.end;
+      completionPoint = retained.point;
+    } else if (hasCountCompletion && (!completionEnd || retained.end <= completionEnd)) {
+      completionEnd = retained.end;
       completionPoint = retained.point;
     }
   }
@@ -5518,8 +5524,10 @@ function chronologicalRepeatedEvents(
   ) {
     const next = advance?.(cycleStart);
     if (advance && (!next || next <= cycleStart)) break;
-    const nextOptions = advance ? advanceInitialStageCompletion(options, next!, course, cycleIndex) : options;
-    const executionEnd = next && repeatedCycleExecutionEnd(course, cycleIndex, next, zone, options, nextOptions);
+    const nextWithinQuery = !next || !until || next.getTime() + cycleLead < until.getTime();
+    const nextOptions = advance && nextWithinQuery
+      ? advanceInitialStageCompletion(options, next!, course, cycleIndex) : options;
+    const executionEnd = next && repeatedCycleExecutionEnd(course, cycleIndex, next, zone, options, nextOptions, nextWithinQuery);
     const sourceClock = repeatedCycleWallClock(calendar, firstClock, cycleStart, zone);
     scheduleTreatmentRelativeCourse(
       singleCycle,
@@ -6328,12 +6336,12 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
  * Keep this execution fence separate from every accepted phase completion. */
 function repeatedCycleExecutionEnd(
   course: CanonicalCourse, cycleIndex: number, nominalEnd: Date, timeZone: string,
-  options: NextDueDoseOptions, nextOptions: NextDueDoseOptions
+  options: NextDueDoseOptions, nextOptions: NextDueDoseOptions, nextWithinQuery = true
 ): Date {
   let opening = (nextOptions as PhaseCountOptions).initialStageCompletion?.end;
   const phase = options as PhaseCountOptions;
   const initial = phase.initialStageCompletion;
-  if (initial && cycleIndex + 1 >= (positiveInteger(course.cycleCount) ?? Infinity)) {
+  if (initial && (!nextWithinQuery || cycleIndex + 1 >= (positiveInteger(course.cycleCount) ?? Infinity))) {
     const advance = durationStepper(course.cycleInterval, timeZone, initial.end,
       "recurrence", initial.point ? undefined : phase.initialStageClock);
     const end = advance?.(initial.end);
@@ -6399,6 +6407,16 @@ export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: Ne
       condition: getDosageCondition(administration) ? options.evaluateCondition ? "evaluated" : "assumed" : "none",
     };
   });
+}
+
+/** A displacement locates the first point of a count-only order, not its remaining cadence. */
+function hasKnownFirstDelayedPoint(dosage: CanonicalAdministration, options: NextDueDoseOptions): boolean {
+  const recurrence = dosage.schedule?.recurrence;
+  return getAdministrationOffsetMinutes(dosage) !== undefined &&
+    !requiresCompleteSupplyTiming(options) && !dosage.asNeeded && !dosage.schedule?.code && !!recurrence &&
+    !recurrence.sharedCount && (finiteCompletionCount(recurrence) ?? 0) > 1 &&
+    isUnscheduledAdministrationAllowance(recurrence, dosage.schedule?.explicitEvents) &&
+    !parseActivityTimingExtensions(recurrence)?.length;
 }
 
 function scheduleDue(
@@ -6508,14 +6526,15 @@ function scheduleDue(
     // A count-only single administration has no recurrence after removing its
     // count. Keep that identity and anchor its one event at phase eligibility.
     const singleAdministration = repeatForCount && isSingleAdministrationRepeat(repeatForCount, one.schedule?.explicitEvents);
+    const firstPointOnly = hasKnownFirstDelayedPoint(one, options);
     const uncapped: CanonicalAdministration = singleAdministration ? one : {
       ...one,
       schedule: {
         ...one.schedule,
         recurrence: {
           ...repeatForCount,
-          count: undefined,
-          countMax: undefined,
+          count: firstPointOnly ? 1 : undefined,
+          countMax: firstPointOnly && repeatForCount?.countMax !== undefined ? 1 : undefined,
         },
       },
     };
@@ -7091,15 +7110,12 @@ function nextDueDosesSingle(
     // The explicit displacement locates the first administration even when
     // the remaining exact count has no resolved cadence. Enumerate that one
     // point only; complete supply and phase completion still need the rest.
-    const firstPointOnly = !requiresCompleteSupplyTiming(options) && !dosage.asNeeded && !dosage.schedule?.code && recurrence &&
-      !recurrence.sharedCount && (finiteCompletionCount(recurrence) ?? 0) > 1 &&
-      isUnscheduledAdministrationAllowance(recurrence, dosage.schedule?.explicitEvents) &&
-      !parseActivityTimingExtensions(recurrence)?.length;
+    const firstPointOnly = hasKnownFirstDelayedPoint(dosage, options);
     const base: CanonicalAdministration = {
       ...dosage,
       delayMinutes: undefined,
       ...(firstPointOnly ? { schedule: { ...dosage.schedule, recurrence: {
-        ...recurrence, count: 1, ...(recurrence.countMax === undefined ? {} : { countMax: 1 })
+        ...recurrence, count: 1, ...(recurrence?.countMax === undefined ? {} : { countMax: 1 })
       } } } : {})
     };
     const recorded = (options as PhaseCountOptions).countedActualTimes;
@@ -10768,8 +10784,10 @@ function calculateCourseTotalUnits(
     ) {
       const cycleEnd = cycleAdvance(cycleStart);
       if (!cycleEnd || cycleEnd <= cycleStart) break;
-      const nextOptions = advanceInitialStageCompletion(options, cycleEnd, course, guard);
-      const executionEnd = repeatedCycleExecutionEnd(course, guard, cycleEnd, zone, options, nextOptions);
+      const nextWithinQuery = cycleEnd.getTime() + cycleLead < queryEnd.getTime();
+      const nextOptions = nextWithinQuery
+        ? advanceInitialStageCompletion(options, cycleEnd, course, guard) : options;
+      const executionEnd = repeatedCycleExecutionEnd(course, guard, cycleEnd, zone, options, nextOptions, nextWithinQuery);
       const originalClock = repeatedCycleWallClock(calendarCycle, firstClock, cycleStart, zone);
       const horizon = repeatedCourseHorizon(singleCycle, cycleStart, executionEnd, zone, originalClock, options, guard);
       const actualStart = cycleLead ? new Date(cycleStart.getTime() + cycleLead) : cycleStart;
@@ -11181,6 +11199,11 @@ function resolveExplicitClockEntries(
       } else if (entry.origins) byClock.set(entry.time, entry.origins);
     }
   }
+  if (!clocks.length && when.length === 1 && isSpecificMealTimingEvent(when[0]) &&
+      repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
+      (positiveInteger(repeat.frequency) ?? 0) > entries.length)
+    throw new MedicationQuantityCalculationError("timing-required",
+      "The daily administration count exceeds the available times at the named meal. Retain the authored count and meal, and resolve the remaining administration times before execution.");
   return selectDailyMealClockEntries(repeat, entries);
 }
 /** Whether a calendar-period frequency needs more days than its clock anchors.

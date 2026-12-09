@@ -476,12 +476,18 @@ export function resolveMedicationInstructionActionCandidates(
 ): { surface: string; definition: MedicationInstructionActionDefinition } | undefined {
   const targets = surfaces.map(normalizeActionSurface);
   let ordinary: { surface: string; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
+  let sequence: { index: number; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
   for (const configuredSurface of Object.keys(map)) {
     const input = map[configuredSurface];
     for (let index = 0; index < targets.length; index++) {
       const target = targets[index];
-      if (includeSequence && (input.sequenceAliases ?? []).some(alias => normalizeActionSurface(alias) === target)) {
-        return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
+      if (includeSequence && (sequence === undefined || index < sequence.index) &&
+          (input.sequenceAliases ?? []).some(alias => normalizeActionSurface(alias) === target)) {
+        // Candidate order owns canonical versus authored selection; map order
+        // breaks ties only after the same candidate has matched.
+        if (index === 0)
+          return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
+        sequence = { index, configuredSurface, input };
       }
       if (!ordinary && customDefinitionMatchesSurface(configuredSurface, input, target)) {
         if (!includeSequence)
@@ -490,6 +496,10 @@ export function resolveMedicationInstructionActionCandidates(
       }
     }
   }
+  if (sequence) return {
+    surface: surfaces[sequence.index],
+    definition: normalizeCustomDefinition(sequence.configuredSurface, sequence.input)
+  };
   if (includeSequence) {
     for (const surface of surfaces) {
       const definition = resolveMedicationInstructionSequenceAction(surface);

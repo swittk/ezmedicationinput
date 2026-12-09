@@ -3290,19 +3290,22 @@ function localizeConditionRelationText(
   // The relation owns its complete wording; a separately selected timing
   // daughter adds to that wording rather than replacing it with a partial leaf.
   const timing = relation.conditionTiming;
-  const sourceOwnsTiming = selectedInlineBodyCoversTiming && timing?.span && relation.span &&
-    timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
+  const sourceOwnsTiming = selectedInlineBodyCoversTiming && timing && (
+    timing.span && relation.span &&
+      timing.span.start >= relation.span.start && timing.span.end <= relation.span.end ||
+    (!timing.span || !relation.span) && text &&
+      conditionWordingCoversTime(text, timing, selectedInlineBody === undefined ? sourceLocale : targetLocale));
   const separateTiming = timing && !sourceOwnsTiming ? realizeConditionTiming(timing, targetLocale) : undefined;
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
-      (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale)))) {
+      (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale)) ||
+      instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))) {
     const retained = separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
     const condition = relation.condition;
     if (selectedInlineBody === undefined && condition && !("operator" in condition) && condition.measurement) {
       const sourceBody = conditionRelationBody(text, relation.kind);
-      if (sourceBody && selectedConditionCoversBody(condition, sourceBody) &&
-          !measurementConditionWordingCovered(condition, targetLocale, sourceBody)) {
+      if (sourceBody && !measurementConditionWordingCovered(condition, targetLocale, sourceBody)) {
         // Keep the whole selected source sentence. A qualitative label does not
         // replace its independent live comparison, already owned by this hook.
         const measured = targetAdapter.renderConditionMeasurement?.(
@@ -3314,8 +3317,6 @@ function localizeConditionRelationText(
     }
     return retained;
   }
-  if (text && instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))
-    return separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale, undefined,
     sourceLanguage === targetLanguage);
   if (predicate) {
@@ -3710,6 +3711,24 @@ function completeInstructionAdviceWordingBinding(
   const completeFrames = instructionHasCompleteFrameEvidence(instruction);
   let range = completeFrames && actionIndices.length === 1 ? graph.actions[actionIndices[0]].span
     : instructionSourceRange(graph, instruction.text, source);
+  if (!range && !instruction.frames?.length && !instruction.coding?.code) {
+    // A normalized course-ending label can omit an authored article. Its
+    // existing lexical evidence still identifies the same typed Until result.
+    for (const evidence of instruction.evidence ?? []) {
+      if (evidence.rule !== "hpsg.lex.instruction.openEndedCourseCondition") continue;
+      for (const span of evidence.spans) {
+        if (graph.sourceText.slice(span.start, span.end) !== span.text) continue;
+        if (graph.actions.some(action => action.args.some(argument =>
+            argument.role === AdviceArgumentRole.Result &&
+            (argument.relation ?? action.relation) === AdviceRelation.Until && argument.span &&
+            span.start < argument.span.start && argument.span.end === span.end))) {
+          range = { start: span.start, end: span.end };
+          break;
+        }
+      }
+      if (range) break;
+    }
+  }
   if (range && actionIndices.length && !actionIndices.some(index =>
       range!.start < graph.actions[index].span.end && graph.actions[index].span.start < range!.end)) range = undefined;
   if (!instruction.frames?.length && !instruction.coding?.code && range) {

@@ -34,6 +34,13 @@ for (const inventory of [lexicalSource.workflowEventPhaseVerbs, lexicalSource.wo
     RELATION_PHRASES.set(word, [{ parts: [word], canonical: word }]);
 }
 
+// Window vocabulary uses this same registered cursor. Shared window
+// composition requires canonical daughters and never recognizes raw words.
+for (const definition of lexicalSource.administrationWindowInstructions) {
+  for (const word of definition.parts) if (!RELATION_PHRASES.has(word))
+    RELATION_PHRASES.set(word, [{ parts: [word], canonical: word }]);
+}
+
 /** Match registered phrases and English grammar particles at the provider
  * cursor. Particles keep their literal spelling, including authored labels;
  * selected canonical members retain precedence and source spans. */

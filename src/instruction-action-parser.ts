@@ -3529,7 +3529,7 @@ const ACTION_ARGUMENT_PARSERS: Record<MedicationInstructionActionArgumentParser,
 interface SelectedElapsedArguments {
   duration: AdviceArgument;
   cadence?: TextRange;
-  temporalAdjunct?: AdviceArgument;
+  temporalAdjuncts?: AdviceArgument[];
 }
 
 type MeasuredTemporalReference = TextRange & {
@@ -3635,7 +3635,7 @@ function buildActionFrame(
   // Resolve the typed event daughter once, before deciding which complement
   // owns a quantity. WITH breakfast is temporal; WITH 200 mL water owns its
   // own amount. The default argument parser reuses this same daughter.
-  const selectedTemporalAdjunct = selectedElapsed?.temporalAdjunct;
+  const selectedTemporalAdjuncts = selectedElapsed?.temporalAdjuncts;
   const duration = selectedElapsed?.duration ?? parseAnyDurationArgument(parts, argumentStart, semanticEnd, input, offset);
   // The selected Duration keeps its own registered governor even when a later
   // event or an earlier material complement owns the frame-level relation.
@@ -3648,10 +3648,10 @@ function buildActionFrame(
   }
   const nominalAccompanimentValence = definition.argumentParser === "amount-duration" ||
     definition.argumentParser === "site-relation";
-  const relationTimes = selectedTemporalAdjunct ? [selectedTemporalAdjunct] : (directObjectValence || nominalAccompanimentValence) &&
+  const relationTimes = selectedTemporalAdjuncts ?? ((directObjectValence || nominalAccompanimentValence) &&
     relIndex >= 0 && !conditionalTail && relationHasGrammarFeature(relation, "timeComplement")
     ? timeArgumentsFromParts(parts, relIndex + 1, semanticEnd, input, offset, relation, relationTargetEnd, options,
-        definition.argumentParser === "site-relation", relation === AdviceRelation.Until) : undefined;
+        definition.argumentParser === "site-relation", relation === AdviceRelation.Until) : undefined);
   const accompaniment = nominalAccompanimentValence && !relationTimes && relIndex >= 0
     ? nominalAccompanimentArgument(parts, relIndex + 1, relationTargetEnd, input, offset, relation, options, duration)
     : undefined;
@@ -3781,7 +3781,7 @@ function buildActionFrame(
   // A choice is one complete Time daughter even when it spans two overt
   // temporal relations. Its covered relation cannot add another clock.
   const selectedTimeSpan = relationTimes?.length === 1 ? relationTimes[0].span : undefined;
-  const nextTimes = relationTimes && (selectedTemporalAdjunct || relationTimes.length > 1 || selectedTimeSpan && temporalIndex >= 0 &&
+  const nextTimes = relationTimes && (selectedTemporalAdjuncts || relationTimes.length > 1 || selectedTimeSpan && temporalIndex >= 0 &&
       offset + parts[temporalIndex].sourceStart >= selectedTimeSpan.start &&
       offset + parts[temporalIndex].sourceStart < selectedTimeSpan.end) ? relationTimes
     : temporalIndex >= 0 && relationHasGrammarFeature(temporalRelation, "timeComplement")
@@ -3794,7 +3794,7 @@ function buildActionFrame(
         temporalRelation === AdviceRelation.Until ? AdviceArgumentRole.Result
           : nextTemporal ? AdviceArgumentRole.Activity : undefined, options) : undefined;
   if (nextTimes) {
-    if (selectedTemporalAdjunct) pushArgument(args, selectedTemporalAdjunct);
+    if (selectedTemporalAdjuncts) for (const adjunct of selectedTemporalAdjuncts) pushArgument(args, adjunct);
     else {
       const bounds = semanticArgumentBounds(parts, temporalIndex + 1, temporalEnd);
       const first = parts[bounds.start], last = parts[bounds.endExclusive - 1];
@@ -4830,43 +4830,36 @@ function elapsedArgumentEndsAt(parts: Lexeme[], index: number, options?: ParseOp
       Boolean(ACTION_SEQUENCE_MARKERS.has(key(parts[index + 1])) || actionMatchAt(parts, index + 1, options));
 }
 
-/** A bounded clock keeps its relative governor as an adjunct of an elapsed action. */
+/** Bounded clock limits keep their own governors on the elapsed action. */
 function elapsedClockAt(
   parts: Lexeme[], relationIndex: number, relation: AdviceRelation | undefined, input: string, offset: number,
   options?: ParseOptions
-): { temporalAdjunct: AdviceArgument; end: number } | undefined {
+): { temporalAdjuncts: AdviceArgument[]; end: number } | undefined {
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
-  const start = relationIndex + 1;
-  const clock = parseClockAt(parts, start);
-  if (!clock) return undefined;
-  const end = start + clock.tokens.length;
-  if (!elapsedArgumentEndsAt(parts, end, options)) return undefined;
-  const bounds = semanticArgumentBounds(parts, start, end);
-  return {
-    end,
-    temporalAdjunct: {
-      ...clockTimeArgument(parts, start, end, input, clock.value), relation,
-      span: rangeFor(parts, bounds.start, bounds.endExclusive, offset)
-    }
-  };
+  const clocks = referenceClocksAt(parts, relationIndex, input, offset, options, true);
+  if (!clocks || !elapsedArgumentEndsAt(parts, clocks.end, options)) return undefined;
+  return { temporalAdjuncts: clocks.args, end: clocks.end };
 }
 
 function referenceClocksAt(
-  parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions
+  parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions, relativeLimits = false
 ): { args: AdviceArgument[]; end: number; extent: number } | undefined {
   let args: AdviceArgument[] | undefined;
   let next = start, end = start, extent = start;
   let relation: AdviceRelation | undefined;
   let alternative = false;
-  const firstClockStart = CLOCK_LEAD_TOKENS.has(key(parts[start])) ? start + 1 : start;
+  const firstClockStart = relativeLimits || CLOCK_LEAD_TOKENS.has(key(parts[start])) ? start + 1 : start;
   while (next < parts.length) {
     const lead = key(parts[next]);
-    const hasLead = CLOCK_LEAD_TOKENS.has(lead);
+    const selectedRelation = relativeLimits ? actionArgumentRelation(lead) : undefined;
+    const hasLead = relativeLimits
+      ? selectedRelation === AdviceRelation.Before || selectedRelation === AdviceRelation.After
+      : CLOCK_LEAD_TOKENS.has(lead);
     const clockStart = hasLead ? next + 1 : next;
     const clock = parseClockAt(parts, clockStart);
     if (!clock) break;
     if (args?.length && coordinationConnectorKind(key(parts[next - 1])) === "disjunction") alternative = true;
-    if (hasLead) relation = actionArgumentRelation(lead);
+    if (hasLead) relation = selectedRelation ?? actionArgumentRelation(lead);
     end = clockStart + clock.tokens.length;
     // The lexer can consume suffix punctuation outside the semantic extent.
     const bounds = semanticArgumentBounds(parts, clockStart, end);
@@ -4877,8 +4870,9 @@ function referenceClocksAt(
     });
     // A connector belongs to the list only after the next complete clock
     // has been read. A following action remains available to coordination.
-    if (!isClockListSeparator(key(parts[end])) &&
-        coordinationConnectorKind(key(parts[end])) !== "disjunction") break;
+    if (relativeLimits && coordinationConnectorKind(key(parts[end])) === "disjunction" ||
+        !isClockListSeparator(key(parts[end])) &&
+          coordinationConnectorKind(key(parts[end])) !== "disjunction") break;
     next = end + 1;
     if (parts[end]?.original === "," && coordinationConnectorKind(key(parts[next])) !== "unknown") next++;
   }
@@ -5009,7 +5003,7 @@ function elapsedAfterCadence(
       const activity = knownTemporalActivity(parts, start, end, input, options);
       if (activity) return {
         duration: match.duration, cadence: rangeFor(parts, index, cadenceEnd, offset), end,
-        temporalAdjunct: { ...activity, relation, span: rangeFor(parts, start, end, offset) }
+        temporalAdjuncts: [{ ...activity, relation, span: rangeFor(parts, start, end, offset) }]
       };
     }
   }

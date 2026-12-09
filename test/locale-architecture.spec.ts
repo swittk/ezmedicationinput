@@ -7,7 +7,7 @@ import { medicationGuardLeadLexeme } from "../src/medication-condition";
 import { containsCalendarExclusionCue, matchCalendarExclusion } from "../src/hpsg/rules/condition-rules";
 import { planBoundaries } from "../src/regimen/planner";
 import { parseClockAt } from "../src/hpsg/lexical-classes";
-import { activityEventNominalAt } from "../src/hpsg/rule-context";
+import { activityEventNominalAt, administrationWindowTemplateAt } from "../src/hpsg/rule-context";
 import { realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getPrimitiveTranslation, getPrimitiveLanguage, withPrimitiveLanguage } from "../src/fhir-translations";
@@ -20,7 +20,7 @@ import {
 } from "../src/localization";
 import {
   medicationInstructionActionLocaleRealizerConfig,
-  resolveMedicationInstructionAction
+  resolveMedicationInstructionAction, resolveMedicationInstructionActionCandidates
 } from "../src/instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../src/instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, RouteCode, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions, type AdviceFrame, type FhirDosage, type FhirR6DosageInstruction, type FormatOptions } from "../src/types";
@@ -2271,7 +2271,9 @@ describe("FULL623425 complete locale and preview owners", () => {
           expect(call).toBeGreaterThanOrEqual(0);
           expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: call }));
           const single = { kind: "course" as const, stages: [{ administrations: [m] }] };
-          expect(release623425.formatSig(single, "long", { locale: "en", realizationMode: "normalized" })).toMatch(completeCallGuard);
+          const callText = release623425.formatSig(single, "long", { locale: "en", realizationMode: "normalized" });
+          expect(callText.match(/\bcall\b/giu)).toHaveLength(1);
+          expect(callText).toMatch(completeCallGuard);
         }
       } else if (fixture.finding === "B17") {
         expect(course.stages[0].administrations.map(m => Boolean(m.predicate))).toEqual([false, false, true, true]);
@@ -8397,9 +8399,13 @@ describe("FULL625273 selected wording and residual annotations", () => {
           const long = release625273.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
           expect(long.toLowerCase()).toContain("until " + expected.wording);
           expect(long).not.toMatch(/\bhives resolves\b/iu);
-          // Retain the observed ordinary singular suffix and two existing parse calls.
-          expect(long).toBe("Take 1 tablet until " + expected.wording + " orally." +
-            (expected.argumentCount === 1 ? " Until rash resolves." : ""));
+          // One source-owned stop condition keeps the complete selected wording.
+          // The two original parse callbacks and their arity remain asserted above.
+          expect(long).toBe("Take 1 tablet until " + expected.wording + " orally.");
+          expect(long.match(/\buntil\b/giu)).toHaveLength(1);
+          expect(release625273.formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+            .toBe("รับประทาน 1 เม็ดจนกว่า" + expected.thai + ".");
+          expect(calls).toHaveLength(2);
           expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
           expect(member.schedule).toBeUndefined();
         } else if (expected.kind === "dose-label") {
@@ -9957,4 +9963,2093 @@ describe("FULL625815 provider-owned clock and workflow facts", () => {
       expect(external).toStrictEqual(snapshot);
     } finally { registerMedicationLexerLocalePack(original); }
   });
+});
+
+
+import { evaluateMedicationCondition as q626Evaluate, nextDueDoses as q626Due,
+  nextDueDosesDetailed as q626Detailed } from "../src/index";
+
+describe("FULL626347 selected provider and sequence ownership", () => {
+  it("B02 requires provider canonical window facts and preserves the ordinary EN TH and explicit canonical contracts", () => {
+    const source = "while awake";
+    const raw = [
+      { original: "while", lower: "while", index: 0, kind: LexKind.Word, sourceStart: 0, sourceEnd: 5, surfaceIndices: [0] },
+      { original: "awake", lower: "awake", index: 1, kind: LexKind.Word, sourceStart: 6, sourceEnd: 11, surfaceIndices: [1] }
+    ];
+    const rawBefore = structuredClone(raw);
+    expect(administrationWindowTemplateAt({ tokens: raw }, 0, "instruction")).toBeUndefined();
+    expect(administrationWindowTemplateAt({ tokens: [{ ...raw[0], canonical: "while" }, raw[1]] }, 0, "instruction"))
+      .toBeUndefined();
+    const selected = getMedicationLexerLocalePack("en")!.apply(raw, source), selectedBefore = structuredClone(selected);
+    expect(selected.map(token => token.canonical)).toStrictEqual(["while", "awake"]);
+    expect(selected.map(token => ({ original: token.original, start: token.sourceStart, end: token.sourceEnd })))
+      .toStrictEqual([{ original: "while", start: 0, end: 5 }, { original: "awake", start: 6, end: 11 }]);
+    expect(administrationWindowTemplateAt({ tokens: selected }, 0, "instruction"))
+      .toMatchObject({ parts: ["while", "awake"], eventWindow: { start: "WAKE", end: "HS" } });
+    const external = [
+      { ...raw[0], original: "wakewindow", lower: "wakewindow", canonical: "while", sourceEnd: 10 },
+      { ...raw[1], canonical: "awake", sourceStart: 11, sourceEnd: 16 }
+    ];
+    expect(administrationWindowTemplateAt({ tokens: external }, 0, "instruction"))
+      .toMatchObject({ parts: ["while", "awake"], eventWindow: { start: "WAKE", end: "HS" } });
+    expect(raw).toStrictEqual(rawBefore);
+    expect(selected).toStrictEqual(selectedBefore);
+    const rows: Array<{ source: string; options: ParseOptions }> = [
+      { source: "Take 1 tablet every 4 hours while awake", options: { locale: "en" } },
+      { source: "รับประทาน 1 เม็ด ทุก 4 ชั่วโมง ขณะตื่น", options: { locale: "th" } },
+      { source: "Take 1 tablet every 4 hours wakewindow awake",
+        options: { locale: "en", lexerProvider: { locale: "en", canonical: { wakewindow: "while" } } } }
+    ];
+    for (const row of rows) {
+      const optionsBefore = structuredClone(row.options), parsed = parseSig(row.source, row.options);
+      expect(parsed.warnings).toStrictEqual([]);
+      const saved = structuredClone(parsed);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        const member = course.stages[0].administrations[0];
+        expect(member.schedule?.recurrence).toMatchObject({ period: 4, periodUnit: "h", eventWindow: { start: "WAKE", end: "HS" } });
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Take 1 tablet orally every 4 hours between after waking and bedtime. While awake.");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toBe("รับประทานครั้งละ 1 เม็ด ทุก 4 ชั่วโมง ระหว่างหลังตื่นนอนถึงก่อนนอน. ขณะตื่น.");
+        const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", limit: 4, eventClock: { WAKE: "07:00", HS: "22:00" } };
+        const expected = ["07", "11", "15", "19"].map(hour => "2027-01-01T" + hour + ":00:00+00:00");
+        expect(q626Due(input, query)).toStrictEqual(expected);
+        expect(q626Detailed(input, query).map(dose => dose.time)).toStrictEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+          .toStrictEqual({ totalUnits: 8, unit: "tab", quantityKind: "scheduled" });
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(saved);
+      expect(row.options).toStrictEqual(optionsBefore);
+    }
+  });
+
+  it("B04 scopes a dotted colon-clock hold warning only to its selected morning administration", () => {
+    for (const source of [
+      "รับประทาน 1 เม็ด เวลา 8 น. และ 20 น. ถ้าเวียนหัว ให้งดยาเวลา 08:00 น.",
+      "รับประทาน 1 เม็ด เวลา 8 น. และ 20 น. ถ้าเวียนหัว ให้งดยาเวลา 08:00 นาฬิกา"
+    ]) {
+      const parsed = parseSig(source, { locale: "th" }), original = structuredClone(parsed);
+      expect(parsed.warnings).toStrictEqual([]);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        expect(course.stages[0].administrations).toHaveLength(2);
+        const members = course.stages[0].administrations;
+        const morning = members.find(member => member.schedule?.recurrence?.clocks?.includes("08:00:00"))!;
+        const evening = members.find(member => member.schedule?.recurrence?.clocks?.includes("20:00:00"))!;
+        expect(morning.schedule?.recurrence?.clocks).toStrictEqual(["08:00:00"]);
+        expect(evening.schedule?.recurrence?.clocks).toStrictEqual(["20:00:00"]);
+        expect(morning.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "เวียนหัว", expected: true } });
+        expect(evening.predicate).toBeUndefined();
+        expect(evening.syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "withhold-administration") ?? [])
+          .toStrictEqual([]);
+        const graph = morning.syntax?.instructionGraph;
+        expect(graph?.actions).toHaveLength(1);
+        expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: AdviceRelation.If, targetBindingComplete: true }));
+        const time = graph?.actions[0].args.find(argument => argument.role === AdviceArgumentRole.Time);
+        expect(time).toMatchObject({ normalized: "08:00:00", relation: AdviceRelation.On });
+        for (const dizzy of [false, true]) {
+          const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+            evaluateCondition: (condition: Parameters<typeof q626Evaluate>[0]) => q626Evaluate(condition, { "เวียนหัว": dizzy }) };
+          const expected = dizzy
+            ? ["01", "02", "03", "04"].map(day => "2027-01-" + day + "T20:00:00+00:00")
+            : ["01", "02"].flatMap(day => ["08", "20"].map(hour => "2027-01-" + day + "T" + hour + ":00:00+00:00"));
+          expect(q626Due(input, query)).toStrictEqual(expected);
+          const detailed = q626Detailed(input, query);
+          expect(detailed.map(dose => dose.time)).toStrictEqual(expected);
+          for (const dose of detailed) expect(dose.administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+            .toStrictEqual({ totalUnits: dizzy ? 2 : 4, unit: "tab", quantityKind: "scheduled" });
+        }
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(th.startsWith("รับประทานครั้งละ 1 เม็ด เวลา 20:00")).toBe(true);
+        expect(th).toContain("เวลา 08:00 เว้นแต่ เวียนศีรษะ");
+        expect(th).toContain("ถ้าเวียนหัว");
+        expect(course.instruction).toBe(source);
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(original);
+    }
+  });
+
+  it("B05 ranks configured sequence aliases by canonical candidate before map order", () => {
+    const authored: NonNullable<ParseOptions["instructionActionMap"]>[string] = {
+      code: "authored-selection", display: "authored selection", procedural: true, acceptsAmount: true,
+      argumentParser: "amount-duration", sequenceAliases: ["กิน"],
+      coding: { system: "https://example.test/sequence-actions", code: "authored-selection" }
+    };
+    const canonical: NonNullable<ParseOptions["instructionActionMap"]>[string] = {
+      code: "canonical-selection", display: "canonical selection", procedural: true, acceptsAmount: true,
+      argumentParser: "amount-duration", sequenceAliases: ["take"],
+      coding: { system: "https://example.test/sequence-actions", code: "canonical-selection" }
+    };
+    const candidates = ["take", "กิน"];
+    for (const map of [{ authored, canonical }, { canonical, authored }]) {
+      const before = structuredClone(map), candidateBefore = structuredClone(candidates);
+      const selected = resolveMedicationInstructionActionCandidates(candidates, map, true)!;
+      expect(selected.surface).toBe("take");
+      expect(selected.definition.code).toBe("canonical-selection");
+      expect(selected.definition.argumentParser).toBe("amount-duration");
+      expect(selected.definition.coding).toStrictEqual({ system: "https://example.test/sequence-actions", code: "canonical-selection" });
+      expect(map).toStrictEqual(before);
+      expect(candidates).toStrictEqual(candidateBefore);
+    }
+    const fallback = resolveMedicationInstructionActionCandidates(candidates, { authored }, true)!;
+    expect(fallback.surface).toBe("กิน");
+    expect(fallback.definition.code).toBe("authored-selection");
+    const later = { ...canonical, code: "later-canonical" };
+    expect(resolveMedicationInstructionActionCandidates(candidates, { canonical, later }, true)?.definition.code)
+      .toBe("canonical-selection");
+  });
+});
+
+
+import * as release626347 from "../src/index";
+
+describe("FULL6263473258 Release selected labels and effective timing", () => {
+  const release626347Fixtures: any[] = [
+  {
+    "id": "O01-thai-site-stock",
+    "finding": "O01",
+    "r5": [
+      {
+        "method": {
+          "text": "Apply"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "g"
+            }
+          }
+        ],
+        "site": {
+          "text": "hand only",
+          "_text": {
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                "extension": [
+                  {
+                    "url": "lang",
+                    "valueCode": "th"
+                  },
+                  {
+                    "url": "content",
+                    "valueString": "มือ"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Apply"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "g"
+                  }
+                }
+              ],
+              "site": {
+                "concept": {
+                  "text": "hand only",
+                  "_text": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "th"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "มือ"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "site-modifier",
+      "authoredSite": "hand only",
+      "nominalHead": "มือ",
+      "modifiers": [
+        "only"
+      ],
+      "mode": "stock",
+      "dose": {
+        "value": 1,
+        "unit": "g"
+      }
+    },
+    "provider": {
+      "kind": "body-site-nominal-modifiers",
+      "locale": "th",
+      "mode": "stock",
+      "result": "ตำแหน่งมือเฉพาะที่คลินิกเลือก"
+    }
+  },
+  {
+    "id": "O01-thai-site-sentinel",
+    "finding": "O01",
+    "r5": [
+      {
+        "method": {
+          "text": "Apply"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "g"
+            }
+          }
+        ],
+        "site": {
+          "text": "hand only",
+          "_text": {
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                "extension": [
+                  {
+                    "url": "lang",
+                    "valueCode": "th"
+                  },
+                  {
+                    "url": "content",
+                    "valueString": "มือ"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Apply"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "g"
+                  }
+                }
+              ],
+              "site": {
+                "concept": {
+                  "text": "hand only",
+                  "_text": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "th"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "มือ"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "site-modifier",
+      "authoredSite": "hand only",
+      "nominalHead": "มือ",
+      "modifiers": [
+        "only"
+      ],
+      "mode": "sentinel",
+      "dose": {
+        "value": 1,
+        "unit": "g"
+      }
+    },
+    "provider": {
+      "kind": "body-site-nominal-modifiers",
+      "locale": "th",
+      "mode": "sentinel",
+      "result": "ตำแหน่งมือเฉพาะที่คลินิกเลือก"
+    }
+  },
+  {
+    "id": "O01-thai-site-missing",
+    "finding": "O01",
+    "r5": [
+      {
+        "method": {
+          "text": "Apply"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "g"
+            }
+          }
+        ],
+        "site": {
+          "text": "hand only",
+          "_text": {
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                "extension": [
+                  {
+                    "url": "lang",
+                    "valueCode": "th"
+                  },
+                  {
+                    "url": "content",
+                    "valueString": "มือ"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Apply"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "g"
+                  }
+                }
+              ],
+              "site": {
+                "concept": {
+                  "text": "hand only",
+                  "_text": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "th"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "มือ"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "site-modifier",
+      "authoredSite": "hand only",
+      "nominalHead": "มือ",
+      "modifiers": [
+        "only"
+      ],
+      "mode": "missing",
+      "dose": {
+        "value": 1,
+        "unit": "g"
+      }
+    },
+    "provider": {
+      "kind": "body-site-nominal-modifiers",
+      "locale": "th",
+      "mode": "missing",
+      "result": "ตำแหน่งมือเฉพาะที่คลินิกเลือก"
+    }
+  },
+  {
+    "id": "O01-thai-site-empty",
+    "finding": "O01",
+    "r5": [
+      {
+        "method": {
+          "text": "Apply"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "g"
+            }
+          }
+        ],
+        "site": {
+          "text": "hand only",
+          "_text": {
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                "extension": [
+                  {
+                    "url": "lang",
+                    "valueCode": "th"
+                  },
+                  {
+                    "url": "content",
+                    "valueString": "มือ"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Apply"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "g"
+                  }
+                }
+              ],
+              "site": {
+                "concept": {
+                  "text": "hand only",
+                  "_text": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "th"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "มือ"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "site-modifier",
+      "authoredSite": "hand only",
+      "nominalHead": "มือ",
+      "modifiers": [
+        "only"
+      ],
+      "mode": "empty",
+      "dose": {
+        "value": 1,
+        "unit": "g"
+      }
+    },
+    "provider": {
+      "kind": "body-site-nominal-modifiers",
+      "locale": "th",
+      "mode": "empty",
+      "result": "ตำแหน่งมือเฉพาะที่คลินิกเลือก"
+    }
+  },
+  {
+    "id": "O02-bedtime",
+    "finding": "O02",
+    "r5": [
+      {
+        "method": {
+          "text": "Take"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "when": [
+              "HS"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "additionalInstruction": [
+          {
+            "coding": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "21029003",
+                "display": "At bedtime"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "HS"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "additionalInstruction": [
+                {
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "21029003",
+                      "display": "At bedtime"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "single-position",
+      "position": "HS",
+      "instructionCode": "21029003",
+      "singleClinicalPosition": true,
+      "clock": null,
+      "timingCode": null,
+      "dose": {
+        "value": 1,
+        "unit": "tab"
+      }
+    },
+    "callbackDefaults": true,
+    "callbackLocales": [
+      "en",
+      "th"
+    ]
+  },
+  {
+    "id": "O02-bedtime-clock",
+    "finding": "O02",
+    "r5": [
+      {
+        "method": {
+          "text": "Take"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "when": [
+              "HS"
+            ],
+            "timeOfDay": [
+              "22:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "additionalInstruction": [
+          {
+            "coding": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "21029003",
+                "display": "At bedtime"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "HS"
+                  ],
+                  "timeOfDay": [
+                    "22:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "additionalInstruction": [
+                {
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "21029003",
+                      "display": "At bedtime"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "single-position",
+      "position": "HS",
+      "instructionCode": "21029003",
+      "singleClinicalPosition": true,
+      "clock": "22:00:00",
+      "timingCode": null,
+      "dose": {
+        "value": 1,
+        "unit": "tab"
+      }
+    },
+    "callbackDefaults": true,
+    "callbackLocales": [
+      "en",
+      "th"
+    ]
+  },
+  {
+    "id": "B16-morning",
+    "finding": "B16",
+    "r5": [
+      {
+        "method": {
+          "text": "Take"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "when": [
+              "MORN"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "additionalInstruction": [
+          {
+            "coding": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "73775008",
+                "display": "Morning"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "MORN"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "additionalInstruction": [
+                {
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "73775008",
+                      "display": "Morning"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "single-position",
+      "position": "MORN",
+      "instructionCode": "73775008",
+      "singleClinicalPosition": true,
+      "clock": null,
+      "timingCode": null,
+      "dose": {
+        "value": 1,
+        "unit": "tab"
+      }
+    },
+    "callbackDefaults": true,
+    "callbackLocales": [
+      "en",
+      "th"
+    ]
+  },
+  {
+    "id": "B18-morning-AM",
+    "finding": "B18",
+    "r5": [
+      {
+        "method": {
+          "text": "Take"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "when": [
+              "MORN"
+            ]
+          },
+          "code": {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+                "code": "AM"
+              }
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "additionalInstruction": [
+          {
+            "coding": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "73775008",
+                "display": "Morning"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "when": [
+                    "MORN"
+                  ]
+                },
+                "code": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+                      "code": "AM"
+                    }
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "additionalInstruction": [
+                {
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "73775008",
+                      "display": "Morning"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "single-position",
+      "position": "MORN",
+      "instructionCode": "73775008",
+      "singleClinicalPosition": true,
+      "clock": null,
+      "timingCode": "AM",
+      "dose": {
+        "value": 1,
+        "unit": "tab"
+      }
+    },
+    "callbackDefaults": true,
+    "callbackLocales": [
+      "en",
+      "th"
+    ]
+  },
+  {
+    "id": "B18-code-only-AM",
+    "finding": "B18",
+    "r5": [
+      {
+        "method": {
+          "text": "Take"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          },
+          "code": {
+            "coding": [
+              {
+                "system": "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+                "code": "AM"
+              }
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "additionalInstruction": [
+          {
+            "coding": [
+              {
+                "system": "http://snomed.info/sct",
+                "code": "73775008",
+                "display": "Morning"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                },
+                "code": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+                      "code": "AM"
+                    }
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "additionalInstruction": [
+                {
+                  "coding": [
+                    {
+                      "system": "http://snomed.info/sct",
+                      "code": "73775008",
+                      "display": "Morning"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "single-position",
+      "position": "MORN",
+      "instructionCode": "73775008",
+      "singleClinicalPosition": true,
+      "clock": null,
+      "timingCode": "AM",
+      "dose": {
+        "value": 1,
+        "unit": "tab"
+      }
+    },
+    "callbackDefaults": true,
+    "callbackLocales": [
+      "en",
+      "th"
+    ]
+  },
+  {
+    "id": "B08-label-without-text",
+    "finding": "B08",
+    "source": "Instill 1 drop into the left eye daily",
+    "parseOptions": {
+      "siteCodeSelections": {
+        "canonical": "left eye",
+        "resolution": {
+          "coding": {
+            "code": "81745001"
+          },
+          "i18n": {
+            "en": "eye"
+          }
+        }
+      }
+    },
+    "expected": {
+      "kind": "selected-site",
+      "i18n": {
+        "en": "left eye"
+      },
+      "laterality": "left",
+      "dose": {
+        "value": 1,
+        "unit": "drop"
+      }
+    }
+  },
+  {
+    "id": "B08-label-with-text-control",
+    "finding": "B08",
+    "source": "Instill 1 drop into the left eye daily",
+    "parseOptions": {
+      "siteCodeSelections": {
+        "canonical": "left eye",
+        "resolution": {
+          "coding": {
+            "code": "81745001"
+          },
+          "i18n": {
+            "en": "eye"
+          },
+          "text": "eye"
+        }
+      }
+    },
+    "expected": {
+      "kind": "selected-site",
+      "i18n": {
+        "en": "left eye"
+      },
+      "laterality": "left",
+      "dose": {
+        "value": 1,
+        "unit": "drop"
+      }
+    }
+  },
+  {
+    "id": "B08-complete-label-control",
+    "finding": "B08",
+    "source": "Instill 1 drop into the left eye daily",
+    "parseOptions": {
+      "siteCodeSelections": {
+        "canonical": "left eye",
+        "resolution": {
+          "coding": {
+            "code": "81745001"
+          },
+          "i18n": {
+            "en": "left eye"
+          }
+        }
+      }
+    },
+    "expected": {
+      "kind": "selected-site",
+      "i18n": {
+        "en": "left eye"
+      },
+      "laterality": "left",
+      "dose": {
+        "value": 1,
+        "unit": "drop"
+      }
+    }
+  },
+  {
+    "id": "B17-regional-long-site",
+    "finding": "B17",
+    "r5": [
+      {
+        "method": {
+          "text": "Apply"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "g"
+            }
+          }
+        ],
+        "site": {
+          "text": "left forearm",
+          "_text": {
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                "extension": [
+                  {
+                    "url": "lang",
+                    "valueCode": "en"
+                  },
+                  {
+                    "url": "content",
+                    "valueString": "left forearm"
+                  }
+                ]
+              },
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                "extension": [
+                  {
+                    "url": "lang",
+                    "valueCode": "en-GB"
+                  },
+                  {
+                    "url": "content",
+                    "valueString": "left forearm beside the blue mark"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Apply"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "g"
+                  }
+                }
+              ],
+              "site": {
+                "concept": {
+                  "text": "left forearm",
+                  "_text": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "en"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "left forearm"
+                          }
+                        ]
+                      },
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "en-GB"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "left forearm beside the blue mark"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "regional-site",
+      "locale": "en-GB",
+      "wording": "left forearm beside the blue mark",
+      "dose": {
+        "value": 1,
+        "unit": "g"
+      }
+    },
+    "formatOptions": {
+      "locale": "en-GB"
+    },
+    "callbackDefaults": true,
+    "callbackLocales": [
+      "en-GB"
+    ]
+  },
+  {
+    "id": "B19-translation-only",
+    "finding": "B19",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "doseAndRate": [
+                {
+                  "doseExpression": {
+                    "language": "text/fhirpath",
+                    "name": "renal-dose-protocol",
+                    "_description": {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "th"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "ดูแนวทางขนาดยาตามการทำงานของไต"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "expression",
+      "detail": "ดูแนวทางขนาดยาตามการทำงานของไต",
+      "unevaluated": true,
+      "noFabricatedDose": true
+    }
+  },
+  {
+    "id": "B19-scalar-control",
+    "finding": "B19",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "doseAndRate": [
+                {
+                  "doseExpression": {
+                    "language": "text/fhirpath",
+                    "name": "renal-dose-protocol",
+                    "_description": {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "th"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "ดูแนวทางขนาดยาตามการทำงานของไต"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "description": "See renal dosing protocol"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "expression",
+      "detail": "ดูแนวทางขนาดยาตามการทำงานของไต",
+      "unevaluated": true,
+      "noFabricatedDose": true
+    }
+  },
+  {
+    "id": "B19-expression-precedence-control",
+    "finding": "B19",
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "doseAndRate": [
+                {
+                  "doseExpression": {
+                    "language": "text/fhirpath",
+                    "name": "renal-dose-protocol",
+                    "_description": {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "th"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "ดูแนวทางขนาดยาตามการทำงานของไต"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "expression": "Protocol.Dose"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "expression",
+      "detail": "Protocol.Dose",
+      "unevaluated": true,
+      "noFabricatedDose": true
+    }
+  },
+  {
+    "id": "B21-translated-first",
+    "finding": "B21",
+    "r5": [
+      {
+        "method": {
+          "text": "Take"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "route": {
+          "coding": [
+            {
+              "system": "http://snomed.info/sct",
+              "code": "26643006",
+              "_display": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                    "extension": [
+                      {
+                        "url": "lang",
+                        "valueCode": "th"
+                      },
+                      {
+                        "url": "content",
+                        "valueString": "ทางปากด้วยกระบอกที่ให้มา"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "system": "urn:clinic:route",
+              "code": "oral",
+              "display": "oral"
+            }
+          ]
+        }
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "route": {
+                "coding": [
+                  {
+                    "system": "http://snomed.info/sct",
+                    "code": "26643006",
+                    "_display": {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "th"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "ทางปากด้วยกระบอกที่ให้มา"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "system": "urn:clinic:route",
+                    "code": "oral",
+                    "display": "oral"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "selected-route",
+      "routeCode": "PO",
+      "thai": "ทางปากด้วยกระบอกที่ให้มา",
+      "wholeConcept": false,
+      "dose": {
+        "value": 1,
+        "unit": "tab"
+      }
+    },
+    "callbackDefaults": true,
+    "callbackLocales": [
+      "th"
+    ]
+  },
+  {
+    "id": "B21-translated-second",
+    "finding": "B21",
+    "r5": [
+      {
+        "method": {
+          "text": "Take"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "route": {
+          "coding": [
+            {
+              "system": "urn:clinic:route",
+              "code": "oral",
+              "display": "oral"
+            },
+            {
+              "system": "http://snomed.info/sct",
+              "code": "26643006",
+              "_display": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                    "extension": [
+                      {
+                        "url": "lang",
+                        "valueCode": "th"
+                      },
+                      {
+                        "url": "content",
+                        "valueString": "ทางปากด้วยกระบอกที่ให้มา"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "route": {
+                "coding": [
+                  {
+                    "system": "urn:clinic:route",
+                    "code": "oral",
+                    "display": "oral"
+                  },
+                  {
+                    "system": "http://snomed.info/sct",
+                    "code": "26643006",
+                    "_display": {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "th"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "ทางปากด้วยกระบอกที่ให้มา"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "selected-route",
+      "routeCode": "PO",
+      "thai": "ทางปากด้วยกระบอกที่ให้มา",
+      "wholeConcept": false,
+      "dose": {
+        "value": 1,
+        "unit": "tab"
+      }
+    },
+    "callbackDefaults": true,
+    "callbackLocales": [
+      "th"
+    ]
+  },
+  {
+    "id": "B21-whole-concept-control",
+    "finding": "B21",
+    "r5": [
+      {
+        "method": {
+          "text": "Take"
+        },
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab"
+            }
+          }
+        ],
+        "route": {
+          "coding": [
+            {
+              "system": "urn:clinic:route",
+              "code": "oral",
+              "display": "oral"
+            },
+            {
+              "system": "http://snomed.info/sct",
+              "code": "26643006",
+              "_display": {
+                "extension": [
+                  {
+                    "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                    "extension": [
+                      {
+                        "url": "lang",
+                        "valueCode": "th"
+                      },
+                      {
+                        "url": "content",
+                        "valueString": "ทางปากด้วยกระบอกที่ให้มา"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "text": "Clinic-selected oral instruction",
+          "_text": {
+            "extension": [
+              {
+                "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                "extension": [
+                  {
+                    "url": "lang",
+                    "valueCode": "th"
+                  },
+                  {
+                    "url": "content",
+                    "valueString": "คำแนะนำการให้ยาทางปากของคลินิก"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "method": {
+                "text": "Take"
+              },
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab"
+                  }
+                }
+              ],
+              "route": {
+                "coding": [
+                  {
+                    "system": "urn:clinic:route",
+                    "code": "oral",
+                    "display": "oral"
+                  },
+                  {
+                    "system": "http://snomed.info/sct",
+                    "code": "26643006",
+                    "_display": {
+                      "extension": [
+                        {
+                          "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                          "extension": [
+                            {
+                              "url": "lang",
+                              "valueCode": "th"
+                            },
+                            {
+                              "url": "content",
+                              "valueString": "ทางปากด้วยกระบอกที่ให้มา"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "text": "Clinic-selected oral instruction",
+                "_text": {
+                  "extension": [
+                    {
+                      "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                      "extension": [
+                        {
+                          "url": "lang",
+                          "valueCode": "th"
+                        },
+                        {
+                          "url": "content",
+                          "valueString": "คำแนะนำการให้ยาทางปากของคลินิก"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "selected-route",
+      "routeCode": "PO",
+      "thai": "คำแนะนำการให้ยาทางปากของคลินิก",
+      "wholeConcept": true,
+      "dose": {
+        "value": 1,
+        "unit": "tab"
+      }
+    },
+    "callbackDefaults": true,
+    "callbackLocales": [
+      "th"
+    ]
+  }
+];
+
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = {"orderedAt": "2027-01-01T00:00:00Z", "from": "2027-01-01T00:00:00Z", "timeZone": "UTC", "limit": 6, "eventClock": {"CM": "08:00", "CV": "18:00", "HS": "22:00", "MORN": "08:00"}, "frequencyDefaults": {"byFrequency": {"freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"]}}};
+  for (const fixture of release626347Fixtures) it(fixture.id, () => {
+    const fixtureBefore = structuredClone(fixture);
+    const stock = fixture.provider ? release626347.getInstructionActionLocaleAdapter("th") : undefined;
+    let selected: ReturnType<typeof release626347.getInstructionActionLocaleAdapter> | undefined;
+    const modifierCalls: Array<{ args: unknown[]; after: unknown[]; arity: number; receiver: boolean; result: string }> = [];
+    if (stock) {
+      release626347.registerInstructionActionLocaleAdapter({ ...stock,
+        bodySiteNominalModifiers: fixture.provider.mode === "missing" ? undefined : function(head: string, modifiers: readonly string[]) {
+          const args = structuredClone(Array.from(arguments));
+          const result = fixture.provider.mode === "sentinel" ? fixture.provider.result
+            : fixture.provider.mode === "empty" ? ""
+            : stock.bodySiteNominalModifiers!.call(this, head, modifiers);
+          modifierCalls.push({ args, after: structuredClone(Array.from(arguments)),
+            arity: arguments.length, receiver: this === selected, result });
+          return result;
+        }
+      });
+      selected = release626347.getInstructionActionLocaleAdapter("th");
+    }
+    try {
+      const parseOptions = structuredClone(fixture.parseOptions ?? {}), parseOptionsBefore = structuredClone(parseOptions);
+      const parsed = fixture.source === undefined ? undefined : release626347.parseSig(fixture.source, parseOptions);
+      const parsedBefore = parsed && structuredClone(parsed);
+      const inputs: any[] = parsed
+        ? [parsed.meta.canonical.course, fresh(release626347.toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]
+        : fixture.r5
+          ? [release626347.importCanonicalCourse(fresh(fixture.r5)), fresh(fixture.r5), fresh(fixture.r6)]
+          : [release626347.importCanonicalCourse(fresh(fixture.r6)), fresh(release626347.toFhirR5Dosages(fresh(fixture.r6))), fresh(fixture.r6)];
+      for (const input of inputs) {
+        const before = structuredClone(input), course = release626347.importCanonicalCourse(input), courseBefore = structuredClone(course);
+        const member = course.stages[0].administrations[0], expected = fixture.expected;
+        const text = (locale: string, style: "short" | "long") =>
+          release626347.formatSig(input, style, { locale, realizationMode: "normalized" });
+        if (expected.dose) expect(member.amounts?.[0].quantity).toMatchObject(expected.dose);
+        if (expected.kind === "site-modifier") {
+          for (const style of ["short", "long"] as const) {
+            expect(text("en", style)).toContain("hand only");
+            const th = text("th", style);
+            expect(th).toMatch(/(?<![\d.])1\s*g/u);
+            if (expected.mode === "missing") {
+              // No optional method: the complete authored nominal remains.
+              expect(th).toContain("hand only");
+              expect(th).not.toContain("มือเท่านั้น");
+            } else if (expected.mode === "empty") {
+              // An explicit empty nominal return is distinct from absence.
+              expect(th).not.toContain("มือ");
+              expect(th).not.toContain("hand only");
+            } else {
+              const wording = expected.mode === "sentinel" ? fixture.provider.result : "มือเท่านั้น";
+              expect(th.split(wording)).toHaveLength(2);
+              if (expected.mode === "sentinel") expect(th).not.toContain("มือเท่านั้น");
+            }
+          }
+        } else if (expected.kind === "single-position") {
+          const en = text("en", "long"), th = text("th", "long");
+          expect(en.match(expected.position === "HS" ? /at bedtime/g : /in the morning/g)).toHaveLength(1);
+          expect(th.match(expected.position === "HS" ? /ก่อนนอน/g : /ตอนเช้า/g)).toHaveLength(1);
+          expect(en).toContain("1 tablet");
+          expect(th).toContain("1 เม็ด");
+          expect(en).toContain("once daily");
+          expect(th).toContain("วันละครั้ง");
+          if (expected.clock) {
+            expect(en.match(/10:00 pm/g)).toHaveLength(1);
+            expect(th.match(/22:00/g)).toHaveLength(1);
+          }
+          expect(text("en", "short")).toContain(expected.position);
+          expect(text("th", "short")).toContain(expected.position === "HS" ? "ก่อนนอน" : "ตอนเช้า");
+        } else if (expected.kind === "selected-site") {
+          expect(member.syntax?.site?.i18n).toMatchObject(expected.i18n);
+          expect(member.syntax?.site?.text).toBe("left eye");
+          expect(member.syntax?.site?.coding?.code).toBe("81745001");
+          for (const style of ["short", "long"] as const) {
+            expect(text("en", style)).toContain("left eye");
+            expect(text("en", style)).not.toContain("left left");
+            expect(text("th", style)).toContain("ตาซ้าย");
+          }
+        } else if (expected.kind === "regional-site") {
+          for (const style of ["short", "long"] as const) {
+            const options = { realizationMode: "normalized" as const, ...structuredClone(fixture.formatOptions) };
+            const optionsBefore = structuredClone(options);
+            expect(release626347.formatSig(input, style, options).split(expected.wording)).toHaveLength(2);
+            expect(options).toStrictEqual(optionsBefore);
+          }
+          let calls = 0;
+          const returned = release626347.formatSig(input, "long", {
+            locale: expected.locale, realizationMode: "normalized", i18n: {
+              formatLong: context => {
+                calls++;
+                const clauseBefore = structuredClone(context.clause);
+                expect(context.defaultText).toContain(expected.wording);
+                expect(context.formatDefault("long")).toBe(context.defaultText);
+                expect(context.clause).toStrictEqual(clauseBefore);
+                return "Clinic-selected complete regional instruction.";
+              }
+            }
+          });
+          expect(calls).toBe(1);
+          expect(returned).toBe("Clinic-selected complete regional instruction.");
+        } else if (expected.kind === "expression") {
+          for (const style of ["short", "long"] as const) {
+            const th = text("th", style);
+            expect(th).toContain("unevaluated dose expression: " + expected.detail);
+          }
+          expect(member.amounts?.[0].quantity).toBeUndefined();
+          expect(member.amounts?.[0].expression).toStrictEqual(fixture.r6.step[0].component[0].doseAndRate[0].doseExpression);
+          expect(release626347.nextDueDoses(input, structuredClone(query))).toStrictEqual([]);
+          let error: any;
+          try {
+            release626347.calculateTotalUnits({ ...structuredClone(query), dosage: input, durationValue: 4, durationUnit: "d" });
+          } catch (caught) { error = caught; }
+          expect(error).toMatchObject({ code: "dose-expression-needs-evaluation",
+            message: "The prescription contains a calculated dose/rate expression. Provide the evaluated patient-specific dose before calculating medication supply." });
+        } else if (expected.kind === "selected-route") {
+          expect(member.route).toMatchObject(fixture.r5[0].route);
+          for (const style of ["short", "long"] as const) {
+            const th = text("th", style);
+            expect(th.split(expected.thai)).toHaveLength(2);
+            expect(th).toContain("1 เม็ด");
+            if (expected.wholeConcept) expect(th).not.toContain("ทางปากด้วยกระบอกที่ให้มา");
+          }
+          expect(release626347.hasUntranslatedText(input, "th")).toBe(false);
+        }
+        if (expected.kind !== "expression") {
+          const time = expected.position === "HS" ? "22:00:00" : "08:00:00";
+          const due = ["01", "02", "03", "04", "05", "06"].map(day => "2027-01-" + day + "T" + time + "+00:00");
+          expect(release626347.nextDueDoses(input, structuredClone(query))).toStrictEqual(due);
+          expect(release626347.calculateTotalUnits({ ...structuredClone(query), dosage: input, durationValue: 4, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: 4, unit: expected.dose.unit, quantityKind: "scheduled" });
+        }
+        expect(input).toStrictEqual(before);
+        expect(course).toStrictEqual(courseBefore);
+      }
+      if (stock) {
+        if (fixture.provider.mode === "missing") expect(modifierCalls).toHaveLength(0);
+        else {
+          expect(modifierCalls.some(call => JSON.stringify(call.args) === JSON.stringify(["มือ", ["only"]]))).toBe(true);
+          for (const call of modifierCalls) {
+            expect(call.arity).toBe(2);
+            expect(call.receiver).toBe(true);
+            expect(call.after).toStrictEqual(call.args);
+            expect(typeof call.result).toBe("string");
+          }
+        }
+      }
+      if (parsed) expect(parsed).toStrictEqual(parsedBefore);
+      expect(parseOptions).toStrictEqual(parseOptionsBefore);
+    } finally {
+      if (stock) {
+        release626347.registerInstructionActionLocaleAdapter(stock);
+        expect(release626347.getInstructionActionLocaleAdapter("th")).toStrictEqual(stock);
+      }
+    }
+    expect(fixture).toStrictEqual(fixtureBefore);
+  });
+
 });

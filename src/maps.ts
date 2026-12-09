@@ -81,7 +81,12 @@ export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6C
 
 
 /** Select the same supplied Coding label for realization and translation audit. */
-export function routeCodingForDisplay(codings: readonly (FhirCoding | FhirR6Coding)[] | undefined): FhirCoding | FhirR6Coding | undefined {
+export function routeCodingForDisplay(
+  codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, locale?: string
+): FhirCoding | FhirR6Coding | undefined {
+  if (locale !== undefined) for (const coding of codings ?? []) {
+    if (getPrimitiveTranslation(coding._display, locale) !== undefined) return coding;
+  }
   return codings?.find(item => item.display) ?? codings?.find(item => item._display);
 }
 
@@ -94,7 +99,7 @@ export function routeDisplayForFormat(
   if (!route) return undefined;
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
   if (translated !== undefined) return translated;
-  const coding = routeCodingForDisplay(route.coding);
+  const coding = routeCodingForDisplay(route.coding, locale);
   if (code) {
     if (route.text !== undefined) return route.text;
     const codingDisplay = getPrimitiveTranslation(coding?._display, locale);

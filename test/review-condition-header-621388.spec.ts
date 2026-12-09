@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit,
   buildInstructionGraphExtension, calculateTotalUnits, evaluateMedicationCondition,
-  formatSig, hasUntranslatedText, importCanonicalCourse, nextDueDoses,
+  formatSig, hasUntranslatedText, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed,
   parseSig, projectCanonicalCourse, toFhirR5Dosages,
   type CanonicalCourse, type CanonicalInstructionGraph, type FhirCoding, type FhirDosage
 } from "../src";
@@ -253,6 +253,17 @@ describe("FULL621621 counted events and complete temporal ownership", () => {
       expect(member.schedule?.recurrence).toMatchObject({
         frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, anchors: ["CM"]
       });
+      // One breakfast clock cannot locate two independent administrations.
+      // Keep the useful authored suggestion; execution must not count one.
+      expect(preview(input, "en")).toMatch(/twice daily.*breakfast/iu);
+      expect(preview(input, "th")).toMatch(/วันละ 2 ครั้ง.*อาหารเช้า/u);
+      expect(() => nextDueDoses(input, eventQuery))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+      expect(() => nextDueDosesDetailed(input, eventQuery))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+      expect(() => calculateTotalUnits({ dosage: input, ...eventQuery,
+        durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
       expect(input).toStrictEqual(before);
     }
   });

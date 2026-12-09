@@ -59,7 +59,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   const text = value.text?.trim();
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) return false;
   const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value)
-    : kind === "route" ? routeCodingForDisplay(value.coding) : undefined) ?? value.coding?.[0]) as FhirCoding | undefined;
+    : kind === "route" ? routeCodingForDisplay(value.coding, locale) : undefined) ?? value.coding?.[0]) as FhirCoding | undefined;
   const system = codingSystemWithSnomedDefault(coding);
   let definition: { i18n?: Record<string, string> } | undefined;
   let complete = false;

@@ -361,6 +361,8 @@ describe("selected accompaniment and directive scope", () => {
         for (const locale of ["en", "th"]) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(text.match(/(?<![\d.])10\s*(?:mL|มิลลิลิตร)/gi)).toHaveLength(1);
+          const volumes = text.match(/[+-]?\d+(?:\.\d+)?\s*(?:mL|มิลลิลิตร)/gi) ?? [];
+          expect(volumes.map(value => parseFloat(value))).toStrictEqual([10]);
           expect(text).toContain(locale === "en" ? "twice daily" : "วันละ 2 ครั้ง");
         expect(text).toMatch(locale === "en" ? /saline/i : /saline|น้ำเกลือ/u);
         }

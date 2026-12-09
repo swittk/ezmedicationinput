@@ -5,9 +5,10 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
+import { pushTextToken } from "./lexer/lex";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
 import { listMedicationSurfaceSegmenters } from "./lexer/surface-segmenter";
-import { LexKind, SurfaceTokenKind } from "./lexer/token-types";
+import { LexKind, SurfaceTokenKind, type LexToken } from "./lexer/token-types";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
 import {
   getAdviceRelationDefinition,
@@ -207,7 +208,9 @@ export function localizedTemporalInstruction(
   if (!coding?.code || !coding.system) return undefined;
   const concept = getMedicationInstructionConcept(coding.code, coding.system);
   if (concept?.role !== AdviceArgumentRole.Time) return undefined;
-  const selectedWording = localizedValue(instruction.i18n, locale);
+  const selectedWording = localizedValue(instruction.i18n, locale) ??
+    (instruction.text === undefined || instruction.text === coding.display
+      ? localizedValue(coding.i18n, locale) : undefined);
   const suppliedText = instruction.text ?? coding.display;
   // A concept identifies the time head, not every authored qualification.
   // Keep complete supplied wording when exact registered wording does not cover it.
@@ -485,21 +488,37 @@ export const EN_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>
 // clock owns the preposition; the remaining Time wording stays intact.
 const CLOCK_ARGUMENT = /^[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:$|\s)/;
 
-function suppliedLexicalTokens(label: string, locale: string) {
-  return applyLocaleLexicon(scanSurfaceTokens(label).map(token => {
+function suppliedLexicalTokens(label: string, locale: string, timeLabel = false) {
+  const tokens: LexToken[] = [];
+  for (const token of scanSurfaceTokens(label)) {
+    if (timeLabel && token.kind === SurfaceTokenKind.Text) {
+      // The ordinary token owner retains the source extent while folding a
+      // slash fraction and its existing compact unit daughters.
+      pushTextToken(tokens, token, label);
+      continue;
+    }
     const classified = classifyLexKind(token.original);
-    return { original: token.original, lower: token.lower, index: token.index,
+    tokens.push({ original: token.original, lower: token.lower, index: token.index,
       kind: token.kind === SurfaceTokenKind.Punctuation ? LexKind.Punctuation
         : token.kind === SurfaceTokenKind.Separator ? LexKind.Separator : classified.kind,
       value: classified.value, low: classified.low, high: classified.high,
-      sourceStart: token.start, sourceEnd: token.end, surfaceIndices: [token.index], sourceText: token.original };
-  }), label, locale);
+      sourceStart: token.start, sourceEnd: token.end, surfaceIndices: [token.index], sourceText: token.original });
+  }
+  if (timeLabel) for (let index = 0; index < tokens.length; index++) tokens[index].index = index;
+  return applyLocaleLexicon(tokens, label, locale);
 }
 
 function suppliedTimeContext(label: string, locale: string) {
-  const tokens = suppliedLexicalTokens(label, locale);
+  const tokens = suppliedLexicalTokens(label, locale, true);
+  let suffixEnd = 0;
+  for (let index = 0; index < tokens.length; index++) {
+    const length = tokens[index].clockSuffixLength;
+    if (length && index + length <= tokens.length) suffixEnd = Math.max(suffixEnd, index + length);
+  }
   let limit = tokens.length;
-  while (limit > 0 && (tokens[limit - 1].kind === LexKind.Punctuation ||
+  // A provider-selected suffix owns its punctuation; later sentence
+  // punctuation still lies outside the semantic Time.
+  while (limit > suffixEnd && (tokens[limit - 1].kind === LexKind.Punctuation ||
       tokens[limit - 1].kind === LexKind.Separator)) limit--;
   return { tokens, limit };
 }
@@ -585,7 +604,11 @@ function suppliedTimeAnchor(
   if (!clock) return undefined;
   const clockEnd = start + clock.tokens.length;
   if (clockEnd !== clockContext.limit) {
-    const qualifierStart = clockTokens[clockEnd]?.lower === "," ? clockEnd + 1 : clockEnd;
+    let qualifierStart = clockTokens[clockEnd]?.lower === "," ? clockEnd + 1 : clockEnd;
+    // The same selected qualifier may be enclosed in parentheses. Its full
+    // source remains in clockLabel; only its relation lead is inspected here.
+    if (clockTokens[qualifierStart]?.lower === "(" &&
+        clockTokens[clockContext.limit]?.lower === ")") qualifierStart++;
     const qualifier = resolveActionRelationSurface(normalizeTokenLower(clockTokens[qualifierStart]));
     if (!quantity || qualifierStart + 1 >= clockContext.limit ||
         !relationHasSemanticClass(qualifier, "locative") && !relationHasSemanticClass(qualifier, "accompaniment"))
