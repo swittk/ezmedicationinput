@@ -1,4 +1,5 @@
 import type { HpsgLexicalClosure } from "./chart";
+import { equalStructuredValues } from "../stable-structure";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirPeriodUnit,
   type AdviceArgument, type AdviceFrame, type CanonicalAdditionalInstructionExpr, type CanonicalActivityTimingExpr,
@@ -169,12 +170,56 @@ function nominalSpecificity(context: HpsgClauseContext, start: number, end: numb
   return selected && selected !== resolveMedicationInstructionConcept(canonical) ? 4 : fallback;
 }
 
+/** A governed registered material has one authored argument at its exact
+ * source. Bind that selected argument only after the actual WITH daughter
+ * licenses the relation; open lexical nominal alternatives remain untouched. */
+function governedMaterialNominal(
+  context: HpsgClauseContext, nominal: HpsgEventNominal
+): HpsgEventNominal {
+  const argument = nominal.argument;
+  if (context.options?.instructionConceptMap || context.options?.instructionActionMap ||
+      (nominal.kind !== "substance" && nominal.kind !== "material") ||
+      !argument?.conceptId || argument.quantity || nominal.event || nominal.temporalActivity ||
+      nominal.action || nominal.actionSynsem || nominal.adjuncts || nominal.locations ||
+      nominal.administrationRange || nominal.siteValence ||
+      argument.relation !== undefined && argument.relation !== AdviceRelation.With) return nominal;
+  const range = sourceRange(context, nominal.start, nominal.end);
+  if (argument.span && (argument.span.start !== range.start || argument.span.end !== range.end)) return nominal;
+  let selected: AdviceArgument | undefined;
+  const fields = Object.keys(argument) as (keyof AdviceArgument)[];
+  for (const frame of getProceduralFrames(context)) for (const candidate of frame.args) {
+    if (candidate.role !== argument.role || candidate.conceptId !== argument.conceptId ||
+        candidate.relation !== AdviceRelation.With ||
+        candidate.span?.start !== range.start || candidate.span.end !== range.end) continue;
+    let equal = true;
+    const candidateFields = Object.keys(candidate) as (keyof AdviceArgument)[];
+    for (const field of fields) {
+      if (field !== "relation" && field !== "span" &&
+          (!Object.prototype.hasOwnProperty.call(candidate, field) ||
+           !equalStructuredValues(argument[field], candidate[field]))) { equal = false; break; }
+    }
+    if (!equal) continue;
+    for (const field of candidateFields) {
+      if (field !== "relation" && field !== "span" &&
+          !Object.prototype.hasOwnProperty.call(argument, field)) { equal = false; break; }
+    }
+    if (!equal) continue;
+    if (selected && selected !== candidate) return nominal;
+    selected = candidate;
+  }
+  if (!selected) return nominal;
+  const specificity = nominalSpecificity(context, nominal.start, nominal.end, 3);
+  return argument === selected && nominal.specificity === specificity
+    ? nominal : { ...nominal, argument: selected, specificity };
+}
+
 /** WITHOUT licenses the advice lexicon's negative meal nominal, while a
  * positive event keeps its ordinary scheduling/material interpretation. This
  * headed construction retains the entire selected compound and caller entry. */
 function governedEventNominal(
   context: HpsgClauseContext, nominal: HpsgEventNominal, relation: EventRelation | undefined
 ): HpsgEventNominal {
+  if (relation === "with") return governedMaterialNominal(context, nominal);
   if (relation !== "without" || nominal.kind !== "event" ||
       nominalSpecificity(context, nominal.start, nominal.end, 2) === 4) return nominal;
   const text = source(context, nominal.start, nominal.end);
