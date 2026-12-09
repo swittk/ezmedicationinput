@@ -981,8 +981,8 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
 }
 
 /** Independent role wording qualifies the selected coded amount itself. */
-function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding): string | undefined {
-  const text = role?.text?.trim() || coding.display?.trim();
+function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding, selected?: string): string | undefined {
+  const text = selected === undefined ? role?.text?.trim() || coding.display?.trim() : selected.trim();
   return text && text.toLowerCase() !== coding.code ? text : undefined;
 }
 
@@ -997,7 +997,7 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   for (const coding of role.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);
     if (standardRole)
-      return words.amountRoleLabel(kind, !roleAlreadyCovered && independentAmountRoleText(role, coding) ? undefined : standardRole,
+      return words.amountRoleLabel(kind, !roleAlreadyCovered && independentAmountRoleText(role, coding, translated) ? undefined : standardRole,
         translated ?? source ?? coding.display ?? standardRole);
     source ??= coding.display?.trim() || coding.code;
   }
@@ -1165,9 +1165,9 @@ function formatCanonicalBaseNative(
   // role wording still qualifies that same administration.
   const primaryRole = primaryAmount?.role;
   const orderedRole = primaryRole?.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
-  const primaryRoleText = orderedRole && independentAmountRoleText(primaryRole, orderedRole);
-  if (primaryRoleText)
-    ranges.push(suppliedAmountRoleWording(primaryRole, env.locale) ?? primaryRoleText);
+  const primaryRoleText = orderedRole && independentAmountRoleText(primaryRole, orderedRole,
+    suppliedAmountRoleWording(primaryRole, env.locale));
+  if (primaryRoleText) ranges.push(primaryRoleText);
   // Target count is independent of quantity scope. Labelled discrete amounts
   // can be per-target; metric/biologic totals do not become per-target doses.
   const targetScope: SigDoseScope | undefined = a.doseAllocation !== "total" &&

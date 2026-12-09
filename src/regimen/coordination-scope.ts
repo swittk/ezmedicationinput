@@ -1830,7 +1830,8 @@ function partitionConditionTargetStates(
           const daughter = cloneConditionTargetState(original, projection.schedule);
           daughter.primaryClause.sourceProjectionVerified = false;
           daughter.eventAlternativeProjection = {
-            source: sourceAlternative, alternativeIndex: projection.alternativeIndex
+            source: sourceAlternative, alternativeIndex: projection.alternativeIndex,
+            alternativeCount: originalSchedule!.eventAlternatives!.length
           };
           partitioned?.add(daughter);
           if (index === donorIndex) {

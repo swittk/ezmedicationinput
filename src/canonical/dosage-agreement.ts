@@ -878,14 +878,20 @@ function retainedMetadataDifference(left: unknown, right: unknown, path: string,
     if (key === "extension" || key === "modifierExtension") {
       const unknown = (value: unknown) => {
         let selectedLogic = false;
-        return (Array.isArray(value) ? value as FhirR6Extension[] : []).filter(entry => {
+        const retained: FhirR6Extension[] = [];
+        for (const entry of Array.isArray(value) ? value as FhirR6Extension[] : []) {
           if (conditionSource && key === "extension" && entry.url === DOSAGE_CONDITION_R6_LOGIC_URL) {
             const selected = !selectedLogic; selectedLogic = true;
-            if (selected && isModeledR6ConditionLogic(entry)) return false;
+            if (selected && isModeledR6ConditionLogic(entry)) continue;
           }
-          return !clinicalExtensions.has(entry.url) ||
-            entry.url === TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL && entry.valueCode !== "event-source-day";
-        });
+          if (entry.url === TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL && entry.valueCode === "event-source-day") {
+            // The reference value is typed; its primitive and extension annotations are not.
+            const { valueCode: _reference, ...annotations } = entry;
+            if (Object.keys(annotations).some(field => field !== "url")) retained.push(annotations);
+          } else if (!clinicalExtensions.has(entry.url) || entry.url === TIMING_COURSE_LENGTH_REFERENCE_EXTENSION_URL)
+            retained.push(entry);
+        }
+        return retained;
       };
       return opaqueDifference(unknown(a[key]), unknown(b[key]), slot, state);
     }

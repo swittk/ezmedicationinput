@@ -611,3 +611,29 @@ describe("FULL622901 selected persistence finding identity", () => {
     expect(observed).toStrictEqual(original);
   });
 });
+
+describe("FULL6252731992 Thai selected pain polarity", () => {
+  it.each(["if", "unless"] as const)("B09 gives the selected %s pain relation its Thai polarity", lead => {
+    const source = "Gargle 10 mL BID for 30 seconds " + lead + " pain";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of views(parsed.meta.canonical.course!)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), beforeCourse = structuredClone(course);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(Boolean(member.asNeeded)).toBe(lead === "if");
+      const th = preview(input, "th");
+      if (lead === "if") {
+        expect(member.syntax?.prn?.reason?.coding).toMatchObject({ system: "http://snomed.info/sct", code: "22253000" });
+        expect(th).toMatch(/(?:ใช้)?เมื่อ[^.;]*?(?:ปวด|pain)/u);
+        expect(th).not.toMatch(/เว้นแต่[^.;]*(?:ปวด|pain)/u);
+      } else {
+        expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" } });
+        expect(th).toMatch(/เว้นแต่[^.;]*(?:ปวด|pain)/u);
+      }
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(beforeCourse);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+});

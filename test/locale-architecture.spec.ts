@@ -1899,6 +1899,7 @@ describe("FULL622223 inherited primitive wording", () => {
       for (const style of ["short", "long"] as const) {
         const text = formatSig(input, style, { ...fixture.options, realizationMode: "normalized" });
         expect(text).toContain("2 " + unitLabels[fixture.key]);
+        expect(completeDoseCap625273(text, unitLabels[fixture.key])).toBe(true);
         for (const [locale, label] of Object.entries(unitLabels))
           if (locale !== fixture.key && !unitLabels[fixture.key].includes(label)) expect(text).not.toContain(label);
       }
@@ -2148,7 +2149,7 @@ describe("FULL623425 complete locale and preview owners", () => {
   ];
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const guard = "(?:if|when)\\s+(?:your\\s+)?(?:systolic\\s+(?:BP|blood pressure)|SBP)\\s+(?:is\\s+)?(?:over|above|greater\\s+than|>)\\s*(?<![\\d.])100(?!\\d|\\.\\d)";
-  const completeCallGuard = new RegExp("(?:" + guard + "\\s*,?\\s*(?:(?![.;]|\\b(?:if|when)\\b).)*?\\bcall the clinic\\b|\\bcall the clinic\\s*,?\\s+" + guard + ")", "iu");
+  const completeCallGuard = new RegExp("(?:" + guard + "\\s*,?\\s*(?:(?![.;]|\\b(?:if|when)\\b).)*?\\bcall the clinic\\b(?=\\s*(?:[.;]|$))|\\bcall the clinic\\s*,?\\s+" + guard + "(?=\\s*(?:[.;]|$)))", "iu");
   const completeBothMeals = {
     en: /(?<![\d.])30\s+minutes\s+before\s+(?:breakfast\s+and\s+(?:(?<![\d.])30\s+minutes\s+before\s+)?dinner|dinner\s+and\s+(?:(?<![\d.])30\s+minutes\s+before\s+)?breakfast)\b/iu,
     th: /(?:ก่อนอาหารเช้า\s*(?<![\d.])30\s*นาที\s*และ\s*ก่อนอาหารเย็น\s*(?<![\d.])30\s*นาที|ก่อนอาหารเย็น\s*(?<![\d.])30\s*นาที\s*และ\s*ก่อนอาหารเช้า\s*(?<![\d.])30\s*นาที|ก่อนอาหาร(?:เช้า\s*และ\s*อาหารเย็น|เย็น\s*และ\s*อาหารเช้า)\s*(?<![\d.])30\s*นาที)/u
@@ -2171,13 +2172,17 @@ describe("FULL623425 complete locale and preview owners", () => {
           : fixture.id === "limit-regional-th" ? "แคปซูลเฉพาะภูมิภาค" : "clinic capsules";
         for (const style of ["short", "long"] as const) {
           const options = structuredClone(fixture.formatOptions), savedOptions = structuredClone(options);
-          expect(release623425.formatSig(input, style, options)).toContain("2 " + expected);
+          const selectedCapText = release623425.formatSig(input, style, options);
+          expect(selectedCapText).toContain("2 " + expected);
+          expect(completeDoseCap625273(selectedCapText, expected)).toBe(true);
           expect(options).toStrictEqual(savedOptions);
         }
         if (viewIndex === 1) {
           const imported = release623425.fromFhirDosage(input[0], fixture.formatOptions);
           expect(imported.shortText).toContain("2 " + expected);
+          expect(completeDoseCap625273(imported.shortText, expected)).toBe(true);
           expect(imported.longText).toContain("2 " + expected);
+          expect(completeDoseCap625273(imported.longText, expected)).toBe(true);
         }
         expect(member.limits?.[0]?.amount).toMatchObject({ value: 2, unit: "capsule" });
       } else if (fixture.finding === "B07") {
@@ -2251,6 +2256,8 @@ describe("FULL623425 complete locale and preview owners", () => {
         }
         expect(course.stages[0].administrations.map(m => m.schedule?.recurrence?.anchors)).toEqual([["CM", "CV"], ["ACM", "ACV"]]);
       } else if (fixture.finding === "B16") {
+        expect("If SBP is over 100, hold the before-breakfast dose and call the clinic unless you feel dizzy.").not.toMatch(completeCallGuard);
+        expect("Call the clinic if SBP is over 100 unless you feel dizzy.").not.toMatch(completeCallGuard);
         expect("Call the clinic now, and if SBP is over 100, hold the before-breakfast dose.").not.toMatch(completeCallGuard);
         expect("If SBP is over 100, hold the before-breakfast dose. Call the clinic.").not.toMatch(completeCallGuard);
         expect("If SBP is over 100, hold the before-breakfast dose and call the clinic.").toMatch(completeCallGuard);
@@ -2328,7 +2335,7 @@ describe("FULL623589 complete locale and wording owners", () => {
     {"id":"affirmative-guarded-call","finding":"B17","source":"Take 1 tablet 30 minutes before or 1 hour after breakfast. If systolic BP is over 100, hold the before-breakfast dose and call the clinic. Swallow whole.","memberPreviews":true},
   ];
   const guard = "(?:if|when)\\s+(?:your\\s+)?(?:systolic\\s+(?:BP|blood pressure)|SBP)\\s+(?:is\\s+)?(?:over|above|greater\\s+than|>)\\s*(?<![\\d.])100(?!\\d|\\.\\d)";
-  const guardedCall = new RegExp("(?:" + guard + "\\s*,?\\s*(?:(?![.;]|\\b(?:if|when)\\b).)*?\\bcall the clinic\\b|\\bcall the clinic\\s*,?\\s+" + guard + ")", "iu");
+  const guardedCall = new RegExp("(?:" + guard + "\\s*,?\\s*(?:(?![.;]|\\b(?:if|when)\\b).)*?\\bcall the clinic\\b(?=\\s*(?:[.;]|$))|\\bcall the clinic\\s*,?\\s+" + guard + "(?=\\s*(?:[.;]|$)))", "iu");
   const negatedCall = /\b(?:do\s+not|don't|never|must\s+not|should\s+not|cannot|can't)\s+call\s+the\s+clinic\b/iu;
   const affirmativeCall = (text: string) => guardedCall.test(text) && !negatedCall.test(text);
   for (const fixture of fixtures) it(fixture.finding + " " + fixture.id, () => {
@@ -2438,7 +2445,9 @@ describe("FULL623589 complete locale and wording owners", () => {
           "If SBP is over 100, do not call the clinic.",
           "Do not call the clinic if SBP is over 100.",
           "If SBP is over 100, never call the clinic.",
-          "Call the clinic now, and if SBP is over 100, hold the dose."
+          "Call the clinic now, and if SBP is over 100, hold the dose.",
+          "If SBP is over 100, hold the before-breakfast dose and call the clinic unless you feel dizzy.",
+          "Call the clinic if SBP is over 100 unless you feel dizzy."
         ]) expect(affirmativeCall(text)).toBe(false);
         for (const text of [
           "If SBP is over 100, call the clinic.",
@@ -4101,8 +4110,8 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const guard = "(?:if|when)\\s+(?:your\\s+)?(?:systolic\\s+(?:BP|blood pressure)|SBP)\\s+(?:is\\s+)?(?:over|above|greater\\s+than|>)\\s*(?<![\\d.])100(?!\\d|\\.\\d)";
   const callInGuard = new RegExp("(?:" + guard +
-    "\\s*,?\\s*(?:(?![.;]|\\b(?:if|when|otherwise|else)\\b).)*?\\bcall the clinic\\b|" +
-    "\\bcall the clinic\\s*,?\\s+" + guard + ")", "iu");
+    "\\s*,?\\s*(?:(?![.;]|\\b(?:if|when|otherwise|else)\\b).)*?\\bcall the clinic\\b(?=\\s*(?:[.;]|$))|" +
+    "\\bcall the clinic\\s*,?\\s+" + guard + "(?=\\s*(?:[.;]|$)))", "iu");
   const negativeCall = /\b(?:do\s+not|don't|never|must\s+not|should\s+not|cannot|can't)\s+call\s+the\s+clinic\b/iu;
   const affirmativeCall = (text: string) => callInGuard.test(text) && !negativeCall.test(text);
   for (const fixture of fixtures) it(fixture.finding + " " + fixture.id, () => {
@@ -4190,7 +4199,9 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
             "If SBP is over 100, hold the dose; else call the clinic.",
             "If SBP is over 100, do not call the clinic.",
             "Call the clinic now, and if SBP is over 100, hold the dose.",
-            "If SBP is over 1000, call the clinic."
+            "If SBP is over 1000, call the clinic.",
+            "If SBP is over 100, hold the before-breakfast dose and call the clinic unless you feel dizzy.",
+            "Call the clinic if SBP is over 100 unless you feel dizzy."
           ]) expect(affirmativeCall(wrong)).toBe(false);
           for (const right of [
             "If SBP is over 100, hold the before-breakfast dose and call the clinic.",
@@ -6528,5 +6539,1896 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
     }
     if (parsed) expect(parsed).toStrictEqual(parsedBefore);
     expect(fixture).toStrictEqual(savedFixture);
+  });
+});
+
+// FULL625273: independent selected wording and source annotation witnesses.
+import * as release625273 from "../src/index";
+function completeDoseCap625273(text: string, label: string): boolean {
+  const literal = label.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
+  return new RegExp("(?<![\\d.])2(?![\\d.])\\s+" + literal + "(?=$|\\s|[.,;:])", "u").test(text);
+}
+describe("FULL625273 selected wording and residual annotations", () => {
+  const fixtures: any[] = [
+  {
+    "id": "ordered-rate-coding-translation-only",
+    "finding": "I01",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+                  "code": "ordered",
+                  "_display": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "en-GB"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "Ordered for the loading dose only"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "rateQuantity": {
+              "value": 2,
+              "unit": "mg/h",
+              "system": "http://unitsofmeasure.org",
+              "code": "mg/h"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "type": {
+                    "coding": [
+                      {
+                        "system": "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+                        "code": "ordered",
+                        "_display": {
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "en-GB"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "Ordered for the loading dose only"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "rateQuantity": {
+                    "value": 2,
+                    "unit": "mg/h",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "mg/h"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "formatOptions": {
+      "locale": "en-GB",
+      "realizationMode": "normalized"
+    },
+    "importPreview": true,
+    "expected": {
+      "kind": "role",
+      "code": "ordered",
+      "wording": "Ordered for the loading dose only",
+      "qualified": true
+    }
+  },
+  {
+    "id": "calculated-rate-coding-translation-only",
+    "finding": "I01",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+                  "code": "calculated",
+                  "_display": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "en-GB"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "Calculated for the loading dose only"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "rateQuantity": {
+              "value": 2,
+              "unit": "mg/h",
+              "system": "http://unitsofmeasure.org",
+              "code": "mg/h"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "type": {
+                    "coding": [
+                      {
+                        "system": "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+                        "code": "calculated",
+                        "_display": {
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "en-GB"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "Calculated for the loading dose only"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "rateQuantity": {
+                    "value": 2,
+                    "unit": "mg/h",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "mg/h"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "formatOptions": {
+      "locale": "en-GB",
+      "realizationMode": "normalized"
+    },
+    "importPreview": true,
+    "expected": {
+      "kind": "role",
+      "code": "calculated",
+      "wording": "Calculated for the loading dose only",
+      "qualified": true
+    }
+  },
+  {
+    "id": "ordered-rate-stock-translation-control",
+    "finding": "I01",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d"
+          }
+        },
+        "doseAndRate": [
+          {
+            "type": {
+              "coding": [
+                {
+                  "system": "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+                  "code": "ordered",
+                  "_display": {
+                    "extension": [
+                      {
+                        "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                        "extension": [
+                          {
+                            "url": "lang",
+                            "valueCode": "en-GB"
+                          },
+                          {
+                            "url": "content",
+                            "valueString": "Ordered"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "rateQuantity": {
+              "value": 2,
+              "unit": "mg/h",
+              "system": "http://unitsofmeasure.org",
+              "code": "mg/h"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d"
+                }
+              },
+              "doseAndRate": [
+                {
+                  "type": {
+                    "coding": [
+                      {
+                        "system": "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+                        "code": "ordered",
+                        "_display": {
+                          "extension": [
+                            {
+                              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+                              "extension": [
+                                {
+                                  "url": "lang",
+                                  "valueCode": "en-GB"
+                                },
+                                {
+                                  "url": "content",
+                                  "valueString": "Ordered"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "rateQuantity": {
+                    "value": 2,
+                    "unit": "mg/h",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "mg/h"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "formatOptions": {
+      "locale": "en-GB",
+      "realizationMode": "normalized"
+    },
+    "importPreview": true,
+    "expected": {
+      "kind": "role",
+      "code": "ordered",
+      "wording": "Ordered",
+      "qualified": false
+    }
+  },
+  {
+    "id": "source-day-notes-exact",
+    "finding": "B01",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ],
+            "boundsDuration": {
+              "value": 2,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            },
+            "extension": [
+              {
+                "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                "valueCode": "event-source-day",
+                "_valueCode": {
+                  "id": "clinic-source-day-annotation",
+                  "extension": [
+                    {
+                      "url": "urn:clinic:source-day-note",
+                      "valueString": "count clinic treatment days"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab",
+              "system": "http://standardterms.edqm.eu",
+              "code": "15054000"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ],
+                  "boundsDuration": {
+                    "value": 2,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day",
+                      "_valueCode": {
+                        "id": "clinic-source-day-annotation",
+                        "extension": [
+                          {
+                            "url": "urn:clinic:source-day-note",
+                            "valueString": "count clinic treatment days"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prnPair": {
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "timeOfDay": [
+                "08:00:00"
+              ],
+              "boundsDuration": {
+                "value": 2,
+                "unit": "d",
+                "system": "http://unitsofmeasure.org",
+                "code": "d"
+              },
+              "extension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                  "valueCode": "event-source-day",
+                  "_valueCode": {
+                    "id": "clinic-source-day-annotation",
+                    "extension": [
+                      {
+                        "url": "urn:clinic:source-day-note",
+                        "valueString": "count calendar treatment days"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "tab",
+                "system": "http://standardterms.edqm.eu",
+                "code": "15054000"
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "timeOfDay": [
+                      "08:00:00"
+                    ],
+                    "boundsDuration": {
+                      "value": 2,
+                      "unit": "d",
+                      "system": "http://unitsofmeasure.org",
+                      "code": "d"
+                    },
+                    "extension": [
+                      {
+                        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                        "valueCode": "event-source-day",
+                        "_valueCode": {
+                          "id": "clinic-source-day-annotation",
+                          "extension": [
+                            {
+                              "url": "urn:clinic:source-day-note",
+                              "valueString": "count calendar treatment days"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "tab",
+                      "system": "http://standardterms.edqm.eu",
+                      "code": "15054000"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mode": "custom",
+        "policy": {
+          "unknownContent": "exact"
+        }
+      }
+    },
+    "expected": {
+      "kind": "source-day",
+      "status": "different",
+      "marker": {
+        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        "valueCode": "event-source-day",
+        "_valueCode": {
+          "id": "clinic-source-day-annotation",
+          "extension": [
+            {
+              "url": "urn:clinic:source-day-note",
+              "valueString": "count clinic treatment days"
+            }
+          ]
+        }
+      },
+      "otherMarker": {
+        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        "valueCode": "event-source-day",
+        "_valueCode": {
+          "id": "clinic-source-day-annotation",
+          "extension": [
+            {
+              "url": "urn:clinic:source-day-note",
+              "valueString": "count calendar treatment days"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "source-day-same-note-exact",
+    "finding": "B01",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ],
+            "boundsDuration": {
+              "value": 2,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            },
+            "extension": [
+              {
+                "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                "valueCode": "event-source-day",
+                "_valueCode": {
+                  "id": "clinic-source-day-annotation",
+                  "extension": [
+                    {
+                      "url": "urn:clinic:source-day-note",
+                      "valueString": "count clinic treatment days"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab",
+              "system": "http://standardterms.edqm.eu",
+              "code": "15054000"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ],
+                  "boundsDuration": {
+                    "value": 2,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day",
+                      "_valueCode": {
+                        "id": "clinic-source-day-annotation",
+                        "extension": [
+                          {
+                            "url": "urn:clinic:source-day-note",
+                            "valueString": "count clinic treatment days"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prnPair": {
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "timeOfDay": [
+                "08:00:00"
+              ],
+              "boundsDuration": {
+                "value": 2,
+                "unit": "d",
+                "system": "http://unitsofmeasure.org",
+                "code": "d"
+              },
+              "extension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                  "valueCode": "event-source-day",
+                  "_valueCode": {
+                    "id": "clinic-source-day-annotation",
+                    "extension": [
+                      {
+                        "url": "urn:clinic:source-day-note",
+                        "valueString": "count clinic treatment days"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "tab",
+                "system": "http://standardterms.edqm.eu",
+                "code": "15054000"
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "timeOfDay": [
+                      "08:00:00"
+                    ],
+                    "boundsDuration": {
+                      "value": 2,
+                      "unit": "d",
+                      "system": "http://unitsofmeasure.org",
+                      "code": "d"
+                    },
+                    "extension": [
+                      {
+                        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                        "valueCode": "event-source-day",
+                        "_valueCode": {
+                          "id": "clinic-source-day-annotation",
+                          "extension": [
+                            {
+                              "url": "urn:clinic:source-day-note",
+                              "valueString": "count clinic treatment days"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "tab",
+                      "system": "http://standardterms.edqm.eu",
+                      "code": "15054000"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mode": "custom",
+        "policy": {
+          "unknownContent": "exact"
+        }
+      }
+    },
+    "expected": {
+      "kind": "source-day",
+      "status": "equivalent",
+      "marker": {
+        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        "valueCode": "event-source-day",
+        "_valueCode": {
+          "id": "clinic-source-day-annotation",
+          "extension": [
+            {
+              "url": "urn:clinic:source-day-note",
+              "valueString": "count clinic treatment days"
+            }
+          ]
+        }
+      },
+      "otherMarker": {
+        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        "valueCode": "event-source-day",
+        "_valueCode": {
+          "id": "clinic-source-day-annotation",
+          "extension": [
+            {
+              "url": "urn:clinic:source-day-note",
+              "valueString": "count clinic treatment days"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "source-day-notes-indeterminate",
+    "finding": "B01",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ],
+            "boundsDuration": {
+              "value": 2,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            },
+            "extension": [
+              {
+                "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                "valueCode": "event-source-day",
+                "_valueCode": {
+                  "id": "clinic-source-day-annotation",
+                  "extension": [
+                    {
+                      "url": "urn:clinic:source-day-note",
+                      "valueString": "count clinic treatment days"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab",
+              "system": "http://standardterms.edqm.eu",
+              "code": "15054000"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ],
+                  "boundsDuration": {
+                    "value": 2,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day",
+                      "_valueCode": {
+                        "id": "clinic-source-day-annotation",
+                        "extension": [
+                          {
+                            "url": "urn:clinic:source-day-note",
+                            "valueString": "count clinic treatment days"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prnPair": {
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "timeOfDay": [
+                "08:00:00"
+              ],
+              "boundsDuration": {
+                "value": 2,
+                "unit": "d",
+                "system": "http://unitsofmeasure.org",
+                "code": "d"
+              },
+              "extension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                  "valueCode": "event-source-day",
+                  "_valueCode": {
+                    "id": "clinic-source-day-annotation",
+                    "extension": [
+                      {
+                        "url": "urn:clinic:source-day-note",
+                        "valueString": "count calendar treatment days"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "tab",
+                "system": "http://standardterms.edqm.eu",
+                "code": "15054000"
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "timeOfDay": [
+                      "08:00:00"
+                    ],
+                    "boundsDuration": {
+                      "value": 2,
+                      "unit": "d",
+                      "system": "http://unitsofmeasure.org",
+                      "code": "d"
+                    },
+                    "extension": [
+                      {
+                        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                        "valueCode": "event-source-day",
+                        "_valueCode": {
+                          "id": "clinic-source-day-annotation",
+                          "extension": [
+                            {
+                              "url": "urn:clinic:source-day-note",
+                              "valueString": "count calendar treatment days"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "tab",
+                      "system": "http://standardterms.edqm.eu",
+                      "code": "15054000"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mode": "custom",
+        "policy": {
+          "unknownContent": "indeterminate"
+        }
+      }
+    },
+    "expected": {
+      "kind": "source-day",
+      "status": "indeterminate",
+      "marker": {
+        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        "valueCode": "event-source-day",
+        "_valueCode": {
+          "id": "clinic-source-day-annotation",
+          "extension": [
+            {
+              "url": "urn:clinic:source-day-note",
+              "valueString": "count clinic treatment days"
+            }
+          ]
+        }
+      },
+      "otherMarker": {
+        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        "valueCode": "event-source-day",
+        "_valueCode": {
+          "id": "clinic-source-day-annotation",
+          "extension": [
+            {
+              "url": "urn:clinic:source-day-note",
+              "valueString": "count calendar treatment days"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "source-day-notes-ignored",
+    "finding": "B01",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ],
+            "boundsDuration": {
+              "value": 2,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            },
+            "extension": [
+              {
+                "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                "valueCode": "event-source-day",
+                "_valueCode": {
+                  "id": "clinic-source-day-annotation",
+                  "extension": [
+                    {
+                      "url": "urn:clinic:source-day-note",
+                      "valueString": "count clinic treatment days"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab",
+              "system": "http://standardterms.edqm.eu",
+              "code": "15054000"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ],
+                  "boundsDuration": {
+                    "value": 2,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day",
+                      "_valueCode": {
+                        "id": "clinic-source-day-annotation",
+                        "extension": [
+                          {
+                            "url": "urn:clinic:source-day-note",
+                            "valueString": "count clinic treatment days"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prnPair": {
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "timeOfDay": [
+                "08:00:00"
+              ],
+              "boundsDuration": {
+                "value": 2,
+                "unit": "d",
+                "system": "http://unitsofmeasure.org",
+                "code": "d"
+              },
+              "extension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                  "valueCode": "event-source-day",
+                  "_valueCode": {
+                    "id": "clinic-source-day-annotation",
+                    "extension": [
+                      {
+                        "url": "urn:clinic:source-day-note",
+                        "valueString": "count calendar treatment days"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "tab",
+                "system": "http://standardterms.edqm.eu",
+                "code": "15054000"
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "timeOfDay": [
+                      "08:00:00"
+                    ],
+                    "boundsDuration": {
+                      "value": 2,
+                      "unit": "d",
+                      "system": "http://unitsofmeasure.org",
+                      "code": "d"
+                    },
+                    "extension": [
+                      {
+                        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                        "valueCode": "event-source-day",
+                        "_valueCode": {
+                          "id": "clinic-source-day-annotation",
+                          "extension": [
+                            {
+                              "url": "urn:clinic:source-day-note",
+                              "valueString": "count calendar treatment days"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "tab",
+                      "system": "http://standardterms.edqm.eu",
+                      "code": "15054000"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mode": "custom",
+        "policy": {
+          "unknownContent": "ignore"
+        }
+      }
+    },
+    "expected": {
+      "kind": "source-day",
+      "status": "equivalent",
+      "marker": {
+        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        "valueCode": "event-source-day",
+        "_valueCode": {
+          "id": "clinic-source-day-annotation",
+          "extension": [
+            {
+              "url": "urn:clinic:source-day-note",
+              "valueString": "count clinic treatment days"
+            }
+          ]
+        }
+      },
+      "otherMarker": {
+        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        "valueCode": "event-source-day",
+        "_valueCode": {
+          "id": "clinic-source-day-annotation",
+          "extension": [
+            {
+              "url": "urn:clinic:source-day-note",
+              "valueString": "count calendar treatment days"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "id": "source-day-plain-marker-control",
+    "finding": "B01",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ],
+            "boundsDuration": {
+              "value": 2,
+              "unit": "d",
+              "system": "http://unitsofmeasure.org",
+              "code": "d"
+            },
+            "extension": [
+              {
+                "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                "valueCode": "event-source-day"
+              }
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 1,
+              "unit": "tab",
+              "system": "http://standardterms.edqm.eu",
+              "code": "15054000"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ],
+                  "boundsDuration": {
+                    "value": 2,
+                    "unit": "d",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "d"
+                  },
+                  "extension": [
+                    {
+                      "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                      "valueCode": "event-source-day"
+                    }
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 1,
+                    "unit": "tab",
+                    "system": "http://standardterms.edqm.eu",
+                    "code": "15054000"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "prnPair": {
+      "r5": [
+        {
+          "timing": {
+            "repeat": {
+              "frequency": 1,
+              "period": 1,
+              "periodUnit": "d",
+              "timeOfDay": [
+                "08:00:00"
+              ],
+              "boundsDuration": {
+                "value": 2,
+                "unit": "d",
+                "system": "http://unitsofmeasure.org",
+                "code": "d"
+              },
+              "extension": [
+                {
+                  "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                  "valueCode": "event-source-day"
+                }
+              ]
+            }
+          },
+          "doseAndRate": [
+            {
+              "doseQuantity": {
+                "value": 1,
+                "unit": "tab",
+                "system": "http://standardterms.edqm.eu",
+                "code": "15054000"
+              }
+            }
+          ]
+        }
+      ],
+      "r6": {
+        "step": [
+          {
+            "component": [
+              {
+                "timing": {
+                  "repeat": {
+                    "frequency": 1,
+                    "period": 1,
+                    "periodUnit": "d",
+                    "timeOfDay": [
+                      "08:00:00"
+                    ],
+                    "boundsDuration": {
+                      "value": 2,
+                      "unit": "d",
+                      "system": "http://unitsofmeasure.org",
+                      "code": "d"
+                    },
+                    "extension": [
+                      {
+                        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+                        "valueCode": "event-source-day"
+                      }
+                    ]
+                  }
+                },
+                "doseAndRate": [
+                  {
+                    "doseQuantity": {
+                      "value": 1,
+                      "unit": "tab",
+                      "system": "http://standardterms.edqm.eu",
+                      "code": "15054000"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "mode": "custom",
+        "policy": {
+          "unknownContent": "exact"
+        }
+      }
+    },
+    "expected": {
+      "kind": "source-day",
+      "status": "equivalent",
+      "marker": {
+        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        "valueCode": "event-source-day"
+      },
+      "otherMarker": {
+        "url": "urn:ezmedicationinput:StructureDefinition:timing-course-length-reference",
+        "valueCode": "event-source-day"
+      }
+    }
+  },
+  {
+    "id": "until-hives-resolve",
+    "finding": "B04",
+    "source": "Take 1 tablet until hives resolve",
+    "provider": {
+      "kind": "condition-resolution",
+      "locale": "en",
+      "mode": "stock"
+    },
+    "expected": {
+      "kind": "until",
+      "wording": "hives resolve",
+      "head": "Hives",
+      "code": "126485001",
+      "thai": "อาการลมพิษจะหาย",
+      "argumentCount": 2,
+      "selectedWording": "hives resolve"
+    }
+  },
+  {
+    "id": "until-hives-subside",
+    "finding": "B04",
+    "source": "Take 1 tablet until hives subside",
+    "provider": {
+      "kind": "condition-resolution",
+      "locale": "en",
+      "mode": "stock"
+    },
+    "expected": {
+      "kind": "until",
+      "wording": "hives subside",
+      "head": "Hives",
+      "code": "126485001",
+      "thai": "อาการลมพิษจะหาย",
+      "argumentCount": 2,
+      "selectedWording": "hives subside"
+    }
+  },
+  {
+    "id": "until-the-rash-resolves-control",
+    "finding": "B04",
+    "source": "Take one tablet until the rash resolves",
+    "provider": {
+      "kind": "condition-resolution",
+      "locale": "en",
+      "mode": "stock"
+    },
+    "expected": {
+      "kind": "until",
+      "wording": "rash resolves",
+      "head": "Rash",
+      "code": "271807003",
+      "thai": "อาการผื่นจะหาย",
+      "argumentCount": 1,
+      "selectedWording": null
+    }
+  },
+  {
+    "id": "until-hives-custom-whole-return",
+    "finding": "B04",
+    "source": "Take 1 tablet until hives resolve",
+    "provider": {
+      "kind": "condition-resolution",
+      "locale": "en",
+      "mode": "sentinel",
+      "result": "clinic-selected complete outcome"
+    },
+    "expected": {
+      "kind": "until",
+      "wording": "clinic-selected complete outcome",
+      "head": "Hives",
+      "code": "126485001",
+      "thai": "อาการลมพิษจะหาย",
+      "argumentCount": 2,
+      "selectedWording": "hives resolve"
+    }
+  },
+  {
+    "id": "until-rash-custom-one-argument-control",
+    "finding": "B04",
+    "source": "Take one tablet until the rash resolves",
+    "provider": {
+      "kind": "condition-resolution",
+      "locale": "en",
+      "mode": "sentinel",
+      "result": "clinic-selected complete outcome"
+    },
+    "expected": {
+      "kind": "until",
+      "wording": "clinic-selected complete outcome",
+      "head": "Rash",
+      "code": "271807003",
+      "thai": "อาการผื่นจะหาย",
+      "argumentCount": 1,
+      "selectedWording": null
+    }
+  },
+  {
+    "id": "registered-thai-long-dose-label",
+    "finding": "B19",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 500,
+              "unit": "มิลลิกรัม",
+              "system": "http://unitsofmeasure.org",
+              "code": "mg"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 500,
+                    "unit": "มิลลิกรัม",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "mg"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "dose-label",
+      "quantity": {
+        "value": 500,
+        "unit": "มิลลิกรัม",
+        "system": "http://unitsofmeasure.org",
+        "code": "mg"
+      },
+      "untranslated": false
+    }
+  },
+  {
+    "id": "registered-thai-short-dose-label",
+    "finding": "B19",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 500,
+              "unit": "มก.",
+              "system": "http://unitsofmeasure.org",
+              "code": "mg"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 500,
+                    "unit": "มก.",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "mg"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "dose-label",
+      "quantity": {
+        "value": 500,
+        "unit": "มก.",
+        "system": "http://unitsofmeasure.org",
+        "code": "mg"
+      },
+      "untranslated": false
+    }
+  },
+  {
+    "id": "unregistered-qualified-dose-label-control",
+    "finding": "B19",
+    "r5": [
+      {
+        "timing": {
+          "repeat": {
+            "frequency": 1,
+            "period": 1,
+            "periodUnit": "d",
+            "timeOfDay": [
+              "08:00:00"
+            ]
+          }
+        },
+        "doseAndRate": [
+          {
+            "doseQuantity": {
+              "value": 500,
+              "unit": "clinic-adjusted milligrams",
+              "system": "http://unitsofmeasure.org",
+              "code": "mg"
+            }
+          }
+        ]
+      }
+    ],
+    "r6": {
+      "step": [
+        {
+          "component": [
+            {
+              "timing": {
+                "repeat": {
+                  "frequency": 1,
+                  "period": 1,
+                  "periodUnit": "d",
+                  "timeOfDay": [
+                    "08:00:00"
+                  ]
+                }
+              },
+              "doseAndRate": [
+                {
+                  "doseQuantity": {
+                    "value": 500,
+                    "unit": "clinic-adjusted milligrams",
+                    "system": "http://unitsofmeasure.org",
+                    "code": "mg"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expected": {
+      "kind": "dose-label",
+      "quantity": {
+        "value": 500,
+        "unit": "clinic-adjusted milligrams",
+        "system": "http://unitsofmeasure.org",
+        "code": "mg"
+      },
+      "untranslated": true
+    }
+  }
+];
+
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  for (const fixture of fixtures) it(fixture.finding + " " + fixture.id, () => {
+    const fixtureBefore = structuredClone(fixture);
+    const stock = fixture.provider ? release625273.getInstructionActionLocaleAdapter("en") : undefined;
+    const calls: Array<{ args: unknown[]; argumentCount: number; receiver: boolean; result: string }> = [];
+    let selected: ReturnType<typeof release625273.getInstructionActionLocaleAdapter> | undefined;
+    if (stock) {
+      release625273.registerInstructionActionLocaleAdapter({ ...stock,
+        renderConditionResolution: function(body: string, selectedWording?: string) {
+          const args = Array.from(arguments);
+          const result = fixture.provider.mode === "sentinel" ? fixture.provider.result
+            : stock.renderConditionResolution!.apply(this, args as [string, string?]);
+          calls.push({ args: structuredClone(args), argumentCount: arguments.length, receiver: this === selected, result });
+          return result;
+        }
+      });
+      selected = release625273.getInstructionActionLocaleAdapter("en");
+    }
+    try {
+      const parsed = fixture.source === undefined ? undefined : release625273.parseSig(fixture.source);
+      const savedParsed = parsed && structuredClone(parsed);
+      const inputs: any[] = parsed
+        ? [parsed.meta.canonical.course, fresh(parsed.fhir), fresh(parsed.fhirNext)]
+        : [release625273.importCanonicalCourse(fresh(fixture.r5)), fresh(fixture.r5), fresh(fixture.r6)];
+      if (fixture.expected.kind === "until") {
+        const results = parsed!.meta.canonical.clauses.flatMap(clause =>
+          clause.instructionGraph?.actions.flatMap(action => action.args) ?? [])
+          .filter(argument => argument.role === "result");
+        expect(results.some(argument => argument.components?.some(part =>
+          part.role === "head" && part.coding?.code === fixture.expected.code))).toBe(true);
+        for (const result of results.filter(argument => argument.components?.some(part =>
+          part.role === "head" && part.coding?.code === fixture.expected.code))) {
+          expect(result.components).toContainEqual({ role: "qualifier", text: "resolved" });
+          expect(result.i18n?.en).toBe(fixture.expected.wording);
+          expect(result.i18n?.th).toBe(fixture.expected.thai);
+        }
+        expect(calls).toHaveLength(2);
+        for (const call of calls) {
+          expect(call.argumentCount).toBe(fixture.expected.argumentCount);
+          expect(call.args).toStrictEqual(fixture.expected.argumentCount === 1
+            ? [fixture.expected.head] : [fixture.expected.head, fixture.expected.selectedWording]);
+          expect(call.receiver).toBe(true);
+          expect(call.result).toBe(fixture.expected.wording);
+        }
+      }
+      for (let viewIndex = 0; viewIndex < inputs.length; viewIndex++) {
+        const input = inputs[viewIndex], before = structuredClone(input);
+        const course = release625273.importCanonicalCourse(input), courseBefore = structuredClone(course);
+        const member = course.stages[0].administrations[0], expected = fixture.expected;
+        if (expected.kind === "role") {
+          expect(member.amounts![0].role).toMatchObject(fixture.r5[0].doseAndRate[0].type);
+          expect(member.amounts![0].rate).toMatchObject({ value: 2, unit: "mg/h", system: "http://unitsofmeasure.org", code: "mg/h" });
+          for (const style of ["short", "long"] as const) {
+            const options = structuredClone(fixture.formatOptions), savedOptions = structuredClone(options);
+            const text = release625273.formatSig(input, style, options);
+            if (expected.qualified) {
+              expect(text).toContain(expected.wording);
+              expect(text.split(expected.wording)).toHaveLength(2);
+            } else {
+              expect(text).toContain("Ordered rate:");
+              expect(text).not.toContain("Rate (Ordered)");
+            }
+            expect(text).toMatch(/(?<![\d.])2(?![\d.])\s*mg\/h/u);
+            expect(options).toStrictEqual(savedOptions);
+          }
+          expect(release625273.hasUntranslatedText(input, "en-GB")).toBe(false);
+        } else if (expected.kind === "source-day") {
+          const other = viewIndex === 0 ? release625273.importCanonicalCourse(fresh(fixture.prnPair.r5))
+            : fresh(viewIndex === 1 ? fixture.prnPair.r5 : fixture.prnPair.r6);
+          const otherBefore = structuredClone(other), options = structuredClone(fixture.prnPair.options),
+            optionsBefore = structuredClone(options);
+          expect(member.schedule!.recurrence!.courseLengthReference).toBe("event-source-day");
+          const comparison = release625273.compareDosages(input, other, options);
+          expect(comparison.status).toBe(expected.status);
+          expect(release625273.areDosagesEquivalent(input, other, options)).toBe(expected.status === "equivalent");
+          const projection = release625273.projectCanonicalCourse(course);
+          const marker = projection.fhirNext.step![0].component![0].timing!.repeat!.extension!
+            .find(extension => extension.url === expected.marker.url);
+          expect(marker).toStrictEqual(expected.marker);
+          expect(other).toStrictEqual(otherBefore);
+          expect(options).toStrictEqual(optionsBefore);
+        } else if (expected.kind === "until") {
+          const short = release625273.formatSig(input, "short", { locale: "en", realizationMode: "normalized" });
+          expect(short).toBe("1 tab PO");
+          const long = release625273.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          expect(long.toLowerCase()).toContain("until " + expected.wording);
+          expect(long).not.toMatch(/\bhives resolves\b/iu);
+          // Retain the observed ordinary singular suffix and two existing parse calls.
+          expect(long).toBe("Take 1 tablet until " + expected.wording + " orally." +
+            (expected.argumentCount === 1 ? " Until rash resolves." : ""));
+          expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(member.schedule).toBeUndefined();
+        } else if (expected.kind === "dose-label") {
+          expect(member.amounts![0].quantity).toMatchObject(expected.quantity);
+          for (const style of ["short", "long"] as const) {
+            const text = release625273.formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+            expect(text).toMatch(/(?<![\d.])500(?![\d.])/u);
+            if (expected.untranslated) expect(text).toContain(expected.quantity.unit);
+            else expect(text).toMatch(/(?<![\d.])500(?![\d.])\s*(?:มก\.|มิลลิกรัม)/u);
+          }
+          expect(release625273.hasUntranslatedText(input, "th")).toBe(expected.untranslated);
+          expect(release625273.projectCanonicalCourse(course).fhir[0].doseAndRate![0].doseQuantity)
+            .toEqual(expected.quantity);
+        }
+        expect(input).toStrictEqual(before);
+        expect(course).toStrictEqual(courseBefore);
+      }
+      if (parsed) expect(parsed).toStrictEqual(savedParsed);
+    } finally {
+      if (stock) {
+        release625273.registerInstructionActionLocaleAdapter(stock);
+        expect(release625273.getInstructionActionLocaleAdapter("en")).toStrictEqual(stock);
+      }
+    }
+    expect(fixture).toStrictEqual(fixtureBefore);
+  });
+  it("B10 complete selected dose-cap number oracle", () => {
+    for (const label of ["clinic capsules", "clinic tablets UK", "แคปซูลตามคลินิก", "แคปซูลเฉพาะภูมิภาค"]) {
+      expect(completeDoseCap625273("Maximum per administration: 2 " + label + ".", label)).toBe(true);
+      expect(completeDoseCap625273("Maximum per administration: 12 " + label + ".", label)).toBe(false);
+      expect(completeDoseCap625273("Maximum per administration: 2.5 " + label + ".", label)).toBe(false);
+    }
   });
 });

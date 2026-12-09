@@ -479,3 +479,58 @@ describe("FULL621260 complete public PRN wording and translation scope", () => {
     }
   });
 });
+
+
+describe("FULL625273 rinse nominal and elapsed duration", () => {
+  it("B17 retains one measured rinse nominal before its duration", () => {
+    const source = "Rinse 5 mL saline for 30 seconds";
+    const parsed = parseSig(source), original = structuredClone(parsed);
+    for (const input of parseExportViews(parsed)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      const action = member.syntax!.instructionGraph!.actions.find(frame => frame.predicate.lemma === "rinse")!;
+      expect(action).toBeDefined();
+      expect(action.args.find(argument => argument.role === AdviceArgumentRole.Amount))
+        .toMatchObject({ quantity: { value: 5, unit: "mL" }, span: { start: 6, end: 10 } });
+      expect(action.args.find(argument => argument.role === AdviceArgumentRole.Object))
+        .toMatchObject({ text: "5 mL saline", quantity: { value: 5, unit: "mL" }, span: { start: 6, end: 17 } });
+      expect(action.args.find(argument => argument.role === AdviceArgumentRole.Duration))
+        .toMatchObject({ quantity: { value: 30, unit: "s" } });
+      for (const style of ["short", "long"] as const) for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, style, { locale, realizationMode: "normalized" });
+        expect(text.match(/(?<![\d.])5\s*(?:mL|มิลลิลิตร|มล\.)/giu)).toHaveLength(1);
+        if (style === "long") {
+          expect(text).toContain("saline");
+          expect(text).toMatch(locale === "en" ? /30\s+seconds/iu : /30\s*วินาที/u);
+        }
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+});
+
+describe("FULL6252731992 complete pressure observation wording", () => {
+  it.each(["mm[Hg]", "mmHg", "custom pressure unit"])("B06 names the systolic observation with the complete %s comparison", unit => {
+    const native = importCanonicalCourse(tablet());
+    native.stages[0].administrations[0].predicate = {
+      kind: "measurement", name: "sbp", operation: "lt", value: 100, unit, text: "sbp < 100 " + unit
+    };
+    const savedNative = structuredClone(native);
+    for (const input of views(native)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input), beforeCourse = structuredClone(course);
+      expect(course.stages[0].administrations[0].predicate).toMatchObject({
+        kind: "measurement", name: "sbp", operation: "lt", value: 100, unit
+      });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain("SBP < 100 " + unit);
+        expect(text).not.toContain("DBP < 100 " + unit);
+        expect(hasUntranslatedText(input, locale)).toBe(unit === "custom pressure unit");
+      }
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(beforeCourse);
+    }
+    expect(native).toStrictEqual(savedNative);
+  });
+});

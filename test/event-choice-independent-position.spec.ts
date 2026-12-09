@@ -690,6 +690,7 @@ describe("FULL6207856110 suffix clock coordination", () => {
           if (hours.length === 3) expect(text).toMatch(locale === "en" ? /8:00 am.*2:00 pm.*8:00 pm/ : /08:00.*14:00.*20:00/);
           if (alternative) expect(text).toMatch(locale === "en" ? /Choose one:/ : /เลือกอย่างใดอย่างหนึ่ง:/);
           if (!alternative) expect.soft(text).not.toMatch(/Choose one:|เลือกอย่างใดอย่างหนึ่ง:/iu);
+          if (!alternative) expect.soft(text).not.toMatch(locale === "en" ? /\bor\b/iu : /หรือ/u);
         }
         expect(course.instruction).toBe(source);
         expect(JSON.stringify(input)).toBe(saved);

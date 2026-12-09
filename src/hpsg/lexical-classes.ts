@@ -1504,11 +1504,12 @@ export function eventRelativeTimeAt(
   if (eventEnd >= limit) return undefined;
   for (let index = start; index < limit; index++)
     if (!quantityTokenAvailable(context, index)) return undefined;
-  const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[eventEnd]));
+  const qualifierStart = tokens[eventEnd].lower === "," && eventEnd + 1 < limit ? eventEnd + 1 : eventEnd;
+  const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
   const qualified = relationHasSemanticClass(qualifier, "locative") ||
     relationHasSemanticClass(qualifier, "accompaniment");
   for (let index = eventEnd; index < limit; index++) {
-    if (index > eventEnd && (!qualified || index === eventEnd + 1)) continue;
+    if (index > eventEnd && (!qualified || index <= qualifierStart + 1)) continue;
     const relation = resolveEventOffsetRelationSurface(normalizeTokenLower(tokens[index]));
     if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
       const duration = clinicalDurationAt(context, index + 1, true);

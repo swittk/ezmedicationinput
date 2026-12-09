@@ -1153,3 +1153,46 @@ describe("FULL621755 executable Activity offset contract", () => {
     expect(row).toStrictEqual(original);
   });
 });
+
+
+describe("FULL625273 measured reference cadence punctuation", () => {
+  for (const row of [
+    { id: "B05 retains the measured reference with a comma before cadence", separator: ", " },
+    { id: "B05 retains the measured reference without a comma before cadence", separator: " " }
+  ]) it(row.id, () => {
+    const source = "Swish 5 mL daily for 30 seconds after taking 1 tablet at 8 am" + row.separator + "twice daily, then spit out";
+    for (const { input, before, member, graph } of views(source)) {
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(graph.actions.map(action => action.predicate.lemma)).toStrictEqual(["swish", "take", "spit"]);
+      expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Duration, quantity: expect.objectContaining({ value: 30, unit: "s" })
+      }));
+      expect(graph.actions[1].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: expect.objectContaining({ value: 1, unit: "tab" }) }),
+        expect.objectContaining({ role: AdviceArgumentRole.Time, normalized: "08:00:00" })
+      ]));
+      const cadence = graph.actions[1].args.find(argument =>
+        argument.role === AdviceArgumentRole.Time && argument.text === "twice daily");
+      expect(cadence).toBeDefined();
+      expect(cadence?.span).toBeDefined();
+      expect(source.slice(cadence!.span!.start, cadence!.span!.end)).toBe("twice daily");
+      expect(graph.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.After, fromActionIndex: 0, toActionIndex: 1 }),
+        expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 2 })
+      ]));
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 10, unit: "mL" });
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toMatch(locale === "en" ? /30\s+seconds/iu : /30\s*วินาที/u);
+        expect(text).toMatch(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
+      }
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

@@ -118,6 +118,23 @@ describe("complete clinical owners after measured and selected nominals", () => 
         }
       }
       for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
+      // FULL625273 B14: the hold must qualify the selected complete meal option.
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
+        expect(text.split(prefix)).toHaveLength(2);
+        const alternatives = text.split(prefix)[1].split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+        expect(alternatives).toHaveLength(2);
+        expect(alternatives[0]).toMatch(locale === "en" ? /30\s+minutes?\b/iu : /30\s*นาที/u);
+        expect(alternatives[1]).toMatch(locale === "en" ? /(?:1\s+hour|60\s+minutes?)\b/iu : /(?:1\s*ชั่วโมง|60\s*นาที)/u);
+        for (const [index, option] of alternatives.entries()) {
+          const dizziness = locale === "en" ? /\bdizz(?:y|iness)\b/iu : /เวียนศีรษะ/u;
+          if ((index ? 60 : 30) === held) {
+            expect(option).toMatch(dizziness);
+            expect(option).toMatch(locale === "en" ? /\b(?:unless|hold|omit|skip)\b|only if\s+not/iu : /เว้นแต่|งด|ห้าม|เฉพาะเมื่อไม่/u);
+          } else expect(option).not.toMatch(dizziness);
+        }
+      }
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }
@@ -159,6 +176,21 @@ describe("complete clinical owners after measured and selected nominals", () => 
           .toMatchObject({ totalUnits: state.nausea ? 0 : omitMorning ? 2 : 3, unit: "tab" });
       }
       for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
+      // FULL625273 B13: one explicit both-dose exception or complete local exceptions.
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const clauses = text.split(/[.;\n]+/u).filter(Boolean);
+        const nausea = locale === "en" ? /\bnausea\b/iu : /คลื่นไส้/u;
+        const exception = locale === "en" ? /\b(?:unless|not|hold|omit|skip)\b/iu : /เว้นแต่|งด|ห้าม|ไม่/u;
+        const breakfast = clauses.filter(clause => (locale === "en" ? /\bbreakfast\b/iu : /อาหารเช้า/u).test(clause));
+        const bedtime = clauses.filter(clause => (locale === "en" ? /\bbedtime\b/iu : /ก่อนนอน/u).test(clause));
+        const shared = clauses.some(clause => nausea.test(clause) &&
+          (locale === "en" ? /\b(?:hold|omit|skip)\s+both\s+doses\b/iu : /(?:งด|ห้าม)[^.;\n]*ทั้ง(?:สอง|2)/u).test(clause));
+        expect(breakfast.length).toBeGreaterThan(0);
+        expect(bedtime.length).toBeGreaterThan(0);
+        expect(bedtime.some(clause => (locale === "en" ? /(?<![\d.])2\s+tablets?\b/iu : /(?<![\d.])2\s*เม็ด/u).test(clause))).toBe(true);
+        expect(shared || [...breakfast, ...bedtime].every(clause => nausea.test(clause) && exception.test(clause))).toBe(true);
+      }
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }

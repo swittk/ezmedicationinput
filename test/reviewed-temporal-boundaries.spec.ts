@@ -164,6 +164,8 @@ describe("selected temporal boundaries and independent clock ownership", () => {
         expect.soft(text).toMatch(locale === "en"
           ? /(?:^|[;.\n])[^;.\n]*(?<![\d.])1\s+tablet\b[^;.\n]*(?:8:00 am|08:00(?::00)?)/iu
           : /(?:^|[;.\n])[^;.\n]*(?<![\d.])1\s*เม็ด[^;.\n]*08:00(?::00)?/u);
+        if (locale === "en") expect.soft(text).not.toMatch(
+          /(?:^|[;.\n])[^;.\n]*(?<![\d.])1\s+tablet\b[^;.\n]*\b0?8:00(?::00)?\s*p\.?\s*m\.?(?![a-z])/iu);
         expect.soft(text).toMatch(locale === "en"
           ? /(?:^|[;.\n])[^;.\n]*(?<![\d.])2\s+tablets\b[^;.\n]*(?:8:00 pm|20:00(?::00)?)/iu
           : /(?:^|[;.\n])[^;.\n]*(?<![\d.])2\s*เม็ด[^;.\n]*20:00(?::00)?/u);

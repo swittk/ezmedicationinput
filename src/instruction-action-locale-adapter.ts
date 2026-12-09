@@ -104,8 +104,8 @@ export interface InstructionActionLocaleAdapter {
   parseConditionWorsening?(body: string): string | undefined;
   renderConditionWorsening?(body: string): string;
   /** Selected symptom subject and its resolution, without assigning a composite code. */
-  parseConditionResolution?(body: string): { subject: string; nominalSubject?: string } | undefined;
-  renderConditionResolution?(body: string): string;
+  parseConditionResolution?(body: string): { subject: string; nominalSubject?: string; wording?: string } | undefined;
+  renderConditionResolution?(body: string, selectedWording?: string): string;
   renderCountedAdviceSituation?(condition: AdviceArgument): string | undefined;
   joinConditionOperands?(operator: "all" | "any" | "not", operands: string[]): string;
   joinConditionLead(lead: string, body: string): string;
@@ -1549,12 +1549,15 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   },
   renderConditionWorsening(body) { return `${body} worsens`; },
   parseConditionResolution(body) {
-    const match = body.trim().match(/^(.+?)\s+(?:resolves?|subsides?)$/iu);
+    const match = body.trim().match(/^(.+?)\s+(resolves?|subsides?)$/iu);
     if (!match) return undefined;
     const subject = match[1].trim();
-    return { subject, nominalSubject: this.qualifiedObjectNominal?.(subject, "")?.head };
+    const nominalSubject = this.qualifiedObjectNominal?.(subject, "")?.head;
+    return { subject, nominalSubject, ...(match[2].toLowerCase() !== "resolves" ? {
+      wording: lowerInitial(`${nominalSubject ?? subject} ${match[2]}`)
+    } : {}) };
   },
-  renderConditionResolution(body) { return `${lowerInitial(body)} resolves`; },
+  renderConditionResolution(body, selectedWording) { return selectedWording ?? `${lowerInitial(body)} resolves`; },
   renderCountedAdviceSituation(condition) {
     const count=condition.quantity?.value;
     if (count===undefined) return undefined;

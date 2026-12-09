@@ -3137,16 +3137,18 @@ export function selectedConditionCoversMeasurementSource(condition: CanonicalIns
 
 /** Supplied condition wording covers a typed measurement through its complete
  * typed source or a registered comparison with the same live meaning. */
-export function measurementConditionWordingCovered(condition: CanonicalInstructionCondition, locale: string): boolean {
+export function measurementConditionWordingCovered(
+  condition: CanonicalInstructionCondition, locale: string, displayedWording: string | undefined = undefined
+): boolean {
   if ("operator" in condition || !condition.measurement) return false;
-  const supplied = localizedValue(condition.i18n, locale)?.trim();
+  const supplied = (displayedWording ?? localizedValue(condition.i18n, locale))?.trim();
   if (!supplied) return false;
   const selected = condition.measurement;
   const sameMeasurement = (value: typeof selected): boolean =>
     value.name === selected.name.toLowerCase() && value.operation === selected.operation &&
     value.value === selected.value && value.unit === selected.unit;
-  const measurementSource = selected.text?.trim();
-  if (measurementSource && selectedConditionCoversMeasurementSource(condition)) {
+  const measurementSource = (displayedWording ?? selected.text)?.trim();
+  if (measurementSource && (displayedWording !== undefined || selectedConditionCoversMeasurementSource(condition))) {
     // The existing typed renderer also covers complete observation names and units
     // outside the registered grammar, without retaining extra authored wording.
     if (measurementSource === realizeMedicationMeasurement(selected)) return true;
@@ -3255,7 +3257,7 @@ function realizeConditionTiming(timing: AdviceArgument, locale: string): string 
       localizeAdviceRelation(timing.relation, locale, "temporal") ?? timing.relation,
       localizedValue(timing.i18n, locale) ??
         (timing.normalized ? localizedTimeArgument(timing.normalized, locale) : undefined) ??
-        translatedArgumentConcept(timing, locale)
+        (timing.text || translatedArgumentConcept(timing, locale))
     ]);
   }
   return realizeTimeArgument({
@@ -3267,7 +3269,8 @@ function localizeConditionRelationText(
   relation: CanonicalInstructionRelation,
   sourceLocale: string,
   targetLocale: string,
-  selectedInlineBody?: string
+  selectedInlineBody?: string,
+  selectedInlineBodyCoversTiming = true
 ): string | { authored: string } | undefined {
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   const text = selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
@@ -3279,14 +3282,30 @@ function localizeConditionRelationText(
   // The relation owns its complete wording; a separately selected timing
   // daughter adds to that wording rather than replacing it with a partial leaf.
   const timing = relation.conditionTiming;
-  const sourceOwnsTiming = timing?.span && relation.span &&
+  const sourceOwnsTiming = selectedInlineBodyCoversTiming && timing?.span && relation.span &&
     timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
   const separateTiming = timing && !sourceOwnsTiming ? realizeConditionTiming(timing, targetLocale) : undefined;
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
-      (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale))))
-    return separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
+      (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale)))) {
+    const retained = separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
+    const condition = relation.condition;
+    if (selectedInlineBody === undefined && condition && !("operator" in condition) && condition.measurement) {
+      const sourceBody = conditionRelationBody(text, relation.kind);
+      if (sourceBody && selectedConditionCoversBody(condition, sourceBody) &&
+          !measurementConditionWordingCovered(condition, targetLocale, sourceBody)) {
+        // Keep the whole selected source sentence. A qualitative label does not
+        // replace its independent live comparison, already owned by this hook.
+        const measured = targetAdapter.renderConditionMeasurement?.(
+          condition.measurement, condition.normalized, false)?.trim();
+        if (measured) return joinLocalizedTokens(targetLocale, [
+          /[.!?]$/u.test(retained) ? retained : retained + ".", "(" + measured + ")"
+        ]);
+      }
+    }
+    return retained;
+  }
   if (text && instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))
     return separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale, undefined,
@@ -3535,6 +3554,7 @@ function instructionGraphCondition(
     }
   }
   let selectedInlineBody: string | undefined;
+  let selectedInlineBodyCoversTiming = true;
   if (target.polarity === AdvicePolarity.Negate && relation.fromActionIndex === undefined) {
     for (const argument of target.args) {
       if (!argument.i18n || argument.role !== AdviceArgumentRole.Free && argument.role !== AdviceArgumentRole.Condition ||
@@ -3543,8 +3563,18 @@ function instructionGraphCondition(
       if (selected) {
         const condition = relation.condition;
         // The selected edge owns a complete measurement, not just its qualitative label.
-        selectedInlineBody = condition && !("operator" in condition) && condition.measurement
-          ? realizeCodedCondition(condition, targetLocale) : selected;
+        if (condition && !("operator" in condition) && condition.measurement) {
+          selectedInlineBody = realizeCodedCondition(condition, targetLocale);
+          // Coverage belongs to wording actually retained by the realizer.
+          // Source equality alone cannot give a generated comparison the Time.
+          const suppliedCondition = localizedValue(condition.i18n, targetLocale);
+          const authoredBody = argument.text.trim();
+          selectedInlineBodyCoversTiming = selectedInlineBody === undefined ||
+            Boolean(suppliedCondition && selectedInlineBody.includes(suppliedCondition) &&
+              selectedConditionCoversBody(condition, argument.text)) ||
+            selectedInlineBody.includes(selected) ||
+            Boolean(authoredBody && selectedInlineBody.includes(authoredBody));
+        } else selectedInlineBody = selected;
         if (condition && !("operator" in condition) && condition.aspect && !condition.measurement) {
           const adapter = getInstructionActionLocaleAdapter(targetLocale);
           const completeAspect = condition.aspect === "persists"
@@ -3557,7 +3587,8 @@ function instructionGraphCondition(
       }
     }
   }
-  const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale, selectedInlineBody);
+  const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale,
+    selectedInlineBody, selectedInlineBodyCoversTiming);
   const text = typeof localized === "string" ? localized : localized?.authored;
   return text ? {
     text,

@@ -8452,3 +8452,1675 @@ describe("FULL6250313744 fresh optional measurement wording", () => {
     expect(fixture).toStrictEqual(savedFixture);
   });
 });
+
+type Review625273Fixture = Review625031Fixture & {
+  scenario: "generated-time" | "complete-time" | "authored-time" | "comma-complete" | "comma-anchor" |
+    "activity-authored" | "activity-translated" | "activity-bare" | "english-live-measurement";
+};
+const review625273Fixtures = [
+  {
+    "id": "generated-comparison-time",
+    "finding": "I03",
+    "title": "I03 retains breakfast timing beside a generated measurement comparison",
+    "case": "measurement",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "warning",
+          "polarity": "negate",
+          "predicate": {
+            "lemma": "take",
+            "display": "Take",
+            "semanticClass": "administration",
+            "i18n": {
+              "th": "รับประทาน"
+            }
+          },
+          "relation": "if",
+          "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+          "span": {
+            "start": 0,
+            "end": 51
+          },
+          "args": [
+            {
+              "role": "condition",
+              "text": "SBP is below 90 mmHg after breakfast",
+              "relation": "if",
+              "i18n": {
+                "en": "SBP is below 90 mmHg after breakfast",
+                "th": "SBP < 90 mmHg หลังอาหารเช้า"
+              },
+              "span": {
+                "start": 15,
+                "end": 51
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:review624627-note",
+                  "valueString": "retain this source annotation"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if SBP is below 90 mmHg after breakfast",
+          "condition": {
+            "role": "condition",
+            "text": "SBP is below 90 mmHg",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP < 90 mmHg"
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:review624627-note",
+                "valueString": "retain this source annotation"
+              }
+            ],
+            "i18n": {
+              "en": "SBP < 90 mmHg",
+              "th": "SBP < 90 mmHg"
+            },
+            "span": {
+              "start": 15,
+              "end": 35
+            }
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review624627-note",
+              "valueString": "retain this source annotation"
+            }
+          ],
+          "span": {
+            "start": 12,
+            "end": 51
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "span": {
+              "start": 42,
+              "end": 51
+            },
+            "sourceId": "condition-breakfast",
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:625273-timing",
+                "valueString": "retain the independent timing daughter"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "text": "SBP < 90 mmHg"
+    },
+    "scenario": "generated-time"
+  },
+  {
+    "id": "complete-measurement-time",
+    "finding": "I03",
+    "title": "I03 retains one timing in a complete supplied measurement body",
+    "case": "measurement",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "warning",
+          "polarity": "negate",
+          "predicate": {
+            "lemma": "take",
+            "display": "Take",
+            "semanticClass": "administration",
+            "i18n": {
+              "th": "รับประทาน"
+            }
+          },
+          "relation": "if",
+          "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+          "span": {
+            "start": 0,
+            "end": 51
+          },
+          "args": [
+            {
+              "role": "condition",
+              "text": "SBP is below 90 mmHg after breakfast",
+              "relation": "if",
+              "i18n": {
+                "en": "SBP is below 90 mmHg after breakfast",
+                "th": "SBP < 90 mmHg หลังอาหารเช้า"
+              },
+              "span": {
+                "start": 15,
+                "end": 51
+              },
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:review624627-note",
+                  "valueString": "retain this source annotation"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if SBP is below 90 mmHg after breakfast",
+          "condition": {
+            "role": "condition",
+            "text": "SBP is below 90 mmHg after breakfast",
+            "measurement": {
+              "kind": "measurement",
+              "name": "sbp",
+              "operation": "lt",
+              "value": 90,
+              "unit": "mmHg",
+              "text": "SBP is below 90 mmHg after breakfast"
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:review624627-note",
+                "valueString": "retain this source annotation"
+              }
+            ],
+            "i18n": {
+              "en": "SBP is below 90 mmHg after breakfast",
+              "th": "SBP < 90 mmHg หลังอาหารเช้า"
+            },
+            "span": {
+              "start": 15,
+              "end": 51
+            }
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review624627-note",
+              "valueString": "retain this source annotation"
+            }
+          ],
+          "span": {
+            "start": 12,
+            "end": 51
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "span": {
+              "start": 42,
+              "end": 51
+            },
+            "sourceId": "condition-breakfast",
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:625273-timing",
+                "valueString": "retain the independent timing daughter"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "text": "SBP is below 90 mmHg after breakfast"
+    },
+    "scenario": "complete-time"
+  },
+  {
+    "id": "authored-inline-time",
+    "finding": "I03",
+    "kind": "inline-condition",
+    "title": "I03 retains one timing in the complete authored inline body",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "Do not drive if dizziness after breakfast",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "warning",
+          "polarity": "negate",
+          "predicate": {
+            "lemma": "drive",
+            "display": "Drive",
+            "semanticClass": "activity",
+            "i18n": {
+              "th": "ขับรถ"
+            }
+          },
+          "relation": "if",
+          "sourceText": "Do not drive if dizziness after breakfast",
+          "span": {
+            "start": 0,
+            "end": 41
+          },
+          "args": [
+            {
+              "role": "condition",
+              "text": "dizziness after breakfast",
+              "relation": "if",
+              "i18n": {
+                "en": "dizziness after breakfast",
+                "th": "เวียนศีรษะหลังอาหารเช้า"
+              },
+              "span": {
+                "start": 16,
+                "end": 41
+              }
+            }
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "text": "if dizziness after breakfast",
+          "condition": {
+            "role": "condition",
+            "text": "dizziness",
+            "normalized": "Dizziness",
+            "coding": {
+              "system": "http://snomed.info/sct",
+              "code": "404640003",
+              "display": "Dizziness"
+            },
+            "span": {
+              "start": 16,
+              "end": 25
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:condition-note",
+                "valueString": "retain all condition metadata"
+              }
+            ]
+          },
+          "span": {
+            "start": 13,
+            "end": 41
+          },
+          "conditionTiming": {
+            "role": "time",
+            "text": "breakfast",
+            "normalized": "CM",
+            "relation": "after",
+            "i18n": {
+              "en": "breakfast",
+              "th": "อาหารเช้า"
+            },
+            "span": {
+              "start": 32,
+              "end": 41
+            }
+          }
+        }
+      ]
+    },
+    "aspect": null,
+    "completeInline": false,
+    "case": "plain",
+    "scenario": "authored-time"
+  },
+  {
+    "id": "comma-complete-offset",
+    "finding": "B03",
+    "title": "B03 renders a comma-qualified complete Time offset once",
+    "case": "time",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:review625031-note",
+          "valueString": "retain the complete fresh selected source"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "Breakfast, at home, plus 30 minutes",
+              "normalized": "CM",
+              "relation": "after",
+              "quantity": {
+                "value": 30,
+                "unit": "min"
+              },
+              "i18n": {
+                "en": "Breakfast, at home, plus 30 minutes",
+                "th": "30 นาทีหลังอาหารเช้าที่บ้าน"
+              },
+              "sourceId": "comma-complete-offset",
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:review625031-note",
+                  "valueString": "retain the complete fresh selected source"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": "",
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review625031-note",
+              "valueString": "retain the complete fresh selected source"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedEn": "Breakfast, at home, plus 30 minutes",
+    "expectedTh": "30 นาทีหลังอาหารเช้าที่บ้าน",
+    "scenario": "comma-complete"
+  },
+  {
+    "id": "comma-anchor-offset",
+    "finding": "B03",
+    "title": "B03 adds the typed offset to a comma-qualified anchor once",
+    "case": "time",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "",
+      "sourceLocale": "en",
+      "sourceExtensions": [
+        {
+          "url": "urn:clinic:review625031-note",
+          "valueString": "retain the complete fresh selected source"
+        }
+      ],
+      "actions": [
+        {
+          "force": "sequence",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "counsel",
+            "i18n": {
+              "th": "โทร"
+            }
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            },
+            {
+              "role": "time",
+              "text": "Breakfast, at home",
+              "normalized": "CM",
+              "relation": "after",
+              "quantity": {
+                "value": 30,
+                "unit": "min"
+              },
+              "i18n": {
+                "en": "Breakfast, at home",
+                "th": "30 นาทีหลังอาหารเช้าที่บ้าน"
+              },
+              "sourceId": "comma-anchor-offset",
+              "sourceExtensions": [
+                {
+                  "url": "urn:clinic:review625031-note",
+                  "valueString": "retain the complete fresh selected source"
+                }
+              ]
+            }
+          ],
+          "span": {
+            "start": 0,
+            "end": 0
+          },
+          "sourceText": "",
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review625031-note",
+              "valueString": "retain the complete fresh selected source"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedEn": "Breakfast, at home",
+    "expectedTh": "30 นาทีหลังอาหารเช้าที่บ้าน",
+    "scenario": "comma-anchor"
+  },
+  {
+    "id": "wound-cleaning-anchor",
+    "finding": "B18",
+    "title": "B18 retains the authored wound cleaning anchor without a supplied translation",
+    "case": "time",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "If dizzy 30 minutes after wound cleaning, call the clinic.",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "instruction",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "communication"
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            }
+          ],
+          "span": {
+            "start": 42,
+            "end": 57
+          },
+          "sourceText": "call the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "condition": {
+            "role": "condition",
+            "text": "dizzy",
+            "normalized": "dizzy",
+            "i18n": {
+              "en": "dizzy",
+              "th": "เวียนศีรษะ"
+            },
+            "span": {
+              "start": 3,
+              "end": 8
+            }
+          },
+          "conditionTiming": {
+            "role": "activity",
+            "text": "wound cleaning",
+            "normalized": "cleaning",
+            "relation": "after",
+            "quantity": {
+              "value": 30,
+              "unit": "min"
+            },
+            "span": {
+              "start": 9,
+              "end": 40
+            },
+            "sourceId": "wound-cleaning-anchor",
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:625273-activity",
+                "valueString": "retain the complete anchor"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "scenario": "activity-authored"
+  },
+  {
+    "id": "wound-cleaning-translated",
+    "finding": "B18",
+    "title": "B18 retains the complete supplied translation of the Activity anchor",
+    "case": "time",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "If dizzy 30 minutes after wound cleaning, call the clinic.",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "instruction",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "communication"
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            }
+          ],
+          "span": {
+            "start": 42,
+            "end": 57
+          },
+          "sourceText": "call the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "condition": {
+            "role": "condition",
+            "text": "dizzy",
+            "normalized": "dizzy",
+            "i18n": {
+              "en": "dizzy",
+              "th": "เวียนศีรษะ"
+            },
+            "span": {
+              "start": 3,
+              "end": 8
+            }
+          },
+          "conditionTiming": {
+            "role": "activity",
+            "text": "wound cleaning",
+            "normalized": "cleaning",
+            "relation": "after",
+            "quantity": {
+              "value": 30,
+              "unit": "min"
+            },
+            "span": {
+              "start": 9,
+              "end": 40
+            },
+            "sourceId": "wound-cleaning-translated",
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:625273-activity",
+                "valueString": "retain the complete anchor"
+              }
+            ],
+            "i18n": {
+              "en": "wound cleaning",
+              "th": "การทำความสะอาดแผล"
+            }
+          }
+        }
+      ]
+    },
+    "scenario": "activity-translated"
+  },
+  {
+    "id": "bare-cleaning-anchor",
+    "finding": "B18",
+    "title": "B18 retains the existing bare cleaning anchor control",
+    "case": "time",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ]
+    },
+    "graph": {
+      "sourceText": "If dizzy 30 minutes after cleaning, call the clinic.",
+      "sourceLocale": "en",
+      "actions": [
+        {
+          "force": "instruction",
+          "predicate": {
+            "lemma": "call",
+            "display": "Call",
+            "semanticClass": "communication"
+          },
+          "args": [
+            {
+              "role": "object",
+              "text": "the clinic",
+              "i18n": {
+                "en": "the clinic",
+                "th": "คลินิก"
+              }
+            }
+          ],
+          "span": {
+            "start": 36,
+            "end": 51
+          },
+          "sourceText": "call the clinic"
+        }
+      ],
+      "relations": [
+        {
+          "kind": "if",
+          "toActionIndex": 0,
+          "condition": {
+            "role": "condition",
+            "text": "dizzy",
+            "normalized": "dizzy",
+            "i18n": {
+              "en": "dizzy",
+              "th": "เวียนศีรษะ"
+            },
+            "span": {
+              "start": 3,
+              "end": 8
+            }
+          },
+          "conditionTiming": {
+            "role": "activity",
+            "text": "cleaning",
+            "normalized": "cleaning",
+            "relation": "after",
+            "quantity": {
+              "value": 30,
+              "unit": "min"
+            },
+            "span": {
+              "start": 9,
+              "end": 34
+            },
+            "sourceId": "bare-cleaning-anchor",
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:625273-activity",
+                "valueString": "retain the complete anchor"
+              }
+            ],
+            "i18n": {
+              "en": "cleaning",
+              "th": "ทำความสะอาด"
+            }
+          }
+        }
+      ]
+    },
+    "scenario": "activity-bare"
+  },
+  {
+    "id": "en-measurement-omitted-wire-text",
+    "finding": "B20",
+    "title": "B20 retains the live EN threshold for omitted measurement wire wording",
+    "case": "measurement",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "extension": [
+        {
+          "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+          "extension": [
+            {
+              "url": "sourceLocale",
+              "valueCode": "en"
+            },
+            {
+              "url": "action",
+              "extension": [
+                {
+                  "url": "force",
+                  "valueCode": "sequence"
+                },
+                {
+                  "url": "predicateLemma",
+                  "valueString": "call"
+                },
+                {
+                  "url": "predicateDisplay",
+                  "valueString": "Call"
+                },
+                {
+                  "url": "semanticClass",
+                  "valueString": "counsel"
+                },
+                {
+                  "url": "predicateTranslation",
+                  "extension": [
+                    {
+                      "url": "locale",
+                      "valueCode": "th"
+                    },
+                    {
+                      "url": "text",
+                      "valueString": "โทร"
+                    }
+                  ]
+                },
+                {
+                  "url": "spanStart",
+                  "valueInteger": 0
+                },
+                {
+                  "url": "spanEnd",
+                  "valueInteger": 0
+                },
+                {
+                  "url": "sourceText",
+                  "valueString": ""
+                },
+                {
+                  "url": "argument",
+                  "extension": [
+                    {
+                      "url": "role",
+                      "valueCode": "object"
+                    },
+                    {
+                      "url": "text",
+                      "valueString": "the clinic"
+                    },
+                    {
+                      "url": "translation",
+                      "extension": [
+                        {
+                          "url": "locale",
+                          "valueCode": "en"
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "the clinic"
+                        }
+                      ]
+                    },
+                    {
+                      "url": "translation",
+                      "extension": [
+                        {
+                          "url": "locale",
+                          "valueCode": "th"
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "คลินิก"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "url": "urn:clinic:review625031-note",
+                  "valueString": "retain the complete fresh selected source"
+                }
+              ]
+            },
+            {
+              "url": "graphRelation",
+              "extension": [
+                {
+                  "url": "kindCoding",
+                  "valueCoding": {
+                    "system": "http://snomed.info/sct",
+                    "code": "421803000",
+                    "display": "If - dosing instruction fragment"
+                  }
+                },
+                {
+                  "url": "toActionIndex",
+                  "valueInteger": 0
+                },
+                {
+                  "url": "text",
+                  "valueString": "if low blood pressure"
+                },
+                {
+                  "url": "condition",
+                  "extension": [
+                    {
+                      "url": "role",
+                      "valueCode": "condition"
+                    },
+                    {
+                      "url": "text",
+                      "valueString": "low blood pressure"
+                    },
+                    {
+                      "url": "normalized",
+                      "valueString": "low blood pressure"
+                    },
+                    {
+                      "url": "translation",
+                      "extension": [
+                        {
+                          "url": "locale",
+                          "valueCode": "en"
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "low blood pressure"
+                        }
+                      ]
+                    },
+                    {
+                      "url": "translation",
+                      "extension": [
+                        {
+                          "url": "locale",
+                          "valueCode": "th"
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "ความดันโลหิตต่ำ"
+                        }
+                      ]
+                    },
+                    {
+                      "url": "urn:clinic:review625031-note",
+                      "valueString": "retain the complete fresh selected source"
+                    },
+                    {
+                      "url": "measurement",
+                      "extension": [
+                        {
+                          "url": "name",
+                          "valueString": "sbp"
+                        },
+                        {
+                          "url": "operation",
+                          "valueCode": "lt"
+                        },
+                        {
+                          "url": "value",
+                          "valueDecimal": 90
+                        },
+                        {
+                          "url": "unit",
+                          "valueString": "mmHg"
+                        }
+                      ]
+                    }
+                  ],
+                  "id": "measurement-label"
+                },
+                {
+                  "url": "urn:clinic:review625031-note",
+                  "valueString": "retain the complete fresh selected source"
+                }
+              ]
+            },
+            {
+              "url": "urn:clinic:review625031-note",
+              "valueString": "retain the complete fresh selected source"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "text": "low blood pressure"
+    },
+    "expectedLabel": {
+      "en": "low blood pressure",
+      "th": "ความดันโลหิตต่ำ"
+    },
+    "completeMeasurement": false,
+    "unknownUnit": false,
+    "scenario": "english-live-measurement"
+  },
+  {
+    "id": "en-measurement-explicit-qualitative-wire-text",
+    "finding": "B20",
+    "title": "B20 retains the live EN threshold for explicit measurement wire wording",
+    "case": "measurement",
+    "kind": "inline-condition",
+    "r5": {
+      "method": {
+        "text": "Take"
+      },
+      "timing": {
+        "repeat": {
+          "frequency": 1,
+          "period": 1,
+          "periodUnit": "d",
+          "timeOfDay": [
+            "08:00:00"
+          ]
+        }
+      },
+      "doseAndRate": [
+        {
+          "doseQuantity": {
+            "value": 1,
+            "unit": "tab"
+          }
+        }
+      ],
+      "extension": [
+        {
+          "url": "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+          "extension": [
+            {
+              "url": "sourceLocale",
+              "valueCode": "en"
+            },
+            {
+              "url": "action",
+              "extension": [
+                {
+                  "url": "force",
+                  "valueCode": "sequence"
+                },
+                {
+                  "url": "predicateLemma",
+                  "valueString": "call"
+                },
+                {
+                  "url": "predicateDisplay",
+                  "valueString": "Call"
+                },
+                {
+                  "url": "semanticClass",
+                  "valueString": "counsel"
+                },
+                {
+                  "url": "predicateTranslation",
+                  "extension": [
+                    {
+                      "url": "locale",
+                      "valueCode": "th"
+                    },
+                    {
+                      "url": "text",
+                      "valueString": "โทร"
+                    }
+                  ]
+                },
+                {
+                  "url": "spanStart",
+                  "valueInteger": 0
+                },
+                {
+                  "url": "spanEnd",
+                  "valueInteger": 0
+                },
+                {
+                  "url": "sourceText",
+                  "valueString": ""
+                },
+                {
+                  "url": "argument",
+                  "extension": [
+                    {
+                      "url": "role",
+                      "valueCode": "object"
+                    },
+                    {
+                      "url": "text",
+                      "valueString": "the clinic"
+                    },
+                    {
+                      "url": "translation",
+                      "extension": [
+                        {
+                          "url": "locale",
+                          "valueCode": "en"
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "the clinic"
+                        }
+                      ]
+                    },
+                    {
+                      "url": "translation",
+                      "extension": [
+                        {
+                          "url": "locale",
+                          "valueCode": "th"
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "คลินิก"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "url": "urn:clinic:review625031-note",
+                  "valueString": "retain the complete fresh selected source"
+                }
+              ]
+            },
+            {
+              "url": "graphRelation",
+              "extension": [
+                {
+                  "url": "kindCoding",
+                  "valueCoding": {
+                    "system": "http://snomed.info/sct",
+                    "code": "421803000",
+                    "display": "If - dosing instruction fragment"
+                  }
+                },
+                {
+                  "url": "toActionIndex",
+                  "valueInteger": 0
+                },
+                {
+                  "url": "text",
+                  "valueString": "if low blood pressure"
+                },
+                {
+                  "url": "condition",
+                  "extension": [
+                    {
+                      "url": "role",
+                      "valueCode": "condition"
+                    },
+                    {
+                      "url": "text",
+                      "valueString": "low blood pressure"
+                    },
+                    {
+                      "url": "normalized",
+                      "valueString": "low blood pressure"
+                    },
+                    {
+                      "url": "translation",
+                      "extension": [
+                        {
+                          "url": "locale",
+                          "valueCode": "en"
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "low blood pressure"
+                        }
+                      ]
+                    },
+                    {
+                      "url": "translation",
+                      "extension": [
+                        {
+                          "url": "locale",
+                          "valueCode": "th"
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "ความดันโลหิตต่ำ"
+                        }
+                      ]
+                    },
+                    {
+                      "url": "urn:clinic:review625031-note",
+                      "valueString": "retain the complete fresh selected source"
+                    },
+                    {
+                      "url": "measurement",
+                      "extension": [
+                        {
+                          "url": "name",
+                          "valueString": "sbp"
+                        },
+                        {
+                          "url": "operation",
+                          "valueCode": "lt"
+                        },
+                        {
+                          "url": "value",
+                          "valueDecimal": 90
+                        },
+                        {
+                          "url": "text",
+                          "valueString": "low blood pressure"
+                        },
+                        {
+                          "url": "unit",
+                          "valueString": "mmHg"
+                        }
+                      ]
+                    }
+                  ],
+                  "id": "measurement-label"
+                },
+                {
+                  "url": "urn:clinic:review625031-note",
+                  "valueString": "retain the complete fresh selected source"
+                }
+              ]
+            },
+            {
+              "url": "urn:clinic:review625031-note",
+              "valueString": "retain the complete fresh selected source"
+            }
+          ]
+        }
+      ]
+    },
+    "expectedMeasurement": {
+      "kind": "measurement",
+      "name": "sbp",
+      "operation": "lt",
+      "value": 90,
+      "unit": "mmHg",
+      "text": "low blood pressure"
+    },
+    "expectedLabel": {
+      "en": "low blood pressure",
+      "th": "ความดันโลหิตต่ำ"
+    },
+    "completeMeasurement": false,
+    "unknownUnit": false,
+    "scenario": "english-live-measurement"
+  }
+] as unknown as Review625273Fixture[];
+describe("FULL6252731992 Review complete timing and live measurement", () => {
+  for (const fixture of review625273Fixtures) it(fixture.title, () => {
+    const savedFixture = structuredClone(fixture);
+    for (const [formIndex, input] of review625031Views(fixture).entries()) {
+      const before = structuredClone(input), course = review625031.importCanonicalCourse(input);
+      const beforeCourse = structuredClone(course), graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      const en = review625031.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (fixture.scenario === "generated-time" || fixture.scenario === "complete-time" || fixture.scenario === "authored-time") {
+        const expected = fixture.graph!.relations![0];
+        expect(graph.relations![0].conditionTiming).toMatchObject(expected.conditionTiming!);
+        expect(en).toMatch(/after\s+breakfast/iu);
+        expect(th).toMatch(/หลัง\s*อาหารเช้า/u);
+        expect(en.match(/\bbreakfast\b/giu)).toHaveLength(1);
+        expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
+        if (fixture.scenario !== "authored-time") {
+          const condition = graph.relations![0].condition!;
+          expect("operator" in condition).toBe(false);
+          if ("operator" in condition) throw new Error("Expected the selected measurement leaf");
+          expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
+          expect(en).toMatch(/SBP\s*(?:<|is below)\s*90\s+mmHg/u);
+          expect(th).toContain("SBP < 90 mmHg");
+          expect(en.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+          expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+        }
+      } else if (fixture.scenario === "comma-complete" || fixture.scenario === "comma-anchor") {
+        const expected = fixture.graph!.actions[0].args.find(argument => argument.role === review625031.AdviceArgumentRole.Time)!;
+        const actual = graph.actions[0].args.find(argument => argument.role === review625031.AdviceArgumentRole.Time)!;
+        expect(actual).toMatchObject(expected);
+        expect(en).toContain(fixture.expectedEn!);
+        expect(en.match(/\b30\s+minutes\b/giu)).toHaveLength(1);
+        expect(th.match(/30\s*นาที/gu)).toHaveLength(1);
+        expect(th).toContain(fixture.expectedTh!);
+        if (fixture.scenario === "comma-anchor") expect(en).toMatch(/30\s+minutes\s+after\s+Breakfast, at home/iu);
+      } else if (fixture.scenario.startsWith("activity-")) {
+        const expected = fixture.graph!.relations![0].conditionTiming!;
+        expect(graph.relations![0].conditionTiming).toMatchObject(expected);
+        expect(en).toContain("30 minutes after " + expected.text);
+        expect(en.match(/\b30\b/gu)).toHaveLength(1);
+        expect(th.match(/\b30\b/gu)).toHaveLength(1);
+        if (fixture.scenario === "activity-authored") {
+          expect(th).toContain("wound cleaning");
+          expect(en.match(/wound cleaning/gu)).toHaveLength(1);
+          expect(th.match(/wound cleaning/gu)).toHaveLength(1);
+        } else {
+          expect(th).toContain(expected.i18n!.th);
+          expect(th.split(expected.i18n!.th)).toHaveLength(2);
+        }
+      } else {
+        const condition = graph.relations![0].condition!;
+        expect("operator" in condition).toBe(false);
+        if ("operator" in condition) throw new Error("Expected the fresh literal-wire measurement leaf");
+        expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
+        expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
+        // Preserve the source wording; independently require the live registered EN comparison.
+        expect(en).toContain("Call the clinic if low blood pressure.");
+        expect(en).toContain("SBP < 90 mmHg");
+        expect(en.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+        expect(th).toContain("ความดันโลหิตต่ำ");
+        expect(th).toContain("SBP < 90 mmHg");
+        expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+        expect(th).not.toContain("low blood pressure");
+        expect(review625031.hasUntranslatedText(input, "th")).toBe(false);
+      }
+      const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      const beforeOptions = structuredClone(options);
+      expect(review625031.nextDueDoses(input, options)).toStrictEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(review625031.calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toStrictEqual(formIndex === 1
+        ? { totalUnits: 2, unit: "tab" } : { totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      expect(options).toStrictEqual(beforeOptions);
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(beforeCourse);
+    }
+    expect(fixture).toStrictEqual(savedFixture);
+  });
+});
+
+describe("FULL6252731992 Review independent generated timing owner", () => {
+  const fixture = {
+  "id": "complete-source-with-argument-translation-only",
+  "finding": "I03",
+  "title": "Complete timed source with translation on the owning argument only",
+  "case": "I03 argument-only translation and generated body",
+  "kind": "inline-condition",
+  "r5": {
+    "method": {
+      "text": "Take"
+    },
+    "timing": {
+      "repeat": {
+        "frequency": 1,
+        "period": 1,
+        "periodUnit": "d",
+        "timeOfDay": [
+          "08:00:00"
+        ]
+      }
+    },
+    "doseAndRate": [
+      {
+        "doseQuantity": {
+          "value": 1,
+          "unit": "tab"
+        }
+      }
+    ]
+  },
+  "graph": {
+    "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+    "sourceLocale": "en",
+    "actions": [
+      {
+        "force": "warning",
+        "polarity": "negate",
+        "predicate": {
+          "lemma": "take",
+          "display": "Take",
+          "semanticClass": "administration",
+          "i18n": {
+            "th": "รับประทาน"
+          }
+        },
+        "relation": "if",
+        "sourceText": "Do not take if SBP is below 90 mmHg after breakfast",
+        "span": {
+          "start": 0,
+          "end": 51
+        },
+        "args": [
+          {
+            "role": "condition",
+            "text": "SBP is below 90 mmHg after breakfast",
+            "relation": "if",
+            "i18n": {
+              "en": "SBP is below 90 mmHg after breakfast",
+              "th": "SBP < 90 mmHg หลังอาหารเช้า"
+            },
+            "span": {
+              "start": 15,
+              "end": 51
+            },
+            "sourceExtensions": [
+              {
+                "url": "urn:clinic:review624627-note",
+                "valueString": "retain this source annotation"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "relations": [
+      {
+        "kind": "if",
+        "toActionIndex": 0,
+        "text": "if SBP is below 90 mmHg after breakfast",
+        "condition": {
+          "role": "condition",
+          "text": "SBP is below 90 mmHg after breakfast",
+          "measurement": {
+            "kind": "measurement",
+            "name": "sbp",
+            "operation": "lt",
+            "value": 90,
+            "unit": "mmHg",
+            "text": "SBP < 90 mmHg"
+          },
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:review624627-note",
+              "valueString": "retain this source annotation"
+            }
+          ],
+          "span": {
+            "start": 15,
+            "end": 51
+          }
+        },
+        "sourceExtensions": [
+          {
+            "url": "urn:clinic:review624627-note",
+            "valueString": "retain this source annotation"
+          }
+        ],
+        "span": {
+          "start": 12,
+          "end": 51
+        },
+        "conditionTiming": {
+          "role": "time",
+          "text": "breakfast",
+          "normalized": "CM",
+          "relation": "after",
+          "i18n": {
+            "en": "breakfast",
+            "th": "อาหารเช้า"
+          },
+          "span": {
+            "start": 42,
+            "end": 51
+          },
+          "sourceId": "condition-breakfast",
+          "sourceExtensions": [
+            {
+              "url": "urn:clinic:625273-timing",
+              "valueString": "retain the independent timing daughter"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "expectedMeasurement": {
+    "kind": "measurement",
+    "name": "sbp",
+    "operation": "lt",
+    "value": 90,
+    "unit": "mmHg",
+    "text": "SBP < 90 mmHg"
+  },
+  "scenario": "Independent caller graph: the full condition source and span are retained; its selected timed argument has a translation, but the typed condition has no own translation. The separate measurement source is the exact typed comparison."
+} as unknown as Review625273Fixture;
+  it(fixture.title, () => {
+    const savedFixture = structuredClone(fixture);
+    for (const [formIndex, input] of review625031Views(fixture).entries()) {
+      const before = structuredClone(input), course = review625031.importCanonicalCourse(input);
+      const beforeCourse = structuredClone(course), graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      const condition = graph.relations![0].condition!;
+      expect("operator" in condition).toBe(false);
+      if ("operator" in condition) throw new Error("Expected the selected measurement leaf");
+      const expected = fixture.graph!.relations![0].condition!;
+      expect(condition.text).toBe(expected.text);
+      expect(condition.i18n).toBeUndefined();
+      expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
+      expect(graph.actions[0].args[0].i18n).toStrictEqual(fixture.graph!.actions[0].args[0].i18n);
+      expect(graph.relations![0].conditionTiming).toMatchObject(fixture.graph!.relations![0].conditionTiming!);
+      const en = review625031.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/after\s+breakfast/iu);
+      expect(th).toMatch(/หลัง\s*อาหารเช้า/u);
+      expect(en.match(/\bbreakfast\b/giu)).toHaveLength(1);
+      expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
+      expect(en).toMatch(/SBP\s*(?:<|is below)\s*90\s+mmHg/u);
+      expect(th).toContain("SBP < 90 mmHg");
+      expect(en.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+      expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
+      const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      const beforeOptions = structuredClone(options);
+      expect(review625031.nextDueDoses(input, options)).toStrictEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(review625031.calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toStrictEqual(formIndex === 1
+        ? { totalUnits: 2, unit: "tab" } : { totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      expect(options).toStrictEqual(beforeOptions);
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(beforeCourse);
+    }
+    expect(fixture).toStrictEqual(savedFixture);
+  });
+});

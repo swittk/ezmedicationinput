@@ -119,6 +119,15 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   return Boolean(text || coding?.display?.trim() || kind === "route" && complete);
 }
 
+function registeredDoseUnitLabel(text: string,
+  labels: Readonly<Record<string, { short: string; long: string }>> | undefined): boolean {
+  for (const key in labels) {
+    const label = labels[key];
+    if (text === label.long.trim() || text === label.short.trim()) return true;
+  }
+  return false;
+}
+
 function untranslatedUnit(unit: string | undefined, locale: string,
   element?: FhirR6PrimitiveElement): boolean {
   const text = unit?.trim();
@@ -126,7 +135,7 @@ function untranslatedUnit(unit: string | undefined, locale: string,
   const normalized = normalizeUnit(text);
   const labels = resolveSigLocalization(locale)?.doseUnitLabels;
   const label = labels?.[text.toLowerCase()] ?? (normalized ? labels?.[normalized.toLowerCase()] : undefined);
-  if (label?.long.trim() || label?.short.trim()) return false;
+  if (label?.long.trim() || label?.short.trim() || registeredDoseUnitLabel(text, labels)) return false;
   // Reuse the registered whole/factor lookup, retaining lexical qualifications
   // that physical UCUM coding alone cannot cover (for example "% BSA").
   if (getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
@@ -157,10 +166,7 @@ function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
   // Carrier and rate units are emitted verbatim. An available translation or a matching
   // physical code cannot cover different wording that remains in the output.
   const labels = resolveSigLocalization(locale)?.doseUnitLabels;
-  for (const key in labels) {
-    const label = labels[key];
-    if (text === label.long.trim() || text === label.short.trim()) return false;
-  }
+  if (registeredDoseUnitLabel(text, labels)) return false;
   // The existing temporal quantity owner recognizes English words and
   // abbreviations that are not dosage-unit aliases. A physical code alone
   // never covers a different retained foreign label.

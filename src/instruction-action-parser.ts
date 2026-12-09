@@ -718,11 +718,14 @@ function knownResolutionResult(text: string, options?: ParseOptions): AdviceArgu
     coding: complete.coding ? { ...complete.coding } : undefined,
     i18n: { en: complete.text ?? complete.coding?.display ?? text, ...complete.i18n }
   };
-  const sourceProvider = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
+  let sourceProvider = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
   let resolution = sourceProvider.parseConditionResolution?.(text);
   if (!resolution && options?.locale) {
     const configured = getInstructionActionLocaleAdapter(options.locale);
-    if (configured !== sourceProvider) resolution = configured.parseConditionResolution?.(text);
+    if (configured !== sourceProvider) {
+      resolution = configured.parseConditionResolution?.(text);
+      if (resolution) sourceProvider = configured;
+    }
   }
   if (!resolution) return undefined;
   const subject = resolveSymptomDefinition(resolution.subject, options?.prnReasonMap, options?.symptomMap) ??
@@ -730,14 +733,19 @@ function knownResolutionResult(text: string, options?: ParseOptions): AdviceArgu
       options?.prnReasonMap, options?.symptomMap) : undefined);
   if (!subject) return undefined;
   const labels = { en: subject.text ?? subject.coding?.display ?? resolution.subject, ...subject.i18n };
+  const sourceWording = resolution.wording;
   return {
     role: AdviceArgumentRole.Result, text, normalized: text,
     components: [
       { role: "head", text: resolution.subject, coding: subject.coding ? { ...subject.coding } : undefined },
       { role: "qualifier", text: "resolved" }
     ],
-    i18n: composeLocalizedRecords([labels], ([head], target) =>
-      getInstructionActionLocaleAdapter(target).renderConditionResolution?.(head))
+    i18n: composeLocalizedRecords([labels], ([head], target) => {
+      const adapter = getInstructionActionLocaleAdapter(target);
+      return target === sourceProvider.locale && sourceWording !== undefined
+        ? adapter.renderConditionResolution?.(head, sourceWording)
+        : adapter.renderConditionResolution?.(head);
+    })
   };
 }
 
@@ -3272,6 +3280,25 @@ function resultativeTail(
   return undefined;
 }
 
+/** Reuse the selected Amount for an unresolved material nominal. */
+function selectedMeasuredNominal(
+  c: ActionArgumentParseContext, nominal: AdviceArgument | undefined, end: number
+): AdviceArgument | undefined {
+  const { parts, argumentStart, input, options } = c;
+  const amountEnd = c.amount?.span
+    ? partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, c.offset) : undefined;
+  if (nominal && unresolvedObjectArgument(nominal) && amountEnd !== undefined && amountEnd < end &&
+      c.amount?.span?.start === c.offset + parts[argumentStart]?.sourceStart) {
+    // The selected head Amount and its remaining material form one measured
+    // nominal. Complete configured objects and anatomical tails keep priority.
+    const tailStart = instructionQuantityNominalStart(parts, amountEnd, end);
+    const tail = argumentFromParts(parts, tailStart, end, input, AdviceArgumentRole.Substance, options);
+    if (tail?.role === AdviceArgumentRole.Substance || tail?.role === AdviceArgumentRole.Material)
+      nominal = quantifiedEntityArgument(parts, argumentStart, end, input, c.offset, nominal.role, options) ?? nominal;
+  }
+  return nominal;
+}
+
 const LOCATIVE_RELATION_CLASS = ["locative"] as const;
 const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, options, relIndex, relation } = c;
@@ -3299,7 +3326,8 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       parts, argumentStart, nominalEnd, input, AdviceArgumentRole.Site, options);
     if (localTarget?.coding?.code || localTarget?.conceptId) pushArgument(args, localTarget);
     else {
-      const nominal = argumentFromParts(parts, argumentStart, nominalEnd, input, undefined, options);
+      const nominal = selectedMeasuredNominal(c,
+        argumentFromParts(parts, argumentStart, nominalEnd, input, undefined, options), nominalEnd);
       // The selected Amount owns this exact untyped nominal; complete provider
       // objects and any additional target wording keep their existing priority.
       if (!nominal || !unresolvedObjectArgument(nominal) || !doseHeadCoversPrefix(c, nominalEnd))
@@ -3338,17 +3366,7 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       ? partIndexForAbsoluteSourceStart(parts, c.duration.span.start, c.offset) : undefined;
     const directEnd = durationStart === undefined ? nominalEnd : Math.min(nominalEnd, durationStart);
     let nominal = argumentFromParts(parts, argumentStart, directEnd, input, preferredRinseRole(relation), options);
-    const amountEnd = c.amount?.span
-      ? partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, c.offset) : undefined;
-    if (nominal && unresolvedObjectArgument(nominal) && amountEnd !== undefined && amountEnd < directEnd &&
-        c.amount?.span?.start === c.offset + parts[argumentStart]?.sourceStart) {
-      // The selected head Amount and its remaining material form one measured
-      // nominal. Complete configured objects and anatomical tails keep priority.
-      const tailStart = instructionQuantityNominalStart(parts, amountEnd, directEnd);
-      const tail = argumentFromParts(parts, tailStart, directEnd, input, AdviceArgumentRole.Substance, options);
-      if (tail?.role === AdviceArgumentRole.Substance || tail?.role === AdviceArgumentRole.Material)
-        nominal = quantifiedEntityArgument(parts, argumentStart, directEnd, input, c.offset, nominal.role, options) ?? nominal;
-    }
+    nominal = selectedMeasuredNominal(c, nominal, directEnd);
     if (!nominal || !unresolvedObjectArgument(nominal) || !doseHeadCoversPrefix(c, directEnd))
       pushArgument(args, nominal && unresolvedObjectArgument(nominal)
         ? selectDeterminedAdviceObject(c, nominal, argumentStart, directEnd) : nominal);
@@ -4894,7 +4912,10 @@ function measuredTemporalReferenceAt(
   const context = { tokens: parts, options };
   const leadingCadenceEnd = cadenceNominalEnd(context, doseEnd);
   const clocks = referenceClocksAt(parts, leadingCadenceEnd ?? doseEnd, input, offset, options);
-  const trailingCadenceEnd = clocks && leadingCadenceEnd === undefined ? cadenceNominalEnd(context, clocks.end) : undefined;
+  const trailingCadenceStart = clocks
+    ? clocks.end + (parts[clocks.end]?.original === "," ? 1 : 0) : undefined;
+  const trailingCadenceEnd = trailingCadenceStart !== undefined && leadingCadenceEnd === undefined
+    ? cadenceNominalEnd(context, trailingCadenceStart) : undefined;
   let end = trailingCadenceEnd ?? clocks?.end ?? leadingCadenceEnd;
   if (end === undefined) {
     const timeStart = EVENT_PREPOSITIONS.has(key(tail)) ? doseEnd + 1 : doseEnd;
@@ -4933,7 +4954,7 @@ function measuredTemporalReferenceAt(
     const { args } = clocks;
     const cadenceEnd = leadingCadenceEnd ?? trailingCadenceEnd;
     if (cadenceEnd !== undefined) {
-      const cadenceStart = leadingCadenceEnd !== undefined ? doseEnd : clocks.end;
+      const cadenceStart = leadingCadenceEnd !== undefined ? doseEnd : trailingCadenceStart!;
       const cadence: AdviceArgument = {
         role: AdviceArgumentRole.Time,
         text: sourceFor(parts, cadenceStart, cadenceEnd, input),

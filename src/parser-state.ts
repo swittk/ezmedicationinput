@@ -61,6 +61,8 @@ export class ParserState {
   eventAlternativeProjection?: {
     source: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number];
     alternativeIndex?: number;
+    /** Complete authored option count; cloned daughters keep this cardinality. */
+    alternativeCount: number;
   };
   clauses: CanonicalSigClause[];
   private clause: CanonicalSigClause;

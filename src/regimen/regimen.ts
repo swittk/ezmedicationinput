@@ -732,34 +732,59 @@ export function scopeSequentialPhaseSemantics(
       }
     } else relativePhaseStarts.set(edge.to, null);
     const shared = schedules[0];
+    // A selected hold can project one authored choice into sibling states.
+    // Reassemble only a complete original set, using each daughter's current
+    // timing rather than restoring the source option's earlier offsets.
+    const projectedSource = states[prior[0]]?.eventAlternativeProjection;
+    const completeProjectedChoice = Boolean(projectedSource &&
+      prior.length === projectedSource.alternativeCount &&
+      prior.every((index, position) => {
+        const projection = states[index]?.eventAlternativeProjection, schedule = schedules[position];
+        return projection !== undefined && projection.source === projectedSource.source &&
+          projection.alternativeCount === projectedSource.alternativeCount &&
+          projection.alternativeIndex !== undefined && projection.alternativeIndex >= 0 &&
+          projection.alternativeIndex < projectedSource.alternativeCount &&
+          prior.findIndex(member => states[member]?.eventAlternativeProjection?.alternativeIndex ===
+            projection.alternativeIndex) === position &&
+          schedule !== undefined && !schedule.eventAlternatives?.length && !schedule.timeOfDay?.length;
+      }));
     // A recurring event and its offset form one donated anchor in both
     // explicit timing references and ordinary sequential ellipsis.
-    const recurringAnchors = shared?.when?.filter(event => event !== SequenceEventTiming.Immediate);
+    const recurringAnchors = completeProjectedChoice ? undefined
+      : shared?.when?.filter(event => event !== SequenceEventTiming.Immediate);
     const eventTiming = recurringAnchors?.length ? { when: recurringAnchors,
       offset: shared?.offset, offsetMin: shared?.offsetMin, offsetMax: shared?.offsetMax } : undefined;
-    const eventAlternatives = shared?.eventAlternatives;
-    const eventChoiceSource = states[prior[0]]?.eventAlternativeSource ?? eventAlternatives?.[0];
+    const eventAlternatives = completeProjectedChoice
+      ? Array.from({ length: projectedSource!.alternativeCount }, (_, alternativeIndex) => {
+        const index = prior.find(member =>
+          states[member]?.eventAlternativeProjection?.alternativeIndex === alternativeIndex)!;
+        const schedule = states[index].primaryClause.schedule!;
+        return { when: schedule.when, offset: schedule.offset,
+          offsetMin: schedule.offsetMin, offsetMax: schedule.offsetMax };
+      }) : shared?.eventAlternatives;
+    const eventChoiceSource = completeProjectedChoice ? projectedSource!.source
+      : states[prior[0]]?.eventAlternativeSource ?? eventAlternatives?.[0];
     const alternativeAnchorCount = eventAlternatives?.[0]?.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0;
     const sameAlternativeAnchorCount = eventAlternatives?.every(alternative =>
       (alternative.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0) === alternativeAnchorCount) ?? true;
     const sharedAnchors = schedules.every((schedule, position) =>
       // Equal wording in independently authored choices is not one antecedent.
-      (schedule?.eventAlternatives?.length ?? 0) === (eventAlternatives?.length ?? 0) &&
-      (schedule?.eventAlternatives?.every((alternative, index) => alternative === eventAlternatives?.[index] ||
+      (completeProjectedChoice || (schedule?.eventAlternatives?.length ?? 0) === (eventAlternatives?.length ?? 0)) &&
+      (completeProjectedChoice || (schedule?.eventAlternatives?.every((alternative, index) => alternative === eventAlternatives?.[index] ||
         eventChoiceSource !== undefined &&
         (states[prior[position]]?.eventAlternativeSource ?? schedule.eventAlternatives?.[0]) === eventChoiceSource &&
         sameSet(alternative.when, eventAlternatives?.[index].when) &&
         alternative.offset === eventAlternatives?.[index].offset &&
         alternative.offsetMin === eventAlternatives?.[index].offsetMin &&
-        alternative.offsetMax === eventAlternatives?.[index].offsetMax) ?? true) &&
-      sameSet(schedule?.when, shared?.when) &&
+        alternative.offsetMax === eventAlternatives?.[index].offsetMax) ?? true)) &&
+      (completeProjectedChoice || sameSet(schedule?.when, shared?.when)) &&
       sameSet(schedule?.timeOfDay, shared?.timeOfDay) &&
       equalStructuredValues(schedule?.clockWindow, shared?.clockWindow) &&
       equalStructuredValues(schedule?.eventWindow, shared?.eventWindow) &&
       equalStructuredValues(schedule?.activityTiming, shared?.activityTiming) &&
-      schedule?.offset === shared?.offset &&
-      schedule?.offsetMin === shared?.offsetMin &&
-      schedule?.offsetMax === shared?.offsetMax
+      (completeProjectedChoice || schedule?.offset === shared?.offset) &&
+      (completeProjectedChoice || schedule?.offsetMin === shared?.offsetMin) &&
+      (completeProjectedChoice || schedule?.offsetMax === shared?.offsetMax)
     );
     // The complete recurrence needs one unambiguous antecedent, independently
     // of whether the predecessor members happen to share their clock anchors.
@@ -1099,12 +1124,24 @@ export function expandRegimenAdjustmentPhases(
         if (exact) {
           replacedEvent = exact;
           target.schedule.when = [exact];
-          const donor = previous.find(state =>
-            (state.primaryClause.schedule?.when?.indexOf(exact) ?? -1) >= 0)?.primaryClause.schedule;
-          if (donor && target.schedule.offset === undefined &&
-              target.schedule.offsetMin === undefined && target.schedule.offsetMax === undefined)
-            for (const field of ["offset", "offsetMin", "offsetMax"] as const)
-              if (donor[field] !== undefined) target.schedule[field] = donor[field];
+          const exactDonors = previous.filter(state =>
+            (state.primaryClause.schedule?.when?.indexOf(exact) ?? -1) >= 0);
+          const source = exactDonors[0]?.eventAlternativeProjection?.source;
+          if (source && exactDonors.every((state, index) =>
+              state.eventAlternativeProjection?.source === source &&
+              state.eventAlternativeProjection.alternativeIndex !== undefined &&
+              exactDonors.findIndex(other => other.eventAlternativeProjection?.alternativeIndex ===
+                state.eventAlternativeProjection!.alternativeIndex) === index)) {
+            // A second exact adjustment still selects the already projected
+            // daughters of one authored choice, with their original indices.
+            replacedProjectedEvents = exactDonors.map(state => ({ state, event: exact }));
+          } else {
+            const donor = exactDonors[0]?.primaryClause.schedule;
+            if (donor && target.schedule.offset === undefined &&
+                target.schedule.offsetMin === undefined && target.schedule.offsetMax === undefined)
+              for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+                if (donor[field] !== undefined) target.schedule[field] = donor[field];
+          }
         } else {
           // A restricted nominal can identify one member in every option of
           // the same authored choice. Preserve each option's relation/offset
@@ -1151,7 +1188,7 @@ export function expandRegimenAdjustmentPhases(
               for (let alternativeIndex = 0; alternativeIndex < alternatives.length; alternativeIndex++) {
                 const event = selected.events[alternativeIndex];
                 if (event === undefined) continue;
-                const replacement = cloneProjectedReplacement(states[adjustments[0]], { source, alternativeIndex });
+                const replacement = cloneProjectedReplacement(states[adjustments[0]], { source, alternativeIndex, alternativeCount: alternatives.length });
                 const schedule = replacement.primaryClause.schedule!;
                 const { count: _count, ...continued } = alternatives[alternativeIndex];
                 Object.assign(schedule, continued, { when: [event] });
@@ -1183,19 +1220,21 @@ export function expandRegimenAdjustmentPhases(
                 projected.findIndex(other => other.state.eventAlternativeProjection!.alternativeIndex ===
                   selected.state.eventAlternativeProjection!.alternativeIndex) === index)) {
               replacedProjectedEvents = projected;
-              const current = states[adjustments[0]];
-              projectedReplacements = projected.map(selected => {
-                const replacement = cloneProjectedReplacement(current, selected.state.eventAlternativeProjection!);
-                const schedule = replacement.primaryClause.schedule!;
-                schedule.when = [selected.event];
-                if (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
-                  for (const field of ["offset", "offsetMin", "offsetMax"] as const)
-                    if (selected.state.primaryClause.schedule?.[field] !== undefined)
-                      schedule[field] = selected.state.primaryClause.schedule[field];
-                return replacement;
-              });
             }
           }
+        }
+        if (replacedProjectedEvents) {
+          const current = states[adjustments[0]];
+          projectedReplacements = replacedProjectedEvents.map(selected => {
+            const replacement = cloneProjectedReplacement(current, selected.state.eventAlternativeProjection!);
+            const schedule = replacement.primaryClause.schedule!;
+            schedule.when = [selected.event];
+            if (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
+              for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+                if (selected.state.primaryClause.schedule?.[field] !== undefined)
+                  schedule[field] = selected.state.primaryClause.schedule[field];
+            return replacement;
+          });
         }
       }
       // ADD continues every predecessor administration even when its new dose
@@ -1239,7 +1278,7 @@ export function expandRegimenAdjustmentPhases(
             if (projection) {
               clone.primaryClause.sourceProjectionVerified = false;
               clone.eventAlternativeProjection = { source: alternativeSource!,
-                alternativeIndex: projection.alternativeIndex };
+                alternativeIndex: projection.alternativeIndex, alternativeCount: alternatives.length };
             }
             clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
             clone.warnings = [...donor.warnings];
