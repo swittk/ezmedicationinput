@@ -384,7 +384,9 @@ export function activityEventNominalAt(context: QuantityLexicalContext, start: n
   // A complete registered activity keeps lexical precedence. Otherwise a
   // prefixed phase owns the existing registered or declared workflow nominal.
   if (!activity && quantityTokenAvailable(context, start + 1) &&
+      context.tokens[start].canonical !== undefined &&
       WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(context.tokens[start])) &&
+      context.tokens[start + 1].canonical !== undefined &&
       WORKFLOW_EVENT_PHASE_CONNECTORS.has(normalizeTokenLower(context.tokens[start + 1]))) {
     nounStart = start + 2;
     if (quantityTokenAvailable(context, nounStart) &&
@@ -398,7 +400,7 @@ export function activityEventNominalAt(context: QuantityLexicalContext, start: n
     if (end === nounStart) return undefined;
   }
   const phase = quantityTokenAvailable(context, end) ? context.tokens[end] : undefined;
-  if (phase && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phase))) {
+  if (phase?.canonical !== undefined && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phase))) {
     hasEventPhase = true;
     end++;
   }

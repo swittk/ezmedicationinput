@@ -24,6 +24,7 @@ import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
+import { resolveWholePrnSymptom } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
@@ -36,6 +37,7 @@ import {
   instructionDirectivePrefixCoversSource,
   hasRelativeActivityRealization,
   realizeTimeArgument,
+  conditionWordingCoversTime,
   realizeDurationArgument,
   realizeMedicationMeasurement,
   localizedWeekdayArgument,
@@ -3124,7 +3126,10 @@ function sameCountedInstructionConditionScope(
 /** Only the same coded finding supplies the realizer's registered finite form. */
 export function codedInstructionConditionDefinition(condition: AdviceArgument) {
   const definition = condition.coding && resolveSymptomDefinition(condition.normalized ?? condition.text);
-  return definition && codingEquivalent(definition.coding, condition.coding) ? definition : undefined;
+  if (!definition || !codingEquivalent(definition.coding, condition.coding)) return undefined;
+  if (condition.aspect) return definition;
+  const wording = resolveWholePrnSymptom(condition.text);
+  return wording && codingEquivalent(wording.coding, condition.coding) ? definition : undefined;
 }
 
 /** The selected condition can own the complete authored measurement source
@@ -3216,7 +3221,9 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   // and exact retained form; independently supplied wording stays selected.
   const base = registeredForm !== undefined && selectedForm === registeredForm
     ? localizedValue(definition!.i18n, locale) ?? definition!.text ?? translatedArgumentConcept(condition, locale)
-    : translatedArgumentConcept(condition, locale);
+    : !selectedForm && condition.coding && !definition
+      ? condition.text.trim() || translatedArgumentConcept(condition, locale)
+      : translatedArgumentConcept(condition, locale);
   const text = adapter.renderConditionBody(base,
     condition.aspect === "worsens" ? undefined : selectedForm ?? registeredForm, condition.aspect === "persists");
   return condition.aspect === "worsens"
@@ -3566,16 +3573,6 @@ function instructionGraphCondition(
         // The selected edge owns a complete measurement, not just its qualitative label.
         if (condition && !("operator" in condition) && condition.measurement) {
           selectedInlineBody = realizeCodedCondition(condition, targetLocale);
-          // Coverage belongs to wording actually retained by the realizer.
-          // Source equality alone cannot give a generated comparison the Time.
-          const suppliedCondition = localizedValue(condition.i18n, targetLocale);
-          const authoredBody = argument.text.trim();
-          selectedInlineBodyCoversTiming = selectedInlineBody === undefined ||
-            !measurementConditionWordingCovered(condition, targetLocale, selectedInlineBody, true) && (
-              Boolean(suppliedCondition && selectedInlineBody.includes(suppliedCondition) &&
-                selectedConditionCoversBody(condition, argument.text)) ||
-              selectedInlineBody.includes(selected) ||
-              Boolean(authoredBody && selectedInlineBody.includes(authoredBody)));
         } else selectedInlineBody = selected;
         if (condition && !("operator" in condition) && condition.aspect && !condition.measurement) {
           const adapter = getInstructionActionLocaleAdapter(targetLocale);
@@ -3584,14 +3581,12 @@ function instructionGraphCondition(
           const worsening = condition.aspect === "worsens"
             ? adapter.parseConditionWorsening?.(selected) : undefined;
           const completeAspect = persistence?.persists ?? Boolean(worsening);
-          // A complete registered finding atom, with or without its aspect,
-          // cannot own the independently selected Time. Keep timed labels whole.
-          const finding = resolveSymptomDefinition(persistence?.body ?? worsening ?? selected);
-          if (condition.coding && finding && codingEquivalent(finding.coding, condition.coding))
-            selectedInlineBodyCoversTiming = false;
           if (!completeAspect) selectedInlineBody = realizeCodedCondition({ ...condition,
             i18n: { ...condition.i18n, [targetLocale]: selected } }, targetLocale);
         }
+        if (selectedInlineBody !== undefined && relation.conditionTiming)
+          selectedInlineBodyCoversTiming = conditionWordingCoversTime(
+            selectedInlineBody, relation.conditionTiming, targetLocale);
         break;
       }
     }

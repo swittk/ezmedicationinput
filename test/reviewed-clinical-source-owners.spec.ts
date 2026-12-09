@@ -184,7 +184,10 @@ describe("complete clinical owners after measured and selected nominals", () => 
         const exception = locale === "en" ? /\b(?:unless|not|hold|omit|skip)\b/iu : /เว้นแต่|งด|ห้าม|ไม่/u;
         const breakfast = clauses.filter(clause => (locale === "en" ? /\bbreakfast\b/iu : /อาหารเช้า/u).test(clause));
         const bedtime = clauses.filter(clause => (locale === "en" ? /\bbedtime\b/iu : /ก่อนนอน/u).test(clause));
-        const shared = clauses.some(clause => nausea.test(clause) &&
+        const nauseaTriggersHold = locale === "en"
+          ? /\b(?:if|when)\s+(?:you\s+(?:have|feel)\s+)?nausea\b/iu
+          : /(?:หาก|ถ้า|เมื่อ)\s*(?:มี(?:อาการ)?)?\s*คลื่นไส้/u;
+        const shared = clauses.some(clause => nauseaTriggersHold.test(clause) &&
           (locale === "en" ? /\b(?:hold|omit|skip)\s+both\s+doses\b/iu : /(?:งด|ห้าม)[^.;\n]*ทั้ง(?:สอง|2)/u).test(clause));
         expect(breakfast.length).toBeGreaterThan(0);
         expect(bedtime.length).toBeGreaterThan(0);

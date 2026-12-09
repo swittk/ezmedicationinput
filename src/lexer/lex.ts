@@ -10,13 +10,12 @@ import { directDoseUnitAfter, doseNumberValue, medicationAmountAt, normalizeClin
   plainClinicalNumberAt } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { classifyLexKind, scanSurfaceTokens } from "./surface";
-import { applyLocaleLexicon } from "./locale";
+import { applyLocaleLexicon, getMedicationLexerLocalePack } from "./locale";
 import { inferMedicationLocale } from "../locale-detection";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
 const TYPOGRAPHIC_APOSTROPHES = /[‘’ʼ]/gu;
-const CLOCK_SUFFIX_LOOKAHEAD = Math.max(1, ...lexicalVocabulary.clockSuffixSequences.map(parts => parts.length));
 // An optional partitive/article can precede the longest declared compound unit.
 const ADJACENT_DOSE_UNIT_TOKEN_LIMIT = 2 + COMPOUND_DOSE_UNITS.reduce((longest, unit) =>
   Math.max(longest, 2, ...(unit.tailSequences ?? []).map(tail => tail.length + 1)), 1);
@@ -611,7 +610,10 @@ function clockWithFollowingSuffix(
 ): ReturnType<typeof parseClockToken> {
   if (!token || !isSurfaceText(surfaces[start])) return undefined;
   const following: LexToken[] = [];
-  for (let index = start; index < surfaces.length && index < start + CLOCK_SUFFIX_LOOKAHEAD; index++) {
+  const pack = getMedicationLexerLocalePack(locale) ?? getMedicationLexerLocalePack("en");
+  let lookahead = 1;
+  for (const suffix of pack?.clockSuffixSequences ?? []) if (suffix.length > lookahead) lookahead = suffix.length;
+  for (let index = start; index < surfaces.length && index < start + lookahead; index++) {
     const surface = surfaces[index];
     // An intermediate meridiem can touch the slash leading to the next clock.
     const divider = surface.original.indexOf("/");
@@ -621,9 +623,10 @@ function clockWithFollowingSuffix(
     if (divider >= 0) break;
   }
   let clock = parseClockAt([token, ...following], 0);
-  if (!clock) {
-    const localized = [token];
-    for (const part of following) localized.push(...boundedLocaleTokens(part, input, locale));
+  if (!clock || clock.tokens.length === 1) {
+    // Adjacent suffix parts share the provider's source-aware lexical pass.
+    // The selected numeric operand keeps its existing canonical representation.
+    const localized = [token, ...applyLocaleLexicon(following, input, locale)];
     clock = parseClockAt(localized, 0);
   }
   return clock && clock.tokens.length > 1 ? clock : undefined;

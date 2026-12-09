@@ -1198,9 +1198,84 @@ describe("FULL625273 measured reference cadence punctuation", () => {
           ? /(?<![\d.])1\s+tablets?\b/iu : /(?<![\d.])1\s*เม็ด/u);
         expect(reference).toMatch(locale === "en"
           ? /\btwice\s+daily\b/iu : /twice\s+daily|วัน\s*ละ\s*2\s*ครั้ง/iu);
+        expect(reference).toMatch(locale === "en"
+          ? /(?<![\d:])0?8(?:[:.]00(?::00)?)?\s*a\.?m\.?\b/iu : /(?<![\d:])08:00(?::00)?(?![\d:])/u);
       }
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+describe("FULL625815 clock-only withholding target", () => {
+  for (const row of [
+    {
+      title: "I03 withholds only the selected 20:00 dose from a clock-only reference",
+      source: "Take 1 tablet at 8 AM and 8 PM. If dizzy, do not take it at 8 PM"
+    },
+    {
+      title: "I03 preserves the qualified evening reference beside its explicit clock",
+      source: "Take 1 tablet at 8 AM and 8 PM. If dizzy, do not take it in the evening at 8 PM"
+    }
+  ]) it(row.title, () => {
+    const parsed = parseSig(row.source);
+    expect(parsed.warnings).toEqual([]);
+    const inputs = [
+      parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      fresh(parsed.fhirNext)
+    ];
+    for (const input of inputs) {
+      const before = structuredClone(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(2);
+      const morning = members.find(member => member.schedule?.recurrence?.clocks?.includes("08:00:00"));
+      const evening = members.find(member => member.schedule?.recurrence?.clocks?.includes("20:00:00"));
+      expect(morning?.schedule?.recurrence?.clocks).toStrictEqual(["08:00:00"]);
+      expect(evening?.schedule?.recurrence?.clocks).toStrictEqual(["20:00:00"]);
+      expect(morning?.predicate).toBeUndefined();
+      expect(evening?.predicate).toMatchObject({
+        kind: "not", condition: {
+          kind: "state", name: "dizzy", expected: true,
+          finding: { system: "http://snomed.info/sct", code: "404640003" }
+        }
+      });
+      for (const member of members)
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const graph = evening?.syntax?.instructionGraph;
+      expect(graph?.relations).toContainEqual(expect.objectContaining({
+        kind: AdviceRelation.If, targetBindingComplete: true
+      }));
+      const clock = graph?.actions[0].args.find(argument =>
+        argument.role === AdviceArgumentRole.Time && argument.normalized === "20:00:00");
+      expect(clock).toMatchObject({ text: "8 PM", relation: AdviceRelation.On });
+      for (const dizzy of [false, true]) {
+        const query = {
+          from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", limit: 4,
+          frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } },
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy })
+        };
+        const expected = dizzy
+          ? ["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00",
+            "2027-01-03T08:00:00+00:00", "2027-01-04T08:00:00+00:00"]
+          : ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+            "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"];
+        expect(nextDueDoses(input, query)).toStrictEqual(expected);
+        const detailed = nextDueDosesDetailed(input, query);
+        expect(detailed.map(dose => dose.time)).toStrictEqual(expected);
+        for (const dose of detailed)
+          expect(dose.administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(calculateTotalUnits({
+          dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day
+        })).toStrictEqual({ totalUnits: dizzy ? 2 : 4, unit: "tab", quantityKind: "scheduled" });
+      }
+      for (const locale of ["en", "th"] as const)
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
+      expect(input).toStrictEqual(before);
     }
   });
 });

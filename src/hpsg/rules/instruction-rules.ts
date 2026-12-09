@@ -1100,7 +1100,7 @@ function administrationWindowInstructionAt(
   const definition = administrationWindowTemplateAt(context, start, "instruction");
   if (!definition) return registeredActivityTimingAt(context, start);
   const next = context.tokens[start + definition.parts.length];
-  if (definition.activity && (next && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(next)) ||
+  if (definition.activity && (next?.canonical !== undefined && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(next)) ||
       followingProcedureOwnsTemporalAdjunct(context, first.sourceStart,
         context.tokens[start + definition.parts.length - 1].sourceEnd))) {
     // The complete phase owns this decision, including a rejection when

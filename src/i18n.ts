@@ -293,6 +293,16 @@ function registeredLocalization(key: string | undefined): SigLocalization | unde
   return resolved;
 }
 
+/** Coverage follows the registration that supplies a renderer, not a labels-only regional facet. */
+export function selectedDoseUnitLabels(locale: string): SigLocalization["doseUnitLabels"] {
+  const key = locale.toLowerCase(), separator = key.indexOf("-");
+  const exact = REGISTERED_LOCALIZATIONS.get(key)?.localization;
+  const parent = separator < 0 ? undefined : REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.localization;
+  const owner = exact?.formatDose || exact?.formatShort || exact?.formatLong ? exact : parent;
+  return owner?.formatDose || owner?.formatShort || owner?.formatLong
+    ? owner.doseUnitLabels ?? parent?.doseUnitLabels : undefined;
+}
+
 /** Native defaults belong to the registered language implementation, while
  * public format callbacks remain complete-clause overrides. */
 function registeredNativeClauseRendering(localization?: SigLocalization): NativeClauseRendering | undefined {

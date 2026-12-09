@@ -1184,7 +1184,10 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
       leaf = { role: AdviceArgumentRole.Condition, text: body,
         normalized: symptom.text ?? symptom.coding?.display ?? surface,
         ...(symptom.coding ? { coding: symptom.coding, codings: [symptom.coding] } : {}),
-        i18n: { ...symptom.i18n, ...symptom.conditionI18n } };
+        // Stock presence wording cannot translate an independently retained onset.
+        ...(completeSymptom || persistence.persists || worsening ||
+          medicationConditionStateWordingCovered(body, surface, lexicon)
+          ? { i18n: { ...symptom.i18n, ...symptom.conditionI18n } } : {}) };
     }
   }
   if (!leaf) return undefined;

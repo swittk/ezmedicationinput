@@ -1615,8 +1615,8 @@ describe("FULL623589 root source-date, onset and retained wording", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(condition);
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (condition === "rash develops") {
-        expect(thai).toBe("โทรติดต่อแพทย์ของคุณถ้ามีผื่น.");
-        expect(Q901.hasUntranslatedText(input, "th")).toBe(false);
+        expect(thai).toBe("โทรติดต่อแพทย์ของคุณถ้าrash develops.");
+        expect(Q901.hasUntranslatedText(input, "th")).toBe(true);
       } else {
         expect(thai).toContain(condition === "rash persists" ? "ยัง" : "มีผื่น");
         expect(thai).not.toContain("rash");

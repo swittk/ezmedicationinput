@@ -4,7 +4,7 @@ import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, Cano
 import { standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, suppliedAmountRoleWording } from "./canonical/format-course";
 import { registeredMethodManner, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
-import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, localizedMedicationMeasurementName, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -22,7 +22,7 @@ import { defaultSymptomDefinitionByCoding, findSymptomDefinitionByCoding, readDe
 import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
-import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
+import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
@@ -117,13 +117,6 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
       (kind !== "route" || !text ||
         routeDisplayForFormat(value, routeCodeFromCodings(value.coding), locale) !== text)) return false;
   return Boolean(text || coding?.display?.trim() || kind === "route" && complete);
-}
-
-/** A label table alone does not install a dose or whole-clause renderer. */
-function selectedDoseUnitLabels(locale: string) {
-  const localization = resolveSigLocalization(locale);
-  return localization?.formatDose || localization?.formatShort || localization?.formatLong
-    ? localization.doseUnitLabels : undefined;
 }
 
 function registeredDoseUnitLabel(text: string,
@@ -237,6 +230,7 @@ function untranslatedArgument(
     return false;
   }
   if (suppliedTranslation(locale, undefined, argument.i18n)) return false;
+  if (completeTimeArgumentWordingCovered(argument, locale, timeRelation)) return false;
   const definition = argument.conceptId ? getMedicationInstructionConcept(argument.conceptId) : undefined;
   // Selected concept translations cover a whole registered nominal, not arbitrary qualified wording.
   if (definition && resolveMedicationInstructionConcept(argument.text)?.code === definition.code &&

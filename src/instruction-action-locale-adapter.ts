@@ -682,6 +682,115 @@ export function retainedTimeArgumentWording(
   return source;
 }
 
+/** Match the selected anchor with the existing provider readers, without rendering it. */
+function selectedTimeAnchorEnd(
+  context: ReturnType<typeof suppliedTimeContext>, source: string, start: number,
+  selected: AdviceArgument, locale: string, allowSuppliedWording: boolean
+): number | undefined {
+  const { tokens, limit } = context;
+  if (start >= limit) return undefined;
+  const normalized = selected.normalized ?? selected.text;
+  const event = eventTimingExpressionAt(tokens, start);
+  if (event?.timing === normalized) return start + event.length;
+  if (CLOCK_ARGUMENT.test(normalized)) {
+    const clock = parseClockAt(tokens, start, limit);
+    if (clock) {
+      const actual = clock.value.split(":"), expected = normalized.split(":");
+      let matches = true;
+      for (let part = 0; part < 3; part++) {
+        if (Number(actual[part] ?? 0) !== Number(expected[part] ?? 0)) {
+          matches = false;
+          break;
+        }
+      }
+      if (matches) return start + clock.tokens.length;
+    }
+  }
+  const retained = source.slice(tokens[start].sourceStart, tokens[limit - 1].sourceEnd).trim();
+  const weekday = localizedWeekdayArgument(normalized, locale);
+  if (weekday && localizedWeekdayArgument(retained, locale) === weekday) return limit;
+  const supplied = allowSuppliedWording ? localizedValue(selected.i18n, locale) : undefined;
+  return supplied && retained === supplied.trim() ? limit : undefined;
+}
+
+/** Only the retained condition wording can cover its independently typed Time. */
+export function conditionWordingCoversTime(
+  wording: string, selected: AdviceArgument, locale: string
+): boolean {
+  const context = suppliedTimeContext(wording, locale);
+  const { tokens, limit } = context;
+  const supplied = localizedValue(selected.i18n, locale);
+  const ownedWording = (supplied ?? selected.text).trim();
+  const ownLocale = supplied !== undefined ? locale : inferMedicationLocale(ownedWording) ?? locale;
+  const ownContext = suppliedTimeContext(ownedWording, ownLocale);
+  const first = ownContext.tokens[0] && normalizeTokenLower(ownContext.tokens[0]);
+  const ownStart = first && ((selected.relation && resolveActionRelationSurface(first) === selected.relation) ||
+    CLOCK_LEAD_TOKENS.has(first)) ? 1 : 0;
+  let completeTypedSource = selectedTimeAnchorEnd(
+    ownContext, ownedWording, ownStart, selected, ownLocale, false) === ownContext.limit;
+  if (selected.quantity) {
+    const duration = clinicalDurationAt(ownContext, 0, true);
+    if (duration && suppliedTimeDurationMatches(duration, selected.quantity)) {
+      completeTypedSource ||= duration.end === ownContext.limit ||
+        duration.end < ownContext.limit &&
+        resolveActionRelationSurface(normalizeTokenLower(ownContext.tokens[duration.end])) === selected.relation &&
+        selectedTimeAnchorEnd(ownContext, ownedWording, duration.end + 1, selected, ownLocale, false) === ownContext.limit;
+    }
+    const relative = eventRelativeTimeAt(ownContext, 0);
+    completeTypedSource ||= Boolean(relative && relative.timing === selected.normalized &&
+      relative.relation === selected.relation && relative.anchorEnd === relative.eventEnd &&
+      relative.end === ownContext.limit && suppliedTimeDurationMatches(relative.duration, selected.quantity));
+  }
+  if (!completeTypedSource) {
+    // A normalized anchor cannot erase its independently retained qualifier.
+    // An authoritative selected phrase can still own that whole wording.
+    let retained = false;
+    for (let index = 0; index < limit && !retained; index++) {
+      const start = tokens[index].sourceStart!;
+      const end = start + ownedWording.length;
+      if (!ownedWording || wording.slice(start, end) !== ownedWording) continue;
+      for (let last = index; last < limit; last++) {
+        if (tokens[last].sourceEnd === end) { retained = true; break; }
+        if (tokens[last].sourceEnd! > end) break;
+      }
+    }
+    if (!retained) return false;
+  }
+  for (let index = 0; index < limit; index++) {
+    if (selected.quantity) {
+      const duration = clinicalDurationAt(context, index, true);
+      if (duration && duration.end < limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
+          resolveActionRelationSurface(normalizeTokenLower(tokens[duration.end])) === selected.relation &&
+          selectedTimeAnchorEnd(context, wording, duration.end + 1, selected, locale, true) !== undefined) return true;
+      const relative = eventRelativeTimeAt(context, index);
+      if (relative && relative.timing === selected.normalized && relative.relation === selected.relation &&
+          suppliedTimeDurationMatches(relative.duration, selected.quantity)) return true;
+      continue;
+    }
+    const start = selected.relation
+      ? resolveActionRelationSurface(normalizeTokenLower(tokens[index])) === selected.relation ? index + 1 : undefined
+      : index;
+    if (start !== undefined && selectedTimeAnchorEnd(context, wording, start, selected, locale, true) !== undefined) return true;
+  }
+  return false;
+}
+
+/** The stock direct-Time renderers cover complete anchors, not qualified source labels. */
+export function completeTimeArgumentWordingCovered(
+  selected: AdviceArgument, locale: string, relation = selected.relation
+): boolean {
+  if (selected.role !== AdviceArgumentRole.Time || selected.quantity ||
+      relation && !relationHasGrammarFeature(relation, "directTimeRealization")) return false;
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  if (baseLanguageTag(locale) !== baseLanguageTag(adapter.locale) ||
+      (adapter.directTime !== englishDirectTime && adapter.directTime !== thaiDirectTime)) return false;
+  const context = suppliedTimeContext(selected.text, inferMedicationLocale(selected.text) ?? locale);
+  if (!context.limit) return false;
+  const first = normalizeTokenLower(context.tokens[0]);
+  const start = (relation && resolveActionRelationSurface(first) === relation) || CLOCK_LEAD_TOKENS.has(first) ? 1 : 0;
+  return selectedTimeAnchorEnd(context, selected.text, start, selected, locale, false) === context.limit;
+}
+
 /** Consume the selected typed Time once; locale adapters own direct wording. */
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {

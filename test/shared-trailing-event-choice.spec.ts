@@ -617,6 +617,11 @@ describe("FULL621388 complete recurrence and governor ownership", () => {
       }))));
       expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 8, unit: "tab" });
+      // NEXT retains its ordinary one-day window after the inherited clocks
+      // replace the implicit one-dose count; the query limit is not that end.
+      expect(nextDueDosesDetailed(input, {
+        ...selected, from: "2027-01-04T00:00:00Z", limit: 6
+      })).toEqual([]);
       expect(JSON.stringify(input)).toBe(saved);
     }
   });

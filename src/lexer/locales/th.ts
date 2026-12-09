@@ -32,7 +32,7 @@ import { LexKind, LexToken } from "../token-types";
 import { registerIntlMedicationSurfaceSegmenter } from "../surface-segmenter";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
-  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
+  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower } from "../../hpsg/lexical-classes";
 
 registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u);
 
@@ -1189,6 +1189,22 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
       (durationRangeStarts ??= []).push(end);
     token.index = end;
+    // This provider owns raw suffix recognition; shared readers consume only its extent.
+    for (const suffix of lexicalSource.clockSuffixSequences) {
+      if (index + suffix.length > normalized.length) continue;
+      let matched = true;
+      for (let offset = 0; offset < suffix.length; offset++) {
+        const member = normalized[index + offset], part = suffix[offset];
+        if (member.original.toLowerCase() !== part && normalizeTokenLower(member) !== part) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) {
+        token.clockSuffixLength = suffix.length;
+        break;
+      }
+    }
     if (token.canonical && UNIT_DENOMINATOR_LEXEMES.has(token.lower)) token.unitDenominator = true;
     if (/[\u0E00-\u0E7F]/u.test(token.original)) token.compactEventCoordination = true;
     if (dot?.original === "." && token.sourceEnd === dot.sourceStart) {

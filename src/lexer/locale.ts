@@ -5,6 +5,7 @@ import { listMedicationInstructionActions } from "../instruction-action-terminol
 import { listMedicationInstructionConcepts } from "../instruction-concept-terminology";
 import { getRelationLocaleSuggestionLexemes } from "../relation-terminology";
 import { LexToken } from "./token-types";
+import lexicalSource from "../hpsg/lexical-classes.json";
 import { applyEnglishLocaleLexicon } from "./locales/en";
 import {
   applyThaiLocaleLexicon,
@@ -22,6 +23,9 @@ export interface MedicationLexerLocalePack {
   /** Provider-owned canonical token completion retained by vocabulary replacements. */
   completeTokens?(tokens: readonly LexToken[], input: string): LexToken[];
   listLexemes?(): MedicationLocaleLexeme[];
+  /** Raw suffix inventory for this provider's bounded surface lookahead.
+   * Its apply/completeTokens owner supplies clockSuffixLength on selected tokens. */
+  clockSuffixSequences?: readonly (readonly string[])[];
   /** Canonical support heads that can join an adjacent medication method. */
   joinedMethodAuxiliaries?: readonly string[];
   /** Word boundaries require this pack before advice can select lexical heads. */
@@ -47,6 +51,7 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
   const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
   LOCALE_PACKS.set(locale, { ...pack, locale,
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
+    clockSuffixSequences: pack.clockSuffixSequences ?? previous?.clockSuffixSequences,
     joinedMethodAuxiliaries,
     requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
     defaultCalendars: pack.defaultCalendars ?? previous?.defaultCalendars,
@@ -134,6 +139,7 @@ registerMedicationLexerLocalePack({
 
 registerMedicationLexerLocalePack({
   locale: "th",
+  clockSuffixSequences: lexicalSource.clockSuffixSequences,
   joinedMethodAuxiliaries: ["use"],
   requiresWordSegmentation: true,
   defaultCalendars: ["buddhist", "gregory"],

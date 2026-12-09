@@ -11,7 +11,7 @@ import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from 
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { getBodySiteRelationRealization, getRelationLocaleLexemeAliases, normalizeBodySiteRelation } from "./relation-terminology";
-import { medicationConditionLexicalFeatures, normalizeMedicationConditionStateText } from "./medication-condition";
+import { medicationConditionLexicalFeatures, normalizeMedicationConditionStateText, medicationConditionStateWordingCovered } from "./medication-condition";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 
 
@@ -85,10 +85,11 @@ export function resolveWholePrnSymptom(
   if (!text) return undefined;
   let definition = lookup(text);
   if (!definition) {
-    // A registered state lead can wrap the same complete symptom label.
-    const stateText = normalizeMedicationConditionStateText(text,
-      medicationConditionLexicalFeatures(inferMedicationLocale(text, "en")));
-    if (stateText !== text) definition = lookup(stateText);
+    // Identifying a finding does not make an onset qualifier presence wording.
+    const lexicon = medicationConditionLexicalFeatures(inferMedicationLocale(text, "en"));
+    const stateText = normalizeMedicationConditionStateText(text, lexicon);
+    if (stateText !== text && medicationConditionStateWordingCovered(text, stateText, lexicon))
+      definition = lookup(stateText);
   }
   return definition;
 }

@@ -1,7 +1,7 @@
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
 
 
-import { ROUTE_TEXT, findPrnReasonDefinitionByCoding } from "../../maps";
+import { ROUTE_TEXT, EVENT_TIMING_TOKENS, findPrnReasonDefinitionByCoding } from "../../maps";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
 import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
@@ -1297,6 +1297,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
   let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
+  let qualifierPositions: EventTiming[] | undefined;
   let independentTemporalInstructions: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   if (options?.realizationMode !== "roundtrip") for (const instruction of clause.additionalInstructions ?? []) {
     const temporal = localizedTemporalInstruction(instruction, adviceLocale);
@@ -1306,6 +1307,13 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     }
     if (temporal && hasCanonicalAdministration) {
       (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
+      // The selected Time concept owns its complete provider wording. Omit
+      // only an identical unshifted schedule position, never arbitrary prose.
+      const concept = getMedicationInstructionConcept(instruction.coding!.code!, instruction.coding!.system);
+      const position = concept && EVENT_TIMING_TOKENS[concept.code];
+      if (position && schedule.when?.includes(position) &&
+          schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
+        (qualifierPositions ??= []).push(position);
       continue;
     }
     if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
@@ -1374,7 +1382,14 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       describeFrequency(schedule, words) ??
       standaloneOccurrenceCount ??
       describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
-    const eventParts = alternateEventCadence ? [] : collectWhenPhrases(schedule, options);
+    let eventSchedule = schedule;
+    if (qualifierPositions) {
+      const when: EventTiming[] = [];
+      for (const event of schedule.when ?? [])
+        if (!qualifierPositions.includes(event)) when.push(event);
+      eventSchedule = { ...schedule, when };
+    }
+    const eventParts = alternateEventCadence ? [] : collectWhenPhrases(eventSchedule, options);
     timingText = schedule.timingTextIsLiteral ? schedule.timingText
       : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
     const eventWindowPart = describeEventWindowEnglish(schedule, words);

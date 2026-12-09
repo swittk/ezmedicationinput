@@ -1,5 +1,6 @@
 import { getRelationLocalePhrases } from "../../relation-terminology";
 import { EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES } from "../../hpsg/lexical-classes";
+import lexicalSource from "../../hpsg/lexical-classes.json";
 import { mergeLexicalSourceSpan } from "../surface";
 import { LexKind, type LexToken } from "../token-types";
 
@@ -25,6 +26,13 @@ for (const [surface, canonical] of [
   ["before-lunch", "acd"], ["after-lunch", "pcd"],
   ["before-dinner", "acv"], ["after-dinner", "pcv"]
 ]) RELATION_PHRASES.set(surface, [{ parts: [surface], canonical }]);
+
+// Phase words use the same provider cursor and canonical-token projection.
+// A complete registered Activity still takes precedence in shared composition.
+for (const inventory of [lexicalSource.workflowEventPhaseVerbs, lexicalSource.workflowEventPhaseConnectors]) {
+  for (const word of inventory) if (!RELATION_PHRASES.has(word))
+    RELATION_PHRASES.set(word, [{ parts: [word], canonical: word }]);
+}
 
 /** Match registered phrases and English grammar particles at the provider
  * cursor. Particles keep their literal spelling, including authored labels;

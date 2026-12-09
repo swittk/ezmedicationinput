@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, compareDosages, combineMultilingualDosages, FhirPeriodUnit, formatSig,
+  AdviceArgumentRole, EventTiming, compareDosages, combineMultilingualDosages, FhirPeriodUnit, formatSig,
+  getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter,
   hasUntranslatedText, importCanonicalCourse, parseSig, parseSigAsync, projectCanonicalCourse, setDosageCondition, withPrimitiveTranslation,
   nextDueDoses, calculateTotalUnits, toFhirR5Dosages,
   type FhirDosage, type FhirR6DosageInstruction, type MultilingualDosageInput
@@ -499,6 +500,8 @@ describe("FULL625273 rinse nominal and elapsed duration", () => {
       for (const style of ["short", "long"] as const) for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, style, { locale, realizationMode: "normalized" });
         expect(text.match(/(?<![\d.])5\s*(?:mL|มิลลิลิตร|มล\.)/giu)).toHaveLength(1);
+        expect([...text.matchAll(/(?<![\d.])(-?\d+(?:\.\d+)?)\s*(?:mL|มิลลิลิตร|มล\.)/giu)]
+          .map(match => Number(match[1]))).toEqual([5]);
         if (style === "long") {
           expect(text).toContain("saline");
           expect(text).toMatch(locale === "en" ? /(?<![\d.])30\s+seconds/iu : /(?<![\d.])30\s*วินาที/u);
@@ -532,5 +535,101 @@ describe("FULL6252731992 complete pressure observation wording", () => {
       expect(course).toStrictEqual(beforeCourse);
     }
     expect(native).toStrictEqual(savedNative);
+  });
+});
+
+
+function release815MorningInputs(clock = false, offset?: number, qualified = false): MultilingualDosageInput[] {
+  const dosage = {
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: {
+      frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Morning],
+      ...(clock ? { timeOfDay: ["08:00:00"] } : {}), ...(offset === undefined ? {} : { offset })
+    } },
+    additionalInstruction: [{
+      coding: [{ system: "http://snomed.info/sct", code: "73775008", display: "Morning" }],
+      ...(qualified ? { text: "Morning after checking blood pressure" } : {})
+    }]
+  };
+  const r5: FhirDosage[] = [dosage];
+  const r6: FhirR6DosageInstruction = { step: [{ component: [fresh(dosage)] }] };
+  return [importCanonicalCourse(r5), fresh(r5), r6];
+}
+
+describe("FULL6258152420 typed temporal qualifier ownership", () => {
+  it("renders the shared Morning position once with and without an explicit clock", () => {
+    for (const clock of [false, true]) for (const input of release815MorningInputs(clock)) {
+      const before = structuredClone(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toBe(clock
+        ? "Use 1 tablet once daily in the morning at 8:00 am."
+        : "Use 1 tablet once daily in the morning.");
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.anchors).toEqual([EventTiming.Morning]);
+      expect(recurrence?.clocks).toEqual(clock ? ["08:00:00"] : undefined);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("retains a shifted position and complete independently qualified Morning wording", () => {
+    for (const input of release815MorningInputs(false, 30)) {
+      const before = structuredClone(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use 1 tablet once daily 30 minutes after the scheduled morning time and in the morning.");
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.offset).toBe(30);
+      expect(input).toStrictEqual(before);
+    }
+    for (const input of release815MorningInputs(false, undefined, true)) {
+      const before = structuredClone(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Use 1 tablet once daily in the morning. Morning after checking blood pressure.");
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("preserves the selected temporal provider and complete formatter callback return", () => {
+    const stock = getInstructionActionLocaleAdapter("en");
+    const calls: Array<{ args: unknown[]; receiver: unknown }> = [];
+    const providerText = "Clinic-selected complete morning wording";
+    registerInstructionActionLocaleAdapter({ ...stock, directTime(...args) {
+      calls.push({ args, receiver: this });
+      return providerText;
+    } });
+    try {
+      const selected = getInstructionActionLocaleAdapter("en");
+      for (const input of release815MorningInputs()) {
+        const before = structuredClone(input), firstCall = calls.length;
+        const expectedDefault = "Use 1 tablet once daily " + providerText + ".";
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(expectedDefault);
+        expect(calls.length - firstCall).toBe(1);
+        const call = calls[firstCall];
+        expect(call.receiver).toBe(selected);
+        expect(call.args).toHaveLength(4);
+        expect(call.args[0]).toBe("the morning");
+        expect(call.args[1]).toMatchObject({ role: AdviceArgumentRole.Time, conceptId: "morning" });
+        expect(call.args[2]).toBeUndefined();
+        expect(call.args[3]).toBe("en");
+        for (const returned of ["", "Clinic-selected complete instruction."]) {
+          let callbackCalls = 0;
+          const actual = formatSig(input, "long", { locale: "en", realizationMode: "normalized",
+            i18n: { formatLong(context) {
+              callbackCalls++;
+              const clause = context.clause, snapshot = structuredClone(clause);
+              expect(context.defaultText).toBe(expectedDefault);
+              expect(context.formatDefault("long")).toBe(expectedDefault);
+              expect(context.clause).toBe(clause);
+              expect(clause).toStrictEqual(snapshot);
+              return returned;
+            } }
+          });
+          expect(callbackCalls).toBe(1);
+          expect(actual).toBe(returned);
+        }
+        expect(input).toStrictEqual(before);
+      }
+    } finally {
+      registerInstructionActionLocaleAdapter(stock);
+    }
+    expect(getInstructionActionLocaleAdapter("en")).toStrictEqual(stock);
   });
 });

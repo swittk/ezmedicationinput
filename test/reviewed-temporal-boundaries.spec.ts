@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit,
+  AdviceArgumentRole, AdviceForce, AdviceRelation, FhirDayOfWeek, FhirPeriodUnit,
   buildInstructionGraphExtension, calculateTotalUnits, formatSig, importCanonicalCourse,
-  nextDueDoses, parseSig, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages,
-  type CanonicalInstructionGraph, type FhirDosage
+  nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages,
+  type CanonicalCourse, type CanonicalInstructionGraph, type FhirDosage
 } from "../src/index";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -831,13 +831,212 @@ describe("FULL6254296665 cadence before complete Until endpoints", () => {
         role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" }
       }));
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      const until = english.match(/\buntil\b([^.;]*)/iu);
+      const until = english.match(/\buntil\b([\s\S]*)$/iu);
       expect(until).not.toBeNull();
       if (fixture.endpoint === "morning") expect(until![1]).toMatch(/\bmorning\b/iu);
-      else expect(until![1]).toMatch(/\b(?:08:00(?::00)?|8(?::00)?\s*am)\b(?![\d:]|\s*p\.?m\.?\b)/iu);
+      else expect(until![1]).toMatch(/^\s*(?:08:00(?::00)?|8(?::00)?\s*a\.?m\.?)\s*[.!]?\s*$/iu);
       expect(graph.coverage?.complete).toBe(true);
       expect(course.instruction).toBe(source); expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(original);
+  });
+});
+
+describe("finite track openings and independently proved phase completion", () => {
+  const completionViews = (native: CanonicalCourse) => {
+    const before = structuredClone(native), projected = projectCanonicalCourse(native);
+    expect(native).toStrictEqual(before);
+    return [structuredClone(native), structuredClone(projected.fhir), structuredClone(projected.fhirNext)];
+  };
+
+  for (const shared of [false, true]) for (const cycles of [1, 2]) {
+    it("keeps " + cycles + " finite cycle(s) after a calendar prelude with " + (shared ? "shared" : "ordinary") + " counts", () => {
+      const native: CanonicalCourse = {
+        kind: "course", trackCycles: [{ members: [1], interval: { value: 14, unit: "d" }, count: cycles }],
+        stages: [
+          { administrations: [{
+            kind: "administration", sourceMember: 0, amounts: [{ quantity: { value: 1, unit: "tab" } }],
+            schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+              clocks: ["08:00:00"], dayOfWeek: [FhirDayOfWeek.Monday], count: 2,
+              calendarWindow: { end: cycles === 1 ? "2027-01-11" : "2027-01-25" } } }
+          }] },
+          { administrations: [{
+            kind: "administration", sourceMember: 1, amounts: [{ quantity: { value: 2, unit: "tab" } }],
+            schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+              clocks: ["08:00:00"], ...(shared
+                ? { sharedCount: { groupId: "finite-track-dose", count: 1 } } : { count: 1 }) } }
+          }] }
+        ]
+      };
+      const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 10 };
+      // The Mondays are January 4/11 and January 18/25. A same-clock successor
+      // follows the final accepted Monday, while the last track owns no next opening.
+      const expected = ["2027-01-04T08:00:00+00:00", "2027-01-11T08:00:00+00:00",
+        "2027-01-12T08:00:00+00:00", ...(cycles === 2 ? ["2027-01-26T08:00:00+00:00"] : [])];
+      const values = [1, 1, 2, ...(cycles === 2 ? [2] : [])];
+      for (const input of completionViews(native)) {
+        const before = structuredClone(input), optionsBefore = structuredClone(options);
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(input, options).map(dose => ({
+          time: dose.time, value: dose.administration.amounts?.[0].quantity?.value
+        }))).toEqual(expected.map((time, index) => ({ time, value: values[index] })));
+        expect(nextDueDoses(input, { ...options, from: "2027-02-01T00:00:00Z" })).toEqual([]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 35, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: cycles === 1 ? 4 : 6, unit: "tab" });
+        expect(input).toStrictEqual(before); expect(options).toStrictEqual(optionsBefore);
+      }
+    });
+  }
+
+  const phaseCases: Array<{
+    id: string; comparator?: "~" | "<="; count: number; infusion?: "exact" | "range";
+    expected: { due: string[]; values: number[]; late: string[]; totalUnits?: number; supplyError?: string };
+  }> = [
+  {
+    "id": "I02-approximate-incomplete",
+    "comparator": "~",
+    "count": 2,
+    "expected": {
+      "due": [
+        "2027-01-02T08:00:00+00:00"
+      ],
+      "values": [
+        1
+      ],
+      "late": [],
+      "totalUnits": 1
+    }
+  },
+  {
+    "id": "I02-upper-qualified-incomplete",
+    "comparator": "<=",
+    "count": 2,
+    "expected": {
+      "due": [
+        "2027-01-02T08:00:00+00:00"
+      ],
+      "values": [
+        1
+      ],
+      "late": [],
+      "totalUnits": 1
+    }
+  },
+  {
+    "id": "I02-exact-authored-end",
+    "count": 2,
+    "expected": {
+      "due": [
+        "2027-01-02T08:00:00+00:00",
+        "2027-01-03T09:00:00+00:00"
+      ],
+      "values": [
+        1,
+        2
+      ],
+      "late": [],
+      "totalUnits": 3
+    }
+  },
+  {
+    "id": "I02-approximate-completed-count",
+    "comparator": "~",
+    "count": 1,
+    "expected": {
+      "due": [
+        "2027-01-02T08:00:00+00:00",
+        "2027-01-03T09:00:00+00:00"
+      ],
+      "values": [
+        1,
+        2
+      ],
+      "late": [],
+      "totalUnits": 3
+    }
+  },
+  {
+    "id": "I02-accepted-infusion-past-qualified-fence",
+    "comparator": "~",
+    "count": 1,
+    "infusion": "exact",
+    "expected": {
+      "due": [
+        "2027-01-02T08:00:00+00:00",
+        "2027-01-04T09:00:00+00:00"
+      ],
+      "values": [
+        250,
+        500
+      ],
+      "late": [],
+      "totalUnits": 750
+    }
+  },
+  {
+    "id": "I02-unresolved-infusion-qualified-fence",
+    "comparator": "~",
+    "count": 1,
+    "infusion": "range",
+    "expected": {
+      "due": [
+        "2027-01-02T08:00:00+00:00"
+      ],
+      "values": [
+        250
+      ],
+      "late": [],
+      "supplyError": "course-duration-unresolved"
+    }
+  },
+  {
+    "id": "I02-unresolved-infusion-exact-authored-end",
+    "count": 1,
+    "infusion": "range",
+    "expected": {
+      "due": [
+        "2027-01-02T08:00:00+00:00",
+        "2027-01-03T09:00:00+00:00"
+      ],
+      "values": [
+        250,
+        500
+      ],
+      "late": [],
+      "totalUnits": 750
+    }
+  }
+];
+
+  for (const fixture of phaseCases) it(fixture.id + " keeps the owned completion rather than a search fence", () => {
+    const unit = fixture.infusion ? "mL" : "tab";
+    const native: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{
+        kind: "administration", sourceMember: 0, amounts: [{ quantity: { value: fixture.infusion ? 250 : 1, unit } }],
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+          clocks: ["08:00:00"], sharedCount: { groupId: "shared-first-phase", count: fixture.count },
+          courseLength: { value: 1, unit: "d", ...(fixture.comparator ? { comparator: fixture.comparator } : {}) },
+          ...(fixture.infusion ? { occurrenceDuration: 24, occurrenceDurationUnit: FhirPeriodUnit.Hour,
+            ...(fixture.infusion === "range" ? { occurrenceDurationMax: 48 } : {}) } : {}) } }
+      }] },
+      { start: { anchor: "previous-phase-next-day" }, administrations: [{
+        kind: "administration", sourceMember: 1, amounts: [{ quantity: { value: fixture.infusion ? 500 : 2, unit } }],
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["09:00:00"], count: 1 } }
+      }] }
+    ] };
+    const options = { orderedAt: "2027-01-02T00:00:00Z", from: "2027-01-02T00:00:00Z", timeZone: "UTC", limit: 10 };
+    for (const input of completionViews(native)) {
+      const before = structuredClone(input), optionsBefore = structuredClone(options);
+      expect(nextDueDoses(input, options)).toEqual(fixture.expected.due);
+      expect(nextDueDosesDetailed(input, options).map(dose => ({
+        time: dose.time, value: dose.administration.amounts?.[0].quantity?.value
+      }))).toEqual(fixture.expected.due.map((time, index) => ({ time, value: fixture.expected.values[index] })));
+      expect(nextDueDoses(input, { ...options, from: "2027-01-06T00:00:00Z" })).toEqual(fixture.expected.late);
+      const total = () => calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day });
+      if (fixture.expected.supplyError)
+        expect(total).toThrow(expect.objectContaining({ code: fixture.expected.supplyError }));
+      else expect(total()).toMatchObject({ totalUnits: fixture.expected.totalUnits, unit });
+      expect(input).toStrictEqual(before); expect(options).toStrictEqual(optionsBefore);
+    }
   });
 });

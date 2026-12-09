@@ -6,6 +6,8 @@ import { resolveCompoundMedicationMethod } from "../src/hpsg/method-lexicon";
 import { medicationGuardLeadLexeme } from "../src/medication-condition";
 import { containsCalendarExclusionCue, matchCalendarExclusion } from "../src/hpsg/rules/condition-rules";
 import { planBoundaries } from "../src/regimen/planner";
+import { parseClockAt } from "../src/hpsg/lexical-classes";
+import { activityEventNominalAt } from "../src/hpsg/rule-context";
 import { realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getPrimitiveTranslation, getPrimitiveLanguage, withPrimitiveLanguage } from "../src/fhir-translations";
@@ -9853,5 +9855,106 @@ describe("FULL6254296665 Release selected wording and typed-state contracts", ()
       expect(course).toStrictEqual(courseBefore);
     }
     expect(fixture).toStrictEqual(fixtureBefore);
+  });
+});
+
+describe("FULL625815 provider-owned clock and workflow facts", () => {
+  it("B02 retains selected Thai suffix extents and an external canonical clock", () => {
+    for (const [source, expected] of [["8 น.", "08:00:00"], ["20 นาฬิกา", "20:00:00"], ["08:00 นาฬิกา", "08:00:00"]] as const) {
+      const tokens = lexInput(source, { locale: "th" });
+      const before = structuredClone(tokens);
+      const suffix = tokens.findIndex(token => token.clockSuffixLength !== undefined);
+      expect(suffix).toBe(1);
+      expect(tokens[suffix].clockSuffixLength).toBe(tokens.length - suffix);
+      const clock = parseClockAt(tokens, 0);
+      expect(clock?.value).toBe(expected);
+      expect(clock?.tokens).toStrictEqual(tokens);
+      expect(source.slice(clock!.tokens[0].sourceStart, clock!.tokens[clock!.tokens.length - 1].sourceEnd)).toBe(source);
+      expect(tokens).toStrictEqual(before);
+    }
+    const slashSource = "รับประทาน 1 เม็ด เวลา 08:00 นาฬิกา/20 นาฬิกา";
+    const slashParsed = parseSig(slashSource, { locale: "th" });
+    for (const input of [slashParsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(slashParsed.fhir, slashParsed.course))),
+      JSON.parse(JSON.stringify(slashParsed.fhirNext))]) {
+      const snapshot = structuredClone(input);
+      const course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.clocks).toStrictEqual(["08:00:00", "20:00:00"]);
+      expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(input).toStrictEqual(snapshot);
+    }
+    const original = getMedicationLexerLocalePack("en")!;
+    try {
+      registerMedicationLexerLocalePack({ ...original, apply(tokens, source) {
+        return original.apply(tokens, source).map(token => token.lower === "octoclock"
+          ? { ...token, canonical: "08:00:00" } : token);
+      } });
+      const source = "Take 1 tablet at octoclock";
+      const tokens = lexInput(source, { locale: "en" });
+      const selected = tokens.findIndex(token => token.original === "octoclock");
+      const before = structuredClone(tokens);
+      const clock = parseClockAt(tokens, selected);
+      expect(clock?.value).toBe("08:00:00");
+      expect(clock?.tokens).toStrictEqual([tokens[selected]]);
+      expect(source.slice(tokens[selected].sourceStart, tokens[selected].sourceEnd)).toBe("octoclock");
+      const parsed = parseSig(source, { locale: "en" });
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const snapshot = structuredClone(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence?.clocks).toStrictEqual(["08:00:00"]);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(input).toStrictEqual(snapshot);
+      }
+      expect(tokens).toStrictEqual(before);
+    } finally { registerMedicationLexerLocalePack(original); }
+  });
+
+  it("B14 uses selected canonical phases while preserving complete Activity precedence", () => {
+    const source = "end of dressing change";
+    const tokens = lexInput(source, { locale: "en" });
+    const before = structuredClone(tokens);
+    expect(tokens[0]).toMatchObject({ original: "end", canonical: "end", sourceStart: 0, sourceEnd: 3 });
+    expect(tokens[1]).toMatchObject({ original: "of", canonical: "of", sourceStart: 4, sourceEnd: 6 });
+    expect(activityEventNominalAt({ tokens }, 0)).toMatchObject({
+      start: 0, end: tokens.length, hasEventPhase: true
+    });
+    expect(tokens).toStrictEqual(before);
+    const activitySource = "end of physiotherapy";
+    const options: ParseOptions = { locale: "en", instructionConceptMap: {
+      "end of physiotherapy": {
+        role: AdviceArgumentRole.Activity, display: "end of physiotherapy",
+        coding: { system: "https://example.test/procedures", code: "physiotherapy-completion" },
+        i18n: { en: "end of physiotherapy", th: "สิ้นสุดกายภาพบำบัด" }
+      }
+    } };
+    const activityTokens = lexInput(activitySource, options);
+    expect(activityEventNominalAt({ tokens: activityTokens, options }, 0)).toMatchObject({
+      start: 0, end: activityTokens.length, hasEventPhase: false,
+      activity: { display: "end of physiotherapy",
+        coding: { system: "https://example.test/procedures", code: "physiotherapy-completion" } }
+    });
+    const original = getMedicationLexerLocalePack("en")!;
+    try {
+      registerMedicationLexerLocalePack({ ...original, apply(input, text) {
+        return original.apply(input, text).map(token => token.lower === "finishphase"
+          ? { ...token, canonical: "end" } : token.lower === "linkphase"
+            ? { ...token, canonical: "of" } : token);
+      } });
+      const externalSource = "finishphase linkphase dressing change";
+      const external = lexInput(externalSource, { locale: "en" });
+      const snapshot = structuredClone(external);
+      expect(activityEventNominalAt({ tokens: external }, 0)).toMatchObject({
+        start: 0, end: external.length, hasEventPhase: true
+      });
+      expect(external[0]).toMatchObject({ original: "finishphase", canonical: "end", sourceStart: 0, sourceEnd: 11 });
+      expect(external[1]).toMatchObject({ original: "linkphase", canonical: "of", sourceStart: 12, sourceEnd: 21 });
+      expect(external).toStrictEqual(snapshot);
+    } finally { registerMedicationLexerLocalePack(original); }
   });
 });

@@ -1285,11 +1285,12 @@ export function expandRegimenAdjustmentPhases(
             clone.productFormKey = donor.productFormKey;
             clone.eventAlternativeSource = donor.eventAlternativeSource;
             clone.eventAlternativeProjection = donor.eventAlternativeProjection;
-            // Continuing the same administration retains its selected choice.
-            // The array shell is local; immutable alternative daughters identify
-            // the original group across both phases before projection.
-            if (!projection && donor.primaryClause.schedule?.eventAlternatives && clone.primaryClause.schedule)
-              clone.primaryClause.schedule.eventAlternatives = [...donor.primaryClause.schedule.eventAlternatives];
+            // The new phase owns its allowance, while the original source
+            // daughter still identifies the same choice across both phases.
+            if (!projection && alternatives && clone.primaryClause.schedule) {
+              clone.primaryClause.schedule.eventAlternatives = alternatives.map(({ count: _count, ...option }) => option);
+              clone.eventAlternativeSource = alternativeSource;
+            }
             if (projection) {
               clone.primaryClause.sourceProjectionVerified = false;
               clone.eventAlternativeProjection = { source: alternativeSource!,
@@ -1330,6 +1331,10 @@ export function expandRegimenAdjustmentPhases(
               }
             }
             if (schedule) {
+              // A continuation keeps recurrence, not the preceding phase's
+              // finite count. Shared administration identity remains unchanged.
+              delete schedule.count;
+              delete schedule.countMax;
               // The new phase keeps prior recurrence but owns its complete
               // course window, including open ranges and endpoint qualifiers.
               Object.assign(schedule, {

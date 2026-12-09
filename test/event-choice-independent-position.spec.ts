@@ -540,10 +540,10 @@ describe("next-day selected event option counts", () => {
           .split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
         expect.soft(renderedOptions).toHaveLength(2);
         expect.soft(renderedOptions[0]).toMatch(locale === "en"
-          ? /30 minutes before breakfast\s+and\s+(?:30 minutes before\s+)?dinner/iu
+          ? /(?<![\d.])30 minutes before breakfast\s+and\s+(?:(?<![\d.])30 minutes before\s+)?dinner/iu
           : /ก่อนอาหารเช้า\s*30\s*นาที\s*และ\s*ก่อนอาหารเย็น\s*30\s*นาที/u);
         expect.soft(renderedOptions[1]).toMatch(locale === "en"
-          ? /1 hour after breakfast\s+and\s+(?:1 hour after\s+)?dinner/iu
+          ? /(?<![\d.])1 hour after breakfast\s+and\s+(?:(?<![\d.])1 hour after\s+)?dinner/iu
           : /หลังอาหารเช้า\s*1\s*ชั่วโมง\s*และ\s*หลังอาหารเย็น\s*1\s*ชั่วโมง/u);
         const finiteDay = locale === "en"
           ? /(?:the next day|\b(?:on )?day 2(?: only)?[:.,]|\bdays 2[–-]2\b)/iu
@@ -1254,3 +1254,43 @@ import type {
   FhirDosage as Q622901R5Dosage,
   FhirR6DosageInstruction as Q622901R6Instruction,
 } from "../src/types";
+
+
+describe("FULL6258152420 continuation allowance ownership", () => {
+  it("continues a NEXT event choice without copying the completed phase count", () => {
+    const parsed = parseSig("Take 1 tablet the next day 30 minutes before or 1 hour after breakfast then add 1 tablet at bedtime for 7 days");
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const first = course.stages[0].administrations.filter(member => member.choice);
+      const continued = course.stages[1].administrations.filter(member => member.choice);
+      expect(first).toHaveLength(2);
+      expect(continued).toHaveLength(2);
+      expect(first.map(member => member.schedule?.recurrence?.count)).toEqual([1, 1]);
+      expect(continued.map(member => member.choice)).toEqual(first.map(member => member.choice));
+      expect(continued.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      for (const member of continued) {
+        expect(member.schedule?.recurrence?.count).toBeUndefined();
+        expect(member.schedule?.recurrence?.countMax).toBeUndefined();
+        expect(member.schedule?.recurrence?.courseLength).toMatchObject({ value: 7, unit: "d" });
+      }
+      for (const [index, clock] of ["07:30", "09:00"].entries()) {
+        const choice = first[index].choice!;
+        const options = {
+          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-05T00:00:00Z", timeZone: "UTC",
+          eventClock: { CM: "08:00", HS: "22:00" }, limit: 2,
+          alternativeChoices: { [choice.groupId]: choice.branchId }
+        };
+        expect(nextDueDosesDetailed(input, options).map(dose => ({
+          time: dose.time, amounts: dose.administration.amounts?.map(amount => amount.quantity)
+        }))).toEqual([
+          { time: "2027-01-05T" + clock + ":00+00:00", amounts: [{ value: 1, unit: "tab" }] },
+          { time: "2027-01-05T22:00:00+00:00", amounts: [{ value: 1, unit: "tab" }] }
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 2, unit: "tab" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+  });
+});

@@ -1442,8 +1442,9 @@ describe("additional instruction whole-row graph ownership", () => {
       expect(nextDueDoses(input, options)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
         .toThrow("The prescribed quantity per administration is missing or contains alternative doses. Select the applicable dose before calculating supply.");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toContain(translated ? wording : tail);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain(translated ? wording : tail);
+      expect(thai).toContain("ล้างมือถ้าระคายเคือง.");
       expect(hasUntranslatedText(input, "en")).toBe(false);
       expect(hasUntranslatedText(input, "th")).toBe(!translated);
       expect(JSON.stringify(input)).toBe(before);

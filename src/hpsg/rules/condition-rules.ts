@@ -477,7 +477,21 @@ function withholdsMedicationAdministration(
         frame.args.every(member => member === argument ||
           member.role === AdviceArgumentRole.Time || member.role === AdviceArgumentRole.Duration ||
           member.role === AdviceArgumentRole.Site && Boolean(member.coding?.code)) &&
-        frame.args.some(member => argumentEventTiming(member))) return true;
+        frame.args.some(member => {
+          if (argumentEventTiming(member)) return true;
+          if (member.role !== AdviceArgumentRole.Time || !member.normalized) return false;
+          const span = actionArgumentSpan(context.state.input, frame, member);
+          if (!span) return false;
+          const start = context.tokens.findIndex(token => token.sourceStart >= span.start);
+          if (start < 0) return false;
+          let end = start;
+          while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
+          // A suffix period can lie just outside the selected semantic span.
+          const limit = end + (context.tokens[end]?.sourceStart === span.end &&
+            context.tokens[end].original === "." ? 1 : 0);
+          const clock = parseClockAt(context.tokens, start, limit);
+          return Boolean(clock && clock.value === member.normalized && start + clock.tokens.length >= end);
+        })) return true;
     // A registered withholding predicate can select a temporal noun with an
     // elliptical DOSE head (hold 20:00 / omit PM). Physical objects remain
     // distinct; every token must belong to the temporal nominal constituent.
