@@ -900,6 +900,24 @@ function completeGuardMedicationOperand(tokens: readonly Token[], options?: Pars
   return end === tokens.length || closedCadenceNominalEnd(context, end) === tokens.length;
 }
 
+/** A complete independent Maximum is not an opaque Boolean predicate.
+ * Use the actual preceding predicate and complete right operand, retaining
+ * registered Condition atoms and genuine condition-episode counts. */
+function completeGuardMaximumOperand(
+  sign: HpsgSign, preceding: HpsgGuardExpression | undefined, context: GuardConstituentContext
+): boolean {
+  const guard = sign.synsem.cont.guard;
+  let expression = guard?.expression;
+  while (expression?.kind === "negation") expression = expression.operand;
+  if (!preceding || guard?.licensesBareIf || expression?.kind !== "predicate" ||
+      expression.instruction || expression.value.kind !== "state") return false;
+  const lexical = { tokens: sign.tokens, options: context.options, limit: sign.tokens.length };
+  const head = maximumCountLeadAt(lexical, 0);
+  const maximum = head && (maximumDosePerPeriodAt(lexical, 0, head) ?? maximumOccurrenceAt(lexical, 0, head));
+  return Boolean(maximum && maximum.tokens.length === sign.tokens.length &&
+    isIndependentMaximum(lexical, 0, maximum, guardFinalPredicateScope(preceding, context.lexicon, context.options)));
+}
+
 function guardPredicateConstituent(
   context: GuardConstituentContext, tokens: Token[], start: number, end: number
 ): HpsgSign | undefined {
@@ -1116,6 +1134,9 @@ function guardPredicateConstituent(
         const sign = listOperator ? listAtom(term.start, term.end, operators.length > 0) ??
           atom(term.start, term.end, operators.length > 0) : atom(term.start, term.end, operators.length > 0);
         if (!sign) return undefined;
+        if (operators.length && completeGuardMaximumOperand(sign,
+            nodes[nodes.length - 1]?.synsem.cont.guard?.expression, context) &&
+            !knownLeaf(term.start, term.end)) return undefined;
         nodes.push(sign);
       }
     } else {
