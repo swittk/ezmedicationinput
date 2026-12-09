@@ -4554,22 +4554,60 @@ function completeSelectedProcedureCoordination(
   return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
 }
 
-function blockedByPostfixGuardReference(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem): boolean {
+function blockedByPreposedGuardBoundary(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem): boolean {
+  const antecedents = synsem.valence.instructionConditionAntecedents ?? [];
   const administrationBinding = synsem.head.dose?.actionBinding;
   const administration = administrationBinding?.administration ?? administrationBinding?.frame;
-  if (!administration || !synsem.head.method ||
-      !selectedActionOwnsMethod(administration, synsem.head.method) ||
-      !conditionTargetIsAdministration(synsem, [administration])) return false;
-  for (const antecedent of synsem.valence.instructionConditionAntecedents ?? []) {
-    if (!antecedent.clinicalGuard || !antecedent.consequentMarker ||
-        antecedent.sourceEnd > antecedent.targetStart || administration.span.end > antecedent.sourceStart ||
-        !antecedent.frames.some(frame => frame.args.some(argument =>
-          argument.quantity && isFirstAdministrationReference(argument) && argument.span &&
-          antecedent.targetStart <= argument.span.start && argument.span.end <= antecedent.targetEnd))) continue;
-    const separates = (token: HpsgSign["tokens"][number]) =>
-      administration.span.end <= token.sourceStart && token.sourceEnd <= antecedent.sourceStart &&
-      /^[;.!?]$/u.test(token.original);
-    if (!left.tokens.some(separates) && !right.tokens.some(separates)) return true;
+  if (administration && synsem.head.method &&
+      selectedActionOwnsMethod(administration, synsem.head.method) &&
+      conditionTargetIsAdministration(synsem, [administration])) {
+    // A consequent reference to this administration retains the existing
+    // sentence-boundary requirement; a comma alone does not make a new dose.
+    for (const antecedent of antecedents) {
+      if (!antecedent.clinicalGuard || !antecedent.consequentMarker ||
+          antecedent.sourceEnd > antecedent.targetStart || administration.span.end > antecedent.sourceStart ||
+          !antecedent.frames.some(frame => frame.args.some(argument =>
+            argument.quantity && isFirstAdministrationReference(argument) && argument.span &&
+            antecedent.targetStart <= argument.span.start && argument.span.end <= antecedent.targetEnd))) continue;
+      const separates = (token: HpsgSign["tokens"][number]) =>
+        administration.span.end <= token.sourceStart && token.sourceEnd <= antecedent.sourceStart &&
+        /^[;.!?]$/u.test(token.original);
+      if (!left.tokens.some(separates) && !right.tokens.some(separates)) return true;
+    }
+  }
+  const actions = synsem.valence.instructionActions;
+  if (!actions?.length) return false;
+  let occurrences: ReturnType<typeof selectedActionOccurrences> | undefined;
+  for (const antecedent of antecedents) {
+    if (!antecedent.clinicalGuard || antecedent.alternative ||
+        antecedent.sourceEnd > antecedent.targetStart || !antecedent.frames.length) continue;
+    occurrences ??= selectedActionOccurrences(actions);
+    const recipients = antecedent.frames.map(frame => occurrences!.current(frame));
+    if (recipients.some(frame => !frame)) continue;
+    for (const action of actions) {
+      if (action.span.end > antecedent.sourceStart || recipients.indexOf(action) >= 0) continue;
+      // A fronted predicate and its selected recipient form one constituent.
+      // An earlier Action can be independent of it only across an actual
+      // boundary BEFORE that predicate. The predicate's following comma
+      // cannot instead detach it from this adjacent preceding Action.
+      const between = (range: TextRange | undefined) => Boolean(range &&
+        action.span.end <= range.start && range.end <= antecedent.sourceStart);
+      let separated = false;
+      for (const daughter of [left, right]) {
+        if (daughter.tokens.some(token => action.span.end <= token.sourceStart &&
+            token.sourceEnd <= antecedent.sourceStart && /^[,;.!?:]$/u.test(token.original)) ||
+            between(daughter.synsem.cont.coordinationMarker?.sourceRange) ||
+            daughter.synsem.valence.instructionCoordinations?.some(edge => between(edge.sourceRange)) ||
+            daughter.synsem.cont.instructionRelationMarkers?.some(edge =>
+              edge.kind === AdviceRelation.Then && between(edge.sourceRange)) ||
+            daughter.synsem.cont.instructionRelations?.some(edge =>
+              edge.kind === AdviceRelation.Then && between(edge.sourceRange))) {
+          separated = true;
+          break;
+        }
+      }
+      if (!separated) return true;
+    }
   }
   return false;
 }
@@ -5003,8 +5041,7 @@ function finalizeCombinedSynsem(
   // Without a sentence boundary, its THEN closes the earlier postfix guard;
   // it cannot turn that administration into an independent unguarded dose.
   if (synsem.valence.instructionConditionAntecedents?.length &&
-      synsem.head.dose?.actionBinding &&
-      blockedByPostfixGuardReference(left, right, synsem)) return undefined;
+      blockedByPreposedGuardBoundary(left, right, synsem)) return undefined;
   // A fronted condition selects the complete action program. Its actual
   // coordination or sequence must close before the antecedent can select it.
   // Closing only the first action cannot make the selected successor independent.
