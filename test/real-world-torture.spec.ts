@@ -17,6 +17,7 @@ interface TortureCase {
   siteCode?: string;
   method?: string;
   actions?: string[];
+  conditionalActions?: { condition: string; action: string; sourceText: string }[];
   opaque?: string;
   forbiddenActions?: string[];
   forbiddenDose?: DoseTuple;
@@ -95,6 +96,23 @@ describe("50-case real-world medication instruction torture corpus", () => {
       const parsedActions = actions(result);
       for (const action of value.actions ?? []) {
         expect(parsedActions, `expected action ${action}`).toContain(action);
+      }
+      if (value.conditionalActions) {
+        // Check the authored condition-to-action ownership, including no extra action
+        // borrowed from inside a condition predicate.
+        const graphs = result.meta.canonical.clauses.flatMap(clause =>
+          clause.instructionGraph ? [clause.instructionGraph] : []);
+        const guardedActions = graphs.flatMap(graph => (graph.relations ?? [])
+          .filter(relation => relation.kind === "if")
+          .map(relation => ({
+            condition: relation.condition?.text,
+            action: relation.toActionIndex === undefined ? undefined
+              : graph.actions[relation.toActionIndex]?.predicate.lemma,
+            sourceText: relation.toActionIndex === undefined ? undefined
+              : graph.actions[relation.toActionIndex]?.sourceText
+          })));
+        expect(parsedActions).toEqual(value.conditionalActions.map(expected => expected.action));
+        expect(guardedActions).toEqual(value.conditionalActions);
       }
       if (value.opaque) {
         const opaque = result.meta.canonical.clauses.flatMap(clause =>

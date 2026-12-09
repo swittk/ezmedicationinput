@@ -384,7 +384,10 @@
   {
     "name": "patch falls off conditional",
     "input": "if patch falls off, reapply; if it will not stick, apply a new patch to another site",
-    "route": "transdermal"
+    "conditionalActions": [
+      { "condition": "patch falls off", "action": "reapply", "sourceText": "reapply" },
+      { "condition": "it will not stick", "action": "apply", "sourceText": "apply a new patch to another site" }
+    ]
   },
   {
     "name": "fold discard patch",
