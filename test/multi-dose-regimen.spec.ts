@@ -4410,7 +4410,12 @@ describe("round62 review execution and phase boundaries", () => {
         const middle = parsed.meta.canonical.clauses[1].schedule!;
         expect(middle.treatmentStartOffsetDays).toBe(next ? 2 : 7);
         expect(middle.phaseStartReference).toBe(next ? "previous-phase-next-day" : undefined);
-        expect(middle.duration).toBe(next ? undefined : 2);
+        // The resumed phase ends at its actual day-10 successor; that boundary
+        // does not require a duplicate inferred duration on this clause.
+        expect(middle.duration).toBeUndefined();
+        if (!next) expect(parsed.meta.canonical.clauses[2].schedule).toMatchObject({
+          treatmentStartOffsetDays: 9, phaseStartReference: "treatment-day-start",
+        });
         const input = wire(parsed.meta.canonical.course!, version), before = JSON.stringify(input);
         const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 10 };
         const expected = [1, 2, 3, 4, 5, 8, 9, 10, 11, 12].map(day =>
