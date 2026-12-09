@@ -37,6 +37,7 @@ import {
   hasRelativeActivityRealization,
   realizeTimeArgument,
   realizeDurationArgument,
+  realizeMedicationMeasurement,
   localizedWeekdayArgument,
   InstructionActionRealizationInput,
   type InstructionActionLocaleAdapter
@@ -3134,8 +3135,8 @@ export function selectedConditionCoversMeasurementSource(condition: CanonicalIns
   return Boolean(source && selectedConditionCoversBody(condition, source));
 }
 
-/** Supplied condition wording covers a typed measurement only as one complete
- * registered comparison with the same observation, operator, value and unit. */
+/** Supplied condition wording covers a typed measurement through its complete
+ * typed source or a registered comparison with the same live meaning. */
 export function measurementConditionWordingCovered(condition: CanonicalInstructionCondition, locale: string): boolean {
   if ("operator" in condition || !condition.measurement) return false;
   const supplied = localizedValue(condition.i18n, locale)?.trim();
@@ -3146,6 +3147,9 @@ export function measurementConditionWordingCovered(condition: CanonicalInstructi
     value.value === selected.value && value.unit === selected.unit;
   const measurementSource = selected.text?.trim();
   if (measurementSource && selectedConditionCoversMeasurementSource(condition)) {
+    // The existing typed renderer also covers complete observation names and units
+    // outside the registered grammar, without retaining extra authored wording.
+    if (measurementSource === realizeMedicationMeasurement(selected)) return true;
     // A complete source may retain a trailing qualifier. Its leading comparison
     // still has to denote the selected measurement; a qualitative label cannot.
     const sourceLexicon = medicationConditionLexicalFeatures(inferMedicationLocale(measurementSource));
