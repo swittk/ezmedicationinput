@@ -2969,10 +2969,11 @@ function selectLocalizedInstructionAdviceOwners(
   locale: string
 ): Map<number, InstructionAdviceBinding> | undefined {
   let localizedOwnerByAction: Map<number, InstructionAdviceBinding> | undefined;
+  const suppliedWording = hasRegisteredAdviceWording(locale);
   // A complete registered singleton owns its localized wording as a group does.
   // The existing template proof below still requires every current qualifier.
   const localizedCandidates = bindings.filter(binding => binding.localizedStock &&
-    (binding.actionIndices.length === 1 && binding.codingProved ||
+    (!suppliedWording && binding.actionIndices.length === 1 && binding.codingProved ||
       bindings.some(summary => summary.stockComposite &&
         binding.actionIndices.every(index => summary.actionIndices.indexOf(index) >= 0))))
     .sort((left, right) => right.actionIndices.length - left.actionIndices.length);

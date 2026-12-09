@@ -36,7 +36,8 @@ import {
   localizeAdviceRelation,
   resolveActionRelationSurface,
   resolveAdviceRelationSurface,
-  relationHasSemanticClass
+  relationHasSemanticClass,
+  getAdviceRelationDefinition
 } from "./relation-terminology";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
@@ -665,6 +666,8 @@ function buildAdviceFrameTemplateArgument(
   const role = mapAdviceArgumentRole(source.role);
   const concept = source.conceptId && getMedicationInstructionConcept(source.conceptId);
   const codings = concept ? medicationInstructionConceptCodings(concept) : undefined;
+  const selectedRelation = role === AdviceArgumentRole.Free || role === AdviceArgumentRole.Condition ||
+    role === AdviceArgumentRole.Substance && relationHasSemanticClass(relation, "accompaniment") ? relation : undefined;
   // Fixed rule facts serve the existing representation proof. Materialization
   // selects the original fields and does not copy this private enrichment.
   return {
@@ -672,8 +675,8 @@ function buildAdviceFrameTemplateArgument(
     text: source.text,
     normalized: normalizeAdditionalInstructionKey(source.text),
     conceptId: source.conceptId,
-    relation: role === AdviceArgumentRole.Free || role === AdviceArgumentRole.Condition ||
-      role === AdviceArgumentRole.Substance && relationHasSemanticClass(relation, "accompaniment") ? relation : undefined,
+    relation: selectedRelation,
+    sourceRelationCoding: selectedRelation ? getAdviceRelationDefinition(selectedRelation)?.coding : undefined,
     coding: codings?.[0], codings,
     components: concept?.components,
     i18n: concept ? { en: concept.display, ...concept.i18n } : undefined
@@ -701,6 +704,7 @@ function buildAdviceFrameTemplate(source: AdviceFrameTemplateSource): AdviceFram
       i18n: definition?.i18n
     },
     relation,
+    sourceRelationCoding: relation ? getAdviceRelationDefinition(relation)?.coding : undefined,
     args
   };
 }
@@ -1274,6 +1278,7 @@ export function adviceTemplateRepresentedActions(
       frame.predicate.semanticClass === template.predicate.semanticClass &&
       (frame.polarity ?? AdvicePolarity.Affirm) === (template.polarity ?? AdvicePolarity.Affirm) &&
       frame.modality === template.modality && frame.relation === template.relation &&
+      preservesAdviceCoding(frame.sourceRelationCoding, template.sourceRelationCoding) &&
       (frame.predicate.display === undefined || frame.predicate.display === template.predicate.display) &&
       (frame.predicate.realizer === undefined || frame.predicate.realizer === template.predicate.realizer) &&
       (frame.predicate.realizerConfig === undefined || equalStructuredValues(frame.predicate.realizerConfig, template.predicate.realizerConfig)) &&
