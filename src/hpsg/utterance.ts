@@ -14,7 +14,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeDisjunction, temporalArgument } from "./action-directives";
 import { selectClockDaughters, selectEventDaughters, selectedMethodScopePair } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
@@ -2175,7 +2175,7 @@ function selectedClockTargetDomains(
 
 /** Partition selected Time daughters; the existing helper retains their allowance. */
 function refineEventCalendarMembers(
-  value: HpsgUtterance, targets?: readonly SelectedCalendarTarget[], adjustment?: HpsgUtteranceMember
+  value: HpsgUtterance, context: HpsgClauseContext, targets?: readonly SelectedCalendarTarget[], adjustment?: HpsgUtteranceMember
 ): HpsgUtterance {
   const members: HpsgUtteranceMember[] = [], first: number[] = [], last: number[] = [];
   const links: HpsgUtteranceLink[] = [];
@@ -2230,7 +2230,21 @@ function refineEventCalendarMembers(
         for (const schedule of positions) {
           let selected = schedule === current ? parent : changedMember(parent, { ...parent.synsem,
             head: { ...parent.synsem.head, schedule } });
-          if (allowance) selected = selectAllowance(selected, parent, allowance);
+          if (event && projection.alternativeIndex !== undefined && schedule.when?.length) {
+          const projected = adjustmentEventProjection(selected, event, schedule.when, context);
+          if (projected) {
+            const temporal = selected.synsem.valence.temporal;
+            const eventAnchors = temporal?.eventAnchors?.filter(anchor =>
+              !event.timing?.anchors?.some(previous => previous === anchor) ||
+              projected.timing?.anchors?.some(current => current === anchor));
+            const synsem: HpsgSynsem = { ...selected.synsem,
+              valence: { ...selected.synsem.valence, ...(temporal ? { temporal: { ...temporal, eventAnchors } } : {}) },
+              cont: { ...selected.synsem.cont,
+                eventSelections: selected.synsem.cont.eventSelections!.map(current => current === event ? projected : current) } };
+            selected = changedMember(selected, selectRetainedEventArguments(item.synsem, synsem, context));
+          }
+        }
+        if (allowance) selected = selectAllowance(selected, parent, allowance);
           if (members.length > first[first.length - 1]) links.push({
             from: members.length - 1, to: members.length,
             kind: firstPosition && projection.alternativeIndex && projection.alternativeIndex > 0 ? "alternative" : "coordination",
@@ -3756,8 +3770,22 @@ function adjustmentEventProjection(
   if (!daughters.length) return undefined;
   const projected = { ...event, daughters, alternativeDaughters: undefined,
     coordination: daughters.length > 1 ? "conjunction" as const : undefined };
-  const arguments_ = event.owner.args.filter(argument => eventNominalArgument(argument, projected, context));
-  if (!arguments_.length) return undefined;
+  const arguments_: AdviceArgument[] = [];
+  for (const daughter of daughters) {
+    const start = context.tokens[daughter.nominal.start].sourceStart;
+    const end = context.tokens[daughter.nominal.end - 1].sourceEnd;
+    const argument = event.owner.args.find(value => value.role === AdviceArgumentRole.Time &&
+      value.span?.start === start && value.span.end === end);
+    if (!argument) return undefined;
+    const relation = daughter.relation as AdviceRelation | undefined ??
+      daughter.argumentRelation ?? daughter.nominal.argument?.relation;
+    const quantity = daughter.quantity;
+    const sameQuantity = !quantity || argument.quantity?.value === quantity.value &&
+      argument.quantity?.unit === quantity.unit && argument.quantity?.comparator === quantity.comparator;
+    arguments_.push(argument.relation === relation && sameQuantity ? argument : { ...argument, relation,
+      ...(quantity ? { quantity: { ...argument.quantity, value: quantity.value, unit: quantity.unit,
+        comparator: quantity.comparator } } : {}) });
+  }
   const anchors = event.timing.anchors?.filter(anchor => when.some(value => value === anchor.event) &&
     daughters.some(daughter => context.tokens[daughter.start].sourceStart === anchor.sourceRange.start &&
       context.tokens[daughter.nominal.end - 1].sourceEnd === anchor.sourceRange.end));
@@ -3766,18 +3794,30 @@ function adjustmentEventProjection(
       offset: schedule.offset, offsetMin: schedule.offsetMin, offsetMax: schedule.offsetMax } } };
 }
 
-/** A retained Event no longer owns the removed nominal's actual Time argument. */
+/** Publish only the selected Event's actual nominal arguments. A closed
+ * relation-choice head can also discharge its own untyped provisional Time. */
 function selectRetainedEventArguments(
   previous: HpsgSynsem, selected: HpsgSynsem, context: HpsgClauseContext
 ): HpsgSynsem {
   let result = selected;
   for (const action of selected.valence.instructionActions ?? []) {
     const origin = selectedActionOrigin(action);
+    const events = selected.cont.eventSelections?.filter(current =>
+      current.owner && selectedActionOrigin(current.owner) === origin &&
+      current.representation === "schedule" && previous.cont.eventSelections?.some(event =>
+        event.owner && selectedActionOrigin(event.owner) === origin && event.source === current.source)) ?? [];
     const removed = action.args.filter(argument => previous.cont.eventSelections?.some(event =>
-      event.owner && selectedActionOrigin(event.owner) === origin && eventNominalArgument(argument, event, context) &&
-      selected.cont.eventSelections?.some(current => current.source === event.source &&
-        !eventNominalArgument(argument, current, context))));
-    const frame = selectActionArguments(action, removed);
+      event.owner && selectedActionOrigin(event.owner) === origin && events.some(current =>
+        current.source === event.source && (
+          eventNominalArgument(argument, event, context) && !eventNominalArgument(argument, current, context) ||
+          selectedEventChoiceHeadArgument(argument, event, Math.min(...event.daughters.map(daughter =>
+            context.tokens[daughter.nominal.start].sourceStart)))))));
+    let frame = selectActionArguments(action, removed);
+    for (const event of events) for (const argument of event.timing?.arguments ?? [])
+      if (eventNominalArgument(argument, event, context)) frame = selectActionArgument(frame, argument);
+    if (frame.relation && action.args.some(argument => argument.relation === frame.relation &&
+        frame.args.indexOf(argument) < 0) && !frame.args.some(argument => argument.relation === frame.relation))
+      frame = preserveSelectedActionOrigin(frame, { ...frame, relation: undefined });
     if (frame === action) continue;
     const actions = result.valence.instructionActions!.map(current => current === action ? frame : current);
     result = publishSelectedAdministrationAction(result, result.head.method, frame, actions);
@@ -4423,7 +4463,7 @@ function join(
   }
   if (connective.kind === "sequence" && next.synsem.cont.regimenAdjustment === "replace-target" &&
       next.synsem.head.dose && !next.choice)
-    leftValue = refineEventCalendarMembers(leftValue, undefined, next);
+    leftValue = refineEventCalendarMembers(leftValue, context, undefined, next);
   const a = connective.condition ? conditionalDaughters(leftValue) : leftValue;
   let continued = false;
   if ((connective.kind === "coordination" || connective.kind === "alternative") && a.adjuncts) {
@@ -5018,7 +5058,7 @@ function extend(
     if (conditionalTargets) {
       for (let i = 0; i < conditionalTargets.length; i++) if (conditionalTargets[i].quantifier !== "both") { refineCal = true; break; }
     }
-    if (refineCal) value = refineEventCalendarMembers(value, targets);
+    if (refineCal) value = refineEventCalendarMembers(value, context, targets);
   }
   let completedCourseEdge: HpsgSign | undefined, preparedCourse = false;
   // Close the actual consuming daughter before a shared Course gives the

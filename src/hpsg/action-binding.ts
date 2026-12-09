@@ -1021,6 +1021,19 @@ function candidateCoordinatedArgument(
     argument.administrationTargetCount !== undefined || argument.sourceId !== undefined || argument.sourceExtensions?.length);
 }
 
+
+/** A selected relation-choice head owns this provisional, untyped Time.
+ * Actual nominal arguments and annotated/unknown facts are not discharged. */
+export function selectedEventChoiceHeadArgument(
+  argument: AdviceArgument, event: HpsgEventSelection, nominalStart: number
+): boolean {
+  return Boolean(argument.span && event.alternativeDaughters?.length &&
+    event.daughters.every(daughter => !daughter.unresolved) &&
+    event.source.start <= argument.span.start && argument.span.end <= nominalStart &&
+    coordinatedRelationChoice(argument, true, [event]) &&
+    candidateCoordinatedArgument(argument, true, event.source, true));
+}
+
 function coordinatedDoseOwner(
   dose: HpsgDoseFeature | undefined, origin: AdviceFrame, frame: AdviceFrame
 ): HpsgDoseFeature | undefined {
