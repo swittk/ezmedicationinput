@@ -1,7 +1,7 @@
 import { directActionNominalSign } from "./core-rules";
 import { intrinsicConditionCandidatesAt, otherwiseConditionMarkerAt } from "../constructions";
 import { quantityTokenAvailable } from "../quantity-lexicon";
-import { opaqueNominalWord } from "../event-constituents";
+import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
@@ -424,6 +424,41 @@ export const PROCEDURE_DURATION_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   }
 };
 
+/** A complete lexical Action still selects its governed Material daughter.
+ * Compose that actual nominal through the ordinary Event rule rather than
+ * consuming its source solely inside a flat instruction word. */
+function completeLexicalMaterialArgument(context: HpsgClauseContext, sign: HpsgSign): HpsgSign[] {
+  const actions = sign.synsem.valence.instructionActions;
+  if (actions?.length !== 1 || !sign.tokens.length ||
+      sign.tokens.some((token, index) => token.index !== sign.span.start + index)) return [sign];
+  const frame = actions[0], last = sign.tokens[sign.tokens.length - 1];
+  for (const argument of frame.args) {
+    if ((argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) ||
+        argument.relation !== AdviceRelation.With || !argument.span || argument.span.end !== last.sourceEnd) continue;
+    const nominalStart = sign.tokens.findIndex(token => token.sourceStart === argument.span!.start);
+    const governor = sign.tokens[nominalStart - 1];
+    if (nominalStart < 2 || !governor ||
+        resolveAdviceRelationSurface(normalizeTokenLower(governor)) !== AdviceRelation.With) continue;
+    const daughters = eventComplementCandidatesAt(context, governor.index).filter(candidate => {
+      const event = candidate.synsem.cont.eventSelections?.[0];
+      return candidate.span.end === sign.span.end && event?.daughters.length === 1 &&
+        event.daughters[0].nominal.argument === argument &&
+        (event.daughters[0].nominal.kind === "substance" || event.daughters[0].nominal.kind === "material");
+    });
+    if (!daughters.length) continue;
+    const tokens = sign.tokens.slice(0, nominalStart - 1);
+    const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
+      synsem: sign.synsem, score: sign.score - (sign.tokens.length - tokens.length) });
+    const results: HpsgSign[] = [];
+    for (const daughter of daughters) {
+      const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.material-complement");
+      if (complete) results.push(complete);
+    }
+    return results;
+  }
+  return [sign];
+}
+
 function matchProceduralActionAt(
   context: HpsgClauseContext,
   start: number,
@@ -557,8 +592,9 @@ function matchProceduralActionAt(
               medicationNominal || !directNominal
                 ? { ...directive, requiredPolarity: AdvicePolarity.Negate } : directive)
           } };
-          if (synsem.valence.instructionDirectives?.length) signs.push({ ...candidate, synsem,
-            fs: { ...candidate.fs, features: { ...candidate.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } });
+          if (synsem.valence.instructionDirectives?.length) signs.push(...completeLexicalMaterialArgument(context,
+            { ...candidate, synsem,
+              fs: { ...candidate.fs, features: { ...candidate.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } }));
         }
       }
       if (!procedural && !referenceComplement && !preposedProcedure) {
@@ -882,7 +918,7 @@ function matchProceduralActionAt(
           evidence: [...sign.evidence, { rule: "hpsg.cx.treatmentPause", tokenIndices: tokens.map(token => token.index) }]
         };
       }
-      signs.push(sign);
+      signs.push(...completeLexicalMaterialArgument(context, sign));
     }
     const heads = signs.slice();
     for (const head of heads) {
