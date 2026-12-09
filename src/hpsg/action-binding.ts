@@ -45,6 +45,11 @@ export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
   return bindings.get(frame)?.origin ?? frame;
 }
 
+/** Exact input to the recorded refinement constructor, not an origin match. */
+export function selectedActionPredecessor(frame: AdviceFrame): AdviceFrame | undefined {
+  return bindings.get(frame)?.predecessor;
+}
+
 /** The selected method may contain several actual source heads of one method. */
 function originOwnsSourceRange(origin: AdviceFrame, source: TextRange): boolean {
   if (!(origin.span.start <= source.start && source.end <= origin.span.end)) return false;
