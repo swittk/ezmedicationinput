@@ -700,7 +700,7 @@ function appendImplicitCommaCoordinations(
  * comma-plus-conjunction after that exact row coordinates the next command;
  * it does not reopen the closed tail's negative scope. A bare AND/OR and an
  * ordinary known-action list retain the existing shared-directive treatment. */
-function closesOpaqueDirectiveScope(
+export function closesOpaqueDirectiveScope(
   edge: HpsgInstructionCoordination, before: HpsgInstructionDirective | undefined,
   after: HpsgInstructionDirective, left: HpsgSynsem, right: HpsgSynsem, tokens: HpsgSign["tokens"]
 ): boolean {

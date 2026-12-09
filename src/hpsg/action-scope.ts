@@ -1,4 +1,5 @@
 import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
+import { closesOpaqueDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
@@ -1384,6 +1385,27 @@ export function selectedInstructionCondition(
       !targetSign.synsem.valence.temporal?.doseRanges?.some(range =>
         range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
   const actions = targetSign.synsem.valence.instructionActions ?? [];
+  const coordinations = targetSign.synsem.valence.instructionCoordinations;
+  const directives = targetSign.synsem.valence.instructionDirectives;
+  // A postfix predicate selects its local command after an actual closed opaque
+  // coordinate and a separately selected comma-conjunction. Reuse the directive
+  // domain boundary; retaining that connective does not widen condition valence.
+  if (last.sourceEnd <= daughter.sourceStart && actions.length > 1 &&
+      coordinations?.length && directives?.some(value => value.unresolvedCoordinationTail?.closed)) {
+    const occurrences = selectedActionOccurrences(actions);
+    const currentDirectives = new Map<AdviceFrame, typeof directives[number]>();
+    for (const directive of directives) {
+      const owner = occurrences.current(directive.frame);
+      if (owner) currentDirectives.set(owner, directive);
+    }
+    for (const edge of coordinations) {
+      const from = occurrences.current(edge.left), to = occurrences.current(edge.right);
+      if (!from || !to) continue;
+      const after = currentDirectives.get(to);
+      if (after && closesOpaqueDirectiveScope(edge, currentDirectives.get(from), after,
+          targetSign.synsem, targetSign.synsem, targetSign.tokens)) return undefined;
+    }
+  }
   const opaqueTarget = sourceText && selectedOpaqueConditionTarget(targetSign);
   if (!actions.length && !targetSign.synsem.head.dose) {
     // A fronted predicate may form a guarded timing daughter for coordination.
