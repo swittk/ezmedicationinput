@@ -894,6 +894,9 @@ export interface HpsgRestrictedProduction<TContext> {
     featureBound?(active: HpsgActiveConstraint): number;
     /** Optional per-node sound upper bound on ownedClinicalSourceLength. */
     ownedSourceBound?(active: HpsgActiveConstraint): number | undefined;
+    /** Optional source bound for every construction in this certified family. */
+    familyOwnedSourceBound?(context: TContext, signs: readonly HpsgSign[],
+      rankFeatureLimit: number | undefined): number | undefined;
     /** Whether this active constraint represents a pending/open utterance that cannot win complete selection. */
     isPending?(active: HpsgActiveConstraint): boolean;
     scoreIncrement: number;

@@ -111,7 +111,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     const featureBound = (node: ConstraintNode) => production.ranking!.featureBound?.(node.active) ??
       production.ranking!.memberCount(node.active) * features!;
-    const ownedSourceBound = production.ranking?.ownedSourceBound;
+    const nodeOwnedSourceBound = production.ranking?.ownedSourceBound;
+    const familyOwnedSourceBound = production.ranking?.familyOwnedSourceBound?.(context, native, features);
+    const ownedSourceBound = familyOwnedSourceBound === undefined ? nodeOwnedSourceBound
+      : (active: HpsgActiveConstraint): number => {
+        const bound = nodeOwnedSourceBound?.(active);
+        return bound === undefined ? familyOwnedSourceBound : Math.min(bound, familyOwnedSourceBound);
+      };
     const isPending = production.ranking?.isPending;
     const roots: ConstraintNode[] = [];
     const closedRoots: ConstraintNode[] = [];
