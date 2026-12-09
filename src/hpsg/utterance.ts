@@ -3083,7 +3083,9 @@ function fuseRepeatedEventMembers(
   const connector = connectiveSigns.get(link);
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       !closed(first) || !closed(second) || !repeatedEventHeadAdjunct(second)) return undefined;
-  const connective = marker(connector);
+  // The link retains its typed polarity even when its actual connector is
+  // the composed punctuation-plus-linker daughter.
+  const connective = link;
   const generic = second.synsem.cont.eventSelections?.length === 1 &&
     second.synsem.cont.eventSelections[0].daughters.length === 1 &&
     second.synsem.cont.eventSelections[0].daughters[0].nominal.event?.timing === EventTiming.Meal
