@@ -3030,6 +3030,40 @@ interface UnifiedAdjunctState {
   instructionSupports: HpsgSynsem["valence"]["instructionSupports"];
 }
 
+/** A complete unresolved Time can remain medication-withholding advice.
+ * The actual preceding measured Dose licenses the omitted medication target;
+ * the unresolved qualifier contributes no executable condition or calendar. */
+function selectedUnresolvedWithholdingAdvice(
+  left: HpsgSynsem, right: HpsgSynsem, dose: HpsgSynsem["head"]["dose"],
+  members: HpsgSynsem["valence"]["instructionWithholding"],
+  actions: HpsgSynsem["valence"]["instructionActions"]
+): AdviceFrame[] | undefined {
+  if (!dose || dose.attachmentClass === "procedure" || !members?.length || !actions?.length)
+    return undefined;
+  const occurrences = selectedActionOccurrences(actions);
+  let selected: AdviceFrame[] | undefined;
+  for (const member of members) {
+    if (!member.target.hasUnconsumedSource || member.requiresNegation ||
+        member.adviceOnly || member.calendarAdviceOnly) continue;
+    const predecessor = selectedActionPredecessor(member.frame);
+    const owner = predecessor && occurrences.current(predecessor);
+    if (!owner || !owner.args.length || owner.args.length !== member.frame.args.length ||
+        !owner.args.every((argument, index) => argument === member.frame.args[index] &&
+          argument.role === AdviceArgumentRole.Time && argument.relation && argument.span &&
+          owner.span.start <= argument.span.start && argument.span.end <= owner.span.end) ||
+        owner.sourceText !== member.frame.sourceText ||
+        equalStructuredValues(owner.predicate, member.frame.predicate)) continue;
+    const standing = left.head.dose === dose && right.valence.instructionActions?.indexOf(owner) !== undefined &&
+      right.valence.instructionActions.indexOf(owner) >= 0 ? left
+      : right.head.dose === dose && left.valence.instructionActions?.indexOf(owner) !== undefined &&
+        left.valence.instructionActions.indexOf(owner) >= 0 ? right : undefined;
+    if (!standing?.valence.temporal?.doseRanges?.some(range => range.end <= owner.span.start)) continue;
+    (selected ??= []).push(preserveSelectedActionOrigin(owner,
+      { ...owner, predicate: member.frame.predicate }));
+  }
+  return selected;
+}
+
 function unifyClinicalAdjunctsAndCoordination(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -3070,7 +3104,10 @@ function unifyClinicalAdjunctsAndCoordination(
     if (!clinicalAdjunct) return undefined;
   }
   schedule = selectCalendarRestriction(schedule, clinicalAdjunct, constraints);
-  const selectedWithholding = calendarWithholding?.frames ?? clinicalAdjunct?.withholding?.frames;
+  const scopedWithholding = calendarWithholding?.frames ?? clinicalAdjunct?.withholding?.frames;
+  const adviceWithholding = selectedUnresolvedWithholdingAdvice(left, right, dose, instructionWithholding, instructionActions);
+  const selectedWithholding = adviceWithholding
+    ? [...scopedWithholding ?? [], ...adviceWithholding] : scopedWithholding;
   if (selectedWithholding?.length) {
     const updated = applySelectedWithholdingUpdate(selectedWithholding, instructionActions, instructions);
     instructionActions = updated.actions;
