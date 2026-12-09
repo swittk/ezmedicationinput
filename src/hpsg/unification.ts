@@ -6,7 +6,7 @@ import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionD
 import { selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { completeSelectedAdministrationNominal, selectedActionAttachment, publishSelectedAdministrationAction, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { completeSelectedAdministrationNominal, selectedActionAttachment, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -1178,6 +1178,7 @@ function refinedAdministrationSchedule(
 ): { schedule: HpsgScheduleFeature; actions: AdviceFrame[];
   originalTemporal: HpsgSynsem["valence"]["temporal"]; temporal: HpsgSynsem["valence"]["temporal"];
   events: HpsgSynsem["cont"]["eventSelections"];
+  changes?: readonly SelectedEventChange[];
   anchors: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]> } | undefined {
   const eventChoice = !target?.when?.length && !target?.eventAlternatives?.length &&
     Boolean(refinement?.eventAlternatives?.length);
@@ -1211,9 +1212,11 @@ function refinedAdministrationSchedule(
         const ownership = { head: origin.span, refines: amountOwner.span };
         const anchors = refinementTemporal?.eventAnchors?.map(value =>
           sameRange(value.administration?.head, origin.span) ? { ...value, administration: ownership } : value) ?? [];
+        const changes = selected.map(before => ({ before,
+          after: { ...before, owner, administration: ownership } }));
         return { schedule, actions: selectedActions, originalTemporal: refinementTemporal,
           temporal: refinementTemporal && { ...refinementTemporal, eventAnchors: anchors },
-          events: selected.map(event => ({ ...event, owner, administration: ownership })), anchors };
+          events: changes.map(change => change.after), changes, anchors };
       }
     }
   }
@@ -1252,12 +1255,14 @@ function refinedAdministrationSchedule(
     refinement.sourceRanges?.some(range => range.start <= event.source.start && event.source.end <= range.end));
   const selectedAdministration = { head: selectedActionOrigin(frame).span, refines: owner };
   const selectedAnchor = { ...anchor, administration: selectedAdministration };
+  const changes = selectedEvents?.map(before => ({ before,
+    after: { ...before, administration: selectedAdministration } }));
   return { schedule, actions: selectedEvents?.length
     ? selectRefiningActionTime(actions, frame, selectedEvents) : actions,
     originalTemporal: refinementTemporal,
     temporal: { ...refinementTemporal, eventAnchors: refinementTemporal!.eventAnchors!.map(value =>
       value === anchor ? selectedAnchor : value) },
-    events: selectedEvents?.map(event => ({ ...event, administration: selectedAdministration })),
+    events: changes?.map(change => change.after), changes,
     anchors: [selectedAnchor] };
 
 }
@@ -2371,7 +2376,7 @@ function applyEventRefinementState(
   let nextSelections = eventSelections;
   if (eventRefinement.events?.length && eventSelections) {
     nextSelections = eventSelections.map(event =>
-      eventRefinement.events!.find(selected => selected.source === event.source) ?? event);
+      eventRefinement.changes?.find(change => change.before === event)?.after ?? event);
   }
   return { eventAnchors: nextAnchors, eventSelections: nextSelections };
 }
@@ -2595,10 +2600,7 @@ function unifyPreChecksAndConditions(
 }
 
 interface UnifiedScheduleState {
-  priorClockActions: HpsgSynsem["valence"]["instructionActions"];
-  selectedClockActions: HpsgSynsem["valence"]["instructionActions"];
-  priorRefinementActions: HpsgSynsem["valence"]["instructionActions"];
-  selectedRefinementActions: HpsgSynsem["valence"]["instructionActions"];
+  eventChanges?: readonly SelectedEventChange[];
   instructionActions: HpsgSynsem["valence"]["instructionActions"];
   dose: HpsgSynsem["head"]["dose"];
   schedule: HpsgSynsem["head"]["schedule"];
@@ -2632,10 +2634,8 @@ function unifySelectedScheduleAndRelative(
   let leftTemporal = left.valence.temporal, rightTemporal = right.valence.temporal;
   // The method's typed valence selects an occurrence duration before schedule
   // slots unify. Thus a later independent course bound retains its own slot.
-  const priorClockActions = instructionActions;
   if (!instructionCondition && temporalContext?.clocks?.length) instructionActions = bindSelectedRelativeClockDaughters(
     temporalContext.clocks, instructionActions, method, context.sourceText, left.cont, right.cont);
-  const selectedClockActions = instructionActions !== priorClockActions ? instructionActions : undefined;
   let constraints = temporalContext?.constraints?.length
     ? selectScheduleConstraintDaughters(temporalContext.constraints, instructionActions, dose, method) : undefined;
   const clocks = temporalContext?.clocks?.length
@@ -2689,7 +2689,6 @@ function unifySelectedScheduleAndRelative(
       rightSchedule = scopeDirectEventSchedule(rightSchedule, eventAnchors);
     }
   }
-  const priorRefinementActions = instructionActions;
   const eventRefinement = dose?.actionBinding && instructionActions?.length && leftSchedule && rightSchedule
     ? refinedAdministrationSchedule(leftSchedule, rightSchedule, leftTemporal, rightTemporal,
         instructionActions, dose, right.cont.eventSelections) ??
@@ -2721,7 +2720,6 @@ function unifySelectedScheduleAndRelative(
     if (eventRefinement.originalTemporal === leftTemporal) leftTemporal = eventRefinement.temporal;
     else rightTemporal = eventRefinement.temporal;
   }
-  const selectedRefinementActions = instructionActions !== priorRefinementActions ? instructionActions : undefined;
   const interval = left.valence.relativeInterval && right.valence.relativeInterval
     ? mergeStructuredFeature(left.valence.relativeInterval, right.valence.relativeInterval)
     : left.valence.relativeInterval ?? right.valence.relativeInterval;
@@ -2736,7 +2734,7 @@ function unifySelectedScheduleAndRelative(
   }
   return {
     instructionActions, dose, schedule, leftSchedule, rightSchedule, eventSelections, temporalContext,
-    priorClockActions, selectedClockActions, priorRefinementActions, selectedRefinementActions,
+    eventChanges: eventRefinement?.changes,
     leftTemporal, rightTemporal, constraints, clocks, eventAnchors,
     relativeInterval: relative?.interval
   };
@@ -3123,7 +3121,6 @@ export function unifySynsem(
     ? composeMaterialReferenceInstructions(left, right, instructionActions, mergedInstructions, context.sourceLocale)
     : undefined;
   if (materialReferences) instructionActions = materialReferences.actions;
-  const priorEventActions = instructionActions;
   const bound = bindSelectedActionEvents(instructionActions, eventSelections,
     materialReferences?.instructions ?? mergedInstructions, context.sourceText, instructionAmounts);
   instructionActions = bound.actions;
@@ -3228,24 +3225,8 @@ export function unifySynsem(
     manners?.manners?.length ? manners.manners : undefined, relativeInterval,
     instructions, eventSelections, adjunct
   );
-  // The selected Clock refines its current Action, including an Action-only head.
-  // Publish that same object through the existing Amount/directive carriers.
-  for (const frame of scheduled.selectedClockActions ?? []) {
-    if (scheduled.priorClockActions?.indexOf(frame) !== -1 || instructionActions?.indexOf(frame) === -1) continue;
-    result = publishSelectedAdministrationAction(result, method, frame, instructionActions!);
-  }
-  // A repeated head's selected Event refinement discharges its own Time.
-  // Publish that exact current frame while preserving lexical daughters.
-  for (const frame of scheduled.selectedRefinementActions ?? []) {
-    if (scheduled.priorRefinementActions?.indexOf(frame) !== -1 || instructionActions?.indexOf(frame) === -1) continue;
-    result = publishSelectedAdministrationAction(result, method, frame, instructionActions!);
-  }
-  // A completed local Event also refines its selected Action's arguments.
-  // Current carriers follow that exact frame; lexical origin daughters remain.
-  for (const frame of bound.actions ?? []) {
-    if (priorEventActions?.indexOf(frame) !== -1 || instructionActions?.indexOf(frame) === -1) continue;
-    result = publishSelectedAdministrationAction(result, method, frame, instructionActions!);
-  }
+  result = publishSelectedActionOccurrences(result, method, instructionActions,
+    [...(bound.changes ?? []), ...(scheduled.eventChanges ?? [])]);
   return completeSelectedAdministrationNominal(result, context.sourceText);
 }
 
@@ -4731,21 +4712,9 @@ function finalizeCombinedSynsem(
     selectedLeft.cont.instructionRelationMarkers === left.synsem.cont.instructionRelationMarkers &&
     selectedRight.cont.instructionRelationMarkers === right.synsem.cont.instructionRelationMarkers
     ? synsem.cont : undefined;
-  if (synsem.valence.instructionDirectives?.length && synsem.valence.instructionActions?.length) {
-    const acts = synsem.valence.instructionActions;
-    const hasCoords = Boolean(synsem.valence.instructionCoordinations?.length);
-    let needsDirectiveCompletion = false;
-    for (let i = 0; i < acts.length; i++) {
-      const a = acts[i];
-      if (hasCoords && a.polarity === AdvicePolarity.Negate && a.polaritySource === "shared" ||
-          a.polarity !== AdvicePolarity.Negate && a.predicate.semanticClass === "ingest") {
-        needsDirectiveCompletion = true;
-        break;
-      }
-    }
-    if (needsDirectiveCompletion) {
-      synsem = completeDirectiveArguments(left, right, synsem, context.sourceText);
-    }
+  if (synsem.valence.instructionActions?.length &&
+      (synsem.valence.instructionDirectives?.length || synsem.valence.instructions?.length)) {
+    synsem = completeDirectiveArguments(left, right, synsem, context.sourceText, context.sourceLocale);
   }
   const relationLeft = prepared.hasRelationOverride
     ? Object.assign({}, left, { synsem: selectedLeft }) : left;

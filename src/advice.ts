@@ -2821,6 +2821,43 @@ export function parseAdditionalInstructions(
  * registry. Literal lexical entries and typed frame matchers share this owner;
  * no default predicate or second action parse is introduced.
  */
+/** Registered codings annotate exact selected occurrences. The same operation
+ * serves a native instruction construction and independently supplied graphs.
+ * A code never claims uncovered siblings or reconstructs meaning from wording. */
+export function partitionSelectedAdviceInstruction(
+  selected: CanonicalAdditionalInstructionExpr, sourceLocale = "en",
+  scopedFrames: readonly AdviceFrame[] | undefined = selected.frames,
+  realize: (frame: AdviceFrame) => string = frame => realizeAdviceFramesText([frame], "en") ?? frame.sourceText
+): CanonicalAdditionalInstructionExpr[] {
+  if (selected.coding?.code || !selected.frames?.length || !scopedFrames?.length) return [selected];
+  const definitions = matchComposedAdviceCodings(scopedFrames, sourceLocale);
+  if (!definitions.length) return [selected];
+  const coded: CanonicalAdditionalInstructionExpr[] = [];
+  const covered = new Set<AdviceFrame>();
+  for (const definition of definitions) {
+    if (!definition.coding?.code) continue;
+    const supporting = composedCodedAdviceActions(scopedFrames, definition.coding, sourceLocale);
+    const frames = selected.frames.filter((_, index) => supporting.indexOf(scopedFrames[index]) >= 0);
+    if (!frames.length) continue;
+    const retainSelectedWording = frames.length === selected.frames.length &&
+      adviceTemplateRepresentedActions(frames, definition.coding, sourceLocale).length !== frames.length;
+    coded.push({ ...selected, frames,
+      text: retainSelectedWording ? selected.text : definition.text ?? selected.text,
+      i18n: !retainSelectedWording && definition.i18n ? { ...selected.i18n, ...definition.i18n } : selected.i18n,
+      coding: { ...definition.coding, i18n: definition.i18n ? { ...definition.i18n } : undefined } });
+    for (const frame of frames) covered.add(frame);
+  }
+  if (!coded.length) return [selected];
+  if (coded.length === 1 && covered.size === selected.frames.length) return coded;
+  const result: CanonicalAdditionalInstructionExpr[] = [];
+  for (const frame of selected.frames) {
+    if (covered.has(frame)) {
+      for (const instruction of coded) if (instruction.frames![0] === frame) result.push(instruction);
+    } else result.push({ ...selected, coding: undefined, text: realize(frame), frames: [frame] });
+  }
+  return result;
+}
+
 export function selectAdditionalInstructionFromFrames(
   sourceText: string, frames: readonly AdviceFrame[]
 ): ParsedAdditionalInstruction {

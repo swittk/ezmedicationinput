@@ -11,6 +11,7 @@ import type { HpsgEventSelection } from "./event-constituents";
 
 interface BoundAction {
   origin: AdviceFrame;
+  predecessor?: AdviceFrame;
   events: readonly HpsgEventSelection[];
   dischargedArguments?: readonly AdviceArgument[];
   selectedArguments?: readonly AdviceArgument[];
@@ -175,11 +176,20 @@ export function selectedActionAdjunctDaughters(
 
 /** Preserve the selected authored head when compiling a detached output shell. */
 export function preserveSelectedActionOrigin(source: AdviceFrame, copy: AdviceFrame): AdviceFrame {
-  bindings.set(copy, bindings.get(source) ?? { origin: source, events: [] });
+  if (copy !== source) bindings.set(copy, { ...(bindings.get(source) ?? { origin: source, events: [] }),
+    predecessor: source });
   return copy;
 }
 
-const selectedActionIndexes = new WeakMap<readonly AdviceFrame[], ReadonlyMap<AdviceFrame, number>>();
+export interface SelectedActionOccurrenceIndex {
+  /** Ordered alternatives of an actual lexical origin; never a unique-owner key. */
+  readonly origins: ReadonlyMap<AdviceFrame, readonly AdviceFrame[]>;
+  get(frame: AdviceFrame): number | undefined;
+  has(frame: AdviceFrame): boolean;
+  current(frame: AdviceFrame): AdviceFrame | undefined;
+}
+
+const selectedActionIndexes = new WeakMap<readonly AdviceFrame[], SelectedActionOccurrenceIndex>();
 
 /** The selected Event and the extended Action share the new owner. Keep the
  * same association for a later mother that composes this Event again. */
@@ -194,14 +204,45 @@ export function extendLocalDuration(
   return { frame, selected };
 }
 
-/** Index only immutable selected daughters, never a preliminary action program. */
-function selectedActionIndex(actions: readonly AdviceFrame[]): ReadonlyMap<AdviceFrame, number> {
+/** Index an immutable selected reading. Exact membership wins; only actual
+ * construction predecessors can name its current occurrence. A shared origin
+ * retains every ordered alternative and cannot collapse competing refinements. */
+export function selectedActionOccurrences(actions: readonly AdviceFrame[]): SelectedActionOccurrenceIndex {
   let index = selectedActionIndexes.get(actions);
-  if (!index) {
-    index = new Map(actions.map((frame, position) => [selectedActionOrigin(frame), position]));
-    selectedActionIndexes.set(actions, index);
+  if (index) return index;
+  const exact = new Map<AdviceFrame, number[]>(), predecessors = new Map<AdviceFrame, number[]>();
+  const origins = new Map<AdviceFrame, AdviceFrame[]>();
+  const add = (map: Map<AdviceFrame, number[]>, frame: AdviceFrame, position: number) => {
+    const positions = map.get(frame);
+    if (positions) positions.push(position); else map.set(frame, [position]);
+  };
+  for (let position = 0; position < actions.length; position++) {
+    const frame = actions[position], origin = selectedActionOrigin(frame);
+    add(exact, frame, position);
+    const fiber = origins.get(origin);
+    if (fiber) fiber.push(frame); else origins.set(origin, [frame]);
+    for (let previous = bindings.get(frame)?.predecessor; previous;
+        previous = bindings.get(previous)?.predecessor) add(predecessors, previous, position);
   }
+  const positions = (frame: AdviceFrame) => exact.get(frame) ?? predecessors.get(frame);
+  index = {
+    origins,
+    get(frame) { const values = positions(frame); return values?.length === 1 ? values[0] : undefined; },
+    has(frame) { return this.get(frame) !== undefined; },
+    current(frame) {
+      const values = positions(frame);
+      if (!values?.length) return undefined;
+      const current = actions[values[0]];
+      return values.every(position => actions[position] === current) ? current : undefined;
+    }
+  };
+  selectedActionIndexes.set(actions, index);
   return index;
+}
+
+export interface SelectedEventChange {
+  readonly before: HpsgEventSelection;
+  readonly after: HpsgEventSelection;
 }
 
 export function selectActionArguments(frame: AdviceFrame, discharged: readonly AdviceArgument[]): AdviceFrame {
@@ -210,7 +251,7 @@ export function selectActionArguments(frame: AdviceFrame, discharged: readonly A
   const args = frame.args.filter(argument => !excluded.has(argument));
   if (args.length === frame.args.length) return frame;
   const prior = bindings.get(frame), next = { ...frame, args };
-  bindings.set(next, { origin: prior?.origin ?? frame, events: prior?.events ?? [],
+  bindings.set(next, { origin: prior?.origin ?? frame, predecessor: frame, events: prior?.events ?? [],
     sourceText: prior?.sourceText, selectedArguments: prior?.selectedArguments,
     dischargedArguments: [...(prior?.dischargedArguments ?? []), ...discharged] });
   return next;
@@ -238,7 +279,7 @@ export function selectActionArgument(frame: AdviceFrame, selected: AdviceArgumen
     ? undefined : frame.relation;
   if (argument === selected && relation === frame.relation) return frame;
   const next = { ...frame, args, relation };
-  bindings.set(next, { origin: prior?.origin ?? frame, events: prior?.events ?? [],
+  bindings.set(next, { origin: prior?.origin ?? frame, predecessor: frame, events: prior?.events ?? [],
     sourceText: prior?.sourceText, dischargedArguments: prior?.dischargedArguments,
     selectedArguments: [...(prior?.selectedArguments ?? []).filter(value => !matches(value)), selected] });
   return next;
@@ -254,11 +295,11 @@ export function composeInstructionManners(
   if (!left?.length && !right?.length) return {};
   const members = left?.length && right?.length ? [...new Set([...left, ...right])] : left ?? right!;
   if (!actions?.length || !method?.sourceRange) return { manners: members };
-  const index = selectedActionIndex(actions);
+  const index = selectedActionOccurrences(actions);
   const heads = method.sourceRanges ?? [method.sourceRange];
   let consumed: Set<CanonicalAdditionalInstructionExpr> | undefined;
   const manners = members.filter(member => {
-    const origin = selectedActionOrigin(member.frame), position = index.get(origin);
+    const origin = selectedActionOrigin(member.frame), position = index.get(member.frame);
     if (position === undefined || actions[position].args.indexOf(member.argument) < 0 ||
         heads.some(range => origin.span.start <= range.start && range.end <= origin.span.end)) return true;
     (consumed ??= new Set()).add(member.instruction);
@@ -321,11 +362,11 @@ export function composeInstructionSupports(
   method: HpsgMethodFeature | undefined
 ): { supports?: readonly HpsgInstructionSupport[]; actions?: AdviceFrame[] } {
   if (!left?.length && !right?.length) return { actions };
-  const index = actions?.length ? selectedActionIndex(actions) : undefined;
+  const index = actions?.length ? selectedActionOccurrences(actions) : undefined;
   const members = new Map<AdviceFrame, HpsgInstructionSupport>();
   for (const [supports, condition] of [[left, rightCondition], [right, leftCondition]] as const)
     for (const support of supports ?? []) {
-      const origin = selectedActionOrigin(support.frame), position = index?.get(origin);
+      const origin = selectedActionOrigin(support.frame), position = index?.get(support.frame);
       const selected = supportCondition(support, condition, position === undefined ? support.frame : actions![position]);
       const previous = members.get(origin);
       if (!previous?.administration && (!previous?.condition || selected.condition)) members.set(origin, selected);
@@ -362,7 +403,7 @@ export function composeRelativeInterval(
       !schedule?.relativeAdministrationInterval)
     return { interval, actions };
   const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-  const position = selectedActionIndex(actions).get(owner);
+  const position = selectedActionOccurrences(actions).get(binding.administration ?? binding.frame);
   if (position === undefined || owner.span.start > method.sourceRange.start ||
       method.sourceRange.end > owner.span.end || interval.sourceRange.end > method.sourceRange.start)
     return { interval, actions };
@@ -385,7 +426,7 @@ export function selectRefiningActionTime(
     events.some(event => event.source.start <= argument.span!.start && argument.span!.end <= event.source.end));
   const selected = selectActionArguments(frame, discharged);
   if (selected === frame) return actions;
-  const position = selectedActionIndex(actions).get(selectedActionOrigin(frame));
+  const position = selectedActionOccurrences(actions).get(frame);
   if (position === undefined) return actions;
   const result = actions.slice(); result[position] = selected; return result;
 }
@@ -881,38 +922,70 @@ function mapSelectedCarriers<T>(values: readonly T[] | undefined, select: (value
 export function publishSelectedAdministrationAction(
   first: HpsgSynsem, method: HpsgMethodFeature | undefined, frame: AdviceFrame, selected: AdviceFrame[]
 ): HpsgSynsem {
-  const origin = selectedActionOrigin(frame);
-  const current = (value: AdviceFrame): AdviceFrame =>
-    value === frame || selectedActionOrigin(value) !== origin ? value : frame;
+  return publishSelectedActionOccurrences(first, method, selected);
+}
+
+/** Publish one completed reading, once. Every replacement follows an actual
+ * selected constructor predecessor; local Event views keep their own arguments.
+ * Maps here preserve reentrancy within this invocation, not across constructors. */
+export function publishSelectedActionOccurrences(
+  first: HpsgSynsem, method = first.head.method,
+  selected = first.valence.instructionActions, eventChanges: readonly SelectedEventChange[] = []
+): HpsgSynsem {
+  if (!selected?.length) return first;
+  const index = selectedActionOccurrences(selected);
+  let changed = selected !== first.valence.instructionActions || method !== first.head.method;
+  const current = (value: AdviceFrame): AdviceFrame => {
+    const next = index.current(value) ?? value;
+    if (next !== value) changed = true;
+    return next;
+  };
+  const doseChanges = new Map<HpsgDoseFeature, HpsgDoseFeature>();
   const dose = (value: HpsgDoseFeature | undefined): HpsgDoseFeature | undefined => {
     const binding = value?.actionBinding;
     if (!value || !binding) return value;
+    const previous = doseChanges.get(value);
+    if (previous) return previous;
     const selectedFrame = current(binding.frame), administration = binding.administration && current(binding.administration);
-    return selectedFrame === binding.frame && administration === binding.administration ? value :
-      { ...value, actionBinding: { ...binding, frame: selectedFrame, administration } };
+    const next = selectedFrame === binding.frame && administration === binding.administration ? value :
+      { ...value, actionBinding: { ...binding, frame: selectedFrame,
+        ...(binding.administration ? { administration } : {}) } };
+    doseChanges.set(value, next);
+    return next;
   };
   const primary = dose(first.head.dose);
+  const localRows = new Set<CanonicalAdditionalInstructionExpr>();
+  for (const event of first.cont.eventSelections ?? []) {
+    const row = event.instruction, local = row?.frames?.length === 1 ? row.frames[0] : undefined;
+    if (row && local && row.attachment === "administration" && event.owner && local !== event.owner &&
+        selectedActionOrigin(local) === selectedActionOrigin(event.owner) && event.arguments?.length &&
+        local.args.length === event.arguments.length &&
+        local.args.every((argument, position) => argument === event.arguments![position]) &&
+        local.span.start === event.source.start && local.span.end === event.source.end) localRows.add(row);
+  }
+  const rowChanges = new Map<CanonicalAdditionalInstructionExpr, CanonicalAdditionalInstructionExpr>();
   const row = (value: CanonicalAdditionalInstructionExpr): CanonicalAdditionalInstructionExpr => {
-    const local = value.frames?.length === 1 ? value.frames[0] : undefined;
-    // An Event row owns only its local arguments, not the full Action.
-    if (local && value.attachment === "administration" && first.cont.eventSelections?.some(event =>
-      event.instruction === value && event.owner && local !== event.owner &&
-      selectedActionOrigin(event.owner) === origin && selectedActionOrigin(local) === origin &&
-      event.arguments?.length && local.args.length === event.arguments.length &&
-      local.args.every((argument, index) => argument === event.arguments![index]) &&
-      local.span.start === event.source.start && local.span.end === event.source.end)) return value;
+    if (localRows.has(value)) return value;
+    const previous = rowChanges.get(value);
+    if (previous) return previous;
     const frames = mapSelectedCarriers(value.frames, current);
-    return frames === value.frames ? value : { ...value, frames };
+    const next = frames === value.frames ? value : { ...value, frames };
+    rowChanges.set(value, next);
+    return next;
   };
   const site = first.valence.site, temporal = first.valence.temporal, reference = method?.doseReference;
   const selectedMethod = method && reference && current(reference.frame) !== reference.frame
     ? { ...method, doseReference: { ...reference, frame: current(reference.frame) } } : method;
   const condition = first.cont.condition, clinical = first.cont.clinicalAdjunct, technique = first.cont.administrationTechnique;
+  const eventReplacements = new Map<HpsgEventSelection, HpsgEventSelection>();
+  for (const change of eventChanges) eventReplacements.set(change.before, change.after);
   const events = mapSelectedCarriers(first.cont.eventSelections, value => {
     if (!value.owner) return value;
     const owner = current(value.owner), instruction = value.instruction && row(value.instruction);
-    return owner === value.owner && instruction === value.instruction ? value :
+    const next = owner === value.owner && instruction === value.instruction ? value :
       { ...value, owner, ...(value.instruction ? { instruction } : {}) };
+    if (next !== value) eventReplacements.set(value, next);
+    return next;
   });
   const syntax = first.cont.eventSyntax;
   const amounts = mapSelectedCarriers(first.valence.instructionAmounts, value => {
@@ -966,8 +1039,13 @@ export function publishSelectedAdministrationAction(
   }
   const conditionFrames = condition && mapSelectedCarriers(condition.frames, current);
   const withholdingFrames = clinical?.withholding && mapSelectedCarriers(clinical.withholding.frames, current);
-  const selection = syntax?.kind === "phrase"
-    ? events?.find(event => event.source === syntax.selection.source) ?? syntax.selection : undefined;
+  let selection = syntax?.kind === "phrase" ? syntax.selection : undefined;
+  while (selection && eventReplacements.has(selection)) {
+    const next = eventReplacements.get(selection)!;
+    if (next === selection) break;
+    selection = next;
+    changed = true;
+  }
   const endpoint = <T extends { action?: AdviceFrame }>(value: T): T => {
     const action = value.action && current(value.action);
     return action === value.action ? value : { ...value, action };
@@ -983,7 +1061,10 @@ export function publishSelectedAdministrationAction(
     if (head !== technique.head || complement !== technique.complement || continuation !== technique.continuation)
       selectedTechnique = { ...technique, head, complement, ...(technique.continuation ? { continuation } : {}) };
   }
-  return { ...first, head: { ...first.head, dose: primary, method: selectedMethod },
+  if (!changed && events === first.cont.eventSelections) return first;
+  return { ...first, head: primary === first.head.dose && selectedMethod === first.head.method ? first.head :
+      { ...first.head, ...(primary !== first.head.dose ? { dose: primary } : {}),
+        ...(selectedMethod !== first.head.method ? { method: selectedMethod } : {}) },
     valence: { ...first.valence, instructionActions: selected, instructionAmounts: amounts,
       instructionDirectives: directives, instructionWithholding: withholding, instructionReferences: references,
       instructionCoordinations: coordinations, instructionSupports: supports, instructionManners: manners,
@@ -1956,7 +2037,7 @@ function bindEvent(
     ...(provenance ? { sourceText: provenance(span.start, span.end) } : {})
   };
   const selectedEvents = (prior?.events ?? []).filter(value => value !== previous);
-  bindings.set(next, { origin: prior?.origin ?? frame, events: selectedEvents,
+  bindings.set(next, { origin: prior?.origin ?? frame, predecessor: frame, events: selectedEvents,
     sourceText: provenance, dischargedArguments: prior?.dischargedArguments, selectedArguments: prior?.selectedArguments });
   // The row and actual Action retain the same completed Event identity.
   selectedEvents.push(completeBoundEvent(next, event, actionEvent, ownerInstruction));
@@ -2017,7 +2098,8 @@ function eventHasOnlyWithoutOrAdministrationDaughters(event: HpsgEventSelection)
 
 /** Retain the borrowed list until a selected occurrence actually changes. */
 function replaceSelectedEvent(
-  events: readonly HpsgEventSelection[], target: HpsgEventSelection, replacement: HpsgEventSelection
+  events: readonly HpsgEventSelection[], target: HpsgEventSelection, replacement: HpsgEventSelection,
+  changes?: SelectedEventChange[]
 ): readonly HpsgEventSelection[] {
   if (target === replacement) return events;
   let next: HpsgEventSelection[] | undefined;
@@ -2025,6 +2107,7 @@ function replaceSelectedEvent(
     if (!(i in events) || events[i] !== target) continue;
     (next ??= events.slice())[i] = replacement;
   }
+  if (next && changes) changes.push({ before: target, after: replacement });
   return next ?? events;
 }
 
@@ -2178,7 +2261,7 @@ export function bindSelectedActionEvents(
   sourceText?: (start: number, end: number) => string,
   selectedAmounts?: readonly HpsgInstructionAmount[]
 ): { actions: AdviceFrame[] | undefined; instructions: CanonicalAdditionalInstructionExpr[] | undefined;
-  doses?: HpsgDoseFeature[]; events?: readonly HpsgEventSelection[] } {
+  doses?: HpsgDoseFeature[]; events?: readonly HpsgEventSelection[]; changes?: readonly SelectedEventChange[] } {
   if (!actions?.length || !events?.length) return { actions, instructions, events };
   let eligible = false;
   for (let i = 0, length = events.length; i < length; i++) {
@@ -2191,18 +2274,14 @@ export function bindSelectedActionEvents(
   let selected = actions;
   let rows = instructions;
   let selectedEvents = events;
+  const occurrences = selectedActionOccurrences(actions), changes: SelectedEventChange[] = [];
   let doses: HpsgDoseFeature[] | undefined;
   for (const event of events) {
     const actionEvent = eventHasActionDaughter(event);
     if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" &&
         !hasRegisteredEventAdvice(event)) continue;
     let ownerIndex = -1;
-    if (event.owner) {
-      const origin = selectedActionOrigin(event.owner);
-      for (let i = 0, length = selected.length; i < length; i++) {
-        if (selectedActionOrigin(selected[i]) === origin) { ownerIndex = i; break; }
-      }
-    }
+    if (event.owner) ownerIndex = occurrences.get(event.owner) ?? -1;
     const hasSelectedOwner = ownerIndex >= 0;
     for (let index = 0; !hasSelectedOwner && index < selected.length; index++) {
       const frame = selected[index];
@@ -2235,7 +2314,7 @@ export function bindSelectedActionEvents(
     // A changed or cached frame ends with the event completed by bindEvent.
     const boundEvents = bound !== owner ? bindings.get(bound)!.events : undefined;
     const boundReading = boundEvents ? boundEvents[boundEvents.length - 1] : reading;
-    if (reading !== event) selectedEvents = replaceSelectedEvent(selectedEvents, event, reading);
+    if (reading !== event) selectedEvents = replaceSelectedEvent(selectedEvents, event, reading, changes);
     if (bound !== owner) {
       if (selected === actions) selected = actions.slice();
       selected[ownerIndex] = bound;
@@ -2254,7 +2333,7 @@ export function bindSelectedActionEvents(
         if (updatedRows) updatedRows.push(replacement);
       }
       rows = updatedRows ?? rows;
-      selectedEvents = replaceSelectedEvent(selectedEvents, reading, boundReading);
+      selectedEvents = replaceSelectedEvent(selectedEvents, reading, boundReading, changes);
       continue;
     }
     if (actionEvent) {
@@ -2276,13 +2355,13 @@ export function bindSelectedActionEvents(
         rows = updatedRows ?? rows;
       }
       const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, true);
-      if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed);
+      if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed, changes);
       continue;
     }
     if (boundMaterialComplement(bound, boundReading)) {
       if (event.instruction) rows = removeSelectedInstruction(rows, event.instruction);
       const completed = completeBoundEvent(bound, boundReading, false);
-      if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed);
+      if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed, changes);
       continue;
     }
     if (boundReading === reading && reading.owner === bound) continue;
@@ -2294,69 +2373,33 @@ export function bindSelectedActionEvents(
         if (row.attachment !== "administration" || row !== event.instruction) continue;
         const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, false);
         // Preserve the exact selected row, including its original source proof.
-        if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed);
+        if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed, changes);
         if (completed.instruction !== row) (updatedRows ??= rows.slice())[r] = completed.instruction!;
       }
       rows = updatedRows ?? rows;
     }
   }
-  // Closing an anonymous administration can finish the same procedure after
-  // an earlier selected complement. Keep that complement's actual arguments
-  // and row, but publish its now completed current owner.
-  let hasAdministration = false;
-  for (let i = 0, length = selectedEvents.length; i < length; i++) {
-    if (i in selectedEvents && eventHasAdministrationDaughter(selectedEvents[i])) { hasAdministration = true; break; }
-  }
-  if (hasAdministration) {
-    for (let index = 0; index < selectedEvents.length; index++) {
-      const event = selectedEvents[index];
-      if (!event.owner || !event.arguments?.length) continue;
-      const origin = selectedActionOrigin(event.owner);
-      let current: AdviceFrame | undefined;
-      for (let a = 0, length = selected.length; a < length; a++) {
-        const action = selected[a];
-        if (action !== event.owner && selectedActionOrigin(action) === origin) { current = action; break; }
-      }
-      if (!current) continue;
-      let currentAdministration = false;
-      for (let e = 0, length = selectedEvents.length; e < length; e++) {
-        if (!(e in selectedEvents)) continue;
-        const value = selectedEvents[e];
-        if (value.owner === current && eventHasAdministrationDaughter(value)) { currentAdministration = true; break; }
-      }
-      if (!currentAdministration) continue;
-      let allArguments = true;
-      for (let a = 0, length = event.arguments.length; a < length; a++) {
-        if (a in event.arguments && current.args.indexOf(event.arguments[a]) < 0) { allArguments = false; break; }
-      }
-      if (!allArguments) continue;
-      const completed = completeBoundEvent(current, event, false);
-      if (completed === event) continue;
-      if (selectedEvents === events) selectedEvents = events.slice();
-      (selectedEvents as HpsgEventSelection[])[index] = completed;
-      if (event.instruction && completed.instruction && rows?.indexOf(event.instruction) !== -1 && rows) {
-        let updatedRows: CanonicalAdditionalInstructionExpr[] | undefined;
-        for (let r = 0, length = rows.length; r < length; r++) {
-          if (r in rows && rows[r] === event.instruction && rows[r] !== completed.instruction)
-            (updatedRows ??= rows.slice())[r] = completed.instruction;
-        }
-        rows = updatedRows ?? rows;
-      }
+  // Complete all previously selected Event views through the same actual
+  // occurrence map. Local argument rows are views, not copies of the full Action.
+  const current = selectedActionOccurrences(selected);
+  for (let position = 0; position < selectedEvents.length; position++) {
+    const event = selectedEvents[position], owner = event.owner && current.current(event.owner);
+    if (!owner || owner === event.owner) continue;
+    const retainedArguments = event.arguments?.length &&
+      event.arguments.every(argument => owner.args.indexOf(argument) >= 0);
+    const local = event.instruction?.frames?.length === 1 ? event.instruction.frames[0] : undefined;
+    const localView = local && event.instruction?.attachment === "administration" &&
+      event.arguments?.length && local.args.length === event.arguments.length &&
+      local.args.every((argument, index) => argument === event.arguments![index]) &&
+      local.span.start === event.source.start && local.span.end === event.source.end;
+    if (!retainedArguments && !localView && !eventHasActionDaughter(event)) continue;
+    const completed = completeBoundEvent(owner, event, eventHasActionDaughter(event));
+    if (completed === event) continue;
+    selectedEvents = replaceSelectedEvent(selectedEvents, event, completed, changes);
+    if (event.instruction && completed.instruction && rows) {
+      rows = mapSelectedCarriers(rows, row => row === event.instruction ? completed.instruction! : row);
     }
   }
-  // A later selected Activity may complete the same Action. Its already
-  // discharged Material argument retains that final current owner as well.
-  let currentEvents: HpsgEventSelection[] | undefined;
-  if (selectedEvents) for (let index = 0; index < selectedEvents.length; index++) {
-    const event = selectedEvents[index];
-    if (!event.owner || event.daughters.length !== 1 || !event.daughters[0].argumentRelation) continue;
-    const origin = selectedActionOrigin(event.owner);
-    for (const action of selected) {
-      if (action === event.owner || selectedActionOrigin(action) !== origin ||
-          !boundMaterialComplement(action, event)) continue;
-      (currentEvents ??= selectedEvents.slice())[index] = completeBoundEvent(action, event, false);
-      break;
-    }
-  }
-  return { actions: selected, instructions: rows, doses, events: currentEvents ?? selectedEvents };
+  return { actions: selected, instructions: rows, doses, events: selectedEvents,
+    ...(changes.length ? { changes } : {}) };
 }

@@ -7,6 +7,7 @@ import { equalStructuredValues } from "./stable-structure";
 import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
 import {
   composedCodedAdviceActions,
+  partitionSelectedAdviceInstruction,
   adviceTemplateRepresentedActions,
   findAdditionalInstructionDefinitionByCoding,
   buildAdditionalInstructionFramesFromCoding,
@@ -772,58 +773,11 @@ function lowerSelectedAdviceCodings(
     ? { actions: actionProgram, relations, sourceText: input, sourceLocale } : undefined;
   const reconciled: CanonicalAdditionalInstructionExpr[] = [];
   for (const instruction of clause.additionalInstructions ?? []) {
-    if (!instruction.coding?.code) {
-      const selected = instruction;
-      if (selected.frames?.length) {
-        const scopedFrames = relations?.length
-          ? scopeAdviceCodingFrames(selected.frames, conditionRelationsFromHpsgScopes(clause, input, selected.frames))
-          : selected.frames;
-        const definitions = matchComposedAdviceCodings(scopedFrames, sourceLocale);
-        if (!definitions.length) { reconciled.push(selected); continue; }
-        const coded: CanonicalAdditionalInstructionExpr[] = [];
-        const covered = new Set<AdviceFrame>();
-        for (const definition of definitions) {
-          if (!definition.coding?.code) continue;
-          const supporting = composedCodedAdviceActions(scopedFrames, definition.coding, sourceLocale);
-          const frames = selected.frames.filter((_, index) => supporting.indexOf(scopedFrames[index]) >= 0);
-          if (!frames.length) continue;
-          const retainSelectedWording = frames.length === selected.frames.length &&
-            adviceTemplateRepresentedActions(frames, definition.coding, sourceLocale).length !== frames.length;
-          coded.push({
-            ...selected,
-            frames,
-            text: retainSelectedWording ? selected.text : definition.text ?? selected.text,
-            i18n: !retainSelectedWording && definition.i18n ? { ...selected.i18n, ...definition.i18n } : selected.i18n,
-            coding: { ...definition.coding, i18n: definition.i18n ? { ...definition.i18n } : undefined }
-          });
-          for (const frame of frames) covered.add(frame);
-        }
-        if (coded.length) {
-          if (coded.length === 1 && covered.size === selected.frames.length) {
-            reconciled.push(coded[0]);
-            continue;
-          }
-          // Every coding owns its exact selected occurrences. Emit it at its
-          // first supporting frame, retaining uncovered siblings in source order.
-          for (const frame of selected.frames) {
-            if (covered.has(frame)) {
-              for (const instruction of coded) if (instruction.frames![0] === frame) reconciled.push(instruction);
-            } else reconciled.push({
-              ...selected,
-              coding: undefined,
-              text: realizeSelectedInstructionAction(frame, "en", scopedGraph),
-              frames: [frame]
-            });
-          }
-          continue;
-        }
-      }
-      reconciled.push(selected);
-      continue;
-    }
-    // A coding already selected with its lexical/phrase daughter keeps that
-    // authority. A different overlapping action cannot retract or replace it.
-    reconciled.push(instruction);
+    const scopedFrames = instruction.frames?.length && relations?.length
+      ? scopeAdviceCodingFrames(instruction.frames,
+          conditionRelationsFromHpsgScopes(clause, input, instruction.frames)) : instruction.frames;
+    reconciled.push(...partitionSelectedAdviceInstruction(instruction, sourceLocale, scopedFrames,
+      frame => realizeSelectedInstructionAction(frame, "en", scopedGraph)));
   }
   // Additional instructions are selected daughters. Registered coding may
   // annotate those occurrences, but a graph pass cannot synthesize another

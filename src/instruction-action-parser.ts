@@ -5624,6 +5624,21 @@ function governedMixNominalOwnsHead(
   return false;
 }
 
+/** A declared Result valence can contain a bare lexical predicate. Its
+ * complete argument is an alternative to, not a veto on, that independent head.
+ * Explicit directives remain separate unless their existing ability license
+ * already marks them as a governed finite predicate. */
+function governedResultOwnsHead(
+  frame: AdviceFrame, parts: Lexeme[], start: number, end: number,
+  prefix: ReturnType<typeof prefixedActionAt> | undefined
+): boolean {
+  if (prefix && !((prefix.modality === AdviceModality.Can || prefix.modality === AdviceModality.Could) &&
+      actionDirectiveLicenseAt(parts, prefix.actionIndex) === false)) return false;
+  return frame.args.some(argument => argument.role === AdviceArgumentRole.Result &&
+    argument.relation === AdviceRelation.Until && argument.span &&
+    argument.span.start <= parts[start].sourceStart && parts[end - 1].sourceEnd <= argument.span.end);
+}
+
 /** Independent lexical head/argument candidates. There is no ordered program:
  * every recognized head remains available, and no candidate consumes, negates,
  * hides or completes another head. The chart owns those decisions. */
@@ -5689,12 +5704,17 @@ export function instructionActionLexicalCandidates(
         end = index;
         break;
       }
-      // A registered phase operator after a coordinator closes the withholding
-      // head. Its Amount and timing remain independent chart daughters.
-      if (index > argumentStart &&
-          (definition.semanticClass === "stop" || definition.argumentParserConfig?.medicationConditionEffect === "withhold") &&
-          (ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) || LIST_SEPARATORS.has(key(parts[index - 1]))) &&
-          phaseAdjustmentAt(parts, index, end)) {
+      // A declared phase operator owns its following measured daughter. A
+      // complete registered nominal was already admitted above; an unresolved
+      // Activity tail cannot absorb this independent Amount and its Time.
+      const phase = index > argumentStart &&
+          (ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) || LIST_SEPARATORS.has(key(parts[index - 1])))
+        ? phaseAdjustmentAt(parts, index, end) : undefined;
+      const phaseAmount = phase && primaryAmount?.unit && prefix?.polarity !== AdvicePolarity.Negate
+        ? medicationAmountAt({ tokens: parts, options, limit: end }, phase.end) : undefined;
+      if (phase && (definition.semanticClass === "stop" ||
+          definition.argumentParserConfig?.medicationConditionEffect === "withhold" ||
+          phaseAmount?.unit && phaseAmount.end > phase.end)) {
         end = index;
         break;
       }
@@ -5755,17 +5775,20 @@ export function instructionActionLexicalCandidates(
         // The same head may select a complete governed MIX nominal containing
         // this bare word. Keep that actual argument alternative as well as the
         // truncated head and every independent action candidate.
-        if (leadingCoordination === "unknown" && definition.argumentParser === "mix-substance") {
+        if (leadingCoordination === "unknown" &&
+            (definition.argumentParser === "mix-substance" ||
+             activityRelationStart !== undefined &&
+             actionArgumentRelation(key(parts[activityRelationStart])) === AdviceRelation.Until)) {
           const complete = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
             options, prefix, undefined, undefined, elapsed, match);
           let ownsHeads = Boolean(complete);
           if (complete) for (const other of heads) {
             if (!other || other.actionStart <= actionStart || other.start >= end) continue;
-            if (!governedMixNominalOwnsHead(complete.frame, definition, parts,
-                other.start, other.argumentStart, sourceText, options, Boolean(other.prefix))) {
-              ownsHeads = false;
-              break;
-            }
+            const owned = definition.argumentParser === "mix-substance"
+              ? governedMixNominalOwnsHead(complete.frame, definition, parts,
+                  other.start, other.argumentStart, sourceText, options, Boolean(other.prefix))
+              : governedResultOwnsHead(complete.frame, parts, other.start, other.argumentStart, other.prefix);
+            if (!owned) { ownsHeads = false; break; }
           }
           if (ownsHeads) governedNominal = complete;
         }

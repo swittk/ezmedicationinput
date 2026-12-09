@@ -306,7 +306,11 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
   if (registeredActivity && available(context, start, registeredActivity.end)) {
     const { activity, hasEventPhase, end } = registeredActivity;
     const text = source(context, start, end);
-    const temporalActivity = activity && !hasEventPhase
+    // Complete nominal extent and executable Activity authority are distinct.
+    // A phase qualifier retains its full authored argument without donating the
+    // underlying Activity's start anchor. Complete provider nominals keep their
+    // existing lexical authority (hasEventPhase is false for that whole match).
+    const temporalActivity = hasEventPhase ? undefined : activity
       ? { text: activity.display, i18n: activity.i18n, coding: activity.coding }
       : { text };
     const existing = result.filter(nominal => nominal.kind === "activity" && nominal.end === end);
@@ -1580,7 +1584,8 @@ function combineEventTail(
     const governing = first[first.length - 1], inherited = governing.relation;
     // Bare selected Activity nouns coordinate under the same overt temporal
     // head; a separately headed Activity retains its independent construction.
-    const sharedActivity = !LIST_SEPARATORS.has(r.connector) && (inherited === "before" || inherited === "after") &&
+    const sharedActivity = coordinationConnectorKind(r.connector) !== "unknown" &&
+      (inherited === "before" || inherited === "after") &&
       first.every(daughter => daughter.nominal.kind === "activity" && daughter.relation === inherited) &&
       following.every(daughter => daughter.bare && !daughter.relation && daughter.nominal.kind === "activity");
     // One overt temporal head selects the complete coordinated nominal list,
@@ -1617,7 +1622,10 @@ function combineEventTail(
     // Qualified/opaque AND daughters with their own governors are independent
     // clauses; only an actual alternative or a licensed material/negative list
     // forms one non-executable event constituent.
-    if (r.coordination === "conjunction" && !sharedActivity && !sharedTemporalNominal &&
+    const governedActivities = daughters.every(daughter =>
+      daughter.nominal.argument?.role === AdviceArgumentRole.Activity &&
+      (daughter.relation === "before" || daughter.relation === "after"));
+    if (r.coordination === "conjunction" && !sharedActivity && !sharedTemporalNominal && !governedActivities &&
         !daughters.every(daughter => daughter.nominal.kind === "event") &&
         !daughters.every(daughter => daughter.relation === "without") &&
         !daughters.every(daughter => daughter.relation === "with" &&
