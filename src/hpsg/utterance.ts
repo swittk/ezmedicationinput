@@ -2909,7 +2909,18 @@ function fuseUnmeasuredProcedureMembers(
       route: b.head.route ? { ...b.head.route, attachmentClass: "procedure" } : undefined },
     valence: { ...b.valence, site: site.attachmentClass === "procedure" ? site : { ...site, attachmentClass: "procedure" } } });
   const marked = combineSigns(connector, memberSigns.get(scoped)!, context.deps, "hpsg.cx.utterance.marked-procedural-conjunct");
-  const selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.procedural-conjunct");
+  let selected = marked && combineSigns(first, marked, context.deps, "hpsg.cx.utterance.procedural-conjunct");
+  const marker = selected?.synsem.cont.coordinationMarker;
+  // The actual anonymous administration and complete procedure are the two
+  // selected conjuncts. There is no invented Action for the omitted head;
+  // this construction discharges only their own retained conjunction.
+  if (unheaded && !sequence && selected && marked && marker?.coordination === "conjunction" &&
+      !marker.implicit && marker.sourceRange?.start === link.sourceRange.start &&
+      marker.sourceRange.end === link.sourceRange.end) {
+    selected = clauseMother(first, marked, { ...selected.synsem,
+      cont: { ...selected.synsem.cont, coordinationMarker: undefined }
+    }, "hpsg.cx.utterance.anonymous-administration-procedure");
+  }
   if (!selected || !closed(selected) || selected.synsem.head.dose !== dose ||
       selectedActionAttachment(action, selected.synsem.head.dose, selected.synsem.head.method) !== "procedure" ||
       !selected.synsem.valence.instructionActions?.some(frame =>
