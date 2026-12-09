@@ -5604,7 +5604,8 @@ function extend(
   }
   // A complete bound that fills the adjacent selected Action's actual
   // argument is local to that occurrence. Equal values on another member
-  // cannot make it a shared limit; same-origin alternatives retain the owner.
+  // cannot make it a shared limit. Another recipient must contain this exact
+  // selected occurrence; a sibling refinement of its lexical origin is distinct.
   const boundSchedule = adjunct.synsem.head.schedule;
   const boundOnly = boundSchedule && Object.keys(boundSchedule).every(key =>
     key === "sourceRanges" || key === "attachmentClass" ||
@@ -5613,16 +5614,28 @@ function extend(
   const selectedBounds = headSide === "left" && !entirePhrase && boundOnly
     ? selectScheduleConstraintDaughters(adjunct.synsem.valence.temporal?.constraints,
         adjacent.valence.instructionActions, adjacent.head.dose, adjacent.head.method) : undefined;
-  const boundOwners = selectedBounds?.length && selectedBounds.every(bound => bound.owner)
-    ? selectedBounds.map(bound => selectedActionOrigin(bound.owner!)) : undefined;
+  let boundOwnersSelected = Boolean(selectedBounds?.length);
+  for (const bound of selectedBounds ?? []) {
+    if (!bound.owner) { boundOwnersSelected = false; break; }
+  }
   let changed = false;
   const members = value.members.slice();
   const adjRange = sourceRange(adjunct);
   for (let index = 0; index < members.length; index++) {
     if (index !== edge && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
-    if (index !== edge && boundOwners?.some(owner =>
-        !members[index].synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner))) continue;
+    if (index !== edge && boundOwnersSelected) {
+      const actions = members[index].synsem.valence.instructionActions;
+      let ownsBounds = true;
+      for (const bound of selectedBounds!) {
+        let owns = false;
+        for (const action of actions ?? []) {
+          if (action === bound.owner) { owns = true; break; }
+        }
+        if (!owns) { ownsBounds = false; break; }
+      }
+      if (!ownsBounds) continue;
+    }
     if (index !== edge && headSide === "left" && !entirePhrase &&
         postposedAdjunctHasLocalRecurrence(members[index], members[edge], adjunct)) continue;
     if (index !== edge && calendarAmount) {

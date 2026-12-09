@@ -390,8 +390,30 @@ export function selectScheduleConstraintDaughters(
     const completeArgument = argument && (argument.start <= source.start && source.end <= argument.end ||
       source.start <= argument.start && argument.end <= source.end);
     if (!constraint.owner && !completeArgument) return constraint;
-    return constraint.owner === scope.owner && constraint.selectedScope === scope.attachmentClass
-      ? constraint : { ...constraint, owner: scope.owner, selectedScope: scope.attachmentClass };
+    let selectedScope = scope.attachmentClass;
+    // Method capability permits a procedural head to administer a measured
+    // product; it does not make an unmeasured Site action's own For/count
+    // complement an additional medication schedule. The complete selected
+    // argument supplies the local license. An actual Amount or Dose owner
+    // retains administration scope, including a refined same-source binding.
+    if (selectedScope === "administration" && completeArgument && constraint.argument &&
+        (constraint.value.count !== undefined || constraint.value.countMax !== undefined ||
+          constraint.value.occurrenceCap !== undefined) &&
+        scope.owner && scope.argument?.relation === AdviceRelation.For &&
+        method?.procedureHead && !method.doseReference && selectedActionOwnsMethod(scope.owner, method)) {
+      const binding = dose?.actionBinding;
+      const doseOwner = binding?.administration ?? binding?.frame;
+      let measured = Boolean(doseOwner &&
+        selectedActionOrigin(doseOwner) === selectedActionOrigin(scope.owner));
+      let site = false;
+      for (const value of scope.owner.args) {
+        if (value.role === AdviceArgumentRole.Amount && value.quantity) measured = true;
+        if (value.role === AdviceArgumentRole.Site) site = true;
+      }
+      if (site && !measured) selectedScope = "procedure";
+    }
+    return constraint.owner === scope.owner && constraint.selectedScope === selectedScope
+      ? constraint : { ...constraint, owner: scope.owner, selectedScope };
   });
 }
 
