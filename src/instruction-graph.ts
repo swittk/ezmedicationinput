@@ -1943,7 +1943,10 @@ export function realizeSelectedInstructionAction(
   const conditions = inlineInstructionConditions(frame, sourceLocale, actionLocale,
     graph?.relations, actionIndex >= 0 ? actionIndex : undefined, graph?.sourceText) ?? [];
   if (actionIndex >= 0) for (const relation of graph!.relations!) {
-    if (relation.fromActionIndex !== undefined || relation.toActionIndex !== actionIndex) continue;
+    // An omitted canonical administration is an endpoint, not a condition
+    // body. Its typed relation is realized with both endpoints by the clause.
+    if (relation.fromActionIndex !== undefined || relation.toActionIndex !== actionIndex ||
+        relation.administrationTarget || relation.administrationSource) continue;
     const condition = instructionGraphCondition(relation, frame, sourceLocale, actionLocale);
     if (condition) conditions.push(condition);
   }
@@ -4042,6 +4045,29 @@ function realizeInstructionGraphInternal(
           preview.result.postAdministrationSeparator = reference
             ? separator + (localizeAdviceRelation(reference.kind, locale, "temporal") ?? reference.kind) + separator
             : administrationCoordinationSeparator(graph, primary.end, firstPost.start, locale, localeAdapter);
+        }
+        // These edges already prove the omitted primary endpoint and its order.
+        // Keep that relation between the actual adjacent emitted occurrences;
+        // a translated row can represent its Action without owning this edge.
+        for (const relation of temporalOrder?.primaryRelations ?? []) {
+          if (relation.kind !== AdviceRelation.Before && relation.kind !== AdviceRelation.After) continue;
+          const index = relation.toActionIndex;
+          const action = graph.actions[index];
+          if (!action || action.polarity === AdvicePolarity.Negate) continue;
+          const actionBeforePrimary = relation.administrationTarget
+            ? relation.kind === AdviceRelation.Before : relation.kind === AdviceRelation.After;
+          const separator = localeRealizationProfile(locale).tokenSeparator;
+          const connective = separator +
+            (localizeAdviceRelation(AdviceRelation.Before, locale, "temporal") ?? AdviceRelation.Before) + separator;
+          if (actionBeforePrimary && prePrevious?.actionIndex === index &&
+              (prePrevious.completeAction || representedActions?.has(index))) {
+            preview.result.preFlowsIntoAdministration = true;
+            preview.result.preAdministrationSeparator = connective;
+          } else if (!actionBeforePrimary && firstPost?.actionIndex === index &&
+              (firstPost.completeAction || representedActions?.has(index))) {
+            preview.result.postFlowsFromAdministration = true;
+            preview.result.postAdministrationSeparator = connective;
+          }
         }
       }
     } else preview.result.whole = output || undefined;
