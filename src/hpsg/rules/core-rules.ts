@@ -4,7 +4,7 @@ import { mealPatternValues, mealPatternSign } from "../meal-pattern";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
-import { selectedActionValenceAt } from "../procedural-context";
+import { prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
 import { intrinsicActionDirective } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import lexicalClasses from "../lexical-classes.json";
@@ -420,85 +420,104 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     const productNominal = !joined && start > 0 ? tokensAvailable(context, start - 1, 2) : undefined;
     const productPrefix = productNominal && normalizeTokenLower(productNominal[0]);
     if (productPrefix && !isPunctuation(productPrefix) && productRouteHint(productPrefix + " " + verb)) return [];
-    const actionValence = directive ?? selectedActionValenceAt(context, first.sourceStart, token.sourceEnd);
-    // Dose capability leaves a procedure provisional. Its actual selected
-    // Amount binding can promote the method when the daughters compose.
-    const headClass = actionValence?.frame.polarity === AdvicePolarity.Negate ||
-      methodDefinition.adviceClauseHead ||
-      methodDefinition.procedural && !methodDefinition.primaryAdministrationHead &&
-        !actionValence?.frame.args.some(argument => argument.role === AdviceArgumentRole.Site)
-      ? "procedure" : "administration";
-    const selectedAction = actionValence?.definition?.code === (actionHead?.definition.code ?? methodDefinition.code)
-      ? actionValence.frame : undefined;
-    const referenceArgument = selectedAction && !selectedAction.args.some(argument =>
-      argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Amount ||
-      argument.quantity && !(argument.relation === AdviceRelation.With &&
-        (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material)))
-      ? selectedAction.args.find(argument => !argument.relation &&
-          (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
-          (argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
-            isMedicationDosageFormConcept(argument.conceptId))) : undefined;
-    const referenceUnit = referenceArgument && isMedicationDosageFormConcept(referenceArgument.conceptId)
-      ? normalizeUnit(referenceArgument.normalized ?? referenceArgument.text, context.options) : undefined;
-    const doseReference = selectedAction && referenceArgument &&
-      (!isMedicationDosageFormConcept(referenceArgument.conceptId) || referenceUnit)
-      ? { frame: selectedAction, argument: referenceArgument, unit: referenceUnit } : undefined;
-    const routeOverride = methodDefinition.methodRouteOverride;
-    const verbRouteHint = methodDefinition.verbRouteHint;
-    const route = routeOverride
-      ? { code: routeOverride, text: ROUTE_TEXT[routeOverride] }
-      : methodDefinition.suppressMethodRouteHint
-        ? undefined
-        : verbRouteHint
-          ? { code: verbRouteHint, text: ROUTE_TEXT[verbRouteHint] }
-          : getRouteMeaning(token);
-    const sign = lexicalSign({
-      type: "method-sign",
-      rule: "hpsg.lex.method",
-      tokens,
-      synsem: {
-        head: {
-          method: {
-            verb,
-            headClass,
-            doseReference,
-            lexicalHeadLength: completeHead && completeHead.length > 1 ? completeHead.length : undefined,
-            text: methodDefinition.display,
-            textElement: methodDefinition.i18n ? buildTranslationPrimitiveElement(methodDefinition.i18n) : undefined,
-            defaultRoute: methodDefinition.administrationMethod?.code === "738991002" ? RouteCode["Topical route"] : undefined,
-            usesSiteRoute: ["785900008", "782155003"].indexOf(methodDefinition.administrationMethod?.code ?? "") >= 0 ? true : undefined,
-            ...(methodDefinition.administrationDurationIntroducers?.length ? {
-              durationValence: {
-                administrationDurationIntroducers: methodDefinition.administrationDurationIntroducers,
-                administrationDurationUnitsByIntroducer: methodDefinition.administrationDurationUnitsByIntroducer
-              }
-            } : {}),
-            supportVerb: methodDefinition.supportVerb ? true : undefined,
-            applicationVerb: methodDefinition.applicationVerb ? true : undefined,
-            procedureHead: methodDefinition.procedural ? true : undefined,
-            coding: cloneMethodCoding(methodDefinition.administrationMethod)
-          },
-          route: route ? { code: route.code, text: route.text } : undefined
-        },
-        valence: selectedAction ? {
-          instructionActions: [selectedAction],
-          ...(methodDefinition.supportVerb && selectedAction.args.length && selectedAction.args.every(argument =>
+    const initialValence = directive ?? selectedActionValenceAt(context, first.sourceStart, token.sourceEnd);
+    const valences = [initialValence];
+    // A short known nominal may retain an unresolved coordinated tail. It is
+    // one lexical reading, not authority to hide a complete reading of this
+    // same intrinsic head whose actual Amount daughter has its own binding.
+    // Keep the original first slot and exact frames; composition still rejects
+    // an Amount from a competing reading instead of equating their origins.
+    if (!directive && initialValence &&
+        intrinsicActionDirective(initialValence.frame)?.unresolvedCoordinationTail) {
+      for (const candidate of prepareInstructionCandidates(context).actions) {
+        if (candidate === initialValence) continue;
+        const facts = intrinsicActionDirective(candidate.frame);
+        if (!facts || facts.unresolvedCoordinationTail ||
+            facts.head.start !== first.sourceStart || facts.head.end !== token.sourceEnd) continue;
+        valences.push(candidate);
+      }
+    }
+    const signs: HpsgSign[] = [];
+    for (const actionValence of valences) {
+      // Dose capability leaves a procedure provisional. Its actual selected
+      // Amount binding can promote the method when the daughters compose.
+      const headClass = actionValence?.frame.polarity === AdvicePolarity.Negate ||
+        methodDefinition.adviceClauseHead ||
+        methodDefinition.procedural && !methodDefinition.primaryAdministrationHead &&
+          !actionValence?.frame.args.some(argument => argument.role === AdviceArgumentRole.Site)
+        ? "procedure" : "administration";
+      const selectedAction = actionValence?.definition?.code === (actionHead?.definition.code ?? methodDefinition.code)
+        ? actionValence.frame : undefined;
+      const referenceArgument = selectedAction && !selectedAction.args.some(argument =>
+        argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Amount ||
+        argument.quantity && !(argument.relation === AdviceRelation.With &&
+          (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material)))
+        ? selectedAction.args.find(argument => !argument.relation &&
             (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
-            !argument.conceptId && !argument.coding?.code) ? { instructionSupports: [{
-            frame: selectedAction, sourceRange: rangeFromTokens(tokens)!
-          }] } : {})
-        } : {},
-        cont: { clauseKind: "administration" }
-      },
-      score: 10
-    });
-    const signs = [sign];
-    // A positive method can select its already bound direct nominal without
-    // acquiring the negative-only warning-list alternative. Keep Time and
-    // measured Amount as their own daughters; only this actual head and its
-    // adjacent complete nominal form the positive complement construction.
-    const nominalSign = directActionNominalSign(context, sign, actionValence, selectedAction);
-    if (nominalSign) signs.push(nominalSign);
+            (argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
+              isMedicationDosageFormConcept(argument.conceptId))) : undefined;
+      const referenceUnit = referenceArgument && isMedicationDosageFormConcept(referenceArgument.conceptId)
+        ? normalizeUnit(referenceArgument.normalized ?? referenceArgument.text, context.options) : undefined;
+      const doseReference = selectedAction && referenceArgument &&
+        (!isMedicationDosageFormConcept(referenceArgument.conceptId) || referenceUnit)
+        ? { frame: selectedAction, argument: referenceArgument, unit: referenceUnit } : undefined;
+      const routeOverride = methodDefinition.methodRouteOverride;
+      const verbRouteHint = methodDefinition.verbRouteHint;
+      const route = routeOverride
+        ? { code: routeOverride, text: ROUTE_TEXT[routeOverride] }
+        : methodDefinition.suppressMethodRouteHint
+          ? undefined
+          : verbRouteHint
+            ? { code: verbRouteHint, text: ROUTE_TEXT[verbRouteHint] }
+            : getRouteMeaning(token);
+      const sign = lexicalSign({
+        type: "method-sign",
+        rule: "hpsg.lex.method",
+        tokens,
+        synsem: {
+          head: {
+            method: {
+              verb,
+              headClass,
+              doseReference,
+              lexicalHeadLength: completeHead && completeHead.length > 1 ? completeHead.length : undefined,
+              text: methodDefinition.display,
+              textElement: methodDefinition.i18n ? buildTranslationPrimitiveElement(methodDefinition.i18n) : undefined,
+              defaultRoute: methodDefinition.administrationMethod?.code === "738991002" ? RouteCode["Topical route"] : undefined,
+              usesSiteRoute: ["785900008", "782155003"].indexOf(methodDefinition.administrationMethod?.code ?? "") >= 0 ? true : undefined,
+              ...(methodDefinition.administrationDurationIntroducers?.length ? {
+                durationValence: {
+                  administrationDurationIntroducers: methodDefinition.administrationDurationIntroducers,
+                  administrationDurationUnitsByIntroducer: methodDefinition.administrationDurationUnitsByIntroducer
+                }
+              } : {}),
+              supportVerb: methodDefinition.supportVerb ? true : undefined,
+              applicationVerb: methodDefinition.applicationVerb ? true : undefined,
+              procedureHead: methodDefinition.procedural ? true : undefined,
+              coding: cloneMethodCoding(methodDefinition.administrationMethod)
+            },
+            route: route ? { code: route.code, text: route.text } : undefined
+          },
+          valence: selectedAction ? {
+            instructionActions: [selectedAction],
+            ...(methodDefinition.supportVerb && selectedAction.args.length && selectedAction.args.every(argument =>
+              (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+              !argument.conceptId && !argument.coding?.code) ? { instructionSupports: [{
+              frame: selectedAction, sourceRange: rangeFromTokens(tokens)!
+            }] } : {})
+          } : {},
+          cont: { clauseKind: "administration" }
+        },
+        score: 10
+      });
+      signs.push(sign);
+      // A positive method can select its already bound direct nominal without
+      // acquiring the negative-only warning-list alternative. Keep Time and
+      // measured Amount as their own daughters; only this actual head and its
+      // adjacent complete nominal form the positive complement construction.
+      const nominalSign = directActionNominalSign(context, sign, actionValence, selectedAction);
+      if (nominalSign) signs.push(nominalSign);
+    }
     return signs;
   });
 }
