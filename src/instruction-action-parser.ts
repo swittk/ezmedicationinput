@@ -5696,6 +5696,17 @@ export function instructionActionLexicalCandidates(
         break;
       }
       const nextHead = heads[index];
+      // An Until result can select a finite ability predicate. Its actual
+      // prefixed head lacks an independent directive boundary; internal bare
+      // aliases keep the same argument extent and remain separate chart heads.
+      const resultHead = activityRelationStart !== undefined &&
+          actionArgumentRelation(key(parts[activityRelationStart])) === AdviceRelation.Until
+        ? heads[activityRelationStart + 1] : undefined;
+      const governedAbility = resultHead?.prefix &&
+          (resultHead.prefix.modality === AdviceModality.Can ||
+           resultHead.prefix.modality === AdviceModality.Could) &&
+          nextHead?.actionStart === resultHead.actionStart &&
+          actionDirectiveLicenseAt(parts, resultHead.actionStart) === false;
       // A temporal valence can select a coordinated nominal whose member also
       // has an imperative spelling. Only complete typed daughters grant it.
       const nominalMembers = nextHead && definition.argumentParser === "duration-activity" &&
@@ -5707,7 +5718,7 @@ export function instructionActionLexicalCandidates(
         ? coordinatedTypedArgumentFromParts(parts, activityRelationStart! + 1, end,
             sourceText, options, nominalMembers) : undefined;
       // A governed nominal keeps its extent; independent heads remain in the chart.
-      if (nextHead && nextHead.actionStart > actionStart &&
+      if (nextHead && nextHead.actionStart > actionStart && !governedAbility &&
           governedList?.role !== AdviceArgumentRole.Substance &&
           !actionCandidateIsNominalComplement(parts, index, definition, options, argumentStart)) {
         // The same head may select a complete governed MIX nominal containing
