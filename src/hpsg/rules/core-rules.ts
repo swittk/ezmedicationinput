@@ -2147,7 +2147,9 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const compactList = COMPACT_LIST_SEPARATORS.has(lower);
     const boundaryPunctuation = INSTRUCTION_LEADING_SEPARATORS.has(token.original) ||
       HARD_SEGMENT_BOUNDARY_TOKENS.has(lower);
-    if (!CONNECTORS.has(lower) && !isPunctuation(lower) && !eventRelation && !compactList && !boundaryPunctuation) {
+    // Declared Action conjunction aliases use the same native connector owner.
+    if (!CONNECTORS.has(lower) && !ACTION_COORDINATION_CONNECTORS.has(lower) &&
+        !isPunctuation(lower) && !eventRelation && !compactList && !boundaryPunctuation) {
       return [];
     }
     const following = boundaryPunctuation
