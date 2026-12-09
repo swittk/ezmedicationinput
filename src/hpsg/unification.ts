@@ -6,7 +6,7 @@ import { completeDirectiveArguments, actionDirectiveDaughters, mergeInstructionD
 import { selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { completeSelectedAdministrationNominal, selectedActionAttachment, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { completeSelectedAdministrationNominal, selectedActionAttachment, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -2465,8 +2465,8 @@ function applySelectedWithholdingUpdate(
   actions: HpsgSynsem["valence"]["instructionActions"];
   instructions: HpsgSynsem["valence"]["instructions"];
 } {
-  const actions = instructionActions?.map(action => selectedWithholding.find(frame =>
-    selectedActionOrigin(frame) === selectedActionOrigin(action)) ?? action);
+  const selectedOccurrences = selectedActionOccurrences(selectedWithholding);
+  const actions = instructionActions?.map(action => selectedOccurrences.current(action) ?? action);
   let instructions = rows;
   let selectedRows: typeof rows;
   if (rows) for (let index = 0; index < rows.length; index++) {
@@ -2475,17 +2475,27 @@ function applySelectedWithholdingUpdate(
     let frames: AdviceFrame[] | undefined;
     for (let position = 0; position < row.frames.length; position++) {
       const original = row.frames[position];
-      const selected = selectedWithholding.find(frame =>
-        selectedActionOrigin(frame) === selectedActionOrigin(original));
+      const selected = selectedOccurrences.current(original);
       if (selected && selected !== original) (frames ??= row.frames.slice())[position] = selected;
     }
-    if (frames) (selectedRows ??= rows.slice())[index] = { ...row, frames };
+    const currentFrames = frames ?? row.frames;
+    // The selected constructor, not a repeated text search, owns this row's
+    // complete occurrence. Retain independent translations, coding and evidence.
+    const completeSelectedRow = row.frames.length === 1 && row.evidence === undefined &&
+      !row.coding && !row.i18n && selectedOccurrences.current(row.frames[0]) === currentFrames[0] &&
+      row.text === row.frames[0].sourceText && row.text === currentFrames[0].sourceText;
+    if (frames || completeSelectedRow) (selectedRows ??= rows.slice())[index] = {
+      ...row, frames: currentFrames,
+      ...(completeSelectedRow ? { evidence: [{
+        rule: "hpsg.cx.medication-withholding", lexicalCategory: "instruction",
+        spans: [{ ...currentFrames[0].span, text: currentFrames[0].sourceText }]
+      }] } : {})
+    };
   }
   if (selectedRows) instructions = selectedRows;
   for (const frame of selectedWithholding) {
-    const origin = selectedActionOrigin(frame);
     if (!instructions?.some(instruction => instruction.frames?.some(selected =>
-        selectedActionOrigin(selected) === origin))) {
+        selectedOccurrences.current(selected) === frame))) {
       instructions = mergeInstructions(instructions, [{
         text: frame.sourceText, frames: [frame], attachment: "independent",
         evidence: [{ rule: "hpsg.cx.medication-withholding", lexicalCategory: "instruction",
