@@ -2072,6 +2072,22 @@ function overBelongsToTypedClinicalQuantity(context: HpsgClauseContext, position
   return false;
 }
 
+// Index only declared multi-token connector forms. This is lexical schema data;
+// no source occurrence or previously computed semantic result is retained.
+const COORDINATION_PHRASES_BY_FIRST = new Map<string, Array<{
+  parts: string[]; coordination: "conjunction" | "disjunction";
+}>>();
+for (const surface of ACTION_COORDINATION_CONNECTORS) {
+  const parts = surface.split(/\s+/u);
+  if (parts.length < 2) continue;
+  const coordination = coordinationConnectorKind(surface);
+  if (coordination === "unknown") continue;
+  const entries = COORDINATION_PHRASES_BY_FIRST.get(parts[0]);
+  const entry = { parts, coordination };
+  if (entries) entries.push(entry);
+  else COORDINATION_PHRASES_BY_FIRST.set(parts[0], [entry]);
+}
+
 export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   const eventPhraseRule = eventTimingPhraseRule();
   const siteRule = siteLexicalRule();
@@ -2147,11 +2163,22 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const compactList = COMPACT_LIST_SEPARATORS.has(lower);
     const boundaryPunctuation = INSTRUCTION_LEADING_SEPARATORS.has(token.original) ||
       HARD_SEGMENT_BOUNDARY_TOKENS.has(lower);
-    // Declared Action conjunction aliases use the same native connector owner.
-    if (!CONNECTORS.has(lower) && !ACTION_COORDINATION_CONNECTORS.has(lower) &&
-        !isPunctuation(lower) && !eventRelation && !compactList && !boundaryPunctuation) {
-      return [];
+    // The actual canonical tokens, including provider-produced aliases, must
+    // cover the entire declared connector. Keep the existing shorter reading.
+    const phraseStart = token.original === "," ? start + 1 : start;
+    const phraseFirst = quantityTokenAvailable(context, phraseStart)
+      ? normalizeTokenLower(context.tokens[phraseStart]) : undefined;
+    const phraseEntries = phraseFirst && COORDINATION_PHRASES_BY_FIRST.get(phraseFirst);
+    const phrases: Array<{ tokens: Token[]; coordination: "conjunction" | "disjunction" }> = [];
+    if (phraseEntries) for (const entry of phraseEntries) {
+      const members = tokensAvailable(context, phraseStart, entry.parts.length);
+      if (!members || members.some((member, offset) => normalizeTokenLower(member) !== entry.parts[offset])) continue;
+      phrases.push({ tokens: phraseStart === start ? members : [token, ...members],
+        coordination: entry.coordination });
     }
+    const ordinary = CONNECTORS.has(lower) || ACTION_COORDINATION_CONNECTORS.has(lower) ||
+      isPunctuation(lower) || eventRelation || compactList || boundaryPunctuation;
+    if (!ordinary && !phrases.length) return [];
     const following = boundaryPunctuation
       ? (quantityTokenAvailable(context, start + 1) ? context.tokens[start + 1] : undefined)
       : undefined;
@@ -2185,14 +2212,20 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (relation) synsem.cont.instructionRelationMarkers = [{ kind: relation,
       sourceRange: { start: token.sourceStart, end: tokens[tokens.length - 1].sourceEnd },
       ...(punctuation && !sequence ? { implicit: true as const } : {}) }];
-    return [
-      lexicalSign({
-        type: "connector-sign",
-        rule: "hpsg.lex.connector",
-        tokens,
-        synsem,
-        score: 0
-      })
-    ];
+    const signs = ordinary ? [lexicalSign({
+      type: "connector-sign",
+      rule: "hpsg.lex.connector",
+      tokens,
+      synsem,
+      score: 0
+    })] : [];
+    for (const phrase of phrases) {
+      const selected = emptySynsem();
+      selected.cont.coordinationMarker = { coordination: phrase.coordination,
+        sourceRange: { start: token.sourceStart, end: phrase.tokens[phrase.tokens.length - 1].sourceEnd } };
+      signs.push(lexicalSign({ type: "connector-sign", rule: "hpsg.lex.connector",
+        tokens: phrase.tokens, synsem: selected, score: 0 }));
+    }
+    return signs;
   });
 }
