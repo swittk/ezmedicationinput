@@ -2451,6 +2451,78 @@ function selectedClockTargetDomains(
     { ...schedule, timeOfDay: target.timeOfDay }) ? [selected] : fallback;
 }
 
+/** A target may distinguish an Event occurrence from an independently
+ * coordinated Clock. A clock qualifying that same Event supplies no such
+ * conjunction proof and must remain coupled. All positions keep their actual
+ * selected owner and the existing Amount/allowance construction below. */
+function coordinatedEventClockPositions(
+  item: HpsgUtteranceMember, targets: readonly SelectedCalendarTarget[]
+): HpsgScheduleFeature[] | undefined {
+  const { schedule, dose } = item.synsem.head, temporal = item.synsem.valence.temporal;
+  if (!schedule?.when?.length || !schedule.timeOfDay?.length || !temporal?.coordinationRanges?.length ||
+      schedule.eventAlternatives?.length || schedule.activityTiming?.length || schedule.clockWindow ||
+      schedule.eventWindow || schedule.offset !== undefined || schedule.offsetMin !== undefined ||
+      schedule.offsetMax !== undefined) return undefined;
+  const occurrences = selectedActionOccurrences(item.synsem.valence.instructionActions ?? []);
+  const binding = dose?.actionBinding;
+  const owner = binding && occurrences.current(binding.administration ?? binding.frame);
+  if (!owner) return undefined;
+  const eventSources: TextRange[] = [], clockSources: TextRange[] = [];
+  for (const when of schedule.when) {
+    let source: TextRange | undefined;
+    for (const anchor of temporal.eventAnchors ?? []) {
+      if (anchor.event !== when) continue;
+      for (const event of item.synsem.cont.eventSelections ?? []) {
+        if (event.representation !== "schedule" || !event.owner ||
+            occurrences.current(event.owner) !== owner || event.administration !== anchor.administration ||
+            !event.timing?.anchors?.some(value => value.event === when && value.sourceRange === anchor.sourceRange))
+          continue;
+        if (source && source !== anchor.sourceRange) return undefined;
+        source = anchor.sourceRange;
+      }
+    }
+    if (!source) return undefined;
+    eventSources.push(source);
+  }
+  for (const clock of schedule.timeOfDay) {
+    let source: TextRange | undefined;
+    for (const daughter of temporal.clocks ?? []) {
+      if (daughter.selectedScope !== "administration" || !daughter.owner ||
+          occurrences.current(daughter.owner) !== owner || daughter.values.indexOf(clock) < 0 ||
+          !daughter.arguments?.some(argument => argument.role === AdviceArgumentRole.Time &&
+            argument.normalized === clock)) continue;
+      if (source && source !== daughter.sourceRange) return undefined;
+      source = daughter.sourceRange;
+    }
+    if (!source) return undefined;
+    clockSources.push(source);
+  }
+  for (const event of eventSources) for (const clock of clockSources) {
+    let separated = false;
+    for (const coordinator of temporal.coordinationRanges) {
+      if (event.end <= coordinator.start && coordinator.end <= clock.start ||
+          clock.end <= coordinator.start && coordinator.end <= event.start) { separated = true; break; }
+    }
+    if (!separated) return undefined;
+  }
+  const { when, timeOfDay, ...shared } = schedule;
+  const candidates: HpsgScheduleFeature[] = [];
+  for (const event of when) candidates.push({ ...shared, when: [event] });
+  for (const clock of timeOfDay) candidates.push({ ...shared, timeOfDay: [clock] });
+  const positions: HpsgScheduleFeature[] = [], matches: boolean[][] = [];
+  for (const candidate of candidates) {
+    const matching = targets.map(target => eventCalendarTargetMatches(target, item, false, undefined, candidate));
+    const index = matches.findIndex(values => values.every((value, position) => value === matching[position]));
+    if (index < 0) { positions.push(candidate); matches.push(matching); }
+    else {
+      const prior = positions[index];
+      if (candidate.when) prior.when = [...prior.when ?? [], ...candidate.when];
+      if (candidate.timeOfDay) prior.timeOfDay = [...prior.timeOfDay ?? [], ...candidate.timeOfDay];
+    }
+  }
+  return positions.length > 1 ? positions : undefined;
+}
+
 /** Partition selected Time daughters; the existing helper retains their allowance. */
 function refineEventCalendarMembers(
   value: HpsgUtterance, context: HpsgClauseContext, targets?: readonly SelectedCalendarTarget[], adjustment?: HpsgUtteranceMember
@@ -2489,7 +2561,8 @@ function refineEventCalendarMembers(
       else clockSchedules[prior].timeOfDay!.push(clock);
     }
     const splitClocks = clockSchedules.length > 1;
-    if (projections || split || splitClocks) {
+    const mixedPositions = targets && coordinatedEventClockPositions(item, targets);
+    if (projections || split || splitClocks || mixedPositions) {
       changed = true;
       const groupId = event ? "event-choice-" + event.source.start + "-" + event.source.end : undefined;
       for (const projection of projections ?? [{ schedule: schedule!, alternativeIndex: undefined }]) {
@@ -2500,8 +2573,8 @@ function refineEventCalendarMembers(
           schedule: current } }, undefined, item.phase, choice);
         const anchors = targets?.some(target => target.when?.length) && (current.when?.length ?? 0) > 1
           ? current.when : undefined;
-        const positions = anchors ? anchors.map(when => ({ ...current, when: [when] }))
-          : splitClocks ? clockSchedules!.map(clock => ({ ...current, timeOfDay: clock.timeOfDay })) : [current];
+        const positions = mixedPositions ?? (anchors ? anchors.map(when => ({ ...current, when: [when] }))
+          : splitClocks ? clockSchedules!.map(clock => ({ ...current, timeOfDay: clock.timeOfDay })) : [current]);
         const allowance = positions.length > 1 && sharedAllowance(parent, item.administrationGroup ??
           "administration-" + item.sourceRange.start + "-" + item.sourceRange.end, true, parent.allowance);
         let firstPosition = true;

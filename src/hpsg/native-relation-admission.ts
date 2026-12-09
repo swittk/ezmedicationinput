@@ -97,7 +97,7 @@ type CompleteCoordinationFields = AssertNoMissingFields<
 >;
 type CompleteTemporalFields = AssertNoMissingFields<
   Exclude<keyof HpsgTemporalValence,
-    "constraints" | "clocks" | "weeklySelectorFrequency" | "independentFrequency" | "dailyFrequencyDefault" | "independentCadence" | "countCadences" |
+    "constraints" | "clocks" | "weeklySelectorFrequency" | "independentFrequency" | "dailyFrequencyDefault" | "independentCadence" | "countCadences" | "coordinationRanges" |
     "eventAnchors" | "dayOnset" | "durations" | "doseRanges" | "recurrenceRanges" |
     "continuingOnset" | "singleDayOnset" | "independentPhaseOrigin">
 >;
@@ -306,6 +306,7 @@ const K_CONSTRAINTS = hashKey("constraints"), K_CLOCKS = hashKey("clocks");
 const K_WEEKLY_FREQ = hashKey("weeklySelectorFrequency"), K_INDEP_FREQ = hashKey("independentFrequency");
 const K_DAILY_FREQ_DEFAULT = hashKey("dailyFrequencyDefault"), K_INDEP_CADENCE = hashKey("independentCadence");
 const K_COUNT_CAD = hashKey("countCadences"), K_EVENT_ANCHORS = hashKey("eventAnchors");
+const K_TEMPORAL_COORD = hashKey("coordinationRanges");
 const K_DAY_ONSET = hashKey("dayOnset"), K_DURATIONS = hashKey("durations"), K_DOSE_RANGES = hashKey("doseRanges");
 const K_REC_RANGES = hashKey("recurrenceRanges"), K_CONT_ONSET = hashKey("continuingOnset");
 const K_SINGLE_ONSET = hashKey("singleDayOnset"), K_INDEP_PHASE = hashKey("independentPhaseOrigin");
@@ -988,6 +989,7 @@ function equalTemporalValence(a: HpsgTemporalValence | undefined, b: HpsgTempora
       a.singleDayOnset !== b.singleDayOnset ||
       a.independentPhaseOrigin !== b.independentPhaseOrigin) return false;
   if (!equalRangeList(a.countCadences, b.countCadences) ||
+      !equalRangeList(a.coordinationRanges, b.coordinationRanges) ||
       !equalRangeList(a.doseRanges, b.doseRanges) ||
       !equalRangeList(a.recurrenceRanges, b.recurrenceRanges)) return false;
   if (a.dayOnset !== b.dayOnset &&
@@ -2026,6 +2028,7 @@ export class NativeRelationAdmissionHash {
     if (t.dailyFrequencyDefault !== undefined) { hash = (hash + Math.imul(K_DAILY_FREQ_DEFAULT ^ hashBool(t.dailyFrequencyDefault), 0x01000193)) >>> 0; count++; }
     if (t.independentCadence !== undefined) { hash = (hash + Math.imul(K_INDEP_CADENCE ^ hashBool(t.independentCadence), 0x01000193)) >>> 0; count++; }
     if (t.countCadences !== undefined) { hash = (hash + Math.imul(K_COUNT_CAD ^ hashRangeList(t.countCadences), 0x01000193)) >>> 0; count++; }
+    if (t.coordinationRanges !== undefined) { hash = (hash + Math.imul(K_TEMPORAL_COORD ^ hashRangeList(t.coordinationRanges), 0x01000193)) >>> 0; count++; }
     if (t.eventAnchors !== undefined) { hash = (hash + Math.imul(K_EVENT_ANCHORS ^ this.hashEventAnchorList(t.eventAnchors), 0x01000193)) >>> 0; count++; }
     if (t.dayOnset !== undefined) {
       let dh = (0x6a09e667 + Math.imul(K_SOURCE_RANGE ^ hashRange(t.dayOnset.sourceRange), 0x01000193)) >>> 0;

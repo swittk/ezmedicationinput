@@ -369,7 +369,8 @@ function instructionRelationsFeature(
 
 function hasTemporalDaughters(synsem: HpsgSynsem): boolean {
   const temporal = synsem.valence.temporal;
-  return Boolean(temporal?.constraints?.length || temporal?.clocks?.length || temporal?.eventAnchors?.length || temporal?.countCadences?.length);
+  return Boolean(temporal?.constraints?.length || temporal?.clocks?.length || temporal?.eventAnchors?.length ||
+    temporal?.countCadences?.length || temporal?.coordinationRanges?.length);
 }
 
 function temporalSourceDaughtersFeature(
@@ -402,6 +403,9 @@ function temporalDaughtersFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     ...(temporal.eventAnchors?.length ? { EVENTS: temporalSourceDaughtersFeature(temporal.eventAnchors) } : {}),
     ...(temporal.countCadences?.length ? { COUNT_CADENCES: temporalSourceDaughtersFeature(
       temporal.countCadences.map(sourceRange => ({ sourceRange, value: true }))
+    ) } : {}),
+    ...(temporal.coordinationRanges?.length ? { COORDINATIONS: temporalSourceDaughtersFeature(
+      temporal.coordinationRanges.map(sourceRange => ({ sourceRange, value: "conjunction" }))
     ) } : {})
   });
 }
@@ -662,7 +666,8 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
     instructionSupports: undefined, instructionManners: undefined, instructionReferences: undefined,
     relativeInterval: undefined,
     temporal: synsem.valence.temporal ? Object.assign({}, synsem.valence.temporal, {
-      constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined
+      constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined,
+      coordinationRanges: undefined
     }) : undefined,
     site: synsem.valence.site ? Object.assign({}, synsem.valence.site, { actionOwner: undefined, nominalRange: undefined }) : undefined
   });

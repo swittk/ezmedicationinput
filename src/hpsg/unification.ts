@@ -699,6 +699,7 @@ function mergeTemporalValence(
     durations: appendUniqueStructured(left.durations, right.durations),
     doseRanges: appendSourceRanges(left.doseRanges, right.doseRanges),
     recurrenceRanges: appendSourceRanges(left.recurrenceRanges, right.recurrenceRanges),
+    coordinationRanges: appendSourceRanges(left.coordinationRanges, right.coordinationRanges),
     continuingOnset: left.continuingOnset ?? right.continuingOnset,
     singleDayOnset: left.singleDayOnset ?? right.singleDayOnset,
     independentPhaseOrigin: left.independentPhaseOrigin ?? right.independentPhaseOrigin,
@@ -733,7 +734,7 @@ function closesSelectedTemporalCoordination(
   marker: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>,
   clocks: NonNullable<HpsgSynsem["valence"]["temporal"]>["clocks"],
   events: NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"],
-  eventSelections: HpsgSynsem["valence"]["eventSelections"],
+  eventSelections: HpsgSynsem["cont"]["eventSelections"],
   actions: HpsgSynsem["valence"]["instructionActions"]
 ): boolean {
   const range = marker.sourceRange, a = left.valence.temporal, b = right.valence.temporal;
@@ -2829,6 +2830,7 @@ interface UnifiedAdjunctState {
   instructions: HpsgSynsem["valence"]["instructions"];
   coordinationMarker: HpsgSynsem["cont"]["coordinationMarker"];
   closedTemporalDelimiter: TextRange | undefined;
+  closedTemporalCoordination: TextRange | undefined;
   siteRelativeMarker: HpsgSynsem["cont"]["siteRelativeMarker"];
   sitePredicate: HpsgSynsem["cont"]["sitePredicate"];
   siteRestriction: HpsgSynsem["cont"]["siteRestriction"];
@@ -2887,9 +2889,12 @@ function unifyClinicalAdjunctsAndCoordination(
   );
   if (coordinationMarker === undefined &&
       left.cont.coordinationMarker && right.cont.coordinationMarker) return undefined;
+  let closedTemporalCoordination: TextRange | undefined;
   if (coordinationMarker && closesSelectedTemporalCoordination(
-      left, right, coordinationMarker, clocks, eventAnchors, eventSelections, instructionActions))
+      left, right, coordinationMarker, clocks, eventAnchors, eventSelections, instructionActions)) {
+    closedTemporalCoordination = coordinationMarker.sourceRange;
     coordinationMarker = undefined;
+  }
   let closedTemporalDelimiter: TextRange | undefined;
   if (coordinationMarker && closesInstructionEventCoordination(left, right, coordinationMarker, eventSelections)) {
     if (coordinationMarker.implicit) closedTemporalDelimiter = coordinationMarker.sourceRange;
@@ -2964,7 +2969,7 @@ function unifyClinicalAdjunctsAndCoordination(
   }
   return {
     prn, regimenAdjustment, condition, clinicalAdjunct, schedule, instructionActions, instructions,
-    coordinationMarker, closedTemporalDelimiter, siteRelativeMarker, sitePredicate, siteRestriction,
+    coordinationMarker, closedTemporalDelimiter, closedTemporalCoordination, siteRelativeMarker, sitePredicate, siteRestriction,
     instructionSupports: supports?.supports?.length ? supports.supports : undefined
   };
 }
@@ -2991,6 +2996,8 @@ function buildUnifiedSynsem(
   adjunct: UnifiedAdjunctState | undefined
 ): HpsgSynsem {
   const prn = adjunct?.prn;
+  if (adjunct?.closedTemporalCoordination && temporal) temporal = { ...temporal,
+    coordinationRanges: appendSourceRanges(temporal.coordinationRanges, [adjunct.closedTemporalCoordination]) };
   const instructionSupports = adjunct?.instructionSupports;
   const instructionDirectives = mergeInstructionDirectives(left.valence.instructionDirectives, right.valence.instructionDirectives);
   const instructionCoordinations = mergeInstructionCoordinations(left.valence.instructionCoordinations, right.valence.instructionCoordinations);

@@ -571,7 +571,8 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     CONSTRAINTS: { valueType: "temporal-source-list" },
     CLOCKS: { valueType: "clock-daughter-list" },
     EVENTS: { valueType: "temporal-source-list" },
-    COUNT_CADENCES: { valueType: "temporal-source-list" }
+    COUNT_CADENCES: { valueType: "temporal-source-list" },
+    COORDINATIONS: { valueType: "temporal-source-list" }
   } },
   { name: "temporal-source-list", parents: ["top"] },
   { name: "temporal-source-list-end", parents: ["temporal-source-list"] },
