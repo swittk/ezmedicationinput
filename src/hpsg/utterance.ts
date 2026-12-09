@@ -15,7 +15,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeDisjunction, temporalArgument } from "./action-directives";
 import { selectClockDaughters, selectEventDaughters, selectedMethodScopePair } from "./action-scope";
 import { hasRecurringSchedule } from "./schedule-recurrence";
@@ -2947,7 +2947,8 @@ function fuseUnmeasuredProcedureMembers(
         !a.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(owner))) ||
       selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
       action.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
-        argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration) ||
+        argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration &&
+        argument !== selectedActionLocalDuration(action)) ||
       b.valence.instructionActions!.some(frame => frame !== action &&
         !a.valence.instructionActions?.some(previous => previous === frame))) return undefined;
   const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
