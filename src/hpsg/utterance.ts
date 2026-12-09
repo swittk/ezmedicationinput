@@ -2916,18 +2916,7 @@ function fuseUnmeasuredProcedureMembers(
   const selectedFirst = fronted ? memberSigns.get(scoped)! : first;
   const selectedSecond = fronted ? second : memberSigns.get(scoped)!;
   const marked = combineSigns(connector, selectedSecond, context.deps, "hpsg.cx.utterance.marked-procedural-conjunct");
-  let selected = marked && combineSigns(selectedFirst, marked, context.deps, "hpsg.cx.utterance.procedural-conjunct");
-  const marker = selected?.synsem.cont.coordinationMarker;
-  // The actual anonymous administration and complete procedure are the two
-  // selected conjuncts. There is no invented Action for the omitted head;
-  // this construction discharges only their own retained conjunction.
-  if (unheaded && !sequence && selected && marked && marker?.coordination === "conjunction" &&
-      (!marker.implicit || comma) && marker.sourceRange?.start === link.sourceRange.start &&
-      marker.sourceRange.end === link.sourceRange.end) {
-    selected = clauseMother(selectedFirst, marked, { ...selected.synsem,
-      cont: { ...selected.synsem.cont, coordinationMarker: undefined }
-    }, "hpsg.cx.utterance.anonymous-administration-procedure");
-  }
+  const selected = marked && combineSigns(selectedFirst, marked, context.deps, "hpsg.cx.utterance.procedural-conjunct");
   if (!selected || !closed(selected) || selected.synsem.head.dose !== dose ||
       selectedActionAttachment(action, selected.synsem.head.dose, selected.synsem.head.method) !== "procedure" ||
       !selected.synsem.valence.instructionActions?.some(frame =>

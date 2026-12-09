@@ -4279,6 +4279,56 @@ function hasUnownedProcedureSequenceEvent(eventRight: HpsgSynsem): boolean {
   return false;
 }
 
+/** A complete Site-only procedure and an actual omitted-head Amount are
+ * distinct selected conjuncts. The native mother closes their own marker;
+ * no synthetic administration Action or Method is required. */
+function completeAnonymousProcedureCoordination(
+  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem
+): HpsgSynsem {
+  const marker = synsem.cont.coordinationMarker, boundary = marker?.sourceRange;
+  if (!boundary || marker!.coordination !== "conjunction" ||
+      Boolean(left.synsem.head.dose) === Boolean(right.synsem.head.dose)) return synsem;
+  const administration = left.synsem.head.dose ? left : right;
+  const procedure = administration === left ? right : left;
+  const a = administration.synsem, b = procedure.synsem, dose = a.head.dose!;
+  const ranges = a.valence.temporal?.doseRanges;
+  const frame = b.valence.instructionActions?.length === 1 ? b.valence.instructionActions[0] : undefined;
+  const site = frame?.args.length === 1 ? frame.args[0] : undefined;
+  if (dose.defaulted || dose.attachmentClass === "procedure" || dose.actionBinding ||
+      a.head.method || a.valence.instructionActions?.length || a.valence.instructionDirectives?.length ||
+      ranges?.length !== 1 || !frame || frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frame.force !== AdviceForce.Sequence || frame.predicate.semanticClass !== "cleanse" ||
+      site?.role !== AdviceArgumentRole.Site || !site.span || !(site.coding?.code || site.conceptId) ||
+      b.head.method && !b.head.method.procedureHead ||
+      b.head.schedule || b.valence.temporal || b.valence.prn || b.cont.guard || b.cont.condition ||
+      b.cont.clinicalAdjunct || b.cont.scopedAdministrations?.length ||
+      b.valence.instructionDirectives?.some(directive =>
+        selectedActionOrigin(directive.frame) !== selectedActionOrigin(frame)) ||
+      synsem.head.dose !== dose ||
+      selectedActionAttachment(frame, synsem.head.dose, synsem.head.method) !== "procedure") return synsem;
+  const amount = ranges[0], before = procedure.span.end <= administration.span.start;
+  if (before
+    ? frame.span.end > boundary.start || boundary.end > amount.start
+    : amount.end > boundary.start || boundary.end > frame.span.start) return synsem;
+  // The complete selected Action owns every procedural token except this
+  // same connector. Unknown trailing operands cannot acquire this closure.
+  if (!procedure.tokens.length || procedure.consumedTokenIndices.length !== procedure.span.end - procedure.span.start ||
+      procedure.tokens.some(token => !(frame.span.start <= token.sourceStart && token.sourceEnd <= frame.span.end ||
+        boundary.start <= token.sourceStart && token.sourceEnd <= boundary.end)) ||
+      !synsem.valence.instructionActions?.some(current =>
+        selectedActionOrigin(current) === selectedActionOrigin(frame) &&
+        frame.args.every(argument => current.args.indexOf(argument) >= 0))) return synsem;
+  if (marker!.implicit && !synsem.cont.instructionRelations?.some(relation => {
+    const procedural = before ? relation.from : relation.to;
+    const measured = before ? relation.to : relation.from;
+    return relation.kind === AdviceRelation.Then && relation.implicit &&
+      relation.sourceRange.start === boundary.start && relation.sourceRange.end === boundary.end &&
+      procedural.action && selectedActionOrigin(procedural.action) === selectedActionOrigin(frame) &&
+      measured.administration && measured.sourceRange.start === amount.start && measured.sourceRange.end === amount.end;
+  })) return synsem;
+  return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
+}
+
 function blockedByPostfixGuardReference(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem): boolean {
   const administrationBinding = synsem.head.dose?.actionBinding;
   const administration = administrationBinding?.administration ?? administrationBinding?.frame;
@@ -4724,6 +4774,7 @@ function finalizeCombinedSynsem(
     if (!composedSynsem) return undefined;
     synsem = composedSynsem;
   }
+  synsem = completeAnonymousProcedureCoordination(left, right, synsem);
   if (left.synsem.cont.administrationTechnique || right.synsem.cont.administrationTechnique ||
       (relationView?.relationSlots ?? synsem.cont.instructionRelations?.length) ||
       synsem.valence.instructionCoordinations?.length) {
