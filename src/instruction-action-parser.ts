@@ -39,6 +39,7 @@ import {
   doseNumberValue,
   doseUnitIndexAfter,
   parseClockToken,
+  nextDayOnsetAt,
   isPunctuation,
   plainClinicalNumberAt
 } from "./hpsg/rule-context";
@@ -581,7 +582,12 @@ function clockArgumentFromParts(
   // The same registered suffix still owns that immediately adjacent token.
   const clock = parseClockAt(parts, start, Math.min(parts.length, originalEnd + 1));
   const clockEnd = clock ? start + clock.tokens.length : start;
-  if (clock && (clockEnd === endExclusive ||
+  // A complete registered NEXT day/daypart qualifies this Clock. Its own
+  // native onset daughter retains the day relation; the selected Action must
+  // still own the qualified Clock as Time, including in a coordinated list.
+  const nextDay = clock && clockEnd < endExclusive
+    ? nextDayOnsetAt(parts, clockEnd, endExclusive) : undefined;
+  if (clock && (clockEnd === endExclusive || nextDay?.tokenEnd === endExclusive ||
       clockEnd === endExclusive + 1 && /^[.;!?]$/u.test(parts[endExclusive].original)))
     return clockTimeArgument(parts, start, originalEnd, input, clock.value);
   return undefined;
