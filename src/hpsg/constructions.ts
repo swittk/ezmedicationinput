@@ -1654,14 +1654,22 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       // actual directive prefix licenses it as a consequent head.
       if (directive || actionActivityForm(context.tokens, cursor,
           cursor + action.length, action.definition, context.options) !== "nonfinite") {
-        while (boundary > start + 1 && (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
-          ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[boundary - 1])) ||
-          coordinationConnectorKind(normalizeTokenLower(context.tokens[boundary - 1])) !== "unknown")) boundary--;
+        let punctuated = false, coordinated = false;
+        while (boundary > start + 1) {
+          const preceding = normalizeTokenLower(context.tokens[boundary - 1]);
+          const separator = LIST_SEPARATORS.has(preceding);
+          const connector = coordinationConnectorKind(preceding) !== "unknown";
+          if (!separator && !connector && !ACTION_SEQUENCE_MARKERS.has(preceding)) break;
+          punctuated ||= separator; coordinated ||= connector; boundary--;
+        }
         const end = context.tokens[boundary].sourceStart;
         ends.add(end);
-        // An overt affirmative imperative starts the consequent. Its complete
-        // action cannot also extend the preceding opaque predicate.
-        if (explicitConsequent) break;
+        // A declared imperative, or a bare finite Action after a complete
+        // punctuated coordinator, starts its own consequent. Keep the shorter
+        // predicate and independent Action daughters; do not turn that Action
+        // into an unknown Boolean state. Subject/modal and nonfinite readings
+        // retain their existing predicate authority.
+        if (explicitConsequent || punctuated && coordinated && consequent.start === cursor) break;
       }
     }
     if (cursor === context.limit - 1) ends.add(token.sourceEnd);

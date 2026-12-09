@@ -4251,7 +4251,7 @@ function scheduleRefinementSynsems(
   return { left: left.synsem, right: right.synsem, refined: false };
 }
 
-/** A terminal exception on a bare shared-negative member belongs to that
+/** A terminal condition on a bare shared-negative member belongs to that
  * actual directive domain. An independently authored directive remains local.
  * Walk selected endpoints, not equal origins or neighboring source strings. */
 function sharedDirectiveConditionSynsem(
@@ -4284,9 +4284,10 @@ function sharedDirectiveConditionSynsem(
   let result = combined;
   for (const scope of scopes) {
     const condition = scope.condition;
-    if (condition.relation !== AdviceRelation.Unless || condition.targetEnd > condition.sourceStart) continue;
+    if ((condition.relation !== AdviceRelation.If && condition.relation !== AdviceRelation.Unless) ||
+        condition.targetEnd > condition.sourceStart) continue;
     const antecedent = antecedents.find(value => !value.alternative &&
-      value.relation === AdviceRelation.Unless && value.predicate === condition.predicate &&
+      value.relation === condition.relation && value.predicate === condition.predicate &&
       value.sourceStart === condition.sourceStart && value.sourceEnd === condition.sourceEnd &&
       value.targetStart === condition.targetStart && value.targetEnd === condition.targetEnd);
     if (!antecedent) continue;
