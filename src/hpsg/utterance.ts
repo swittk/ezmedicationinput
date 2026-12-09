@@ -4310,7 +4310,8 @@ function join(
       successor = changedMember(successor, selected.right);
     }
   }
-  if (hasOpenActionDose(successor.synsem)) {
+  const calendarAmountEllipsis = hasOpenActionDose(successor.synsem);
+  if (calendarAmountEllipsis) {
     if (b.members.length !== 1 || b.links.length || b.adjuncts?.length) return undefined;
     const selected = closeCalendarAmountHead(successor, predecessor, connective, context);
     if (!selected) return undefined;
@@ -4402,7 +4403,9 @@ function join(
       if (leftMembers[index].phase !== predecessor.phase) continue;
       leftMembers[index] = shareSchedule(leftMembers[index], donor, COURSE, context, courseProof);
     }
-    if (!condition && sharedCadenceHead(predecessor, donor)) cadenceDonor = donorIndex;
+    // The selected calendar predicate already closes the preceding day domain;
+    // this newly bound Amount and its own Clock keep a later cadence local.
+    if (!condition && !calendarAmountEllipsis && sharedCadenceHead(predecessor, donor)) cadenceDonor = donorIndex;
     // Only the actual cadence daughter licenses this fronted shared scope.
     // A course origin before the Amount is not a fronted cadence.
     const headStart = predecessor.synsem.head.method?.sourceRange?.start ?? doseSource(memberSigns.get(predecessor)!)?.start;
