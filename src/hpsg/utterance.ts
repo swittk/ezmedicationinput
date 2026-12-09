@@ -2938,8 +2938,7 @@ function fuseUnmeasuredProcedureMembers(
     connector.tokens[0].kind === LexKind.Separator && connector.tokens[0].original === ",";
   // The selected Amount may be lexical here or already inherited by the
   // preceding native phase construction; both are the same typed recipient.
-  const unheaded = !binding && !a.head.method && !a.valence.instructionActions?.length &&
-    !a.valence.instructionDirectives?.length;
+  const unheaded = !binding && !a.head.method;
   if ((!sequence && (link.kind !== "coordination" || link.implicit && !comma || left.phase !== right.phase)) ||
       left.choice || right.choice || left.allowance || right.allowance ||
       !dose || dose.defaulted || dose.attachmentClass === "procedure" ||
@@ -2957,6 +2956,30 @@ function fuseUnmeasuredProcedureMembers(
       action.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
         argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration &&
         argument !== selectedActionLocalDuration(action))) return undefined;
+  const primaryProcedures = unheaded ? a.valence.instructionActions ?? [] : [];
+  // The anonymous recipient may already be the selected right daughter of a
+  // local procedure chain. Its actual Then endpoint owns this same Amount.
+  if (unheaded && (primaryProcedures.length || a.valence.instructionDirectives?.length)) {
+    if (!fronted || !sequence || !primaryProcedures.length ||
+        a.valence.instructionDirectives?.some(directive => primaryProcedures.indexOf(directive.frame) < 0))
+      return undefined;
+    for (let index = 0; index < primaryProcedures.length; index++) {
+      const frame = primaryProcedures[index], next = primaryProcedures[index + 1];
+      if (frame.force !== AdviceForce.Sequence || frame.polarity === AdvicePolarity.Negate || frame.modality ||
+          frame.predicate.semanticClass !== action.predicate.semanticClass ||
+          !frame.args.some(argument => argument.role === AdviceArgumentRole.Site) ||
+          frame.args.some(argument => argument.role === AdviceArgumentRole.Amount ||
+            argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Duration &&
+            argument !== selectedActionLocalDuration(frame)) ||
+          !a.cont.instructionRelations?.some(relation => relation.kind === AdviceRelation.Then &&
+            !relation.implicit && relation.from.action === frame &&
+            frame.span.end <= relation.sourceRange.start &&
+            (next ? relation.to.action === next && relation.sourceRange.end <= next.span.start
+              : ownsAdministrationAmount(memberSigns.get(primary)!, relation.to) &&
+                relation.sourceRange.end <= relation.to.sourceRange.start)))
+        return undefined;
+    }
+  }
   const localActions = b.valence.instructionActions!.filter(frame =>
     frame === action || !a.valence.instructionActions?.some(previous => previous === frame));
   // A complete selected procedure sequence already owns each local Site,
@@ -3007,7 +3030,7 @@ function fuseUnmeasuredProcedureMembers(
           constraint.value === b.head.schedule && constraint.selectedScope === "procedure" &&
           constraint.owner && selected.synsem.valence.instructionActions?.indexOf(constraint.owner) !== -1 &&
           constraint.argument && constraint.owner.args.indexOf(constraint.argument) >= 0)) ||
-      localActions.some(action =>
+      localActions.concat(primaryProcedures).some(action =>
         selectedActionAttachment(action, selected.synsem.head.dose, selected.synsem.head.method) !== "procedure" ||
         !selected.synsem.valence.instructionActions?.some(frame =>
           selectedActionOrigin(frame) === selectedActionOrigin(action) &&
@@ -3016,6 +3039,8 @@ function fuseUnmeasuredProcedureMembers(
         const endpoint = fronted ? relation.from.action : relation.to.action;
         return relation.kind === AdviceRelation.Then && Boolean(relation.implicit) === Boolean(comma) && endpoint &&
           selectedActionOrigin(endpoint) === selectedActionOrigin(sequenceEndpoint) &&
+          (!primaryProcedures.length || relation.to.action &&
+            selectedActionOrigin(relation.to.action) === selectedActionOrigin(primaryProcedures[0])) &&
           link.sourceRange.start <= relation.sourceRange.start && relation.sourceRange.end <= link.sourceRange.end;
       })) return undefined;
   const result: HpsgUtteranceMember = { ...primary, synsem: selected.synsem,
