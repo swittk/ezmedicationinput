@@ -2871,6 +2871,52 @@ function fuseSiteProcedureMembers(
   memberSigns.set(result, selected);
   return result;
 }
+/** A complete recurring procedure selects its own For-course as a local
+ * Time. The existing constraint retains the actual schedule value and current
+ * Action owner; those daughters cannot become the medication's recurrence. */
+function bindSelectedProcedureCourse(
+  sign: HpsgSign, action: AdviceFrame, context: HpsgClauseContext
+): HpsgSynsem | undefined {
+  const synsem = sign.synsem, schedule = synsem.head.schedule, temporal = synsem.valence.temporal;
+  const recurrences = temporal?.recurrenceRanges, durations = temporal?.durations;
+  if (!schedule || !temporal?.independentCadence || recurrences?.length !== 1 || durations?.length !== 1 ||
+      !schedule.frequency || !schedule.period || !schedule.periodUnit ||
+      schedule.duration === undefined || !schedule.durationUnit ||
+      durations[0].kind !== "duration" || durations[0].relation !== AdviceRelation.For ||
+      durations[0].selectedScope || durations[0].pairedRange || durations[0].followsCourse ||
+      durations[0].treatmentOrigin || synsem.cont.eventSelections?.length ||
+      Object.keys(schedule).some(key => schedule[key as keyof HpsgScheduleFeature] !== undefined &&
+        ["attachmentClass", "sourceRanges", "timingCode", "frequency", "period", "periodUnit",
+         "duration", "durationUnit"].indexOf(key) < 0) ||
+      Object.keys(temporal).some(key => temporal[key as keyof typeof temporal] !== undefined &&
+        ["recurrenceRanges", "durations", "independentFrequency", "independentCadence", "countCadences"].indexOf(key) < 0))
+    return undefined;
+  const recurrence = recurrences[0], duration = durations[0].sourceRange;
+  if (action.span.end > recurrence.start || recurrence.end > duration.start ||
+      duration.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      temporal.countCadences?.some(range => range.start !== recurrence.start || range.end !== recurrence.end) ||
+      schedule.sourceRanges?.length !== 2 ||
+      !schedule.sourceRanges.some(range => range.start === recurrence.start && range.end === recurrence.end) ||
+      !schedule.sourceRanges.some(range => range.start === duration.start && range.end === duration.end) ||
+      sign.tokens.some(token => token.sourceEnd > action.span.end &&
+        !(recurrence.start <= token.sourceStart && token.sourceEnd <= recurrence.end ||
+          duration.start <= token.sourceStart && token.sourceEnd <= duration.end)))
+    return undefined;
+  const span = { start: recurrence.start, end: duration.end };
+  const text = context.deps.sourceText?.(span.start, span.end);
+  const fullText = context.deps.sourceText?.(action.span.start, duration.end);
+  if (!text || !fullText) return undefined;
+  const argument: AdviceArgument = { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true };
+  const frame = preserveSelectedActionOrigin(action, { ...action, args: action.args.concat(argument),
+    span: { start: action.span.start, end: duration.end }, sourceText: fullText });
+  const selected = publishSelectedAdministrationAction(synsem, synsem.head.method, frame,
+    synsem.valence.instructionActions!.map(value => value === action ? frame : value));
+  return { ...selected, head: { ...selected.head, schedule: { ...schedule, attachmentClass: "procedure" } },
+    valence: { ...selected.valence, temporal: { constraints: [
+      { sourceRange: span, value: schedule, argument, owner: frame, selectedScope: "procedure" }
+    ] } } };
+}
+
 /** An actual untimed procedure belongs beside the selected dose. Its Site
  * and Action remain local across the authored conjunction or sequence. */
 function fuseUnmeasuredProcedureMembers(
@@ -2890,7 +2936,7 @@ function fuseUnmeasuredProcedureMembers(
       left.choice || right.choice || left.allowance || right.allowance ||
       !dose || dose.defaulted || dose.attachmentClass === "procedure" ||
       (!binding || !a.head.method) && !unheaded || !method?.procedureHead || method.doseReference ||
-      b.head.dose || b.head.schedule || b.valence.temporal ||
+      b.head.dose ||
       !unqualifiedRecipient(a) || !unqualifiedRecipient(b) || !site?.actionOwner) return undefined;
   const owner = binding && (binding.administration ?? binding.frame);
   const action = b.valence.instructionActions?.find(frame => selectedActionOwnsMethod(frame, method));
@@ -2907,12 +2953,17 @@ function fuseUnmeasuredProcedureMembers(
   const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       !closed(first) || !closed(second)) return undefined;
+  const localCourse = !fronted && sequence && (b.head.schedule || b.valence.temporal)
+    ? bindSelectedProcedureCourse(second, action, context) : undefined;
+  if ((b.head.schedule || b.valence.temporal) && !localCourse) return undefined;
+  const selectedProcedure = localCourse ?? b, selectedSite = selectedProcedure.valence.site!;
   // This construction selects the already complete local procedure. Its
-  // lexical Method and Site do not become an administration for the Amount.
-  const scoped = changedMember(procedure, { ...b,
-    head: { ...b.head, method: method.headClass === "procedure" ? method : { ...method, headClass: "procedure" },
+  // lexical Method, Site and locally bound course remain outside the Amount.
+  const scoped = changedMember(procedure, { ...selectedProcedure,
+    head: { ...selectedProcedure.head, method: method.headClass === "procedure" ? method : { ...method, headClass: "procedure" },
       route: b.head.route ? { ...b.head.route, attachmentClass: "procedure" } : undefined },
-    valence: { ...b.valence, site: site.attachmentClass === "procedure" ? site : { ...site, attachmentClass: "procedure" } } });
+    valence: { ...selectedProcedure.valence,
+      site: selectedSite.attachmentClass === "procedure" ? selectedSite : { ...selectedSite, attachmentClass: "procedure" } } });
   const selectedFirst = fronted ? memberSigns.get(scoped)! : first;
   const selectedSecond = fronted ? second : memberSigns.get(scoped)!;
   const marked = fronted
@@ -2922,6 +2973,11 @@ function fuseUnmeasuredProcedureMembers(
     ? combineSigns(marked, selectedSecond, context.deps, "hpsg.cx.utterance.procedural-conjunct")
     : combineSigns(selectedFirst, marked, context.deps, "hpsg.cx.utterance.procedural-conjunct"));
   if (!selected || !closed(selected) || selected.synsem.head.dose !== dose ||
+      localCourse && (!equalStructuredValues(selected.synsem.head.schedule, a.head.schedule) ||
+        !selected.synsem.valence.temporal?.constraints?.some(constraint =>
+          constraint.value === b.head.schedule && constraint.selectedScope === "procedure" &&
+          constraint.owner && selected.synsem.valence.instructionActions?.indexOf(constraint.owner) !== -1 &&
+          constraint.argument && constraint.owner.args.indexOf(constraint.argument) >= 0)) ||
       selectedActionAttachment(action, selected.synsem.head.dose, selected.synsem.head.method) !== "procedure" ||
       !selected.synsem.valence.instructionActions?.some(frame =>
         selectedActionOrigin(frame) === selectedActionOrigin(action) &&
