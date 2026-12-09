@@ -1,5 +1,5 @@
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
-import { registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
+import { hasAdviceArgumentFacts, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { hasRecurringSchedule } from "./schedule-recurrence";
@@ -791,6 +791,49 @@ export function bindSelectedDoseArgument(
   const selected = actions.slice();
   selected[ownerIndex] = preserveSelectedActionOrigin(owner, { ...owner, args });
   return selected;
+}
+
+/** Actual administration daughters exhaust a provisional direct nominal. Unknown
+ * or qualified content remains an argument; only source gaps that are whitespace
+ * may connect the selected Amount, Route and explicit PRN occurrences. */
+export function completeSelectedAdministrationNominal(
+  synsem: HpsgSynsem, sourceText?: (start: number, end: number) => string
+): HpsgSynsem {
+  const { dose, method, route } = synsem.head, { prn, instructionActions: actions } = synsem.valence;
+  const binding = dose?.actionBinding, amount = binding?.argument, source = amount?.span;
+  if (!sourceText || !binding || binding.preparation || dose?.attachmentClass === "procedure" ||
+      amount?.role !== AdviceArgumentRole.Amount || !amount.quantity || !source ||
+      method?.headClass !== "administration" || !route || !prn?.enabled || prn.conditional ||
+      !prn.sourceRange || !actions?.length) return synsem;
+  const prnSource = prn.instructionArguments?.find(argument =>
+    argument.role === AdviceArgumentRole.Manner && argument.authoredPhrase &&
+    argument.span?.start === prn.sourceRange!.start && argument.span.end === prn.sourceRange!.end)?.span;
+  if (!prnSource) return synsem;
+  const origin = selectedActionOrigin(binding.frame);
+  const ownerIndex = actions.findIndex(frame => selectedActionOrigin(frame) === origin &&
+    selectedActionOwnsMethod(frame, method) && frame.args.indexOf(amount) >= 0);
+  if (ownerIndex < 0) return synsem;
+  const owner = actions[ownerIndex];
+  const ranges = [source, ...(route.sourceRanges ?? (route.sourceRange ? [route.sourceRange] : [])), prnSource]
+    .sort((left, right) => left.start - right.start);
+  const discharged = owner.args.filter(argument => {
+    const span = argument.span;
+    if (argument.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(argument) || !span ||
+        span.start !== source.start || span.end < source.end || prnSource.start >= span.end) return false;
+    let covered = span.start;
+    for (const range of ranges) {
+      const start = Math.max(span.start, range.start), end = Math.min(span.end, range.end);
+      if (end <= covered || end <= start) continue;
+      if (start > covered && sourceText(covered, start).trim()) return false;
+      covered = Math.max(covered, end);
+      if (covered === span.end) return true;
+    }
+    return false;
+  });
+  if (!discharged.length) return synsem;
+  const selected = actions.slice(), frame = selectActionArguments(owner, discharged);
+  selected[ownerIndex] = frame;
+  return publishSelectedAdministrationAction(synsem, method, frame, selected);
 }
 
 /** Borrow unchanged carriers; reconstruction is needed only for a changed owner. */
