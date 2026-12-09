@@ -208,7 +208,7 @@ function directivePrefixIsLicensed(
 
 /** An embedded modal predicate has a prefix but no independent directive
  * boundary. Keep that distinction from an ordinary bare imperative. */
-function actionDirectiveLicenseAt(parts: Lexeme[], index: number): boolean | undefined {
+export function actionDirectiveLicenseAt(parts: Lexeme[], index: number): boolean | undefined {
   let licensed: boolean | undefined;
   for (const prefix of ACTION_DIRECTIVE_PREFIXES) {
     const start = index - prefix.parts.length;

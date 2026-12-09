@@ -15,7 +15,7 @@ import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning 
 import type { Token } from "../parser-state";
 import type { HpsgClauseContext } from "./rule-context";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
-import { actionActivityForm, actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
+import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
@@ -1531,7 +1531,10 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     const delimiter = conditionDelimiterSourceStart(token);
     if (delimiter !== undefined) ends.add(delimiter);
     const action = actionMatchAt(context.tokens, cursor, context.options);
-    if (action && token.sourceStart > markerEnd) {
+    // A registered modal without its required directive boundary belongs to
+    // the predicate. It cannot license a shorter predicate plus a consequent.
+    if (action && token.sourceStart > markerEnd &&
+        actionDirectiveLicenseAt(context.tokens, cursor) !== false) {
       let boundary = cursor;
       let explicitConsequent = false;
       // The registered directive prefix is an intrinsic head daughter; its
