@@ -156,6 +156,20 @@ function unresolvedWarningNominal(from: AdviceFrame, before: HpsgInstructionDire
     value.right.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(value.right));
 }
 
+/** An avoidance head with an unresolved Object has no proved Activity
+ * interpretation to distribute to a following bare disjunct. */
+function unresolvedAvoidanceHead(from: AdviceFrame, before: HpsgInstructionDirective,
+  to: AdviceFrame, after: HpsgInstructionDirective, range: TextRange): boolean {
+  const nominal = from.args[0];
+  return from.force === AdviceForce.Warning && from.predicate.semanticClass === "avoidance" &&
+    before.explicit === true && !before.dependent && !before.complementRelation &&
+    from.args.length === 1 && nominal.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(nominal) &&
+    nominal.span !== undefined && before.head.end <= nominal.span.start && nominal.span.end === from.span.end &&
+    from.span.end <= range.start && range.end <= after.head.start &&
+    !after.explicit && !after.dependent && !to.modality && to.polarity !== AdvicePolarity.Negate &&
+    !to.args.length && after.head.start === to.span.start && after.head.end === to.span.end;
+}
+
 /** The same actual implicit directive boundary cannot partition an unclosed
  * warning into separate administrations under another binary association. */
 export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem, range: TextRange): boolean {
@@ -184,11 +198,14 @@ function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,
   facts: ReadonlyMap<AdviceFrame, HpsgInstructionDirective>, sourceText: (start: number, end: number) => string
 ): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned: CanonicalSourceSpan } | null | undefined {
   for (const edge of edges) {
-    if (!edge.implicit || edge.coordination !== "conjunction") continue;
+    const implicitList = edge.implicit && edge.coordination === "conjunction";
+    if (!implicitList && edge.coordination !== "disjunction") continue;
     const fromOrigin = selectedActionOrigin(edge.left), toOrigin = selectedActionOrigin(edge.right);
     const from = selected.get(fromOrigin), to = selected.get(toOrigin);
     const before = facts.get(fromOrigin), after = facts.get(toOrigin);
-    if (!from || !to || !before || !after || !unresolvedWarningNominal(from, before, to, after)) continue;
+    if (!from || !to || !before || !after || !(implicitList
+      ? unresolvedWarningNominal(from, before, to, after)
+      : unresolvedAvoidanceHead(from, before, to, after, edge.sourceRange))) continue;
     // These exact selected heads and their complete source must close first.
     // A larger association cannot use an unfinished warning as a positive head.
     if (left.span.end !== right.span.start ||
