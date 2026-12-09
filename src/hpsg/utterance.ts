@@ -6205,10 +6205,13 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (leftAdministration && rightAdministration &&
         (!ac || ac.independentlyTimedAmount) && (!bc || bc.independentlyTimedAmount) &&
         (a && b ? juxtaposed(a, b) : true))
-      // Juxtaposition can open an independent phase. Keep no same-phase
-      // recipient proof for this path.
+      // Native juxtaposition is implicit coordination. The literal fragment
+      // excludes pause, sequence and phase-origin producers, so two known
+      // same-phase Dose runs remain in one phase after this join.
       return make(undefined, undefined, left.members + right.members,
-        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 12 : undefined);
+        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 12 : undefined,
+        undefined, joinedLiteralDoseRun(left, right),
+        Boolean(left.hasLiteralClock || right.hasLiteralClock));
     const adjunct = !a && b ? b : a && !b ? a : b && leftAdministration &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;
