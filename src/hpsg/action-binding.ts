@@ -3,7 +3,7 @@ import { isMedicationDosageFormConcept } from "../instruction-concept-terminolog
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
-import { normalizeTokenLower } from "./lexical-classes";
+import { normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, sameArgumentQuantity } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
@@ -1514,16 +1514,20 @@ export function opaqueInstructionDaughters(
   const ownsOpaqueNominal = (action: AdviceFrame) =>
     action.predicate.semanticClass === "withhold-administration" ||
     action.force === AdviceForce.Warning && action.predicate.semanticClass === "avoidance";
+  const leftPreparation = left.synsem.head.dose?.actionBinding;
+  const rightPreparation = right.synsem.head.dose?.actionBinding;
   if ((left.synsem.valence.instructionActions?.some(ownsOpaqueNominal) ||
-       right.synsem.valence.instructionActions?.some(ownsOpaqueNominal)) &&
+       right.synsem.valence.instructionActions?.some(ownsOpaqueNominal) ||
+       leftPreparation?.preparation || rightPreparation?.preparation) &&
       (left.synsem.valence.instructionDirectives?.length || right.synsem.valence.instructionDirectives?.length) &&
       (left.synsem.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
         row.attachment === "administration" && row.evidence?.length === 1) ||
        right.synsem.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
         row.attachment === "administration" && row.evidence?.length === 1))) {
-    // A selected withholding or avoidance head discharges its actual nominal.
-    // Association order may already have joined other heads or qualifiers, so
-    // use the actual directive and lexical source proof, never a text match.
+    // A selected withholding/avoidance head or an actually bound preparation
+    // discharges its own complete nominal. Association order may have joined
+    // other qualifiers; only the current directive and argument references,
+    // never a candidate union or a frame envelope, establish that ownership.
     const directives = [...(left.synsem.valence.instructionDirectives ?? []),
       ...(right.synsem.valence.instructionDirectives ?? [])];
     const actions = [...(left.synsem.valence.instructionActions ?? []),
@@ -1542,9 +1546,16 @@ export function opaqueInstructionDaughters(
           // selected occurrence (or its recorded constructor predecessor) owns
           // the nominal; a candidate or same-origin sibling is not authority.
           const action = occurrences.current(directive.frame);
-          if (!action || !ownsOpaqueNominal(action) || directive.head.end > source.start ||
-              !action.args.some(argument => !argument.relation && argument.span &&
-                (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
+          if (!action || directive.head.end > source.start) continue;
+          const isPreparationOwner = (binding: HpsgDoseFeature["actionBinding"]): boolean =>
+            Boolean(binding?.preparation && binding.argument &&
+              occurrences.current(binding.frame) === action && action.args.indexOf(binding.argument) >= 0);
+          const preparation = isPreparationOwner(leftPreparation) || isPreparationOwner(rightPreparation);
+          if ((!ownsOpaqueNominal(action) && !preparation) ||
+              !action.args.some(argument => argument.span &&
+                (!argument.relation || preparation && relationHasSemanticClass(argument.relation, "locative")) &&
+                (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+                  preparation && argument.role === AdviceArgumentRole.Container) &&
                 argument.span.start === source.start && argument.span.end <= source.end)) continue;
           let first: number | undefined, last: number | undefined, complete = true;
           for (let index = 0; index < sign.tokens.length; index++) {
@@ -1563,9 +1574,30 @@ export function opaqueInstructionDaughters(
                 break;
               }
             }
-            // The frame envelope cannot fill a gap. An immediately adjacent,
-            // agreeing governor contributes grammar; every other token must
-            // belong to an actual selected argument of this same occurrence.
+            // A qualitative Amount and its following material remain separate
+            // selected arguments. Their declared quantity connector belongs to
+            // that same bounded nominal, not to an additional instruction.
+            if (!owned && preparation && isInstructionQuantityNominalConnector(normalizeTokenLower(token))) {
+              let start = index, end = index + 1;
+              while (start > 0 &&
+                  isInstructionQuantityNominalConnector(normalizeTokenLower(sign.tokens[start - 1]))) start--;
+              while (end < sign.tokens.length &&
+                  isInstructionQuantityNominalConnector(normalizeTokenLower(sign.tokens[end]))) end++;
+              const preceding = sign.tokens[start - 1], following = sign.tokens[end];
+              if (preceding && following) for (const amount of action.args) {
+                if (amount.role !== AdviceArgumentRole.Amount || !amount.span ||
+                    !(amount.quantity || amount.conceptId || amount.coding?.code) ||
+                    amount.span.start < source.start || amount.span.end !== preceding.sourceEnd) continue;
+                for (const nominal of action.args) {
+                  if ((nominal.role === AdviceArgumentRole.Substance || nominal.role === AdviceArgumentRole.Material) &&
+                      nominal.span?.start === following.sourceStart && nominal.span.end <= source.end &&
+                      nominal.relation === amount.relation) { owned = true; break; }
+                }
+                if (owned) break;
+              }
+            }
+            // No frame hull fills a gap: every other token belongs to an actual
+            // argument or its immediately adjacent agreeing governor.
             if (!owned) { complete = false; break; }
           }
           if (complete && first === source.start && last === source.end) return false;

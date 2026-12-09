@@ -371,6 +371,12 @@ export const DOSE_NUMBER_WORDS = new Map<string, number>(
   numberEntries(source.doseNumberWords as Record<string, number>)
 );
 export const DOSE_UNIT_CONNECTORS = setOf(source.doseUnitConnectors);
+
+/** The quantity nominal construction and selected argument discharge use the
+ * same declared connector class; neither admits arbitrary intervening words. */
+export function isInstructionQuantityNominalConnector(lower: string): boolean {
+  return DOSE_UNIT_CONNECTORS.has(lower) && CONNECTORS.has(lower);
+}
 /** Calendar dayparts are not elapsed periods for rolling medication limits. */
 export const DAYPART_INTERVAL_TOKENS = new Map<string, EventTiming>(
   stringEntries(source.daypartIntervalTokens).map(([token, event]) => [token, EventTiming[event as keyof typeof EventTiming]])

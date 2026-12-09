@@ -79,6 +79,7 @@ import {
   COURSE_DURATION_UNITS,
   DOSE_NUMBER_WORDS,
   DOSE_UNIT_CONNECTORS,
+  isInstructionQuantityNominalConnector,
   DOSE_TARGET_EVENT_MEMBERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
   SUPPLEMENTAL_DOSE_MODIFIERS,
@@ -380,7 +381,7 @@ export function actionMatchAt(
           // A registered partitive already selects the following material
           // nominal. Its modifier cannot open a new imperative (of warm water).
           const nominalQuantity = previous && (
-            DOSE_UNIT_CONNECTORS.has(key(previous)) && CONNECTORS.has(key(previous)) ||
+            isInstructionQuantityNominalConnector(key(previous)) ||
             instructionQuantityUnitAt(parts, index - 1, index, options) &&
               hasPrecedingMedicationAmount({ tokens: parts, options }, index) ||
             medicationAmountAt({ tokens: parts, options }, index - 1)?.end === index ||
@@ -1279,10 +1280,10 @@ interface InstructionQuantityUnitMatch { unit: string; endExclusive: number; }
  * modifiers remain part of the nominal's complete authored meaning. */
 function instructionQuantityNominalStart(parts: Lexeme[], start: number, end: number): number {
   if (start < end && dottedDoseUnitAt(parts, start - 1) &&
-      DOSE_UNIT_CONNECTORS.has(key(parts[start + 1])) && CONNECTORS.has(key(parts[start + 1]))) start++;
+      isInstructionQuantityNominalConnector(key(parts[start + 1]))) start++;
   while (start < end) {
     const current = key(parts[start]);
-    if (!DOSE_UNIT_CONNECTORS.has(current) || !CONNECTORS.has(current)) break;
+    if (!isInstructionQuantityNominalConnector(current)) break;
     start++;
   }
   return start;

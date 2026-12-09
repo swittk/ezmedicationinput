@@ -269,7 +269,14 @@ function startsScheduledAdministration(context: HpsgClauseContext, index: number
   );
 }
 
-export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
+export /** A complete nominal keeps its registered role when its actual head selects
+ * an independent directive. Container is not an untyped Object or an Amount. */
+function isDirectInstructionNominal(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
+    argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Container;
+}
+
+function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {
   const definition = frameActionDefinition(frame, context.options);
   const scopedDirective = frame.polarity === AdvicePolarity.Negate ||
     definition?.safetyScopeTarget === true || definition?.adviceClauseHead === true ||
@@ -554,9 +561,7 @@ function matchProceduralActionAt(
       const preposedProcedure = frameActionDefinition(frame, context.options)?.procedural &&
         preposedActionDaughters(frame)?.complements.some(argument => argument.role === AdviceArgumentRole.Activity);
       const procedural = isProceduralInstructionFrame(context, frame);
-      const directNominal = frame.args.some(argument =>
-        argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-        argument.role === AdviceArgumentRole.Substance);
+      const directNominal = frame.args.some(isDirectInstructionNominal);
       const directiveHead = intrinsicActionDirective(frame);
       const modifierHead = directiveHead?.head;
       const preposedModifier = modifierHead && frame.args.some(argument =>
@@ -990,8 +995,7 @@ function proceduralActionDaughtersAt(context: HpsgClauseContext, start: number):
         for (let a = 0; a < f.args.length; a++) {
           const arg = f.args[a];
           if (arg.role === AdviceArgumentRole.Amount) hasAmount = true;
-          else if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
-              arg.role === AdviceArgumentRole.Substance) hasDirectNominal = true;
+          else if (isDirectInstructionNominal(arg)) hasDirectNominal = true;
           else if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Manner) hasTimeOrManner = true;
           if (isFirstAdministrationReference(arg) ||
               arg.role === AdviceArgumentRole.Activity && arg.conceptId === "medication-administration") hasRef = true;
