@@ -4563,6 +4563,9 @@ function scheduleTreatmentRelativeCourse(
           localOptions.priorDoseTimes = rollingPriorTimes(rollingUsage, key, options.priorDoseTimes);
         if (member.countEligibilityStart) localOptions.countEligibilityStart = member.countEligibilityStart;
         if ((deferred || shared) && collect) {
+          // Search and cycle clipping bound the opportunities we can inspect.
+          // Only this member's owned end or accepted dose can close its phase.
+          const completionEnd = member.completionEnd;
           const completeMember = (completion: AcceptedStageCompletion) => {
             if (quota.shared) quota.advance = undefined;
             if (canComplete) finishMember(completion);
@@ -4581,7 +4584,8 @@ function scheduleTreatmentRelativeCourse(
             if (next && (!effectiveEnd || Date.parse(occurrenceTime(next)) < effectiveEnd.getTime()))
               collect(occurrenceTime(next), key, original, quota,
                 detail && ownOccurrence(next, dueOwner(detail, original)));
-            else if (effectiveEnd) completeMember({ end: effectiveEnd });
+            else if (completionEnd)
+              completeMember({ end: completionEnd, point: member.completionPoint });
           };
           quota.advance = (at, accepted, conditionEligible) => {
             // A condition-eligible candidate restarts the existing search
@@ -4592,7 +4596,8 @@ function scheduleTreatmentRelativeCourse(
               if (!completion) {
                 // The authored fence still completes this window when the
                 // accepted infusion cannot supply an exact completion point.
-                if (effectiveEnd) completeMember({ end: effectiveEnd });
+                if (completionEnd)
+                  completeMember({ end: completionEnd, point: member.completionPoint });
                 else if (canComplete && requiresCompleteSupplyTiming(options) && eventQueryEnd) {
                   const first = completionAfterAcceptedAdministration(original, new Date(at), timeZone, "earliest");
                   const last = completionAfterAcceptedAdministration(original, new Date(at), timeZone, "latest");
@@ -4606,8 +4611,9 @@ function scheduleTreatmentRelativeCourse(
                 return;
               }
               const end = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
-              completeMember(effectiveEnd && end > effectiveEnd ? { end: effectiveEnd } :
-                { end, point: completion.point ? completion.end : undefined });
+              completeMember(completionEnd && end > completionEnd
+                ? { end: completionEnd, point: member.completionPoint }
+                : { end, point: completion.point ? completion.end : undefined });
             } else emitNext(new Date(at + 1));
           };
           emitNext(effectiveFrom);
@@ -5508,7 +5514,7 @@ function chronologicalRepeatedEvents(
   ) {
     const next = advance?.(cycleStart);
     if (advance && (!next || next <= cycleStart)) break;
-    const nextOptions = advance ? advanceInitialStageCompletion(options, next!) : options;
+    const nextOptions = advance ? advanceInitialStageCompletion(options, next!, course, cycleIndex) : options;
     const nextOpening = (nextOptions as PhaseCountOptions).initialStageCompletion?.end;
     const executionEnd = next && nextOpening && nextOpening > next ? nextOpening : next;
     const sourceClock = repeatedCycleWallClock(calendar, firstClock, cycleStart, zone);
@@ -5635,7 +5641,7 @@ function scheduleRepeatedCourse(
   while (guard < maxCycles) {
     const cycleEnd = advance(cycleStart);
     if (!cycleEnd || cycleEnd <= cycleStart) break;
-    const nextOptions = advanceInitialStageCompletion(options, cycleEnd);
+    const nextOptions = advanceInitialStageCompletion(options, cycleEnd, course, guard);
     const nextOpening = (nextOptions as PhaseCountOptions).initialStageCompletion?.end;
     const executionEnd = nextOpening && nextOpening > cycleEnd ? nextOpening : cycleEnd;
     const sourceClock = repeatedCycleWallClock(calendarCycle, firstClock, cycleStart, timeZone);
@@ -6316,10 +6322,14 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
           advanceInitialStageCompletion } : options };
   });
 }
-/** Advance only the retained opening through its owned boundary or cycle stepper. */
-function advanceInitialStageCompletion<T extends NextDueDoseOptions>(options: T, anchor: Date): T {
+/** Resolve a later prelude only when the current track owns another cycle.
+ * The terminal cycle retains its existing fence; reopening a calendar-bounded
+ * predecessor beyond that predecessor's end can invalidate a legitimate dose. */
+function advanceInitialStageCompletion<T extends NextDueDoseOptions>(
+  options: T, anchor: Date, course: CanonicalCourse, cycleIndex: number
+): T {
   const initial = (options as PhaseCountOptions).initialStageCompletion;
-  if (!initial) return options;
+  if (!initial || cycleIndex + 1 >= (positiveInteger(course.cycleCount) ?? Infinity)) return options;
   const advance = (options as PhaseCountOptions).advanceInitialStageCompletion;
   if (!advance) throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
     "The track opening cannot advance by its authored cycle interval.");
@@ -10737,7 +10747,7 @@ function calculateCourseTotalUnits(
     ) {
       const cycleEnd = cycleAdvance(cycleStart);
       if (!cycleEnd || cycleEnd <= cycleStart) break;
-      const nextOptions = advanceInitialStageCompletion(options, cycleEnd);
+      const nextOptions = advanceInitialStageCompletion(options, cycleEnd, course, guard);
       const nextOpening = (nextOptions as PhaseCountOptions).initialStageCompletion?.end;
       const executionEnd = nextOpening && nextOpening > cycleEnd ? nextOpening : cycleEnd;
       const originalClock = repeatedCycleWallClock(calendarCycle, firstClock, cycleStart, zone);
