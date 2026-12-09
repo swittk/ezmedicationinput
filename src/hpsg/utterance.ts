@@ -3409,6 +3409,26 @@ function selectedUndosedProcedure(
     arguments: rightIndex.actions.map(action => ({ action, arguments: action.args, attachment: "procedure" as const }))
   }] };
 }
+/** A complete independent instruction guard does not qualify this recipient.
+ * Resolve actual selected scope owners; an unresolved or recipient-owned guard
+ * still blocks procedure composition. No origin fiber substitutes for identity. */
+function unqualifiedProcedureRecipient(synsem: HpsgSynsem, recipient: AdviceFrame | undefined): boolean {
+  if (unqualifiedRecipient(synsem)) return true;
+  if (!recipient || synsem.cont.guard || synsem.cont.condition || synsem.cont.clinicalAdjunct ||
+      synsem.valence.prn || !synsem.cont.scopedAdministrations?.length) return false;
+  const occurrences = selectedActionOccurrences(synsem.valence.instructionActions ?? []);
+  const current = occurrences.current(recipient);
+  if (!current) return false;
+  for (const scope of synsem.cont.scopedAdministrations) {
+    if (!scope.condition.frames.length) return false;
+    for (const frame of scope.condition.frames) {
+      const selected = occurrences.current(frame);
+      if (!selected || selected === current) return false;
+    }
+  }
+  return true;
+}
+
 /** A numeric recipient keeps its actual Amount; procedure sharing is licensed
  * by selected local valence, not by temporal order or a donor's present fields. */
 function selectedMeasuredProcedure(
@@ -3427,13 +3447,13 @@ function selectedMeasuredProcedure(
   if ((!sequence && (link.kind !== "coordination" || link.implicit && !comma || left.phase !== right.phase)) ||
       left.choice || right.choice || left.allowance || right.allowance || !dose || dose.defaulted ||
       dose.attachmentClass === "procedure" || (!binding || !a.head.method) && !unheaded ||
-      !method?.procedureHead || method.doseReference || b.head.dose ||
-      !unqualifiedRecipient(a) || !unqualifiedRecipient(b) || !site?.actionOwner) return undefined;
+      !method?.procedureHead || method.doseReference || b.head.dose || !site?.actionOwner) return undefined;
   const owner = binding && (binding.administration ?? binding.frame);
   const action = selectedMethodAction(localIndex.actions, method);
   if (!action || owner && (owner.polarity === AdvicePolarity.Negate ||
       !selectedActionOwnsMethod(owner, a.head.method!) || !primaryIndex.origins.has(selectedActionOrigin(owner))) ||
-      selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action)) return undefined;
+      selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
+      !unqualifiedProcedureRecipient(a, owner) || !unqualifiedProcedureRecipient(b, action)) return undefined;
   const primaryProcedures = unheaded ? primaryIndex.actions : [];
   if (unheaded && (primaryProcedures.length || a.valence.instructionDirectives?.length)) {
     if (!fronted || !sequence || !primaryProcedures.length) return undefined;
