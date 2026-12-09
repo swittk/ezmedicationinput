@@ -2387,10 +2387,10 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     object = refined.object;
     finalManner = refined.finalManner;
   }
-  // The actual direct nominal constructor owns this coordinated source range.
-  // Retain it before intrinsic directive operands are registered.
-  if (object?.role === AdviceArgumentRole.Object && !object.span && !hasAdviceArgumentFacts(object) &&
-      argumentCoordinationMembers(parts, argumentStart, objectEnd).length > 1) {
+  // The direct nominal constructor owns these selected source bounds,
+  // including an unclassified single Object. Publish them before a governed
+  // complement or intrinsic directive needs the actual argument occurrence.
+  if (object?.role === AdviceArgumentRole.Object && !object.span && !hasAdviceArgumentFacts(object)) {
     const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
     object = { ...object, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
   }
