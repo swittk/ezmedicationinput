@@ -678,7 +678,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
     relativeInterval: undefined,
     temporal: synsem.valence.temporal ? Object.assign({}, synsem.valence.temporal, {
       constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined,
-      coordinationRanges: undefined
+      coordinationRanges: undefined, durations: undefined
     }) : undefined,
     site: synsem.valence.site ? Object.assign({}, synsem.valence.site, { actionOwner: undefined, nominalRange: undefined }) : undefined
   });
