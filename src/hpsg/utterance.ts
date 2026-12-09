@@ -5445,7 +5445,8 @@ function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): bo
  * another independently timed administration. */
 function selectedDoseEventBetween(member: HpsgUtteranceMember, from: number, to: number): boolean {
   const owner = member.synsem.head.dose?.actionBinding?.frame;
-  if (!owner || !member.synsem.valence.instructionActions?.includes(owner)) return false;
+  const actions = member.synsem.valence.instructionActions;
+  if (!owner || !actions || actions.indexOf(owner) < 0) return false;
   for (const event of member.synsem.cont.eventSelections ?? []) {
     const head = event.administration?.head;
     if (event.representation !== "schedule" || !event.timing?.schedule || event.owner !== owner ||
