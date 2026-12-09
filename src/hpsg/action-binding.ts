@@ -1345,14 +1345,17 @@ export function opaqueInstructionDaughters(
       right: { ...rs, head: { ...rs.head, dose: { ...dose, actionBinding: undefined } } }
     };
   }
-  if ((left.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "withhold-administration") ||
-       right.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "withhold-administration")) &&
+  const ownsOpaqueNominal = (action: AdviceFrame) =>
+    action.predicate.semanticClass === "withhold-administration" ||
+    action.force === AdviceForce.Warning && action.predicate.semanticClass === "avoidance";
+  if ((left.synsem.valence.instructionActions?.some(ownsOpaqueNominal) ||
+       right.synsem.valence.instructionActions?.some(ownsOpaqueNominal)) &&
       (left.synsem.valence.instructionDirectives?.length || right.synsem.valence.instructionDirectives?.length) &&
       (left.synsem.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
         row.attachment === "administration" && row.evidence?.length === 1) ||
        right.synsem.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
         row.attachment === "administration" && row.evidence?.length === 1))) {
-    // A selected withholding head discharges its complete medication nominal.
+    // A selected withholding or avoidance head discharges its actual nominal.
     // Association order may already have joined other heads or qualifiers, so
     // use the actual directive and lexical source proof, never a text match.
     const directives = [...(left.synsem.valence.instructionDirectives ?? []),
@@ -1366,7 +1369,7 @@ export function opaqueInstructionDaughters(
         if (row.coding?.code || row.i18n || row.frames?.length || row.attachment !== "administration" ||
             row.evidence?.length !== 1 || row.evidence[0].spans.length !== 1) return true;
         const source = row.evidence[0].spans[0];
-        return !actions.some(action => action.predicate.semanticClass === "withhold-administration" && directives.some(directive =>
+        return !actions.some(action => ownsOpaqueNominal(action) && directives.some(directive =>
           selectedActionOrigin(directive.frame) === selectedActionOrigin(action)) &&
           action.args.some(argument => !argument.relation && argument.span &&
             (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
