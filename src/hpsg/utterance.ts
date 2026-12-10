@@ -4117,13 +4117,20 @@ function selectedUndosedProcedure(
     if (a.head.schedule || !preparation || !priorMethod?.procedureHead || !method?.applicationVerb ||
         hasProcedureTiming(preparation) || !selectedActionOwnsMethod(preparation, priorMethod)) return undefined;
     const application = selectedMethodAction(rightIndex.actions, method);
-    const amount = application?.args.find(argument => argument.role === AdviceArgumentRole.Amount &&
-      !argument.quantity && Boolean(argument.conceptId || argument.coding?.code));
-    if (!application || !amount || selectedActionAttachment(application, undefined, method) !== "administration") return undefined;
+    // A qualitative application can select a registered Manner instead of
+    // a nonnumeric Amount. Retain the exact selected argument and its local
+    // row, leaving the preparatory Site on the preceding Action.
+    const qualifier = application?.args.find(argument => !argument.quantity &&
+      Boolean(argument.conceptId || argument.coding?.code) &&
+      (argument.role === AdviceArgumentRole.Amount ||
+        argument.role === AdviceArgumentRole.Manner && b.valence.instructionManners?.some(manner =>
+          manner.frame === application && manner.argument === argument &&
+          (b.valence.instructions?.indexOf(manner.instruction) ?? -1) >= 0)));
+    if (!application || !qualifier || selectedActionAttachment(application, undefined, method) !== "administration") return undefined;
     return { first: scopedProcedureMember(left, a, false), second: right, alternatives: [{
       recipient: left, absentDose: true, methodOwner: application,
       arguments: [{ action: preparation, attachment: "procedure" },
-        { action: application, arguments: [amount], attachment: "administration" }],
+        { action: application, arguments: [qualifier], attachment: "administration" }],
       endpoint: { from: preparation, to: application, sourceRange: link.sourceRange }
     }] };
   }
@@ -4256,7 +4263,7 @@ function selectedMeasuredProcedure(
   const a = primary.synsem, b = procedure.synsem, dose = a.head.dose, binding = dose?.actionBinding;
   const method = b.head.method, site = b.valence.site, connector = connectiveSigns.get(link);
   const sequence = link.kind === "sequence" && !link.implicit;
-  const comma = fronted && link.kind === "coordination" && link.implicit && connector?.tokens.length === 1 &&
+  const comma = link.kind === "coordination" && link.implicit && connector?.tokens.length === 1 &&
     connector.tokens[0].kind === LexKind.Separator && connector.tokens[0].original === ",";
   const independent = fronted && link.kind === "independent" && link.implicit && !link.condition;
   const unheaded = !binding && !a.head.method;
@@ -4270,6 +4277,14 @@ function selectedMeasuredProcedure(
       !selectedActionOwnsMethod(owner, a.head.method!) || !primaryIndex.origins.has(selectedActionOrigin(owner))) ||
       selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
       !unqualifiedProcedureRecipient(a, owner) || !unqualifiedProcedureRecipient(b, action)) return undefined;
+  // A following local procedure can close the same selected comma as a
+  // fronted one. Require its actual Site and the other head's complete Amount
+  // before checking the retained arguments and crossing endpoint on the mother.
+  if (!fronted && comma && (!completeSource || !owner || !primaryIndex.frames.has(owner) ||
+      !binding?.argument || owner.args.indexOf(binding.argument) < 0 || site.actionOwner !== action ||
+      !localPreparation(action) || !site.range || !action.args.some(argument =>
+        argument.role === AdviceArgumentRole.Site && argument.span?.start === site.range!.start &&
+        argument.span.end === site.range!.end))) return undefined;
   const primaryProcedures = unheaded ? primaryIndex.actions : [];
   if (unheaded && (primaryProcedures.length || a.valence.instructionDirectives?.length)) {
     if (!fronted || !sequence || !primaryProcedures.length) return undefined;

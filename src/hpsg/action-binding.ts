@@ -1862,6 +1862,34 @@ export function opaqueInstructionDaughters(
           // The entire direct nominal may also be offered as an opaque
           // instruction. Discharge only that identical source occurrence.
           if (affirmativeSequence(action) && row.text === source.text) {
+            // A selected quantitative Object may contain the exact Amount,
+            // its declared connector and this entire nominal. Only that
+            // same Action can discharge the independently proposed row.
+            const quantitative = leftPreparation ?? rightPreparation;
+            const amount = quantitative?.argument;
+            if (sign === right && quantitative?.frame === action && !quantitative.preparation &&
+                !quantitative.administration && !(leftPreparation && rightPreparation) &&
+                amount?.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
+                action.args.indexOf(amount) >= 0 && actions.length === 1 && left.span.end === right.span.start &&
+                amount.span.end < source.start && source.end === right.tokens[right.tokens.length - 1]?.sourceEnd &&
+                left.consumedTokenIndices.length === left.span.end - left.span.start &&
+                right.consumedTokenIndices.length === right.span.end - right.span.start) {
+              for (const nominal of action.args) {
+                if (nominal.role !== AdviceArgumentRole.Object || nominal.relation ||
+                    nominal.span?.start !== amount.span.start || nominal.span.end !== source.end ||
+                    nominal.text !== sourceText?.(nominal.span.start, nominal.span.end)) continue;
+                // The connector can group with either daughter. Its tokens
+                // must account for the entire gap between Amount and nominal.
+                let measured = false, linked = false;
+                for (const daughter of [left, right]) for (const token of daughter.tokens) {
+                  if (token.sourceEnd === amount.span.end) measured = true;
+                  else if (measured && token.sourceStart < source.start) {
+                    if (!isInstructionQuantityNominalConnector(normalizeTokenLower(token))) measured = false;
+                    else linked = true;
+                  } else if (measured && linked && token.sourceStart === source.start) return false;
+                }
+              }
+            }
             for (const argument of action.args) {
               if (!argument.relation && argument.span?.start === source.start && argument.span.end === source.end &&
                   argument.text === source.text && (argument.role === AdviceArgumentRole.Object ||
