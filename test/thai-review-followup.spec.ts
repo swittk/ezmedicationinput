@@ -2016,14 +2016,18 @@ describe("Complete Thai bedtime dose target under persistent conditions", () => 
     "swelling persists": { normalized: "Edema", code: "267038008", display: "Edema", th: "มีอาการบวม" },
     "ยังมีอาการบวม": { normalized: "Edema", code: "267038008", display: "Edema", th: "มีอาการบวม" }
   };
-  const expectedState = (name: string) => {
+  const expectedState = (name: string, source: string) => {
+    const start = source.indexOf(name);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(source.lastIndexOf(name)).toBe(start);
     const finding = expectedFindingWording[name as keyof typeof expectedFindingWording];
     const coding = { system: "http://snomed.info/sct", code: finding.code, display: finding.display };
     return {
       kind: "state", name, text: name, expected: true,
       wording: {
         role: AdviceArgumentRole.Condition, text: name, normalized: finding.normalized,
-        coding, codings: [coding], i18n: { th: finding.th }, aspect: "persists"
+        coding, codings: [coding], i18n: { th: finding.th }, aspect: "persists",
+        span: { start, end: start + name.length }
       }
     };
   };
@@ -2054,7 +2058,7 @@ describe("Complete Thai bedtime dose target under persistent conditions", () => 
         kind: "not",
         condition: {
           kind: "any",
-          conditions: fixture.keys.map(expectedState)
+          conditions: fixture.keys.map(name => expectedState(name, fixture.source))
         }
       });
       const graph = members[1].syntax!.instructionGraph!;
