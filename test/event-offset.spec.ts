@@ -1598,7 +1598,15 @@ describe("selected measured follow-up qualifiers remain local", () => {
       if (fixture.duration) expect(en.match(/3 days/gu)).toHaveLength(1);
       if (fixture.authoredCondition) expect(en).toContain(fixture.authoredCondition);
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      if (fixture.persistentNausea) expect(th).toContain("ถ้ายังคลื่นไส้");
+      if (fixture.persistentNausea) {
+        expect(graph?.relations?.find(item => item.text === fixture.authoredCondition)?.restrictive).toBe(true);
+        expect(th).toContain("เฉพาะเมื่อยังคลื่นไส้");
+      }
+      if (fixture.fronted) {
+        expect(en.match(/the clinic/giu)).toHaveLength(1);
+        expect(th.match(/คลินิก/gu)).toHaveLength(1);
+        expect(th).not.toMatch(/the clinic/iu);
+      }
       if (fixture.attribution) {
         const start = fixture.source.indexOf(fixture.attribution);
         const selected = followUp?.args.filter(arg => arg.text === fixture.attribution);
@@ -1632,6 +1640,19 @@ describe("selected measured follow-up qualifiers remain local", () => {
     }
     expect(JSON.stringify(parsed)).toBe(saved);
   });
+
+  it.each(["only if nausea persists", "unless nausea persists"])(
+    "keeps the explicit postfix guard on the dose before a recipient: %s", guard => {
+      const source = prefix + " " + guard + ", call the clinic.";
+      const parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+          JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+        const relation = graph.relations!.find(item => item.text === guard)!;
+        expect(graph.actions[relation.toActionIndex].predicate.lemma).toBe("take");
+        expect(graph.actions.filter(action => action.predicate.lemma === "call")).toHaveLength(1);
+      }
+    });
 
   it("keeps the same symptom as a PRN reason on a standalone dose", () => {
     const parsed = parsePublicSig("Take 1 tablet for severe pain.");
