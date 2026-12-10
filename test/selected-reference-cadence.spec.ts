@@ -293,3 +293,88 @@ describe("selected reference Event and Clock", () => {
     }
   });
 });
+
+describe("selected reference sites", () => {
+  const eye = "Instill 2 drops once, then instill 1 drop " + anchor + " ";
+  const gel = "Apply 2 g once, then apply 1 g " + anchor + " ";
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+  it.each([
+    [eye + "in the left eye at bedtime", "left eye", "1290031003", "ตาซ้าย", "ก่อนนอน", "bedtime"],
+    [eye + "in both eyes after breakfast", "both eyes", "40638003", "ตาทั้งสองข้าง", "หลังอาหารเช้า", "breakfast"],
+    [eye + "in the left eye before breakfast", "left eye", "1290031003", "ตาซ้าย", "ก่อนอาหารเช้า", "breakfast"],
+    [eye + "in the left eye every morning", "left eye", "1290031003", "ตาซ้าย", "ทุกเช้า", "every morning"],
+    [eye + "in the left eye at 08:00", "left eye", "1290031003", "ตาซ้าย", "08:00", "08:00"],
+    [gel + "on the left knee at 20:00 for 2 days", "left knee", "82169009", "เข่าซ้าย", "20:00", "20:00"],
+    [eye + "for 3 days in the left eye", "left eye", "1290031003", "ตาซ้าย", "3 วัน", ""],
+    ["หยอด 2 หยดครั้งเดียว แล้วหยอด 1 หยด หลังครั้งแรก 7 วัน ที่ตาซ้าย", "ตาซ้าย", "1290031003", "ตาซ้าย", "7 วัน", ""]
+  ] as const)("selects independent local Site and Time daughters in %s", (source, text, code, th, label, time) => {
+    const native = parseClauseSign(source).synsem;
+    const owner = native.valence.instructionReferences![0].frame;
+    expect(native.valence.site?.actionOwner).toBe(owner);
+    expect(native.valence.site?.attachmentClass).toBe("procedure");
+    if (time) {
+      const local = owner.args.find(value => value.role === "time" && value.text === time);
+      expect(local).toBeDefined();
+      expect(native.cont.eventSelections?.some(event => event.owner === owner && event.arguments?.[0] === local) ||
+        native.valence.temporal?.clocks?.some(clock => clock.owner === owner &&
+          clock.selectedScope === "procedure" && clock.arguments?.[0] === local)).toBe(true);
+    }
+    for (const input of forms(source)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const initial = members[0];
+      expectInitialOnly(initial.schedule?.recurrence);
+      expect(initial.target).toBeUndefined();
+      expect(initial.targetCount).toBeUndefined();
+      const actions = initial.syntax!.instructionGraph!.actions;
+      const args = actions.find(action => action.args.some(arg => arg.conceptId === "after-first-administration"))!.args;
+      const sites = args.filter(arg => arg.role === "site");
+      expect(sites).toHaveLength(1);
+      const site = sites[0];
+      expect(source.slice(site.span!.start, site.span!.end)).toBe(text);
+      expect(site.coding?.code).toBe(code);
+      if (text === "both eyes") expect(site.administrationTargetCount).toBe(2);
+      if (time) expect(args.some(arg => arg.role === "time" && arg.text === time)).toBe(true);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai.split(th)).toHaveLength(2);
+      expect(thai).toContain(label);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+  it("keeps the initial occurrence count separate from a weekday and clock", () => {
+    for (const input of forms(gel + "on Monday at 20:00")) {
+      const initial = importCanonicalCourse(input).stages[0].administrations[0];
+      expectInitialOnly(initial.schedule?.recurrence);
+      const actions = initial.syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].args.some(arg => arg.normalized === "20:00:00")).toBe(true);
+      expect(actions[0].args.some(arg => arg.normalized === "mon")).toBe(true);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+    }
+  });
+
+  it("keeps the earlier target distinct even when both eyes occur in the sentence", () => {
+    const source = "Instill 2 drops in the right eye once, then instill 1 drop " + anchor + " in the left eye";
+    for (const input of forms(source)) {
+      const initial = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(initial.target?.text).toBe("right eye");
+      expectInitialOnly(initial.schedule?.recurrence);
+      const actions = initial.syntax!.instructionGraph!.actions;
+      expect(actions[0].args.find(arg => arg.role === "site")?.text).toBe("left eye");
+    }
+  });
+
+  it("retains a later independent course while blocking its unresolved start", () => {
+    for (const input of forms(eye + "in the left eye at bedtime, then instill 2 drops in the right eye daily")) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].target).toBeUndefined();
+      expect(members[1].target?.text).toBe("right eye");
+      expect(members[1].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(() => nextDueDoses(input, query)).toThrowError(/dependent treatment stage/u);
+    }
+  });
+});
