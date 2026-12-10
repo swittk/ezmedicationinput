@@ -2947,25 +2947,38 @@ function conditionalTargetDaughter(
     return changed ? { ...value, frames, targetStart, targetEnd, targetRanges,
       ...(boundWithholdingActions ? { boundWithholdingActions } : {}) } : value;
   };
-  const instructions: HpsgSynsem["valence"]["instructions"] = adjunct.valence.instructions ? [] : undefined;
-  if (instructions) for (const instruction of adjunct.valence.instructions!) {
-    if (!instruction.frames) { instructions.push(instruction); continue; }
-    const frames: AdviceFrame[] = [];
-    let changed = false;
-    for (const original of instruction.frames) {
-      const frame = selectAdviceFrame(original);
-      if (!frame) { changed = true; continue; }
-      frames.push(frame);
-      if (frame !== original) changed = true;
+  type Rows = HpsgSynsem["valence"]["instructions"];
+  const selectedRows = (rows: Rows, closed?: ReadonlySet<AdviceFrame[]>): Rows => {
+    if (!rows) return undefined;
+    const retained: NonNullable<Rows> = [];
+    for (const row of rows) {
+      if (!row.frames) { retained.push(row); continue; }
+      // scopedInstruction uses the condition's exact frame list to publish
+      // its joint row. Once its last supporting instruction leaves, only
+      // the retained Actions and their own condition still apply here.
+      if (closed?.has(row.frames) && !row.coding && !row.i18n) continue;
+      const frames = boundFrames(row.frames, true)!;
+      if (!frames.length) continue;
+      retained.push(frames.length === row.frames.length &&
+        frames.every((frame, index) => frame === row.frames![index]) ? row : { ...row, frames });
     }
-    if (frames.length) instructions.push(changed ? { ...instruction, frames } : instruction);
-  }
+    return retained.length ? retained : undefined;
+  };
+  let unsupported: Set<AdviceFrame[]> | undefined;
   const scopedAdministrations: HpsgSynsem["cont"]["scopedAdministrations"] =
     adjunct.cont.scopedAdministrations ? [] : undefined;
   if (scopedAdministrations) for (const value of adjunct.cont.scopedAdministrations!) {
     const condition = scope(value.condition);
-    if (condition) scopedAdministrations.push(condition === value.condition ? value : { ...value, condition });
+    if (!condition) continue;
+    const instructions = condition.frames.length === value.condition.frames.length
+      ? value.instructions : selectedRows(value.instructions);
+    if (!condition.safety && value.instructions?.length && !instructions)
+      (unsupported ??= new Set()).add(value.condition.frames);
+    scopedAdministrations.push(condition === value.condition ? value : { ...value, condition, instructions });
   }
+  const instructions = selectedRows(adjunct.valence.instructions, unsupported);
+  const instructionCoordinations = adjunct.valence.instructionCoordinations?.filter(edge =>
+    selectAdviceFrame(edge.left) && selectAdviceFrame(edge.right));
   const instructionConditionAntecedents:
     NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number][] | undefined =
       adjunct.valence.instructionConditionAntecedents ? [] : undefined;
@@ -3001,7 +3014,7 @@ function conditionalTargetDaughter(
     instructionActions: boundFrames(adjunct.valence.instructionActions, true),
     instructionDirectives: keepOwned(adjunct.valence.instructionDirectives),
     instructionWithholding: keepOwned(adjunct.valence.instructionWithholding),
-    instructionConditionAntecedents, instructions,
+    instructionConditionAntecedents, instructions, instructionCoordinations,
     patientInstruction: selected.length === withheld.length ? adjunct.valence.patientInstruction : undefined
   }, cont: { ...adjunct.cont, scopedAdministrations, instructionRelationMarkers, instructionRelations,
     // A target-owned Event cannot become an ownerless schedule on another dose.
