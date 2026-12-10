@@ -1523,6 +1523,14 @@ export function selectedInstructionCondition(
   const actions = targetSign.synsem.valence.instructionActions ?? [];
   const coordinations = targetSign.synsem.valence.instructionCoordinations;
   const directives = targetSign.synsem.valence.instructionDirectives;
+  // An open sequence before every selected head still needs its left
+  // operand. Close the postfix predicate on the right daughter first,
+  // keeping the sequence and any preceding advice outside that target.
+  if (last.sourceEnd <= daughter.sourceStart && actions.length &&
+      targetSign.synsem.cont.instructionRelationMarkers?.some(boundary =>
+        boundary.kind === AdviceRelation.Then && !boundary.implicit &&
+        first.sourceStart < boundary.sourceRange.end &&
+        actions.every(frame => boundary.sourceRange.end <= frame.span.start))) return undefined;
   // A later postfix predicate cannot widen over a closed earlier
   // coordinate. Close it on its own target before coordinating the two.
   if (last.sourceEnd <= daughter.sourceStart && actions.length > 1 &&
