@@ -2650,7 +2650,14 @@ function matchLicensedInstructionBody(
       // a separate cadence or clock still ends this opaque nominal.
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
-      const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor);
+      // A marker cannot be split from the complement it selects. At the
+      // left edge the pair belongs to timing (above); inside an opaque
+      // constituent the same dependency stays local to that constituent.
+      const localGovernor = opaqueBody && bodyTokens.length > 1
+        ? bodyTokens[bodyTokens.length - 1] : undefined;
+      const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor) &&
+        !(localGovernor && relationHasGrammarFeature(
+          resolveActionRelationSurface(normalizeTokenLower(localGovernor)), "timeComplement"));
       // A licensed detached directive or complete nominal owns its local
       // FOR-duration. An arbitrary unknown modifier beside the administration
       // does not establish that ownership and leaves the typed course intact.
