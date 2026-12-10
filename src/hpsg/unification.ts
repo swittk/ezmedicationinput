@@ -1075,6 +1075,7 @@ function mergeDose(
     attachmentClass: mergedClass,
     actionBinding: left.actionBinding ?? right.actionBinding,
     allocation: mergeOptionalScalar(left.allocation, right.allocation),
+    ...(left.occurrenceMaximum || right.occurrenceMaximum ? { occurrenceMaximum: true as const } : {}),
     value,
     range,
     unit,

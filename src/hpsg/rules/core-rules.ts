@@ -1461,12 +1461,19 @@ function comparativeDoseAt(
   const tokens = tokensAvailable(context, start, numericIndex + 1 - start);
   if (!tokens) return undefined;
   const attached = unit ? [...tokens, ...unit.tokens] : tokens;
+  // A medication occurrence noun can also be a comparative Dose. Keep
+  // that reading for a selecting head, and record only the exact overlap
+  // with the existing maximum. Other normalized units remain independent.
+  const occurrenceMaximum = maximum?.kind === "occurrence" && maximum.occurrenceScope === "medication" &&
+    maximum.headStart === start && maximum.count === value && maximum.tokens.length === attached.length &&
+    unit?.unit === "dose";
   return lexicalSign({
     type: "dose-sign",
     rule: "hpsg.lex.dose.comparativeQuantity",
     tokens: attached,
     synsem: {
-      head: { dose: { value, unit: compactUnit ?? unit?.unit, comparator } },
+      head: { dose: { value, unit: compactUnit ?? unit?.unit, comparator,
+        ...(occurrenceMaximum ? { occurrenceMaximum: true as const } : {}) } },
       valence: {},
       cont: { clauseKind: "administration" }
     },

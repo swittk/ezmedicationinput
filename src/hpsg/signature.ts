@@ -601,6 +601,8 @@ export interface HpsgInstructionAmount {
 }
 
 export interface HpsgDoseFeature {
+  /** This exact comparative nominal also fills a medication occurrence maximum. */
+  occurrenceMaximum?: true;
   /** Distribution selected by an actual per-target amount modifier. */
   allocation?: "total" | "per-target";
   /** Explicit clause-context default, retained by canonical projection. */

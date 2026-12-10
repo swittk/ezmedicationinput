@@ -478,6 +478,7 @@ function optionalFeature(present: boolean, type: string): HpsgFeatureNode | unde
 function selectedDoseFeature(dose: NonNullable<HpsgSynsem["head"]["dose"]>): HpsgFeatureNode {
   const binding = dose.actionBinding;
   return featureNode("dose-feature", {
+    ...(dose.occurrenceMaximum ? { OCCURRENCE_MAXIMUM: featureAtom(true, "boolean") } : {}),
     ...(dose.allocation ? { ALLOCATION: featureAtom(dose.allocation, "string") } : {}),
     ...(binding ? {
       OWNER: selectedActionFeature(binding.administration ?? binding.frame),
@@ -667,7 +668,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
     if (scope.condition.predicateDaughter) predicateDaughters.push(scope.condition.predicateDaughter);
   const headCopy = Object.assign({}, synsem.head, {
     method: synsem.head.method ? Object.assign({}, synsem.head.method, { procedureHead: undefined, actionOwner: undefined }) : undefined,
-    dose: synsem.head.dose ? Object.assign({}, synsem.head.dose, { actionBinding: undefined, allocation: undefined }) : undefined
+    dose: synsem.head.dose ? Object.assign({}, synsem.head.dose, { actionBinding: undefined, allocation: undefined, occurrenceMaximum: undefined }) : undefined
   });
   const valenceCopy = Object.assign({}, synsem.valence, {
     instructionCondition: undefined, instructionConditionAntecedents: undefined, instructionWithholding: undefined,
@@ -695,7 +696,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
   const valence = base.features.VALENCE as HpsgFeatureNode;
   const content = base.features.CONT as HpsgFeatureNode;
   const selectedFeatures: HpsgFeatureNode["features"] = Object.assign({}, base.features);
-  if (synsem.head.method?.procedureHead || synsem.head.method?.actionOwner || synsem.head.dose?.actionBinding || synsem.head.dose?.allocation) {
+  if (synsem.head.method?.procedureHead || synsem.head.method?.actionOwner || synsem.head.dose?.actionBinding || synsem.head.dose?.allocation || synsem.head.dose?.occurrenceMaximum) {
     const headFeatures: HpsgFeatureNode["features"] = Object.assign({}, (base.features.HEAD as HpsgFeatureNode).features);
     if (synsem.head.method?.procedureHead || synsem.head.method?.actionOwner) {
       headFeatures.METHOD = featureNode("method-feature", {
@@ -704,7 +705,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
         HEAD_CLASS: featureAtom(synsem.head.method.headClass ?? "administration", "string")
       });
     }
-    if (synsem.head.dose?.actionBinding || synsem.head.dose?.allocation) {
+    if (synsem.head.dose?.actionBinding || synsem.head.dose?.allocation || synsem.head.dose?.occurrenceMaximum) {
       headFeatures.DOSE = selectedDoseFeature(synsem.head.dose);
     }
     selectedFeatures.HEAD = featureNode("head", headFeatures);
@@ -803,7 +804,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
 }
 
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.head.method?.procedureHead || synsem.head.method?.actionOwner || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
+  if (synsem.head.method?.procedureHead || synsem.head.method?.actionOwner || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.occurrenceMaximum || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique ||
       synsem.cont.guard?.nominalComplements?.length || synsem.cont.condition?.predicateDaughter || synsem.cont.scopedAdministrations?.some(scope => scope.condition.predicateDaughter)) {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
@@ -891,7 +892,7 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
 }
 
 export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.head.method?.procedureHead || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
+  if (synsem.head.method?.procedureHead || synsem.head.dose?.allocation || synsem.head.dose?.occurrenceMaximum || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique || synsem.cont.guard?.nominalComplements?.length) {
     const cached = ACTION_SIGN_CACHE.get(synsem)?.get(type);
     if (cached) return cached;

@@ -539,6 +539,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "route-feature", parents: ["top"] },
   { name: "dose-feature", parents: ["top"], features: {
     ALLOCATION: { valueType: "string" },
+    OCCURRENCE_MAXIMUM: { valueType: "boolean" },
     OWNER: { valueType: "selected-action-feature" },
     ARGUMENT: { valueType: "action-argument-feature" },
     NOMINAL: { valueType: "action-argument-feature" }

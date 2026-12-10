@@ -499,6 +499,15 @@ function repeatedEventHeadAdjunct(sign: HpsgSign): boolean {
       events.some(event => event.arguments && event.arguments.indexOf(argument) >= 0));
 }
 
+/** The two implicit delimiter views must come from the same daughter.
+ * A real order relation or explicit conjunction still joins its own heads. */
+function implicitCountDelimiter(sign: HpsgSign | undefined): boolean {
+  const marker = sign?.synsem.cont.coordinationMarker;
+  const links = sign?.synsem.cont.instructionRelationMarkers;
+  return Boolean(marker?.implicit && marker.coordination === "conjunction" && marker.sourceRange &&
+    links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
+    marker.sourceRange.start === links[0].sourceRange.start && marker.sourceRange.end === links[0].sourceRange.end);
+}
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
@@ -567,8 +576,14 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     Boolean(right.synsem.valence.instructions?.length) &&
     right.synsem.valence.instructions!.every(item => item.attachment === "administration" && !item.frames?.length);
   const clock = connective?.kind === "coordination" && connective.implicit === true && clockFragment(right);
+  // A complete maximum occurrence count owns its local delimiter. The
+  // selected constraint and schedule share the actual lexical range.
+  const cap = schedule && right.synsem.head.schedule?.countMax !== undefined && implicitCountDelimiter(left) &&
+    right.synsem.valence.temporal?.constraints?.some(constraint =>
+      constraint.value.countMax === right.synsem.head.schedule!.countMax &&
+      constraint.sourceRange === right.synsem.head.schedule!.sourceRanges?.[0]);
   const temporal = connective?.kind === "coordination" && connective.implicit === true &&
-    schedule && (right.synsem.head.schedule!.duration !== undefined ||
+    schedule && (cap || right.synsem.head.schedule!.duration !== undefined ||
       cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length) ||
       Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right));
   // A complete authored PRN selects its actual local comma without becoming
@@ -5711,6 +5726,18 @@ function join(
   const boundary = connectiveSigns.get(connective)?.synsem.cont.coordinationMarker;
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
+  // A bare occurrence ceiling after a measured administration cannot
+  // obtain a second administration merely by borrowing its Method across
+  // implicit conjunction. Preserve explicit heads and qualified amounts.
+  const occurrence = next.synsem.head.dose, administered = prior.synsem.head.dose;
+  if (occurrence?.occurrenceMaximum && implicitCountDelimiter(connectiveSigns.get(connective)) &&
+      administered && !administered.defaulted && administered.attachmentClass !== "procedure" &&
+      (administered.value !== undefined || administered.range) && !occurrence.actionBinding &&
+      !next.synsem.head.method && !next.synsem.head.schedule && !next.synsem.valence.site &&
+      !next.synsem.valence.instructionActions?.length) {
+    const span = doseSource(memberSigns.get(next)!);
+    if (span && span.start === next.sourceRange.start && span.end === next.sourceRange.end) return undefined;
+  }
   // A directly selected warning coordinator belongs to the Action rule.
   // Delimiters and independently timed or measured AND recipients stay local.
   if (!connective.condition && boundary?.sourceRange &&
