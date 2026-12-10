@@ -10,6 +10,7 @@ import {
   AdvicePolarity,
   AdviceRelation,
   CanonicalInstructionCondition,
+  CanonicalInstructionConnector,
   CanonicalInstructionCoverage,
   CanonicalInstructionGraph,
   CanonicalInstructionRelation,
@@ -400,7 +401,7 @@ export function buildInstructionCoverageExtension(coverage: CanonicalInstruction
 }
 
 function appendGraphSourceSpans(
-  nested: FhirExtension[], url: "opaque" | "connector", spans: readonly CanonicalSourceSpan[] | undefined
+  nested: FhirExtension[], url: "opaque" | "connector", spans: readonly CanonicalInstructionConnector[] | undefined
 ): void {
   for (const span of spans ?? []) {
     const fields: FhirExtension[] = [
@@ -1190,7 +1191,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
     ...(sourceExtensions ? {sourceExtensions} : {}),
     span:start?.valueInteger!==undefined&&end?.valueInteger!==undefined?{start:start.valueInteger,end:end.valueInteger}:undefined};
 }
-function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | undefined {
+function parseGraphSourceSpan(extension: FhirExtension): CanonicalInstructionConnector | undefined {
   let start: FhirExtension | undefined, end: FhirExtension | undefined, text: FhirExtension | undefined;
   let sourceExtensions: FhirExtension[] | undefined;
   let tokens: number[] | undefined;
@@ -1220,7 +1221,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
   }
   if (start?.valueInteger === undefined || end?.valueInteger === undefined || text?.valueString === undefined)
     return undefined;
-  const span: CanonicalSourceSpan = { start: start.valueInteger, end: end.valueInteger, text: text.valueString };
+  const span: CanonicalInstructionConnector = { start: start.valueInteger, end: end.valueInteger, text: text.valueString };
   if (tokens) span.tokenIndices = tokens;
   if (coordination) span.coordination = coordination;
   // A partial or unrelated extension is retained data, not half an edge.
@@ -1327,7 +1328,7 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
   const actions: AdviceFrame[] = [];
   let relations: CanonicalInstructionRelation[] | undefined;
   let opaque: CanonicalSourceSpan[] | undefined;
-  let connectors: CanonicalSourceSpan[] | undefined;
+  let connectors: CanonicalInstructionConnector[] | undefined;
   let coverage:FhirExtension|undefined,start:FhirExtension|undefined,end:FhirExtension|undefined,
     ownership:FhirExtension|undefined,sourceProjection:FhirExtension|undefined,
     source:FhirExtension|undefined,locale:FhirExtension|undefined,sourceExtensions:FhirExtension[]|undefined;

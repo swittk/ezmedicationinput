@@ -2268,7 +2268,7 @@ export interface CanonicalInstructionGraph {
   };
   /** Structural source daughters selected by HPSG. Retained independently of
    * locale wording so fresh wire consumers do not reinterpret patient text. */
-  connectorSpans?: CanonicalSourceSpan[];
+  connectorSpans?: CanonicalInstructionConnector[];
   /** Source fragments the parser deliberately did not assign semantics to. */
   opaqueSpans?: CanonicalSourceSpan[];
   coverage?: CanonicalInstructionCoverage;
@@ -2293,6 +2293,10 @@ export interface CanonicalSourceSpan extends TextRange {
   tokenIndices?: number[];
   /** Conjunction or disjunction selected by the originating lexical sign. */
   coordination?: Exclude<AdministrationTargetCoordinationKind, "mixed">;
+}
+
+/** Endpoints belong to the projected Action array, never to native evidence. */
+export interface CanonicalInstructionConnector extends CanonicalSourceSpan {
   /** Selected instruction endpoints only. A lexical connective alone does
    * not establish a pair of Actions or an executable dosage choice. */
   actionEndpoints?: {
