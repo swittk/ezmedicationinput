@@ -1474,8 +1474,29 @@ export function selectedInstructionCondition(
     if (members.some(token => !owned.some(range =>
         range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
   }
+  const binding = targetSign.synsem.head.dose?.actionBinding;
+  // A positive administration can already have closed a governed WITHOUT
+  // Activity into a negative warning. It stays on the selected target sign,
+  // but it is not another recipient of the preposed medication guard.
+  let complements: Set<AdviceFrame> | undefined;
+  if (binding && daughter.clinicalGuard && daughter.sourceEnd <= first.sourceStart &&
+      actions.length > 1 && directives?.length) {
+    const owner = binding.administration ?? binding.frame;
+    if (actions.indexOf(owner) >= 0 && conditionTargetIsAdministration(targetSign.synsem, [owner])) {
+      for (const directive of directives) {
+        const frame = directive.frame, source = directive.complementSource;
+        if (directive.complementRelation !== AdviceRelation.Without || !source ||
+            frame.polarity !== AdvicePolarity.Negate || frame.force !== AdviceForce.Warning ||
+            owner.span.end > source.start || source.start > frame.span.start || frame.span.end > source.end)
+          continue;
+        if (!complements) complements = new Set<AdviceFrame>();
+        complements.add(frame);
+      }
+    }
+  }
   const frames: AdviceFrame[] = [];
   for (const frame of actions) {
+    if (complements?.has(frame)) continue;
     if (first.sourceStart <= frame.span.start && frame.span.end <= last.sourceEnd) { frames.push(frame); continue; }
     // The selected condition head may overlap an opaque lexical object candidate.
     // The actual Method and Amount daughters own only their completed arguments;
@@ -1498,7 +1519,6 @@ export function selectedInstructionCondition(
       sourceText: sourceText?.(span.start, span.end) ??
         frame.sourceText.slice(span.start - frame.span.start, span.end - frame.span.start) }));
   }
-  const binding = targetSign.synsem.head.dose?.actionBinding;
   if (binding && !frames.some(frame => selectedActionOrigin(frame) ===
       selectedActionOrigin(binding.administration ?? binding.frame)) && !targetSign.synsem.valence.instructionReferences?.length)
     return undefined;
