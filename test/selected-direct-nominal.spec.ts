@@ -28,6 +28,21 @@ describe("selected direct nominal", () => {
     }
   });
 
+  it("keeps a restricted recipient in the selected Site rather than an opaque product", () => {
+    const nominal = "บริเวณปากช่องคลอดและอวัยวะเพศภายนอกที่มีอาการคัน";
+    const source = "ทา" + nominal;
+    const site = parseClauseSign(source).synsem.valence.site!;
+    const argument = site.actionOwner!.args[0];
+    expect(argument).toMatchObject({ role: "site", text: nominal, span: { start: 2, end: source.length } });
+    // The head codes belong to the two targets. The relative clause only
+    // qualifies the second one; the entire coordinated phrase has no code.
+    expect(argument.coding).toBeUndefined();
+    const targets = site.coordination!.targets!;
+    expect(targets.map(t => t.coding?.code)).toEqual(["181446000", "362207005"]);
+    expect(targets[0].restrictions?.length ?? 0).toBe(0);
+    expect(targets[1].restrictions).toHaveLength(1);
+  });
+
   it("retains the same words when no action selects them", () => {
     const source = "Inject 10 units daily; Injection sites";
     expect(parseClauseSign(source).synsem.valence.instructions).toMatchObject([{ text: "Injection sites" }]);

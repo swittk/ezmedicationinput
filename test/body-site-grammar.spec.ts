@@ -23,7 +23,7 @@ import {
   type HpsgFeatureValue
 } from "../src/hpsg/type-system";
 import { parseSig } from "./helpers/r5-parser";
-import { parseSig as parseNativeSig, importCanonicalCourse, projectCanonicalCourse, buildBodySiteTopographicalModifierCoding, formatSig, fromFhirDosage, toDosageDetails, toFhirR5Dosages, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
+import { parseSig as parseNativeSig, hasUntranslatedText, importCanonicalCourse, projectCanonicalCourse, buildBodySiteTopographicalModifierCoding, formatSig, fromFhirDosage, toDosageDetails, toFhirR5Dosages, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
 
 function featureGraphHasType(
   value: HpsgFeatureValue,
@@ -250,6 +250,37 @@ describe("typed site coordination Thai realization", () => {
     expect(formatSig(parsed.fhir, "long", { locale: "th" })).toContain("แขนหรือขา");
     expect(formatSig(parsed.fhirNext, "long", { locale: "th" })).toContain("แขนหรือขา");
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(0.5);
+  });
+
+  it.each([
+    ["Apply to arm or leg where itchy", "arm or leg where itchy", "แขนหรือขาที่คัน", 1],
+    ["ทาที่แขนที่คันหรือขา", "arm where itchy or leg", "แขนที่คันหรือขา", 0]
+  ] as const)("keeps a local restriction inside one Site choice in %s", (source, en, th, index) => {
+    const parsed = parseNativeSig(source);
+    const group = parsed.meta.canonical.clauses[0].administrationTargetGroup!;
+    expect(group.coordination).toBe("disjunction");
+    expect(group.sourceText).toBe(source.slice(group.range!.start));
+    expect(group.targets[index].restrictions?.[0].predicate.lemma).toBe("itching");
+    expect(group.targets[1 - index].restrictions).toBeUndefined();
+    const r5 = toFhirR5Dosages(parsed.fhir, parsed.course);
+    expect(r5).toHaveLength(1);
+    expect(r5[0].site?.coding).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, structuredClone(r5), structuredClone(parsed.fhirNext)]) {
+      expect(importCanonicalCourse(input).stages[0].administrations).toHaveLength(1);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(en);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(th);
+    }
+  });
+
+  it("retains an untranslated relative predicate once without claiming a complete Site translation", () => {
+    const p = parseNativeSig("Apply to arm or leg where skin is rough");
+    for (const input of [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)),
+      structuredClone(p.fhirNext)]) {
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("arm or leg where skin is rough");
+      expect(th.match(/skin is rough/g)).toHaveLength(1);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
   });
 
   it("keeps bilateral coordinated anatomical targets distinct and translates them", () => {
