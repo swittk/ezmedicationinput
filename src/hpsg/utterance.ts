@@ -27,7 +27,7 @@ import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrat
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
-import { clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
+import { clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -227,7 +227,7 @@ function additionSequenceFragment(sign: HpsgSign): boolean {
 
 /** Only an agreed actual Amount is inherited. Distinct parallel Amount owners
  * leave this successor's quantity open rather than selecting the last dose. */
-function selectPrnSequenceAmount(
+function selectSequenceAmount(
   target: HpsgUtteranceMember, antecedents: readonly HpsgUtteranceMember[], predecessor: HpsgUtteranceMember
 ): HpsgUtteranceMember {
   const source = predecessor.synsem, first = antecedents[0]?.synsem;
@@ -259,17 +259,37 @@ function selectPrnSequenceAmount(
       site: target.synsem.valence.site ?? (headCompatible ? source.valence.site : undefined) } };
   return changedMember(target, synsem);
 }
+/** At a phase boundary an otherwise bare repetition of the same measured
+ * administration can supply just a new cadence. Neither an independently
+ * targeted Action nor a different route can select the preceding Amount. */
+function repeatsAdministration(source: HpsgSynsem, target: HpsgSynsem): boolean {
+  const method = target.head.method, previous = source.head.method, dose = source.head.dose;
+  if (!method || method.headClass !== "administration" || previous?.headClass !== "administration" ||
+      previous.verb !== method.verb || !target.valence.temporal?.independentCadence ||
+      target.head.dose || target.valence.site || target.valence.prn || target.cont.regimenAdjustment ||
+      source.valence.prn || source.cont.guard || source.cont.condition || !source.head.schedule?.duration ||
+      !dose?.unit || dose.defaulted || dose.range || dose.comparator || dose.actionBinding?.preparation ||
+      selectedAdministrationRate(source) || !administrationHeadCompatible(target, source)) return false;
+  const prior = inheritedTimeOwner(source);
+  const current = target.valence.instructionActions?.find(frame => selectedActionOwnsMethod(frame, method));
+  return !!prior && !!current && current !== prior && !current.args.length &&
+    prior.predicate.lemma === current.predicate.lemma && !prior.modality && !current.modality &&
+    prior.polarity !== AdvicePolarity.Negate && current.polarity !== AdvicePolarity.Negate;
+}
+
 /** The Amount reference is a native link obligation, closed only after the
  * actual full predecessor phase is present, in every admitted bracketing. */
-function closePrnSequenceAmounts(value: HpsgUtterance): HpsgUtterance {
-  if (value.pending || !value.links.some(link => link.prnAmountEllipsis)) return value;
+function closeSequenceAmounts(value: HpsgUtterance): HpsgUtterance {
+  if (value.pending) return value;
   let members = value.members;
   for (const link of value.links) {
-    if (!link.prnAmountEllipsis) continue;
     const predecessor = members[link.from], target = members[link.to];
+    if (!link.prnAmountEllipsis && (link.kind !== "sequence" || !link.phaseBoundary ||
+        predecessor.choice || target.choice || !repeatsAdministration(predecessor.synsem, target.synsem))) continue;
     const antecedents = members.filter((member, index) => index < link.to &&
       member.phase === predecessor.phase && compatibleSequenceBranch(target, member));
-    const selected = selectPrnSequenceAmount(target, antecedents, predecessor);
+    if (!link.prnAmountEllipsis && antecedents.length !== 1) continue;
+    const selected = selectSequenceAmount(target, antecedents, predecessor);
     if (selected !== target) {
       const changed = members.slice();
       changed[link.to] = selected;
@@ -299,7 +319,7 @@ function closeAdditionSequenceAmounts(value: HpsgUtterance, context: HpsgClauseC
           dose.value === amount.value && dose.unit === amount.unit && !dose.range &&
           !dose.comparator && !dose.clinicalQuantity && dose.divisionCount === undefined;
       });
-    let selected = selectPrnSequenceAmount(target, exactAmount ? [first] : [], predecessor);
+    let selected = selectSequenceAmount(target, exactAmount ? [first] : [], predecessor);
     const donor = exactAmount ? first : antecedents.find(member =>
       member.synsem.head.method === selected.synsem.head.method && member.synsem.head.dose?.actionBinding &&
       member.synsem.valence.instructionActions?.some(action =>
@@ -1671,6 +1691,51 @@ function partitionedTimeAntecedent(
   return position === indices.length ? changedMember(independent, whole) : undefined;
 }
 
+/** A registered Time anaphor can itself be the selected nominal of an
+ * administration Event. Consult that exact occurrence just as for a
+ * directly selected schedule reference. Independent wording stays local. */
+function selectsPreviousTime(target: HpsgSynsem): boolean {
+  if (target.head.schedule?.timingReference) return target.head.schedule.timingReference === "previous";
+  for (const event of target.cont.eventSelections ?? []) {
+    if (event.representation !== "instruction" || !event.owner || event.arguments?.length !== 1 ||
+        event.instruction?.attachment !== "administration") continue;
+    const argument = event.arguments[0];
+    if (argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On &&
+        argument.conceptId && TIMING_ANAPHORA_PHRASES.some(parts => parts.length === 1 && parts[0] === argument.conceptId) &&
+        event.owner.args.indexOf(argument) >= 0 && event.owner === inheritedTimeOwner(target)) return true;
+  }
+  return false;
+}
+
+/** Weekday selectors fill the weekly cadence, not the time on each
+ * selected day. A single daily Time can fill one open position per day
+ * without importing the prior cadence or inventing a new weekday. */
+function weeklyPositionTime(
+  source: HpsgSynsem, target: HpsgSynsem, reference: boolean
+): boolean {
+  const prior = source.head.schedule, next = target.head.schedule;
+  if (!prior || next?.periodUnit !== FhirPeriodUnit.Week || next.period !== 1 ||
+      next.periodMax !== undefined || next.frequencyMax !== undefined || next.frequencyWithinDay ||
+      next.weekdayOrdinal !== undefined || next.dayOfMonth?.length || next.calendarEvents?.length ||
+      prior.periodUnit && prior.periodUnit !== FhirPeriodUnit.Day ||
+      prior.period !== undefined && prior.period !== 1 || prior.periodMax !== undefined ||
+      prior.frequency !== undefined && prior.frequency !== 1 || prior.frequencyMax !== undefined ||
+      prior.frequencyWithinDay || prior.clockWindow || prior.eventWindow ||
+      prior.eventAlternatives?.length || prior.activityTiming?.length ||
+      (prior.timeOfDay?.length ?? 0) + (prior.when?.length ?? 0) !== 1) return false;
+  const days = next.dayOfWeek;
+  if (!days?.length) return reference && next.frequency === 1;
+  if (days.some((day, index) => days.indexOf(day) !== index) ||
+      (next.frequency !== undefined ? next.frequency !== days.length : !reference)) return false;
+  if (reference) return true;
+  // Without an explicit reference, require a continuation of the actual
+  // medication head. A new independent Action cannot acquire this Time.
+  const method = source.head.method, repeated = target.head.method;
+  return !!method && !!repeated && method.headClass === "administration" &&
+    method.verb === repeated.verb && !target.valence.prn?.enabled &&
+    administrationHeadCompatible(target, source);
+}
+
 /** Complete successor daughters select their local Time first. An explicit
  * PreviousTime or compatible omitted-Time cadence can then select the preceding
  * phase's actual Event/Clock domain. Course/allowance remains recipient-local. */
@@ -1710,7 +1775,7 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
     const dailyCount = selectedDailyTimeCount(source);
     for (const index of recipients) {
       const target = members[index], temporal = target.synsem.valence.temporal, schedule = target.synsem.head.schedule;
-      const reference = schedule?.timingReference === "previous";
+      const reference = selectsPreviousTime(target.synsem);
       const sameImplicitDailyCount = dailyCount !== undefined && schedule?.frequency === dailyCount &&
         schedule.frequencyMax === undefined && schedule.period === 1 &&
         schedule.periodMax === undefined && schedule.periodUnit === FhirPeriodUnit.Day;
@@ -1726,10 +1791,11 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
           source.dayOfMonth === schedule?.dayOfMonth ||
           source.weekdayOrdinal !== undefined && source.dayOfWeek?.length &&
           source.dayOfWeek === schedule?.dayOfWeek && source.weekdayOrdinal === schedule.weekdayOrdinal);
+      const weekly = weeklyPositionTime(donor.synsem, target.synsem, reference);
       if (target.choice || !reference && !temporal?.independentPhaseOrigin && !temporal?.independentFrequency ||
           singleOccurrence && !reference && !recurringAfterDay ||
-          hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule) && !monthly) continue;
-      if (temporal?.independentFrequency) {
+          hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule) && !monthly && !weekly) continue;
+      if (temporal?.independentFrequency && !weekly) {
         let sameCadence = true;
         if (!sameImplicitDailyCount) for (const key of CADENCE_VALUES)
           if (!equalStructuredValues(source[key], schedule?.[key])) { sameCadence = false; break; }
@@ -4972,7 +5038,7 @@ function composeUtteranceDaughters(
 ): HpsgUtterance | undefined {
   if (completeSource) {
     value = closeAdditionSequenceAmounts(value, context);
-    value = closePrnSequenceAmounts(value);
+    value = closeSequenceAmounts(value);
     value = closeRecipientDomainTimes(value, context);
     const selected = closeCoordinationCadence(value, context);
     if (!selected) return undefined;
@@ -6810,9 +6876,9 @@ function join(
   for (let index = 0; index < rightMembers.length; index++) {
     const antecedent = index ? rightMembers[index - 1] : predecessor;
     rightMembers[index] = additionEllipsis && index === 0
-      ? selectPrnSequenceAmount(rightMembers[index], [], predecessor)
+      ? selectSequenceAmount(rightMembers[index], [], predecessor)
       : prnEllipsis && index === 0
-      ? selectPrnSequenceAmount(rightMembers[index], a.members.filter(item => item.phase === predecessor.phase), predecessor)
+      ? selectSequenceAmount(rightMembers[index], a.members.filter(item => item.phase === predecessor.phase), predecessor)
       : inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
     if (eventEllipsis && index === 0 && connective.kind === "alternative")
       rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context);
