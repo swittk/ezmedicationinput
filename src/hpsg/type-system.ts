@@ -617,6 +617,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     OWNER: { valueType: "selected-action-feature" }, ADMINISTRATION: { valueType: "selected-action-feature" },
     ARGUMENT: { valueType: "action-argument-feature" }, CONDITION: { valueType: "json" }, RELATION: { valueType: "string" },
     EXPLICIT: { valueType: "boolean" }, DEPENDENT: { valueType: "boolean" }, FORM: { valueType: "string" },
+    SAFETY_SCOPE_TARGET: { valueType: "boolean" },
     IMPLICIT: { valueType: "boolean" }, POLARITY: { valueType: "string" }, CLOSED: { valueType: "boolean" },
     INSTRUCTION: { valueType: "json" },
     DIRECT_OBJECT_ROLE: { valueType: "string" }, DIRECT_OBJECT_CATEGORY: { valueType: "string" },
