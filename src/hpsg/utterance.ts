@@ -184,8 +184,7 @@ function prnSequenceFragment(sign: HpsgSign): boolean {
   return condition ? closed({ ...sign, synsem: { ...s,
     valence: { ...s.valence, instructionCondition: undefined } } }) : closed(sign);
 }
-/** An explicit ADD with an authored Time can leave its Amount open. The
- * complete predecessor phase, not the last partial daughter, owns that ellipsis. */
+/** A selected treatment onset can license ADD after plain punctuation. */
 function indexedAddition(sign: HpsgSign): boolean {
   const s = sign.synsem;
   return s.cont.regimenAdjustment === "add" && s.head.schedule?.phaseStartReference === "treatment-day-start" &&
@@ -193,6 +192,8 @@ function indexedAddition(sign: HpsgSign): boolean {
     additionSequenceFragment(sign);
 }
 
+/** An explicit ADD with an authored Time can leave its Amount open. The
+ * complete predecessor phase, not the last partial daughter, owns that ellipsis. */
 function additionSequenceFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
   return !s.cont.utterance && s.cont.regimenAdjustment === "add" &&
@@ -1840,9 +1841,14 @@ function closeGovernedAmountHead(
         selectedActionOrigin(value.frame) === origin).map(value => ({ ...value, frame })),
       temporal: { ...next.valence.temporal, clocks: selectClockDaughters(clocks, [frame], dose, method) } } };
   synsem = publishSelectedAdministrationAction(synsem, method, frame, [frame]);
+  // Only the head is inherited. The preceding clause retains its own
+  // Amount evidence, which cannot become evidence for the new quantity.
+  if (addition) {
+    const selected = changedMember(target, synsem);
+    return closed(memberSigns.get(selected)!) ? selected : undefined;
+  }
   const selected = clauseMother(memberSigns.get(antecedent)!, original, synsem,
-    addition ? "hpsg.cx.utterance.adjustment-amount-head-ellipsis" :
-      "hpsg.cx.utterance.calendar-predicate-amount-head-ellipsis");
+    "hpsg.cx.utterance.calendar-predicate-amount-head-ellipsis");
   return selected && closed(selected) ? changedMember(target, synsem, selected) : undefined;
 }
 

@@ -757,7 +757,10 @@ for (const parts of REGIMEN_SEQUENCE_CONNECTOR_PHRASES) {
  * @param start Candidate marker head; no search beyond its licensed phrase.
  */
 function sequenceLexeme(token: LexToken | undefined): string {
-  return token ? (token.canonical ?? token.lower).replace(/^[.,;:]+|[.,;:]+$/g, "") : "";
+  if (!token) return "";
+  const text = token.canonical ?? token.lower;
+  return text && (".,;:".indexOf(text[0]) >= 0 || ".,;:".indexOf(text[text.length - 1]) >= 0)
+    ? text.replace(/^[.,;:]+|[.,;:]+$/g, "") : text;
 }
 
 export function sequenceConnectorEnd(tokens: readonly LexToken[], start: number): number | undefined {
