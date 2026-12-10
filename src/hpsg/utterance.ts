@@ -17,7 +17,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -6081,6 +6081,19 @@ function previousTimeReplacement(
     (schedule.duration !== undefined || schedule.durationMax !== undefined || schedule.boundsEnd !== undefined);
 }
 
+/** The current Amount owner must itself own the intervening With.
+ * An overlapping Action or a different dose under the same head is insufficient. */
+function selectedDoseAccompaniment(prior: HpsgSynsem, nextAmount: TextRange): HpsgEventSelection | undefined {
+  const binding = prior.head.dose?.actionBinding;
+  if (!binding?.argument.span || binding.frame.args.indexOf(binding.argument) < 0 ||
+      (prior.valence.instructionActions?.indexOf(binding.frame) ?? -1) < 0) return undefined;
+  for (const owned of prior.cont.eventSelections ?? []) {
+    if (owned.owner === binding.frame && owned.daughters.length === 1 && owned.daughters[0].relation === "with" &&
+        binding.argument.span.end <= owned.source.start && owned.source.end <= nextAmount.start) return owned;
+  }
+  return undefined;
+}
+
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext
@@ -6091,10 +6104,30 @@ function join(
   const boundary = connectiveSigns.get(connective)?.synsem.cont.coordinationMarker;
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
+  const occurrence = next.synsem.head.dose, administered = prior.synsem.head.dose;
+  // An omitted Method can select the preceding measured administration.
+  // If that exact Amount already selected a registered With Time, a bare
+  // Substance reading of the same nominal cannot replace its timing here.
+  if (connective.kind === "coordination" && !connective.implicit && !connective.condition &&
+      administered?.actionBinding && administered.unit && occurrence?.unit === administered.unit &&
+      !occurrence.defaulted && !occurrence.actionBinding && !next.synsem.head.method) {
+    const amount = doseSource(memberSigns.get(next)!);
+    const owned = amount && selectedDoseAccompaniment(prior.synsem, amount);
+    if (owned?.representation === "instruction" && owned.daughters[0].nominal.kind === "substance" &&
+        !owned.daughters[0].nominal.argument?.span) {
+      const binding = administered.actionBinding, lexical = selectedActionPredecessor(binding.frame);
+      if (lexical && lexical.force === AdviceForce.Sequence && lexical.polarity !== AdvicePolarity.Negate &&
+          !lexical.modality && lexical.args.indexOf(binding.argument) >= 0) {
+        for (const argument of lexical.args) {
+          if (argument.relation === AdviceRelation.With && eventNominalArgument(argument, owned, context) &&
+              argumentEventTiming(argument)) return undefined;
+        }
+      }
+    }
+  }
   // A bare occurrence ceiling after a measured administration cannot
   // obtain a second administration merely by borrowing its Method across
   // implicit conjunction. Preserve explicit heads and qualified amounts.
-  const occurrence = next.synsem.head.dose, administered = prior.synsem.head.dose;
   if (occurrence?.occurrenceMaximum && implicitCountDelimiter(connectiveSigns.get(connective)) &&
       administered && !administered.defaulted && administered.attachmentClass !== "procedure" &&
       (administered.value !== undefined || administered.range) && !occurrence.actionBinding &&
@@ -7028,6 +7061,17 @@ function extend(
   const boundOnly = boundSchedule && Object.keys(boundSchedule).every(key =>
     key === "sourceRanges" || key === "attachmentClass" ||
     ["count", "countMax", "occurrenceCap", "maxDosePerPeriod"].indexOf(key) >= 0);
+  // When the right Amount owns an accompaniment before a shared Course,
+  // the grouped adjunct cannot fill a second, already occupied With slot.
+  // The ordinary association attaches the accompaniment locally and then
+  // shares only the independently selected Course daughter.
+  const accompanimentAmount = !entirePhrase && distribute && boundSchedule?.duration !== undefined &&
+    event?.representation === "instruction" && event.instruction?.attachment === "administration" &&
+    event.daughters.length === 1 && event.daughters[0].relation === "with" &&
+    (adjunct.synsem.valence.instructions?.indexOf(event.instruction) ?? -1) >= 0 &&
+    adjunct.synsem.valence.temporal?.durations?.some(duration =>
+      duration.kind === "duration" && event.source.end <= duration.sourceRange.start) &&
+    adjacent.head.dose ? doseSource(memberSigns.get(value.members[edge])!) : undefined;
   const selectedBounds = headSide === "left" && !entirePhrase && boundOnly
     ? selectScheduleConstraintDaughters(adjunct.synsem.valence.temporal?.constraints,
         adjacent.valence.instructionActions, adjacent.head.dose, adjacent.head.method) : undefined;
@@ -7041,6 +7085,8 @@ function extend(
   for (let index = 0; index < members.length; index++) {
     if (index !== edge && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
+    if (index !== edge && accompanimentAmount && accompanimentAmount.end <= event!.source.start &&
+        selectedDoseAccompaniment(members[index].synsem, accompanimentAmount)) return undefined;
     if (index !== edge && boundOwnersSelected) {
       const actions = members[index].synsem.valence.instructionActions;
       let ownsBounds = true;

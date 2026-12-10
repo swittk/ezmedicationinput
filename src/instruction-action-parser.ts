@@ -5935,6 +5935,25 @@ export function instructionActionLexicalCandidates(
         end = index - 1;
         break;
       }
+      // A complete accompaniment Event followed by a second measured dose
+      // with its own governor closes the first head. The conjunction cannot
+      // be the last word of a material measured by the following Amount.
+      if (primaryAmount?.unit && accompanimentRelationStart === primaryAmount.end &&
+          index > accompanimentRelationStart + 1 && !prefix?.modality &&
+          prefix?.polarity !== AdvicePolarity.Negate && coordinationConnectorKind(key(parts[index])) === "conjunction") {
+        const event = eventTimingExpressionAt(parts, accompanimentRelationStart + 1);
+        if (event && accompanimentRelationStart + 1 + event.length === index) {
+          const relation = actionArgumentRelation(key(parts[accompanimentRelationStart]));
+          const amount = relationHasGrammarFeature(relation, "timeComplement")
+            ? medicationAmountAt({ tokens: parts, options, limit: end }, index + 1) : undefined;
+          if (amount?.unit === primaryAmount.unit && amount.end + 1 < end &&
+              actionArgumentRelation(key(parts[amount.end])) === relation &&
+              !resolveMedicationInstructionConcept(canonicalTokenRange(parts, accompanimentRelationStart + 1, amount.end), options)) {
+            end = index;
+            break;
+          }
+        }
+      }
       // A complete procedural Site closes before an independently measured
       // administration. Keep the actual coordinator for chart composition;
       // registered whole nominals and negative/modal targets keep their scope.
