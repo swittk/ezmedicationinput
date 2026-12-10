@@ -1037,7 +1037,13 @@ function tryNumericSlashToken(
       if (clock) explicitClockCount++;
       else onlyExplicitClocks = false;
       if (quantity) tokens.push(...quantity);
-      else tokens.push(adjacentMeridiem ? token : { ...token, kind: LexKind.TimeLike });
+      // The provider may only recognize the original word. Keep its isolated
+      // clock reading when promoting the token, but leave a suffix-dependent
+      // operand in its original category for the complete locale pass.
+      else if (adjacentMeridiem) tokens.push(token);
+      else if (!rawClock && clockToken?.canonical)
+        tokens.push({ ...token, kind: LexKind.TimeLike, canonical: clockToken.canonical });
+      else tokens.push({ ...token, kind: LexKind.TimeLike });
       start += part.length;
       if (operand < parts.length - 1) {
         tokens.push(buildToken("/", [left], input, start, start + 1, true));

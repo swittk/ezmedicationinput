@@ -349,6 +349,35 @@ function differentSiteQualifiers(left?: BodySiteQualifierFeatures, right?: BodyS
       codedIdentity(left.targetCoding) !== codedIdentity(right.targetCoding)));
 }
 
+/** An observation key need not include the whole selected qualifier. A
+ * separate wording needs its own translation or complete meaning proof. */
+function sameSelectedStateWording(
+  a: Extract<MedicationCondition, { kind: "state" }>, b: typeof a,
+  state: ComparisonState | undefined, path: string
+): boolean {
+  if (state?.policy.unknownContent !== "indeterminate") return true;
+  const left = a.wording?.text ?? a.name, right = b.wording?.text ?? b.name;
+  if (left === right || left === a.name && right === b.name) return true;
+  const firstLabels = a.wording?.i18n, secondLabels = b.wording?.i18n;
+  if (firstLabels) for (const locale of Object.keys(firstLabels)) if (firstLabels[locale] === right) return true;
+  if (secondLabels) for (const locale of Object.keys(secondLabels)) if (secondLabels[locale] === left) return true;
+  const first = resolveWholePrnSymptom(left);
+  // A shared closing aspect changes the observation key while retaining
+  // each authored nominal. Require the other surface to be that whole key
+  // and prove the bare head against both selected labels and Codings.
+  const shared = a.name === b.name && a.wording?.aspect && a.wording.aspect === b.wording?.aspect &&
+    left === a.text && right === b.text && (left === a.name || right === b.name);
+  const second = first || shared ? resolveWholePrnSymptom(right) : undefined;
+  if (first && first.text === second?.text) return true;
+  if (shared && a.wording?.coding?.code && b.wording?.coding?.code) {
+    const bare = left === a.name ? second : first;
+    if (bare?.text && bare.text === a.wording.normalized && bare.text === b.wording.normalized &&
+        bare.coding?.code && codedIdentity(bare.coding) === codedIdentity(a.wording.coding) &&
+        codedIdentity(a.wording.coding) === codedIdentity(b.wording.coding)) return true;
+  }
+  return uncertain(state, path, a, b, "uncompared-modifier");
+}
+
 function sameCondition(left: MedicationCondition | undefined, right: MedicationCondition | undefined,
   state?: ComparisonState, path = "condition"): boolean {
   return equivalent(left, right, (a, b) => {
@@ -367,14 +396,16 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         // Keep explicit finding authority without requiring duplicate storage.
         const first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : undefined);
         const second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : undefined);
-        if (!a.finding && !b.finding && (!first || !second)) return true;
+        if (!a.finding && !b.finding && (!first || !second)) return sameSelectedStateWording(a, b, state, path);
         const findingsAgree = first || second
           ? equivalent(first, second, (leftCode, rightCode) => codedIdentity(leftCode) === codedIdentity(rightCode))
           : a.name === b.name;
         if (!findingsAgree) return false;
         // The same finding does not prove an unmatched onset or other modifier.
         // Preserve conservative uncertainty after all known clinical differences.
-        if (state?.policy.unknownContent === "indeterminate" && a.name !== b.name) {
+        // Composition omits comparison diagnostics, but a known conflicting
+        // anatomical target still prevents a multilingual merge.
+        if ((!state || state.policy.unknownContent === "indeterminate") && a.name !== b.name) {
           const firstMeaning = resolveCompletePrnWording({ text: a.name, coding: a.finding });
           const secondMeaning = firstMeaning && resolveCompletePrnWording({ text: b.name, coding: b.finding });
           if (!firstMeaning || !secondMeaning)
@@ -392,7 +423,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
               x?.restrictions?.length || y?.restrictions?.length)
             return uncertain(state, path, a, b, "uncompared-modifier");
         }
-        return true;
+        return sameSelectedStateWording(a, b, state, path);
       }
       case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, comparisonPath(state, path, "not"));
       case "all":

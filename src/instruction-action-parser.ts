@@ -2396,15 +2396,19 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         let materialEnd = complete ? segmentEnd : next >= 0 ? next : segmentEnd;
         let alternativeMembers: Array<{ start: number; end: number; connector: string }> | undefined;
         let memberStart = materialIndex + 1, connector = "", sameRelation = true;
+        let separateGovernor = false;
         // A repeated governor can coordinate vehicles with AND as well as OR.
         // Keep the complete opaque extent of an existing mixed-relation choice.
         while (nominal && !complete && materialEnd < segmentEnd) {
           const kind = coordinationConnectorKind(key(parts[materialEnd - 1]));
           if (kind === "unknown") break;
           const nextRelation = actionArgumentRelation(key(parts[materialEnd]));
-          if (kind === "conjunction" && nextRelation !== materialRelation) break;
           if (!relationHasSemanticClass(nextRelation, "locative") &&
               !relationHasSemanticClass(nextRelation, "accompaniment")) break;
+          if (kind === "conjunction" && nextRelation !== materialRelation) {
+            separateGovernor = materialEnd + 1 < segmentEnd;
+            break;
+          }
           sameRelation = sameRelation && nextRelation === materialRelation;
           if (!alternativeMembers) alternativeMembers = [];
           alternativeMembers.push({ start: memberStart, end: materialEnd - 1, connector });
@@ -2413,7 +2417,10 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           const following = relationIndex(parts, memberStart, segmentEnd, options);
           materialEnd = following >= 0 ? following : segmentEnd;
         }
-        if (alternativeMembers) alternativeMembers.push({ start: memberStart, end: materialEnd, connector });
+        // AND connects separate governors. Keep the cursor on the next
+        // governor but end the nominal before the connective.
+        const nominalEnd = separateGovernor ? materialEnd - 1 : materialEnd;
+        if (alternativeMembers) alternativeMembers.push({ start: memberStart, end: nominalEnd, connector });
         const materialTimes = !complete && temporal
           ? timeArgumentsFromParts(parts, materialIndex + 1, segmentEnd, input, offset,
               materialRelation, materialEnd, options, false, true) : undefined;
@@ -2426,15 +2433,15 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           // The selected initial Amount already owns this source extent.
           // Only its residual nominal can also fill this bounded Material.
           const materialStart = !complete && amountIndex === materialIndex + 1 &&
-              amountEnd !== undefined && amountEnd <= materialEnd ? amountEnd : materialIndex + 1;
-          if (materialStart < materialEnd) {
+              amountEnd !== undefined && amountEnd <= nominalEnd ? amountEnd : materialIndex + 1;
+          if (materialStart < nominalEnd) {
             const coordinated = alternativeMembers && sameRelation
-              ? coordinatedTypedArgumentFromParts(parts, materialStart, materialEnd, input, options, alternativeMembers)
+              ? coordinatedTypedArgumentFromParts(parts, materialStart, nominalEnd, input, options, alternativeMembers)
               : undefined;
-            const material = complete ?? coordinated ?? argumentFromParts(parts, materialStart, materialEnd,
+            const material = complete ?? coordinated ?? argumentFromParts(parts, materialStart, nominalEnd,
               input, AdviceArgumentRole.Material, options);
             if (!material) break;
-            const bounds = semanticArgumentBounds(parts, materialStart, materialEnd);
+            const bounds = semanticArgumentBounds(parts, materialStart, nominalEnd);
             pushArgument(args, { ...material, relation: materialRelation,
               span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) });
           }

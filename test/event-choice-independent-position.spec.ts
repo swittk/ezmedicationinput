@@ -1388,7 +1388,9 @@ describe("FULL6267172150 provider and continuation ownership", () => {
       apply(tokens, source) {
         const before = structuredClone(tokens), base = previous.apply(tokens, source);
         const output = base.map((token, index) =>
-          token.lower === "hours-local" && base[index - 1]?.kind === "NUMBER"
+          token.lower === "octoclock" && token.kind === "WORD"
+            ? { ...token, canonical: "08:00:00" }
+            : token.lower === "hours-local" && base[index - 1]?.kind === "NUMBER"
             ? { ...token, clockSuffixLength: 1 } : token);
         expect(tokens).toStrictEqual(before);
         observed.push({ source, hasNumericHead: base.some((token, index) =>
@@ -1399,6 +1401,7 @@ describe("FULL6267172150 provider and continuation ownership", () => {
     try {
       for (const [source, amount, clocks] of [
         ["Take 1 tablet at 08:00/20 hours-local", 1, ["08:00:00", "20:00:00"]],
+        ["Take 1 tablet at octoclock/20 hours-local", 1, ["08:00:00", "20:00:00"]],
         ["Take 1 tablet at 08:00 / 20 hours-local", 1, ["08:00:00", "20:00:00"]],
         ["Take 1/2 tablet at 20 hours-local", 0.5, ["20:00:00"]]
       ] as const) {
@@ -1490,6 +1493,102 @@ describe("FULL6274849664 retained daily positions after a restricted replacement
       }
       expect(options).toStrictEqual(savedOptions);
       expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
+  });
+});
+
+describe("FULL6277018727 complete daily choice positions", () => {
+  const cases = [
+    {"key":"I14","id":"I14 keeps separate breakfast dinner and bedtime shares after a dinner replacement","source":"Take 1 tablet three times daily 30 minutes before or 1 hour after breakfast and dinner at bedtime for 7 days, then increase only the dinner dose to 2 tablets for 7 days.","values":[1,2,1],"day":4,"total":49},
+    {"key":"I15","id":"I15 twice-daily held breakfast and independent 20:00 same-times successor","source":"Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast at 20:00 for 7 days; hold the before-breakfast dose if dizzy; then take 2 tablets at the same times for 7 days.","values":[2,2],"day":4,"total":42},
+    {"key":"I16","id":"I16 keeps one independent clock when both breakfast options move to a new dose","source":"Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast at 20:00 for 7 days, then increase only the breakfast dose to 2 tablets for 7 days.","values":[2,1],"day":3,"total":35},
+    {"key":"I17","id":"I17 keeps one daily breakfast when only the independent clock changes dose","source":"Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast at 20:00 for 7 days, then increase only the 20:00 dose to 2 tablets for 7 days.","values":[1,2],"day":3,"total":35}
+  ];
+  for (const fixture of cases) it(fixture.id, () => {
+    const parsed = parseSig(fixture.source), original = structuredClone(parsed);
+    for (const input of q626717Views(parsed)) {
+      const saved = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const first = course.stages[0].administrations, next = course.stages[1].administrations;
+      const dinner = fixture.key === "I14", hold = fixture.key === "I15";
+      expect(first).toHaveLength(3);
+      expect(next).toHaveLength(dinner ? 5 : 3);
+      const alternatives = first.filter(member => member.choice);
+      expect(alternatives).toHaveLength(2);
+      expect(alternatives[0].choice!.groupId).toBe(alternatives[1].choice!.groupId);
+      expect(alternatives[0].choice!.branchId).not.toBe(alternatives[1].choice!.branchId);
+      for (const members of [first, next]) {
+        const independent = members.filter(member => !member.choice);
+        expect(independent).toHaveLength(1);
+        if (dinner) expect(independent[0].schedule?.recurrence?.anchors).toEqual(["HS"]);
+        else expect(independent[0].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+        expect(independent[0].schedule?.recurrence?.offset).toBeUndefined();
+        expect(independent[0].amounts[0].quantity).toMatchObject({
+          value: members === first ? 1 : fixture.values[fixture.values.length - 1], unit: "tab"
+        });
+        for (const member of members) expect(member.schedule?.recurrence).toMatchObject({
+          frequency: dinner && members === first && member.choice ? 2 : 1,
+          period: 1, periodUnit: "d", courseLength: { value: 7 }
+        });
+      }
+      if (hold) {
+        expect(alternatives[0].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+        expect(alternatives[1].predicate).toBeUndefined();
+        expect(next.every(member => !member.predicate)).toBe(true);
+      }
+      const options = { from: "2027-01-08T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: fixture.values.length, eventClock: { CM: "08:00", CV: "18:00", HS: "22:00" } };
+      const originalOptions = structuredClone(options);
+      const unresolved = expect.objectContaining({ code: "alternative-choice-required" });
+      expect(() => q626717.nextDueDoses(input, options)).toThrowError(unresolved);
+      expect(() => nextDueDosesDetailed(input, options)).toThrowError(unresolved);
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+        .toThrowError(unresolved);
+      for (const [index, branch] of alternatives.entries()) {
+        const choice = branch.choice!, anchors = index ? ["PCM", "PCV"] : ["ACM", "ACV"];
+        expect(branch.schedule?.recurrence?.anchors).toEqual(dinner ? anchors : [anchors[0]]);
+        expect(branch.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(branch.schedule?.recurrence?.offset).toBe(index ? 60 : 30);
+        for (const [position, anchor] of anchors.slice(0, dinner ? 2 : 1).entries()) {
+          const member = next.find(item => item.schedule?.recurrence?.anchors?.[0] === anchor)!;
+          expect(member.choice).toStrictEqual(choice);
+          expect(member.schedule?.recurrence?.anchors).toEqual([anchor]);
+          expect(member.schedule?.recurrence?.offset).toBe(index ? 60 : 30);
+          expect(member.amounts[0].quantity).toMatchObject({ value: fixture.values[position], unit: "tab" });
+        }
+        const clocks = [index ? "09:00" : "07:30", ...(dinner ? [index ? "19:00" : "17:30", "22:00"] : ["20:00"])];
+        const times = clocks.map(clock => "2027-01-08T" + clock + ":00+00:00");
+        for (const dizzy of hold ? [false, true] : [false]) {
+          const selected = { ...options, alternativeChoices: { [choice.groupId]: choice.branchId },
+            ...(hold ? { evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+              evaluateMedicationCondition(condition, { dizzy }) } : {}) };
+          const before = { ...selected, alternativeChoices: { ...selected.alternativeChoices } };
+          expect(q626717.nextDueDoses(input, selected)).toStrictEqual(times);
+          expect(nextDueDosesDetailed(input, selected).map(item => ({
+            time: item.time, value: item.administration.amounts[0].quantity?.value, choice: item.administration.choice
+          }))).toStrictEqual(times.map((time, pos) => ({
+            time, value: fixture.values[pos], choice: pos === times.length - 1 ? undefined : choice
+          })));
+          expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 1, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: fixture.day, unit: "tab" });
+          if (hold) {
+            const phaseOne = { ...selected, from: options.orderedAt };
+            const earlyClocks = index === 0 && dizzy ? ["20:00"] : clocks;
+            expect(q626717.nextDueDoses(input, phaseOne).filter(time => time.startsWith("2027-01-01T")))
+              .toEqual(earlyClocks.map(clock => "2027-01-01T" + clock + ":00+00:00"));
+            expect(calculateTotalUnits({ dosage: input, ...phaseOne, durationValue: 1, durationUnit: "d" }))
+              .toMatchObject({ totalUnits: earlyClocks.length, unit: "tab" });
+          }
+          expect(calculateTotalUnits({ dosage: input, ...selected, from: options.orderedAt,
+            durationValue: 14, durationUnit: "d" })).toMatchObject({
+              totalUnits: hold && dizzy && index === 0 ? 35 : fixture.total, unit: "tab"
+            });
+          expect(selected).toStrictEqual(before);
+        }
+      }
+      expect(options).toStrictEqual(originalOptions);
+      expect(input).toStrictEqual(saved);
     }
     expect(parsed).toStrictEqual(original);
   });

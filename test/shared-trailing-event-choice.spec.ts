@@ -337,6 +337,13 @@ describe("a selected meal hold within a shared event list", () => {
   });
 });
 
+function expectBothEarlyMeals(option: string, locale: "en" | "th") {
+  // A coordinated pair can share one offset or repeat it at each meal.
+  expect(option).toMatch(locale === "en"
+    ? /(?<![\d.])30\s+minutes\s+before\s+breakfast\s+and\s+(?:30\s+minutes\s+before\s+)?dinner\.?$/iu
+    : /ก่อนอาหารเช้า\s*(?:(?<![\d.])30\s*นาที\s*และ\s*ก่อนอาหารเย็น|และ\s*อาหารเย็น)\s*30\s*นาที\.?$/u);
+}
+
 describe("FULL6203855486 shared unmeasured and measured meal alternatives", () => {
   it.each(["native", "r5", "r6"] as const)("keeps breakfast and dinner together in each branch in %s", view => {
     const source = "Take 1 tablet with or 30 minutes before breakfast and dinner";
@@ -362,11 +369,13 @@ describe("FULL6203855486 shared unmeasured and measured meal alternatives", () =
       expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 2, unit: "tab" });
     }
-    for (const locale of ["en", "th"]) {
+    for (const locale of ["en", "th"] as const) {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(text).toContain(locale === "en" ? "breakfast" : "อาหารเช้า");
       expect(text).toContain(locale === "en" ? "dinner" : "อาหารเย็น");
-      expect(text).toContain("30");
+      const alternatives = q622901Alternatives(text, locale);
+      expect(alternatives).toHaveLength(2);
+      expectBothEarlyMeals(alternatives[1], locale);
     }
     expect(course.instruction).toBe(source);
     expect(JSON.stringify(input)).toBe(before);
@@ -799,8 +808,7 @@ describe("FULL622901 complete timing and successor owners", () => {
           expect(amounts.length).toBeGreaterThan(0);
           expect(amounts.map(match => Number(match[1]))).toEqual(amounts.map(() => 1));
         }
-        expect(alternatives[1]).toMatch(locale === "en" ? /30\s+minutes\s+before\s+(?:breakfast|dinner)/iu : /ก่อนอาหาร(?:เช้า|เย็น)/u);
-        expect(alternatives[1]).toContain(locale === "en" ? "30 minutes" : "30 นาที");
+        expectBothEarlyMeals(alternatives[1], locale);
         expect(alternatives[1]).not.toMatch(locale === "en" ? /\b(?:after|with)\s+(?:breakfast|dinner)\b/iu : /หลังอาหาร(?:เช้า|เย็น)/u);
       }
       expect(input).toStrictEqual(before);

@@ -161,14 +161,16 @@ describe("selected temporal boundaries and independent clock ownership", () => {
           .toContain(locale === "en" ? "2 tablets" : "2 เม็ด");
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect.soft(text).toMatch(locale === "en"
-          ? /(?:^|[;.\n])[^;.\n]*(?<![\d.])1\s+tablet\b[^;.\n]*(?:8:00 am|08:00(?::00)?)/iu
-          : /(?:^|[;.\n])[^;.\n]*(?<![\d.])1\s*เม็ด[^;.\n]*08:00(?::00)?/u);
-        if (locale === "en") expect.soft(text).not.toMatch(
-          /(?:^|[;.\n])[^;.\n]*(?<![\d.])1\s+tablet\b[^;.\n]*\b0?8:00(?::00)?\s*p\.?\s*m\.?(?![a-z])/iu);
-        expect.soft(text).toMatch(locale === "en"
-          ? /(?:^|[;.\n])[^;.\n]*(?<![\d.])2\s+tablets\b[^;.\n]*(?:8:00 pm|20:00(?::00)?)/iu
-          : /(?:^|[;.\n])[^;.\n]*(?<![\d.])2\s*เม็ด[^;.\n]*20:00(?::00)?/u);
+        const clauses = text.split(/[;.\n]/u).map(part => part.trim()).filter(Boolean);
+        expect(clauses).toHaveLength(2);
+        // Match each entire dose and its complete clock set, including the AM/PM distinction.
+        if (locale === "en") {
+          expect(clauses[0]).toMatch(/^Take 1 tablet orally at (?:0?8:00(?::00)? am|08:00(?::00)?)$/iu);
+          expect(clauses[1]).toMatch(/^Take 2 tablets orally at (?:0?8:00(?::00)? pm|20:00(?::00)?)$/iu);
+        } else {
+          expect(clauses[0]).toMatch(/^รับประทานครั้งละ 1 เม็ด เวลา 08:00(?::00)?$/u);
+          expect(clauses[1]).toMatch(/^รับประทานครั้งละ 2 เม็ด เวลา 20:00(?::00)?$/u);
+        }
       }
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -2464,6 +2466,101 @@ describe("FULL6274849664 possible explicit dates at offset boundaries", () => {
       expect(request).toStrictEqual(savedRequest);
       expect(options).toStrictEqual(originalOptions);
       expect(input).toStrictEqual(before);
+    }
+    expect(native).toStrictEqual(original);
+  });
+});
+
+describe("FULL6277018727 independent timing and supply boundaries", () => {
+  const cases = [
+    {"key":"I06","id":"I06 admits the dated successor while retaining the approximate first window","native":{"kind":"course","stages":[{"administrations":[{"kind":"administration","amounts":[{"quantity":{"value":1,"unit":"tab"}}],"schedule":{"recurrence":{"frequency":1,"period":1,"periodUnit":"d","clocks":["08:00:00"],"courseLength":{"value":1,"unit":"d","comparator":"~"}}}}]},{"administrations":[{"kind":"administration","amounts":[{"quantity":{"value":2,"unit":"tab"}}],"schedule":{"explicitEvents":["2027-01-04T09:00:00Z"]}}]}]}},
+    {"key":"I07","id":"I07 offers the delayed first point under a rolling cap only at a clinical cycle opening","native":{"kind":"course","stages":[{"administrations":[{"kind":"administration","amounts":[{"quantity":{"value":1,"unit":"tab"}}],"schedule":{"recurrence":{"count":3}},"delayMinutes":30,"limits":[{"scope":"period","amount":{"value":1,"unit":"tab"},"period":{"value":24,"unit":"h"}}]}]}],"cycleInterval":{"value":7,"unit":"d"},"cycleCount":2}},
+    {"key":"I08","id":"I08 reports unresolved successor supply after the earlier clipped window","native":{"kind":"course","stages":[{"administrations":[{"kind":"administration","amounts":[{"quantity":{"value":1,"unit":"tab"}}],"schedule":{"recurrence":{"frequency":1,"period":1,"periodUnit":"d","clocks":["08:00:00"],"courseLength":{"value":1,"unit":"d","comparator":"~"},"count":2}}}]},{"administrations":[{"kind":"administration","amounts":[{"quantity":{"value":2,"unit":"tab"}}],"schedule":{"recurrence":{"frequency":1,"period":1,"periodUnit":"d","clocks":["09:00:00"],"count":1}}}],"start":{"anchor":"previous-phase-next-day"}}]}},
+    {"key":"B01","id":"B01 keeps both offset edges when bounding the source days of a partial year","native":{"kind":"course","stages":[{"administrations":[{"kind":"administration","amounts":[{"quantity":{"value":1,"unit":"tab"}}],"schedule":{"explicitEvents":["2027"],"recurrence":{"anchors":["PCM"],"offsetMin":30,"offsetMax":60}}}]}]}}
+  ];
+  const early = { from: "2027-01-02T00:00:00Z", orderedAt: "2027-01-02T00:00:00Z", timeZone: "UTC", limit: 10 };
+  for (const fixture of cases) it(fixture.id, () => {
+    const native = fixture.native as CanonicalCourse, original = structuredClone(native);
+    const projected = projectCanonicalCourse(native);
+    for (const input of [structuredClone(native), fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const saved = structuredClone(input);
+      const course = importCanonicalCourse(input), first = course.stages[0].administrations[0];
+      expect(first.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const due = (options: { from: string; orderedAt?: string; timeZone: string; limit: number },
+                   points: [string, number][]) => {
+        const before = structuredClone(options);
+        expect(nextDueDoses(input, options)).toStrictEqual(points.map(([time]) => time));
+        expect(nextDueDosesDetailed(input, options).map(item => ({
+          time: item.time, value: item.administration.amounts[0].quantity?.value,
+          unit: item.administration.amounts[0].quantity?.unit
+        }))).toStrictEqual(points.map(([time, value]) => ({ time, value, unit: "tab" })));
+        expect(options).toStrictEqual(before);
+      };
+      if (fixture.key === "I07") {
+        const orderedAt = "2027-01-02T08:00:00Z";
+        const options = { ...early, from: orderedAt, orderedAt };
+        const one: [string, number] = ["2027-01-02T08:30:00+00:00", 1];
+        const two: [string, number] = ["2027-01-09T08:30:00+00:00", 1];
+        expect(first.schedule?.recurrence?.count).toBe(3);
+        expect(first.schedule?.recurrence?.frequency).toBeUndefined();
+        expect(first.schedule?.recurrence?.clocks).toBeUndefined();
+        expect(first.delayMinutes).toBe(30);
+        expect(course.cycleInterval?.value).toBe(7);
+        expect(course.cycleCount).toBe(2);
+        expect(first.limits).toContainEqual(expect.objectContaining({
+          scope: "period", amount: expect.objectContaining({ value: 1, unit: "tab" }),
+          period: expect.objectContaining({ value: 24 })
+        }));
+        due({ ...options, limit: 1 }, [one]);
+        due(options, [one, two]);
+        due({ ...options, from: "2027-01-02T09:00:00Z" }, [two]);
+        due({ from: orderedAt, timeZone: "UTC", limit: 10 }, []);
+      } else if (fixture.key === "B01") {
+        expect(first.schedule?.explicitEvents).toEqual(["2027"]);
+        expect(first.schedule?.recurrence).toMatchObject({ anchors: ["PCM"], offsetMin: 30, offsetMax: 60 });
+        for (const [clock, possible] of [
+          ["08:00", false], ["08:15", false], ["08:45", true], ["09:00", true], ["09:01", false]
+        ] as const) {
+          const request = { dosage: input, from: "2027-01-01T" + clock + ":00Z",
+            orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", eventClock: { CM: "08:00" },
+            durationValue: 15, durationUnit: FhirPeriodUnit.Minute };
+          const before = structuredClone(request);
+          if (possible) expect(() => calculateTotalUnits(request))
+            .toThrowError(expect.objectContaining({ code: "timing-required" }));
+          else expect(calculateTotalUnits(request).totalUnits).toBe(0);
+          expect(request).toStrictEqual(before);
+        }
+      } else {
+        expect(first.schedule?.recurrence?.courseLength).toMatchObject({ value: 1, comparator: "~" });
+        const second = course.stages[1].administrations[0];
+        expect(second.amounts[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+        const initial: [string, number] = ["2027-01-02T08:00:00+00:00", 1];
+        const supply = (from: string, durationValue: number) => calculateTotalUnits({
+          dosage: input, ...early, from, durationValue, durationUnit: FhirPeriodUnit.Day
+        });
+        if (fixture.key === "I06") {
+          expect(second.schedule?.explicitEvents).toEqual(["2027-01-04T09:00:00Z"]);
+          const later: [string, number] = ["2027-01-04T09:00:00+00:00", 2];
+          due(early, [initial, later]);
+          due({ ...early, from: "2027-01-04T00:00:00Z" }, [later]);
+          expect(supply(early.from, 3)).toMatchObject({ totalUnits: 3, unit: "tab" });
+          expect(supply("2027-01-04T00:00:00Z", 1)).toMatchObject({ totalUnits: 2, unit: "tab" });
+        } else {
+          expect(first.schedule?.recurrence?.count).toBe(2);
+          expect(first.schedule?.recurrence?.sharedCount).toBeUndefined();
+          expect(course.stages[1].start?.anchor).toBe("previous-phase-next-day");
+          due(early, [initial]);
+          due({ ...early, from: "2027-01-03T00:00:00Z" }, []);
+          const total = supply(early.from, 2);
+          expect(total).toMatchObject({ totalUnits: 1, unit: "tab" });
+          expect(total.explanation).toContain("Later stages were not counted");
+          expect(() => supply("2027-01-03T00:00:00Z", 1))
+            .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+          expect(calculateTotalUnits({ dosage: input, ...early, durationValue: 1, durationUnit: FhirPeriodUnit.Hour })
+            .totalUnits).toBe(0);
+        }
+      }
+      expect(input).toStrictEqual(saved);
     }
     expect(native).toStrictEqual(original);
   });

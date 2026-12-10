@@ -1983,10 +1983,7 @@ describe("Complete Thai bedtime dose target under persistent conditions", () => 
       wording: {
         role: AdviceArgumentRole.Condition, text: name, normalized: finding.normalized,
         coding, codings: [coding], i18n: { th: finding.th }, aspect: "persists",
-        components: [{
-          role: "qualifier", text: "Persistence (finding)",
-          coding: { system: "http://snomed.info/sct", code: "130965009", display: "Persistence (finding)" }
-        }]
+        components: [{ role: "qualifier", text: "Persistence (finding)" }]
       }
     };
   };

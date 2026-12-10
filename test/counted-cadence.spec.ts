@@ -908,6 +908,14 @@ describe("FULL6267172150 complete numeric course ownership", () => {
           "2027-01-01T00:00:00+00:00", "2027-01-01T06:00:00+00:00",
           "2027-01-01T12:00:00+00:00", "2027-01-01T18:00:00+00:00"
         ]);
+        if (sourceIndex !== 2) {
+          // Request beyond the stop: the seventh slot would coincide with the exclusive end.
+          expect(nextDueDoses(input, { ...options, limit: 8 })).toStrictEqual([
+            "2027-01-01T00:00:00+00:00", "2027-01-01T06:00:00+00:00",
+            "2027-01-01T12:00:00+00:00", "2027-01-01T18:00:00+00:00",
+            "2027-01-02T00:00:00+00:00", "2027-01-02T06:00:00+00:00"
+          ]);
+        }
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: sourceIndex === 2 ? 40 : 30, unit: "mL" });
         expect(nextDueDoses(input, { ...options,

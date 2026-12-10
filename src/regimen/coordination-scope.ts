@@ -131,12 +131,28 @@ function inheritEllipticEventAnchor(
   return [];
 }
 
+/** The target already matched exactly one position. A dose change can
+ * inherit that share only if it did not state its own recurrence. */
+function inheritReplacementShare(target: CanonicalScheduleExpr, clock: boolean): void {
+  if (SCHEDULE_FEATURE_GROUPS.recurrence.some(field =>
+        !(clock && field === 'timeOfDay') && hasSemanticValue(target[field])) ||
+      target.calendarEvents?.length || target.cycleDayConstraint || target.repeatCycle ||
+      target.timingReference || target.activityTiming?.length) return;
+  target.frequency = 1;
+  target.period = 1;
+  target.periodUnit = FhirPeriodUnit.Day;
+}
+
 /** Lower the selected event options without transferring their offsets to
  * independently authored clocks or events. The source alternatives stay immutable.
- * Restricted replacements are fresh private copies eligible for their original daily share. */
+ * Only a restricted adjustment supplies fresh replacement targets. */
 export function eventAlternativeScheduleProjections(
   schedule: CanonicalScheduleExpr, allowanceSourceId: string, targetIndex?: number,
-  replacements?: readonly ParserState[]
+  replacement?: {
+    target: CanonicalScheduleExpr;
+    events?: readonly (NonNullable<CanonicalScheduleExpr['when']>[number] | undefined)[];
+    projected?: readonly ParserState[];
+  }
 ): Array<{ schedule: CanonicalScheduleExpr; alternativeIndex?: number }> | undefined {
   const alternatives = schedule.eventAlternatives;
   if (!alternatives?.length) return undefined;
@@ -157,25 +173,38 @@ export function eventAlternativeScheduleProjections(
       sharePartitionedAdministrationAllowance(base, selected, allowanceSourceId, targetIndex);
     projections.push({ schedule: selected, alternativeIndex });
   }
-  if (!independent) return projections;
-  const positions = projections.map(projection => projection.schedule);
-  // A dose-only replacement occupies the vacated choice slot, not a new
-  // concurrent position. Leave the empty continuation for the caller to drop.
-  if (replacements) for (const replacement of replacements) {
-    const index = replacement.eventAlternativeProjection?.alternativeIndex;
-    const target = replacement.primaryClause.schedule;
-    if (index === undefined || positions[index + 1]?.when?.length !== 0 ||
-        target?.when?.length !== 1 || !isSpecificMealTimingEvent(target.when[0]) ||
-        SCHEDULE_FEATURE_GROUPS.recurrence.some(field => hasSemanticValue(target[field])) ||
-        target.calendarEvents?.length || target.cycleDayConstraint || target.repeatCycle ||
-        target.timingReference || target.activityTiming?.length || target.eventAlternatives) continue;
-    positions[index + 1] = target;
+  // Prove the daily partition while all original positions are still present.
+  // Empty or shortened continuations alone cannot establish the old total.
+  const shares = independent
+    ? partitionCoordinatedDailyMealCadence(schedule, projections.map(item => item.schedule), 1)
+    : undefined;
+  if (replacement) {
+    if (replacement.events) {
+      for (const { schedule: selected, alternativeIndex } of projections) {
+        if (alternativeIndex === undefined) continue;
+        const event = replacement.events[alternativeIndex];
+        if (event === undefined) continue;
+        selected.when = selected.when?.filter(value => value !== event);
+        if (shares) shares[alternativeIndex + 1] = selected.when?.length ?? 0;
+      }
+    } else if (!shares) {
+      // The clock-removal caller retains the unprojected schedule when no
+      // fixed daily partition exists, including count-only alternatives.
+      return undefined;
+    }
+    if (shares) {
+      if (replacement.projected) {
+        for (const state of replacement.projected) {
+          const target = state.primaryClause.schedule;
+          if (target) inheritReplacementShare(target, false);
+        }
+      } else inheritReplacementShare(replacement.target, !replacement.events);
+    }
   }
-  const shares = partitionCoordinatedDailyMealCadence(schedule, positions, 1);
-  if (shares) for (let index = 0; index < positions.length; index++) {
-    // An empty original option keeps its index until the existing caller drops it.
+  if (shares) for (let index = 0; index < projections.length; index++) {
+    // Empty options retain their original index until the caller drops them.
     if (shares[index] === 0) continue;
-    const selected = positions[index];
+    const selected = projections[index].schedule;
     selected.frequency = shares[index];
     selected.period = 1;
     selected.periodUnit = FhirPeriodUnit.Day;

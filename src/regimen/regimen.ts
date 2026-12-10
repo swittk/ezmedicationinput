@@ -1315,15 +1315,13 @@ export function expandRegimenAdjustmentPhases(
             replacedProjectedEvents?.find(selected => selected.state === donor)?.event;
           const alternatives = donor.primaryClause.schedule?.eventAlternatives;
           const alternativeSource = donor.eventAlternativeSource ?? alternatives?.[0];
-          const continuedOptions = donor === replacedAlternativeDonor && alternatives && replacedAlternativeEvents
-            ? eventAlternativeScheduleProjections({
-              ...donor.primaryClause.schedule!,
-              eventAlternatives: alternatives.map((option, index) => ({
-                ...option, count: undefined,
-                when: option.when!.filter(event => event !== replacedAlternativeEvents![index])
-              }))
-            }, `event-count:${donorIndex + 1}`, selectedAdministrationTargetIndex(donor.primaryClause),
-              projectedReplacements)
+          const events = donor === replacedAlternativeDonor ? replacedAlternativeEvents : undefined;
+          const continuedOptions = alternatives && target.schedule &&
+              (events || replacedClockValue && donor.primaryClause.schedule?.timeOfDay?.some(
+                clock => normalizeClock(clock) === replacedClockValue))
+            ? eventAlternativeScheduleProjections(donor.primaryClause.schedule!,
+                `event-count:${donorIndex + 1}`, selectedAdministrationTargetIndex(donor.primaryClause),
+                { target: target.schedule, events, projected: projectedReplacements })
             : undefined;
           for (const projection of continuedOptions ?? [undefined]) {
             // Empty options contribute no unaffected administration; surviving

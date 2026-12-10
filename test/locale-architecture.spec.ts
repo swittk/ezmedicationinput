@@ -1656,11 +1656,12 @@ describe("FULL621954 complete locale wording and audit", () => {
 
   it.each(["en", "th"] as const)("FULL622901 keeps the exact affirmative SBP guard in every callback default in %s", locale => {
     const guard = locale === "en"
-      ? /\b(?:if|when)\s+(?:systolic\s+(?:BP|blood pressure)|SBP)\s*(?:is\s+)?(?:>|over|above|greater\s+than)\s*(?<![\d.])100(?!\d|\.\d)/iu
-      : /(?:เมื่อ|ถ้า)\s*(?:SBP|ความดัน(?:โลหิต)?(?:ตัวบน|ซิสโตลิก))\s*(?:>|มากกว่า)\s*(?<![\d.])100(?!\d|\.\d)/u;
+      ? /\b(?:if|when)\s+(?:systolic\s+(?:BP|blood pressure)|SBP)\s*(?:is\s+)?(?:>|over|above|greater\s+than)\s*100(?=\s*(?:except Saturday and Sunday\s*)?(?:[;.]|$)(?!\d))/iu
+      : /(?:เมื่อ|ถ้า)\s*(?:SBP|ความดัน(?:โลหิต)?(?:ตัวบน|ซิสโตลิก))\s*(?:>|มากกว่า)\s*100(?=\s*(?:ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์\s*)?(?:[;.]|$)(?!\d))/u;
     const positive = locale === "en" ? "if SBP > 100" : "เมื่อ SBP > 100";
     expect(positive).toMatch(guard);
     expect(positive.replace("100", "1000")).not.toMatch(guard);
+    expect(positive + (locale === "en" ? " and below 150" : " และต่ำกว่า 150")).not.toMatch(guard);
     expect(locale === "en" ? "if SBP is not over 100" : "เมื่อ SBP ไม่มากกว่า 100").not.toMatch(guard);
     for (const input of wireViews(weekdayRow())) {
       const before = structuredClone(input); let calls = 0;
@@ -2150,8 +2151,12 @@ describe("FULL623425 complete locale and preview owners", () => {
     {"id":"right-eye-only","finding":"B17","source":"Instill 1 drop in both eyes 30 minutes before or 60 minutes after breakfast; if eye pain, omit the right eye."},
   ];
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-  const guard = "(?:if|when)\\s+(?:your\\s+)?(?:systolic\\s+(?:BP|blood pressure)|SBP)\\s+(?:is\\s+)?(?:over|above|greater\\s+than|>)\\s*(?<![\\d.])100(?!\\d|\\.\\d)";
-  const completeCallGuard = new RegExp("(?:" + guard + "\\s*,?\\s*(?:(?![.;]|\\b(?:if|when)\\b).)*?\\bcall the clinic\\b(?=\\s*(?:[.;]|$))|\\bcall the clinic\\s*,?\\s+" + guard + "(?=\\s*(?:[.;]|$)))", "iu");
+  const threshold = /(?:if|when)\s+(?:your\s+)?(?:systolic\s+(?:BP|blood pressure)|SBP)\s*(?:is\s+)?(?:over|above|greater\s+than|>)\s*100(?!\d|\.\d)/.source;
+  const hold = /(?:hold\s+the\s+before-breakfast\s+dose\s+and\s+)?/.source;
+  const call = /call\s+the\s+clinic/.source;
+  const completeCallGuard = new RegExp(
+    "(?:^|[.;])\\s*(?:" + threshold + ",?\\s+" + hold + call + "|" + call + ",?\\s+" + threshold + ")(?=\\s*(?:[.;]|$))", "iu"
+  );
   const completeBothMeals = {
     en: /(?<![\d.])30\s+minutes\s+before\s+(?:breakfast\s+and\s+(?:(?<![\d.])30\s+minutes\s+before\s+)?dinner|dinner\s+and\s+(?:(?<![\d.])30\s+minutes\s+before\s+)?breakfast)\b/iu,
     th: /(?:ก่อนอาหารเช้า\s*(?<![\d.])30\s*นาที\s*และ\s*ก่อนอาหารเย็น\s*(?<![\d.])30\s*นาที|ก่อนอาหารเย็น\s*(?<![\d.])30\s*นาที\s*และ\s*ก่อนอาหารเช้า\s*(?<![\d.])30\s*นาที|ก่อนอาหาร(?:เช้า\s*และ\s*อาหารเย็น|เย็น\s*และ\s*อาหารเช้า)\s*(?<![\d.])30\s*นาที)/u
@@ -2258,6 +2263,9 @@ describe("FULL623425 complete locale and preview owners", () => {
         }
         expect(course.stages[0].administrations.map(m => m.schedule?.recurrence?.anchors)).toEqual([["CM", "CV"], ["ACM", "ACV"]]);
       } else if (fixture.finding === "B16") {
+        expect("If SBP is over 100 and below 150, call the clinic.").not.toMatch(completeCallGuard);
+        expect("If SBP is over 100, do not call the clinic.").not.toMatch(completeCallGuard);
+        expect("Do not call the clinic if SBP is over 100.").not.toMatch(completeCallGuard);
         expect("If SBP is over 100, hold the before-breakfast dose and call the clinic unless you feel dizzy.").not.toMatch(completeCallGuard);
         expect("Call the clinic if SBP is over 100 unless you feel dizzy.").not.toMatch(completeCallGuard);
         expect("Call the clinic now, and if SBP is over 100, hold the before-breakfast dose.").not.toMatch(completeCallGuard);
@@ -12070,6 +12078,17 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
           const time = expected.position === "HS" ? "22:00:00" : "08:00:00";
           const due = ["01", "02", "03", "04", "05", "06"].map(day => "2027-01-" + day + "T" + time + "+00:00");
           expect(release626347.nextDueDoses(input, structuredClone(query))).toStrictEqual(due);
+          if (expected.position === "HS") {
+            const detailed = release626347.nextDueDosesDetailed(input, structuredClone(query));
+            expect(detailed.map(dose => dose.time)).toStrictEqual(due);
+            const origins = fixture.id === "O02-bedtime-clock"
+              ? [{ kind: "anchor", code: "HS" }, { kind: "clock", clock: "22:00:00" }]
+              : [{ kind: "anchor", code: "HS" }];
+            for (const dose of detailed) {
+              expect(dose.origins).toHaveLength(origins.length);
+              expect(dose.origins).toEqual(expect.arrayContaining(origins));
+            }
+          }
           expect(release626347.calculateTotalUnits({ ...structuredClone(query), dosage: input, durationValue: 4, durationUnit: "d" }))
             .toMatchObject({ totalUnits: 4, unit: expected.dose.unit, quantityKind: "scheduled" });
         }

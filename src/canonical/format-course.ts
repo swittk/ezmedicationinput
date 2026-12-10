@@ -16,7 +16,8 @@ import type {
   RegimenPosition,
 } from "./course";
 import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
-export { courseNeedsAuthoredHeader } from "./course";
+import { findAdditionalInstructionDefinitionByCoding } from "../advice";
+import { codingSystemWithSnomedDefault } from "../snomed";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
@@ -385,6 +386,10 @@ function boundaryEventText(
     const display = coding.display?.trim();
     if (display) { context = display; break; }
   }
+  // Keep the selected whole boundary ahead of a bare event identifier.
+  // A live displacement still goes through the scalar or range owner below.
+  if (!context && boundary.anchor === "coded-event")
+    context = getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale);
   if (!context) for (const coding of boundary.contextCode?.coding ?? []) {
     const code = coding.code?.trim();
     if (code) { context = code; break; }
@@ -916,6 +921,33 @@ export function sourceOnlyAdministrationText(a: CanonicalAdministration, text = 
   return text?.trim() && !administrationHasClinicalFacts(a, false, false, false) ? text : undefined;
 }
 
+/** A single coded instruction can be the entire member wording, with the
+ * presentation period added by the formatter. Never infer coverage from
+ * a substring, from a code alone, or from an independently translated member. */
+export function soleAdviceWording(a: CanonicalAdministration, localization?: SigLocalization): string | undefined {
+  if (a.additionalInstructions?.length !== 1 || a.patientInstruction || a.provenance?.data._text ||
+      a.limits?.length || a.safety || a.choice) return undefined;
+  const row = a.additionalInstructions[0];
+  if (!row.text || row.coding?.length !== 1 || (a.text !== row.text && a.text !== row.text + ".")) return undefined;
+  if (hasClauseFormatOverride(localization, "short") || hasClauseFormatOverride(localization, "long")) return undefined;
+  const coding = row.coding[0], system = codingSystemWithSnomedDefault(coding);
+  const stock = coding.code && system && findAdditionalInstructionDefinitionByCoding(system, coding.code);
+  return stock && row.text === stock.text && (!coding.display || coding.display === stock.coding?.display)
+    ? row.text : undefined;
+}
+
+/** Additional preview coverage is deliberately independent of source
+ * agreement used when exporting a course. */
+export function previewNeedsAuthoredHeader(
+  course: CanonicalCourse, selected: string, localization?: SigLocalization, translated?: string
+): boolean {
+  if (!courseNeedsAuthoredHeader(course, selected)) return false;
+  // Supplied header translations are independent even if they retain source wording.
+  if (translated !== undefined) return true;
+  if (course.stages.length !== 1 || course.stages[0].administrations.length !== 1) return true;
+  const member = course.stages[0].administrations[0];
+  return !sourceOnlyAdministrationText(member) || soleAdviceWording(member, localization) !== selected;
+}
 /** A selected primary and separate, fully retained opaque advice can own
  * default wording without interpreting the unknown advice as a clinical fact. */
 function administrationRetainsOpaqueAdvice(
@@ -1116,8 +1148,13 @@ function formatCanonicalBaseNative(
   // This one compiled view carries native and imported source-agreement proof.
   const clause = compiled ?? clauseForAdministration(a, options);
   if (authoredDirectionsOnly) {
+    // When advice is the only content, keep it visible even in the compact
+    // preview. Independent directions and custom clause providers stay intact.
+    const covered = soleAdviceWording(source, env.localization);
     const advice = a.additionalInstructions?.length || a.patientInstruction
-      ? formatNativeCanonicalClause(clause, style, env.localization, options) : "";
+      ? formatNativeCanonicalClause(clause, covered ? "long" : style, env.localization, options) : "";
+    if (covered && advice.trim())
+      return appendDoseLimits(advice, a.limits, style, env, undefined, ifExceeded);
     return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, undefined, ifExceeded);
   }
   const primary = a.amounts?.[0];
@@ -1165,6 +1202,10 @@ function formatCanonicalBaseNative(
     ? selectedText : undefined;
   const ranges: string[] = [];
   const primaryAmount = primaryAdministrationAmount(a);
+  // The callback owns the shared numeric range. Only its native display
+  // delegates distinct labels to the endpoint renderer below.
+  if (displayClause.dose?.range && primaryAmount?.range && doseRangeNeedsEndpointPreview(primaryAmount.range, env.locale))
+    displayClause = { ...displayClause, dose: undefined };
   const labelled = Boolean(a.amounts?.length && !primaryAmount);
   // The ordered Coding selects the primary quantity; independently authored
   // role wording still qualifies that same administration.
@@ -1181,7 +1222,7 @@ function formatCanonicalBaseNative(
   // can be per-target; metric/biologic totals do not become per-target doses.
   const targetScope: SigDoseScope | undefined = a.doseAllocation !== "total" &&
     a.targetCount !== undefined && a.targetCount > 1 &&
-    a.amounts?.length && (labelled || !clause.dose) ? {
+    a.amounts?.length && (labelled || !displayClause.dose) ? {
       targetCount: a.targetCount,
       site: resolveBodySitePhrase(clause.site?.text ?? clause.site?.coding?.display ?? "")?.definition
     } : undefined;
@@ -1525,7 +1566,7 @@ export function formatCanonicalCourse(
     const repetition = formatCourseRepetition(oneOrCourse, words);
     const rendered = [trackText, ...policies, repetition].filter(Boolean).join(" ");
     const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, style, environment, "course", courseAction, customFormatter);
-    const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction)
+    const headerDirections = headerInstruction && previewNeedsAuthoredHeader(oneOrCourse, headerInstruction, environment.localization, authored?.displayText)
       ? headerInstruction : undefined;
     if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
     return headerDirections ? words.withAuthoredDirections(current, headerDirections) : current;
@@ -1542,7 +1583,7 @@ export function formatCanonicalCourse(
   }
   // A timing-only component cannot replace dose/manner directions owned only
   // by the header. Matching member text already carries those directions.
-  const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction)
+  const headerDirections = headerInstruction && previewNeedsAuthoredHeader(oneOrCourse, headerInstruction, environment.localization, authored?.displayText)
     ? headerInstruction : undefined;
   if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.headerRendered = true;
   const only = oneOrCourse.stages.length === 1 ? oneOrCourse.stages[0] : undefined;

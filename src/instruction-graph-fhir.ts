@@ -1148,10 +1148,24 @@ export function isModeledConditionExtension(extension: FhirExtension): boolean {
       value.quantity?.fieldMetadata || value.quantity?.comparatorElement ||
       value.quantity?.comparatorExtensions?.length);
   };
-  // Reconstruction also refuses incomplete/duplicate fields. The original
-  // occurrence remains opaque when its supplied field order is not reproduced.
-  return !retained(condition) &&
-    equalStructuredValues(extension.extension, buildConditionExtension(condition).extension);
+  if (retained(condition)) return false;
+  const fields = extension.extension;
+  const rebuilt = buildConditionExtension(condition).extension;
+  if (equalStructuredValues(fields, rebuilt)) return true;
+  if (!fields || !rebuilt || fields.length !== rebuilt.length || "operator" in condition) return false;
+
+  // A leaf's singleton fields are named. Compare their whole values without
+  // moving repeated children or changing either retained wire representation.
+  for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
+    if (equalStructuredValues(field, rebuilt[index])) continue;
+    const name = field.url;
+    if (name === "argumentCoding" || name === "component" || name === "translation") return false;
+    const match = rebuilt.find(other => other.url === name);
+    if (!match || !equalStructuredValues(field, match) ||
+        fields.some((other, at) => at !== index && other.url === name)) return false;
+  }
+  return true;
 }
 
 function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelation|undefined {

@@ -62,6 +62,11 @@ describe("clinical output meaning and wording", () => {
   });
 
   it.each(["Rinse 5 mL saline", "Rinse 5 mL"])("renders one selected amount in %s", text => {
+    function expectSingleRinse(rendered: string) {
+      // There are no other numbers in these simple, unscheduled instructions.
+      expect(rendered.match(/[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)/gu)).toStrictEqual(["5"]);
+      expect(rendered).toMatch(/5\s*(?:mL\b|มิลลิลิตร|มล\.)/iu);
+    }
     for (const input of views(parseSig(text))) {
       const saved = JSON.stringify(input);
       const member = importCanonicalCourse(input).stages[0].administrations[0];
@@ -74,8 +79,10 @@ describe("clinical output meaning and wording", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain(text);
-      expect(en).not.toMatch(/5 mL\s+5 mL/i);
-      expect(th).not.toMatch(/5 มิลลิลิตร\s*5 mL/i);
+      expectSingleRinse(en);
+      const [current, ...originals] = th.split("; ข้อความเดิม: ");
+      expectSingleRinse(current);
+      if (originals.length) expect(originals).toStrictEqual([text + "."]);
       expect(JSON.stringify(input)).toBe(saved);
     }
     // parseSig exports carry their selected source proof. Explicitly reprojecting
@@ -91,7 +98,7 @@ describe("clinical output meaning and wording", () => {
       for (const style of ["short", "long"] as const) for (const locale of ["en", "th"]) {
         const rendered = formatSig(input, style, { locale, realizationMode: "normalized" });
         // Unknown saline can retain its authored unit without repeating the amount.
-        expect(rendered.match(/(?<![\d.])5\s*(?:mL|มิลลิลิตร|มล\.)/gi)).toHaveLength(1);
+        expectSingleRinse(rendered);
         if (style === "long" && text.endsWith("saline")) expect(rendered).toContain("saline");
       }
       expect(JSON.stringify(input)).toBe(saved);

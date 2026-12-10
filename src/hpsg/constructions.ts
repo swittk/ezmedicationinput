@@ -1148,12 +1148,14 @@ type InstructionConditionSelection = Omit<HpsgInstructionPredicateSelection, "co
 function withInstructionConditionAspect(
   leaf: InstructionConditionLeaf, aspect: NonNullable<InstructionConditionLeaf["aspect"]>
 ): InstructionConditionLeaf {
-  // Separate standard-coded aspects, not equivalent codes for the whole finding.
-  const coding = aspect === "persists"
-    ? {system:"http://snomed.info/sct", code:"130965009", display:"Persistence (finding)"}
-    : {system:"http://snomed.info/sct", code:"230993007", display:"Worsening (qualifier value)"};
-  return {...leaf, aspect, components:[...(leaf.components ?? []),
-    {role:"qualifier", text: coding.display, coding}]};
+  // Keep the selected aspect and its qualifier text. Persistence has no
+  // exact registered qualifier code. Existing components remain authoritative.
+  if (aspect === "persists")
+    return { ...leaf, aspect, components: [...(leaf.components ?? []),
+      { role: "qualifier", text: "Persistence (finding)" }] };
+  const coding = { system: "http://snomed.info/sct", code: "230993007", display: "Worsening (qualifier value)" };
+  return { ...leaf, aspect, components: [...(leaf.components ?? []),
+    { role: "qualifier", text: coding.display, coding }] };
 }
 
 function instructionConditionAtom(body: string, options?: ParseOptions, normalized?: string,

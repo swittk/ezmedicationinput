@@ -954,8 +954,11 @@ describe("authored headers and safety wording coverage", () => {
         expect(th).toContain("ตลอดแผนการใช้ยานี้:");
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Across this course:");
       } else if (owner === "step") {
-        expect(th).toContain("ในขั้นตอนนี้:");
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Within this stage:");
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toContain("Within this stage: If the limit is exceeded: Contact the clinic");
+        expect(th).toContain("ในขั้นตอนนี้: หากเกินขีดจำกัด: " + (translated ? "ติดต่อคลินิก" : "Contact the clinic"));
+        expect(en.split("Contact the clinic")).toHaveLength(2);
+        expect(th.split(translated ? "ติดต่อคลินิก" : "Contact the clinic")).toHaveLength(2);
       }
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -1650,5 +1653,103 @@ describe("FULL621755 public audit and selected provider parity", () => {
       expect(hasUntranslatedText(input, "th")).toBe(uncovered);
       expect(input).toStrictEqual(before);
     }
+  });
+});
+
+import * as audit627701 from "../src";
+
+describe("FULL6277018727 selected wording audits", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const tabletAtEight = () => ({
+    method: { text: "Take" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: audit627701.FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+  });
+  const thai = (label: string) => audit627701.withPrimitiveTranslation(undefined, "th", label)!;
+  function clinicalViews(source: audit627701.FhirR6DosageInstruction) {
+    const saved = structuredClone(source);
+    const all = [audit627701.importCanonicalCourse(fresh(source)),
+      fresh(audit627701.toFhirR5Dosages(source)), fresh(source)];
+    expect(source).toStrictEqual(saved);
+    return all;
+  }
+
+  it("B06 credits only selected route wording when source labels coincide", () => {
+    const display = "Intra-articular route", translated = "ฉีดเข้าข้อตามที่คลินิกระบุ";
+    const coding = [{ system: "http://snomed.info/sct", code: "12130007", display, _display: thai(translated) }];
+    const qualified = "Intra-articular route at the left knee";
+    const complete = "ฉีดเข้าข้อเข่าซ้าย";
+    for (const [route, text, missing] of [
+      [{ text: display, coding }, display, true],
+      [{ coding }, translated, false],
+      [{ text: qualified, coding }, qualified, true],
+      [{ text: qualified, _text: thai(complete), coding }, complete, false]
+    ] as const) {
+      const source = fresh({ step: [{ component: [{ route, doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }] }] }] });
+      for (const input of clinicalViews(source)) {
+        const saved = structuredClone(input);
+        const preview = audit627701.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(preview).toContain(text);
+        if (text !== translated) expect(preview).not.toContain(translated);
+        expect(audit627701.hasUntranslatedText(input, "th")).toBe(missing);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("B08 recognizes companion-only safety responses at each original policy scope", () => {
+    const action = "โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป";
+    for (const owner of ["member", "stage", "course"]) {
+      const safety = { _ifExceeded: thai(action) };
+      const member = { ...tabletAtEight(), ...(owner === "member" ? { safety } : {}) };
+      const step = { component: [member], ...(owner === "stage" ? { safety } : {}) };
+      const source = { step: [step], ...(owner === "course" ? { safety } : {}) };
+      for (const input of clinicalViews(source)) {
+        const saved = structuredClone(input);
+        expect(audit627701.hasUntranslatedText(input, "en")).toBe(true);
+        expect(audit627701.hasUntranslatedText(input, "th")).toBe(false);
+        const course = audit627701.importCanonicalCourse(input), stage = course.stages[0];
+        const first = stage.administrations[0];
+        expect([first.safety, stage.safety, course.safety].map(Boolean))
+          .toEqual([owner === "member", owner === "stage", owner === "course"]);
+        const response = owner === "member" ? first.safety : owner === "stage" ? stage.safety : course.safety;
+        expect(response?.ifExceeded).toBeUndefined();
+        expect(audit627701.formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).split(action))
+          .toHaveLength(2);
+        expect(audit627701.nextDueDoses(input, query)).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+    for (const _ifExceeded of [{ id: "annotation" }, thai("   ")]) {
+      const component = { ...tabletAtEight(), safety: { _ifExceeded } };
+      expect(audit627701.hasUntranslatedText({ step: [{ component: [component] }] }, "en")).toBe(false);
+    }
+    const fallback = { ...tabletAtEight(), safety: { _ifExceeded: thai(" "), ifExceeded: "Call the clinic" } };
+    expect(audit627701.hasUntranslatedText({ step: [{ component: [fallback] }] }, "th")).toBe(true);
+  });
+
+  it("B09 audits companion-only directions without inferring a dose or schedule", () => {
+    const label = "ใช้ขวดสีฟ้า";
+    for (const input of clinicalViews({ step: [{ component: [{ _text: thai(label) }] }] })) {
+      const before = structuredClone(input);
+      expect(audit627701.hasUntranslatedText(input, "en")).toBe(true);
+      expect(audit627701.hasUntranslatedText(input, "th")).toBe(false);
+      for (const style of ["short", "long"] as const)
+        expect(audit627701.formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toBe(label);
+      const member = audit627701.importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.text).toBeUndefined();
+      expect(member.amounts ?? []).toStrictEqual([]);
+      expect(member.schedule).toBeUndefined();
+      expect(audit627701.nextDueDoses(input, query)).toStrictEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+    for (const _text of [{ id: "annotation" }, thai("   ")])
+      expect(audit627701.hasUntranslatedText({ step: [{ component: [{ _text }] }] }, "en")).toBe(false);
+    const regional = audit627701.withPrimitiveTranslation(thai(label), "en-GB", "Use the blue bottle");
+    const wire = { step: [{ component: [{ _text: regional }] }] };
+    expect(audit627701.hasUntranslatedText(wire, "en-GB")).toBe(false);
+    expect(audit627701.formatSig(wire, "long", { locale: "en-GB", realizationMode: "normalized" }))
+      .toBe("Use the blue bottle");
   });
 });

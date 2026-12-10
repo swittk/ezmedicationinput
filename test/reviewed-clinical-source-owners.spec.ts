@@ -809,9 +809,12 @@ describe("FULL6271593562 replayed warnings retain live conditions", () => {
     for (const kind of ["timing", "covered-timing", "covered-leading-timing"] as const) {
       const input = warningInput(kind)[forms.indexOf(form)], before = structuredClone(input);
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
-      expect(text).toContain("do not drive");
-      expect(text).toContain("dizzy");
-      expect(text).toContain("after breakfast");
+      expect(text).toMatch(
+        /(?:^|[.;])\s*(?:do not drive if dizzy after breakfast|if dizzy after breakfast,\s*do not drive)(?=\s*(?:[.;]|$))/u
+      );
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toMatch(/ห้ามขับรถถ้า(?:เวียนศีรษะ|dizziness)หลังอาหารเช้า(?=\s*(?:[.;]|$))/u);
+      expect(thai.match(/อาหารเช้า/gu)).toHaveLength(1);
       expect(text.match(/breakfast/gu)).toHaveLength(1);
       expect(input).toStrictEqual(before);
     }
@@ -1474,5 +1477,187 @@ describe("FULL6274849664 Review clinical owners", () => {
       }
       if (expected.untranslatedThai) expect(review627484Api.hasUntranslatedText(input, "th")).toBe(true);
     });
+  });
+});
+
+import * as review627701 from "../src";
+import { courseFromAdministrations as compose627701 } from "../src/canonical/compile";
+
+describe("FULL6277018727 clinical source and display ownership", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const daily = () => ({ frequency: 1, period: 1, periodUnit: review627701.FhirPeriodUnit.Day });
+  const event = { coding: [{ system: "urn:clinic:events", code: "dialysis-slot" }] };
+  const english = { locale: "en", realizationMode: "normalized" } as const;
+
+  it("I01 keeps an elapsed first dose delay beside a separate event start", () => {
+    const plain: review627701.CanonicalAdministration = {
+      kind: "administration", delayMinutes: 30, amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      schedule: { recurrence: { ...daily(), count: 1 } }
+    };
+    const selected: review627701.CanonicalAdministration = {
+      ...plain, phaseStart: { anchor: "coded-event", contextCode: event }
+    };
+    const before = structuredClone([plain, selected]);
+    const course = compose627701([selected], "");
+    const projected = review627701.projectCanonicalCourse(course);
+    for (const input of [course, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const saved = structuredClone(input);
+      const [stage] = review627701.importCanonicalCourse(input).stages;
+      expect(stage.start).toMatchObject({ anchor: "coded-event", contextCode: event });
+      expect(stage.administrations).toHaveLength(1);
+      expect(stage.administrations[0].phaseStart).toBeUndefined();
+      expect(stage.administrations[0].delayMinutes).toBe(30);
+      expect(stage.administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(() => review627701.nextDueDoses(input, query)).toThrowError("requires a treatment-start offset");
+      expect(input).toStrictEqual(saved);
+    }
+    const [elapsed] = compose627701([plain], "").stages;
+    expect(elapsed.start).toMatchObject({ anchor: "treatment-start", displacement: { value: 30, unit: "min" } });
+    expect(elapsed.administrations[0].delayMinutes).toBeUndefined();
+    for (const pair of [[plain, selected], [selected, plain]]) {
+      const [mixed] = compose627701(pair, "").stages;
+      expect(mixed.start).toBeUndefined();
+      expect(mixed.administrations.map(row => row.delayMinutes)).toEqual([30, 30]);
+      expect(mixed.administrations.map(row => row.phaseStart)).toStrictEqual(pair.map(row => row.phaseStart));
+    }
+    expect([plain, selected]).toStrictEqual(before);
+  });
+
+  it("I02 keeps the clinical range in callbacks with separate per-eye endpoint labels", () => {
+    const endpoint = (value: number, label: string) => ({ value, unit: "drop",
+      _unit: review627701.withPrimitiveTranslation({ id: "selected-clinic-unit" }, "en", label) });
+    const range = { low: endpoint(1, "ophthalmic drop"), high: endpoint(2, "ophthalmic drops") };
+    const r6: review627701.FhirR6DosageInstruction = { step: [{ component: [{
+      id: "release-clinic-row", method: { text: "Instill" }, timing: { repeat: daily() },
+      site: { concept: { text: "both eyes", coding: [
+        { system: "http://snomed.info/sct", code: "40638003", display: "Both eyes" }
+      ] } }, doseAndRate: [{ doseRange: range }], modifierExtension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target"
+      }]
+    }] }] };
+    const original = structuredClone(r6);
+    const native = review627701.importCanonicalCourse(fresh(r6));
+    for (const input of [native, fresh(review627701.toFhirR5Dosages(r6)), fresh(r6)]) {
+      const saved = structuredClone(input);
+      const member = review627701.importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].range).toMatchObject(range);
+      expect(member.doseAllocation).toBe("per-target");
+      const stock = review627701.formatSig(input, "long", english);
+      for (const text of ["1 ophthalmic drop", "2 ophthalmic drops", "each eye"])
+        expect(stock.split(text)).toHaveLength(2);
+      expect(stock).not.toMatch(/1\s*(?:to|[–-])\s*2/u);
+      for (const result of ["", "Clinic-selected per-eye wording."]) {
+        let calls = 0;
+        const actual = review627701.formatSig(input, "long", { ...english, i18n: { formatLong(context) {
+          calls++;
+          const before = structuredClone(context.clause);
+          expect(context.clause.dose).toMatchObject({
+            range: { low: 1, high: 2 }, unitIdentity: "drop", allocation: "per-target"
+          });
+          expect(context.defaultText).toBe(stock);
+          expect(context.formatDefault("long")).toBe(stock);
+          expect(context.clause).toStrictEqual(before);
+          return result;
+        } } });
+        expect(actual).toBe(result);
+        expect(calls).toBe(1);
+      }
+      expect(input).toStrictEqual(saved);
+    }
+    expect(r6).toStrictEqual(original);
+  });
+
+  function state(name: string, label: string, coded = false, translation?: string): review627701.FhirR6DosageInstruction {
+    const valueCoding = name === "knee swelling"
+      ? { system: "urn:clinic:observations", code: "knee-swelling" }
+      : { system: "http://snomed.info/sct", code: "418363000:363698007=181469002" };
+    // Feed the original extension-only condition rows through the public wire reader.
+    const source = { step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: daily() },
+      condition: [{ text: name, extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+        extension: [{ url: "predicate", extension: [
+          { url: "kind", valueCode: "state" }, { url: "name", valueString: name },
+          { url: "text", valueString: name }, { url: "expected", valueBoolean: true },
+          ...(coded ? [{ url: "finding", valueCoding }] : []),
+          { url: "wording", extension: [
+            { url: "role", valueCode: "condition" }, { url: "text", valueString: label },
+            ...(coded ? [{ url: "coding", valueCoding }] : []),
+            ...(translation ? [{ url: "translation", extension: [
+              { url: "locale", valueCode: "th" }, { url: "text", valueString: translation }
+            ] }] : [])
+          ] }
+        ] }]
+      }] }]
+    }] }] };
+    return JSON.parse(JSON.stringify(source));
+  }
+
+  it("I03 rejects conflicting knee sites in multilingual composition under a shared skin code", () => {
+    const skin = (text: string) => fresh(state(text, text, true));
+    const left = skin("itching on skin at left knee"), right = skin("itching on skin at right knee");
+    const alias = skin("itch on skin at left knee");
+    const before = structuredClone([left, right, alias]);
+    for (const [en, th] of [[left, right], [right, left], [left, alias], [alias, left]]) {
+      const agree = en !== right && th !== right;
+      expect(review627701.compareDosages(en, th, { mode: "clinical" }).status)
+        .toBe(agree ? "equivalent" : "different");
+      expect(review627701.combineMultilingualDosages({ en, th }).ok).toBe(agree);
+    }
+    expect([left, right, alias]).toStrictEqual(before);
+  });
+
+  it("I04 retains uncertainty for unmatched selected qualifiers on the same state key", () => {
+    const name = "knee swelling", left = "left knee swelling", right = "right knee swelling";
+    const thai = "เข่าซ้ายบวม";
+    for (const coded of [false, true]) {
+      const a = fresh(state(name, left, coded)), b = fresh(state(name, right, coded));
+      const translated = fresh(state(name, left, coded, thai)), target = fresh(state(name, thai, coded));
+      const original = structuredClone([a, b, translated, target]);
+      for (const [x, y] of [[a, b], [b, a]]) {
+        expect(review627701.importCanonicalCourse(x).stages[0].administrations[0].predicate)
+          .toMatchObject({ kind: "state", name, expected: true, wording: { text: x === a ? left : right } });
+        expect(review627701.compareDosages(x, y, { mode: "clinical" }).status).toBe("indeterminate");
+        expect(review627701.areDosagesEquivalent(x, y, { mode: "clinical" })).toBe(false);
+        expect(review627701.areDosagesEquivalent(x, fresh(x), { mode: "clinical" })).toBe(true);
+      }
+      for (const [x, y] of [[translated, target], [target, translated]])
+        expect(review627701.compareDosages(x, y, { mode: "clinical" }).status).toBe("equivalent");
+      expect([a, b, translated, target]).toStrictEqual(original);
+    }
+  });
+
+  it("I05 preserves a translated event boundary and each independent offset", () => {
+    const label = "After the second dialysis session";
+    const _text = review627701.withPrimitiveTranslation(undefined, "en", label);
+    const hours = (value: number) => ({ value, unit: "h", code: "h", system: "http://unitsofmeasure.org" });
+    const eventEnd = { contextCode: event, _text };
+    const qualified = "the second dialysis session";
+    const offsetEvent = { contextCode: event, _text: review627701.withPrimitiveTranslation(undefined, "en", qualified) };
+    for (const [end, selected, duration] of [
+      [eventEnd, label, ""],
+      [{ ...offsetEvent, offsetDuration: hours(2) }, qualified, "2 hours"],
+      [{ ...offsetEvent, offsetRange: { low: hours(2), high: hours(4) } }, qualified, "2 hours – 4 hours"],
+      [{ contextCode: event }, "dialysis-slot", ""],
+      [{ ...eventEnd, contextCode: { ...event, _text: review627701.withPrimitiveTranslation(
+        undefined, "en", "The clinic dialysis event") } }, "The clinic dialysis event", ""]
+    ] as const) {
+      const r6: review627701.FhirR6DosageInstruction = { step: [{ end, component: [{
+        method: { text: "Take" }, timing: { repeat: { ...daily(), timeOfDay: ["08:00:00"] } },
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+      }] }] };
+      const input = fresh(r6), original = structuredClone(input);
+      const course = review627701.importCanonicalCourse(input);
+      expect(course.stages[0].end?.anchor).toBe("coded-event");
+      for (const style of ["short", "long"] as const) {
+        const preview = review627701.formatSig(input, style, english);
+        expect(preview).toContain("Timing requires review");
+        expect(preview.split(selected)).toHaveLength(2);
+        if (duration) expect(preview.split(duration)).toHaveLength(2);
+        if (selected !== "dialysis-slot") expect(preview).not.toContain("dialysis-slot");
+      }
+      expect(review627701.projectCanonicalCourse(course).fhirNext.step![0].end).toStrictEqual(input.step![0].end);
+      expect(input).toStrictEqual(original);
+    }
   });
 });

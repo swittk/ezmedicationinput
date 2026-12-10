@@ -2433,6 +2433,24 @@ const root623865Fixtures = [
   },
 ] as unknown as Root623865Fixture[];
 
+function expectTabletClocks(text: string, locale: string, connector: "and" | "or" | "single") {
+  const boundary = locale === "en" ? /;\s*then\s+swish\b/iu : /จากนั้นกลั้วปาก/u;
+  const parts = text.split(boundary);
+  expect(parts).toHaveLength(2);
+  const tablets = parts[0].trim().replace(/\s+/gu, " ");
+  if (locale === "en") {
+    expect(tablets).toBe(connector === "single" ? "Taking 1 tablet at 8 am"
+      : "Taking 1 tablet at 8 am " + connector + " 8 pm");
+  } else if (connector === "or") {
+    // The unlocalized alternative may be preserved as one authored time argument.
+    expect(tablets).toMatch(/^รับประทาน 1 เม็ด(?:เมื่อ\s*8 am or 8 pm| เวลา 08:00(?::00)? หรือ เวลา 20:00(?::00)?)$/u);
+  } else {
+    expect(tablets).toMatch(connector === "single"
+      ? /^รับประทาน 1 เม็ด เวลา 08:00(?::00)?$/u
+      : /^รับประทาน 1 เม็ด เวลา 08:00(?::00)? และ เวลา 20:00(?::00)?$/u);
+  }
+}
+
 describe("FULL623865 root scheduling boundaries and full output", () => {
   for (const fixture of root623865Fixtures) it.each(forms)(fixture.id + " in %s", form => {
     const parsed = fixture.kind === "source" ? parseSig(fixture.source!) : undefined;
@@ -2514,6 +2532,7 @@ describe("FULL623865 root scheduling boundaries and full output", () => {
       expect(fixture.id.startsWith("B18 ")).toBe(true);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expectTabletClocks(text, locale, fixture.id.startsWith("B18 and ") ? "and" : "or");
         expect(text).toMatch(locale === "en"
           ? /\bswish\s+(?<![\d.])5\s*mL\b(?:(?![.;]|\btak(?:e|ing)\b|\bspit\b).)*?\bfor\s+(?<![\d.])30\s+seconds\b/iu
           : /กลั้วปาก\s*(?:ครั้งละ\s*)?(?<![\d.])5\s*มิลลิลิตร(?:(?![.;]|รับประทาน|บ้วนทิ้ง).)*?นาน\s*(?<![\d.])30\s*วินาที/u);
@@ -2670,6 +2689,12 @@ const query = {
   timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 3
 };
 
+const threshold = /(?:if|when)\s+(?:your\s+)?(?:systolic\s+(?:BP|blood pressure)|SBP)\s*(?:is\s+)?(?:over|above|greater\s+than|>)\s*100(?!\d|\.\d)/.source;
+const hold = /(?:hold\s+the\s+before-breakfast\s+dose\s+and\s+)?/.source;
+const call = /call\s+the\s+clinic/.source;
+const affirmativeGuardedCall = new RegExp(
+  "(?:^|[.;])\\s*(?:" + threshold + ",?\\s+" + hold + call + "|" + call + ",?\\s+" + threshold + ")(?=\\s*(?:[.;]|$))", "iu"
+);
 describe("FULL621954 complete clinical preview oracles", () => {
   it.each([
     "Swish 5 mL daily for 30 seconds after taking 1 tablet at 8 am, then spit out",
@@ -2682,6 +2707,11 @@ describe("FULL621954 complete clinical preview oracles", () => {
       const input = formOf(parsed, form), saved = structuredClone(input);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const connector = source.includes("8 am and 8 pm") ? "and" : source.includes("8 am or 8 pm") ? "or" : "single";
+        expectTabletClocks(text, locale, connector);
+        expect(text).toMatch(locale === "en"
+          ? /\bthen spit out(?: immediately)?\.?$/iu
+          : /(?:จากนั้น|แล้ว)บ้วนทิ้ง(?:ทันที)?\.?$/u);
         expect(text).toMatch(locale === "en"
           ? /\bswish\s+(?<![\d.])5\s*mL\b(?:(?![.;]|\btak(?:e|ing)\b|\bspit\b).)*?\bfor\s+(?<![\d.])30\s+seconds\b/iu
           : /กลั้วปาก\s*(?:ครั้งละ\s*)?(?<![\d.])5\s*มิลลิลิตร(?:(?![.;]|รับประทาน|บ้วนทิ้ง).)*?นาน\s*(?<![\d.])30\s*วินาที/u);
@@ -2726,9 +2756,8 @@ describe("FULL621954 complete clinical preview oracles", () => {
       }));
       const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
       const text = formatSig(single, "long", { locale: "en", realizationMode: "normalized" });
-      const guard = "(?:if|when)[^.;]*(?:systolic\\s+(?:BP|blood pressure)|SBP)[^.;]*(?:over|above|>)[^.;]*(?<![\\d.])100(?!\\d|\\.\\d)";
       expect(text.match(/\bcall\b/giu)).toHaveLength(1);
-      expect(text).toMatch(new RegExp("(?:" + guard + "[^.;]*call the clinic|call the clinic[^.;]*" + guard + ")", "iu"));
+      expect(text).toMatch(affirmativeGuardedCall);
     }
     expect(input).toStrictEqual(saved);
   });
@@ -2794,18 +2823,21 @@ describe("FULL622901 complete affirmative SBP call guards", () => {
   it.each(forms)("binds the positive over-100 guard to every Call in %s", form => {
     const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast. If systolic BP is over 100, hold the before-breakfast dose and call the clinic. Swallow whole.";
     const input = formOf(parseSig(source), form), saved = structuredClone(input);
-    const guard = /(?:if|when)\s+(?:your\s+)?(?:systolic\s+(?:BP|blood pressure)|SBP)\s+(?:is\s+)?(?:over|above|greater\s+than|>)\s*(?<![\d.])100(?!\d|\.\d)/iu.source;
-    const positive = new RegExp(guard, "iu");
-    expect("If SBP is over 100, call the clinic.").toMatch(positive);
-    expect("If SBP is not over 100, call the clinic.").not.toMatch(positive);
-    expect("If SBP is over 1000, call the clinic.").not.toMatch(positive);
+    expect("If SBP is over 100, call the clinic.").toMatch(affirmativeGuardedCall);
+    expect("If SBP is over 100, hold the before-breakfast dose and call the clinic.").toMatch(affirmativeGuardedCall);
+    expect("Call the clinic if SBP is over 100.").toMatch(affirmativeGuardedCall);
+    for (const altered of [
+      "If SBP is not over 100, call the clinic.", "If SBP is over 1000, call the clinic.",
+      "If SBP is over 100 and below 150, call the clinic.", "If SBP is over 100, do not call the clinic.",
+      "Do not call the clinic if SBP is over 100.", "If SBP is over 100, hold the before-breakfast dose and do not call the clinic."
+    ]) expect(altered).not.toMatch(affirmativeGuardedCall);
     const members = importCanonicalCourse(input).stages[0].administrations;
     expect(members).toHaveLength(2);
     for (const member of members) {
       const text = formatSig({ kind: "course", stages: [{ administrations: [member] }] }, "long",
         { locale: "en", realizationMode: "normalized" });
       expect(text.match(/\bcall\b/giu)).toHaveLength(1);
-      expect(text).toMatch(new RegExp("(?:" + guard + "[^.;]*\\bcall the clinic\\b|\\bcall the clinic\\b[^.;]*" + guard + ")", "iu"));
+      expect(text).toMatch(affirmativeGuardedCall);
     }
     expect(input).toStrictEqual(saved);
   });
@@ -4409,8 +4441,13 @@ describe("FULL624627 exact configured persistence finding identity", () => {
         expect(first.wording).toMatchObject({ text: "rash persists", aspect: "persists", coding: expected });
         expect(first.wording?.codings?.map(value => ({ system: value.system, code: value.code })))
           .toStrictEqual([{ system: expected.system, code: expected.code }]);
-        expect(first.wording?.components?.filter(value => value.role === "qualifier").map(value => value.coding?.code))
-          .toContain("130965009");
+        expect(predicate.conditions).toHaveLength(2);
+        for (const state of predicate.conditions) {
+          if (state.kind !== "state") throw new Error("Expected the selected persistence state");
+          expect(state.wording?.aspect).toBe("persists");
+          expect(state.wording?.components?.filter(part => part.role === "qualifier"))
+            .toEqual([{ role: "qualifier", text: "Persistence (finding)" }]);
+        }
         if (configured) expect(first.finding).toStrictEqual(coding);
         else expect(first.finding).toBeUndefined();
         for (const rash of [false, true]) for (const itching of [false, true])
@@ -4507,8 +4544,13 @@ describe("FULL625031 coordinated persistence finding identity", () => {
         expect(first.wording).toMatchObject({ text: "rash", aspect: "persists", coding: expected });
         expect(first.wording?.codings?.map(value => ({ system: value.system, code: value.code })))
           .toStrictEqual([{ system: expected.system, code: expected.code }]);
-        expect(first.wording?.components?.filter(value => value.role === "qualifier").map(value => value.coding?.code))
-          .toContain("130965009");
+        expect(predicate.conditions).toHaveLength(2);
+        for (const state of predicate.conditions) {
+          if (state.kind !== "state") throw new Error("Expected the selected persistence state");
+          expect(state.wording?.aspect).toBe("persists");
+          expect(state.wording?.components?.filter(part => part.role === "qualifier"))
+            .toEqual([{ role: "qualifier", text: "Persistence (finding)" }]);
+        }
         expect(first.finding).toStrictEqual(expected);
         for (const rash of [false, true]) for (const itching of [false, true])
           expect(Review624627B02.evaluateMedicationCondition(predicate, {

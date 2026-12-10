@@ -624,11 +624,12 @@ function suppliedTimeAnchor(
     if (!quantity || qualifierStart + 1 >= clockContext.limit ||
         !relationHasSemanticClass(qualifier, "locative") && !relationHasSemanticClass(qualifier, "accompaniment"))
       return undefined;
-    // A complete measured displacement keeps the authored phrase. A relative
-    // word inside an independent day qualifier does not supply that measure.
+    // A registered displacement operator can follow the complete qualified
+    // clock. An ordinary relation inside the qualifier can instead govern
+    // its own duration, as in “on the day before 24 hours of observation”.
     for (let index = qualifierStart + 1; index < clockContext.limit; index++) {
       const surface = normalizeTokenLower(clockTokens[index]);
-      const offset = resolveEventOffsetRelationSurface(surface) ?? resolveActionRelationSurface(surface);
+      const offset = resolveEventOffsetRelationSurface(surface);
       if ((offset === AdviceRelation.Before || offset === AdviceRelation.After) &&
           clinicalDurationAt(clockContext, index + 1, true)) return undefined;
       const duration = clinicalDurationAt(clockContext, index, true);
@@ -1345,8 +1346,10 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "relation-duration": return renderEnglishRelationDuration(c);
     case "leave-duration": {
       const durationArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Duration);
-      if (durationArg?.conceptId === "overnight" && c.duration) return `${c.label} on ${c.duration}`;
-      return `${c.label} on${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}`;
+      const time = realizeTimeArgument(c);
+      const lead = `${c.label} on${time ? ` ${time}` : ""}`;
+      if (durationArg?.conceptId === "overnight" && c.duration) return `${lead} ${c.duration}`;
+      return `${lead}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}`;
     }
     case "duration": {
       const object = c.theme ?? (suppressSite(c) ? undefined : c.site);
@@ -1531,8 +1534,10 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "relation-duration": return renderThaiRelationDuration(c);
     case "leave-duration": {
       const durationArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Duration);
-      if (durationArg?.conceptId === "overnight" && c.duration) return `${c.label}${c.duration}`;
-      return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
+      const time = realizeTimeArgument(c);
+      const lead = `${c.label}${time ?? ""}`;
+      if (durationArg?.conceptId === "overnight" && c.duration) return lead + c.duration;
+      return `${lead}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
     }
     case "duration": {
       const object = c.theme ?? (suppressSite(c) ? undefined : c.site);

@@ -11675,8 +11675,10 @@ describe("registered procedural condition families", () => {
       expect(condition).toMatchObject({ operator: "all" });
       expect(parts.map(leaf => leaf.aspect)).toEqual(aspects);
       expect(parts[0].conceptId).toBe(firstConcept);
-      expect(parts.map(leaf => leaf.components?.filter(component => component.coding?.code === "130965009").length ?? 0))
+      expect(parts.map(leaf => leaf.components?.filter(component =>
+        component.role === "qualifier" && component.text === "Persistence (finding)" && !component.coding).length ?? 0))
         .toEqual(aspects.map(aspect => aspect ? 1 : 0));
+      expect(parts.some(leaf => leaf.components?.some(component => component.coding?.code === "130965009"))).toBe(false);
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1 });
       expect(member.predicate).toBeUndefined();
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });

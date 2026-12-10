@@ -3132,8 +3132,16 @@ function sameCountedInstructionConditionScope(
 export function codedInstructionConditionDefinition(condition: Extract<CanonicalInstructionCondition, { text: string }>) {
   // A code-only leaf has no authored qualifier to discard. Reuse the existing
   // registered-finding lookup; unknown codes still provide no wording authority.
-  if (!condition.text.trim() && !condition.normalized?.trim() && !condition.coding?.display?.trim())
-    return resolveMedicationConditionFinding("", condition.coding);
+  if (!condition.text.trim() && !condition.normalized?.trim() && !condition.coding?.display?.trim()) {
+    if (condition.coding) return resolveMedicationConditionFinding("", condition.coding);
+    const entries = condition.codings;
+    if (!entries?.length || entries[0].display?.trim()) return undefined;
+    // Repeated Coding entries can name one finding. A different identity or
+    // independently supplied wording is not evidence for choosing the first.
+    for (let index = 1; index < entries.length; index++)
+      if (entries[index].display?.trim() || !codingEquivalent(entries[0], entries[index])) return undefined;
+    return resolveMedicationConditionFinding("", entries[0]);
+  }
   const definition = condition.coding && resolveSymptomDefinition(condition.normalized ?? condition.text);
   if (!definition || !codingEquivalent(definition.coding, condition.coding)) return undefined;
   if (condition.aspect) return definition;
@@ -4496,7 +4504,10 @@ function realizeInstructionGraphInternal(
       (!frame.args.length || frame.args.length === 1 && !frame.args[0].relation &&
         (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme) ||
         frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&
-          (argument.relation ?? frame.relation) === AdviceRelation.On)) &&
+          ((argument.relation ?? frame.relation) === AdviceRelation.On ||
+            argument.relation === undefined && frame.relation === undefined &&
+            argument.normalized !== undefined &&
+            localizedWeekdayArgument(argument.normalized, graph.sourceLocale, day => day) === argument.normalized))) &&
       !withholdingFrameWordingCovered(graph, frame);
     const sourceFaithful = !registeredAdviceWording && !editedPrimary && frame.modality === undefined && (
       options?.preferSourceText || secondarySource || authoredWithholding ||
@@ -4659,12 +4670,21 @@ function realizeInstructionGraphInternal(
         : undefined;
       if (!timing || directNode) {
         if (timing && directNode && !conditionWordingCoversTime(directNode.text, timing, locale)) {
-          const timingText = realizeConditionTiming(timing, locale);
-          // The existing Time owner has already applied its supported fallback.
-          // An empty/absent result supplies no coverage and must not be retried.
-          if (!timingText) continue;
+          // Only a terminal condition can take a bare trailing Time. Keep a
+          // whole selected row intact and restate a nonterminal guard beside
+          // it, qualifying that guard rather than the intervening action.
+          const terminal = relation.span!.end === directNode.end && relation.span!.start > target.span.start;
+          const guard = terminal ? undefined : instructionGraphCondition(
+            { ...relation, conditionTiming: undefined }, target, sourceLocale, locale)?.text;
+          if (!terminal && !guard) continue;
+          let text = guard;
+          if (!text || !conditionWordingCoversTime(text, timing, locale)) {
+            const timingText = realizeConditionTiming(timing, locale);
+            if (!timingText) continue;
+            text = text ? joinLocalizedTokens(locale, [text, timingText]) : timingText;
+          }
           nodes.push({
-            start: directNode.end, end: directNode.end, text: timingText, understood: false,
+            start: directNode.end, end: directNode.end, text, understood: false,
             conditionTargetActionIndex: relation.toActionIndex, conditionRelation: relation
           });
         }

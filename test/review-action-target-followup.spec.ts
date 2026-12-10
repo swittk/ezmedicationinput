@@ -1359,27 +1359,39 @@ describe("FULL626347 elapsed procedure clock ownership", () => {
           expect(en).toContain("before " + time);
           expect(th.replace(/\s+/g, "")).toContain("ก่อน" + time);
         }
-        for (const [clocks, expected] of [
-          [["08:00", "20:00"], ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
-            "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]],
-          [["07:00", "19:00"], ["2027-01-01T07:00:00+00:00", "2027-01-01T19:00:00+00:00",
-            "2027-01-02T07:00:00+00:00", "2027-01-02T19:00:00+00:00"]]
-        ]) {
-          const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
-            timeZone: "UTC", limit: 4,
-            frequencyDefaults: { byCode: { BID: clocks }, byFrequency: { "freq:2/d": clocks } } };
-          expect(nextDueDoses(input, options)).toStrictEqual(expected);
-          const detailed = nextDueDosesDetailed(input, options);
-          expect(detailed.map(dose => dose.time)).toStrictEqual(expected);
-          for (const dose of detailed)
-            expect(dose.administration.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
-          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
-            .toStrictEqual({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
-        }
         expect(course.instruction).toBe(row.source);
         expect(input).toStrictEqual(before);
       }
       expect(parsed).toStrictEqual(original);
     }
+    // Only an unqualified BID instruction is evidence of the exact default clocks.
+    const plain = parseSig("Rinse 10 mL for 30 seconds twice daily"), originalPlain = structuredClone(plain);
+    expect(plain.warnings).toStrictEqual([]);
+    for (const input of [plain.meta.canonical.course!, fresh(toFhirR5Dosages(plain.fhir, plain.course)), fresh(plain.fhirNext)]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Time))
+        .toStrictEqual([]);
+      for (const [clocks, expected] of [
+        [["08:00", "20:00"], ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+          "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]],
+        [["07:00", "19:00"], ["2027-01-01T07:00:00+00:00", "2027-01-01T19:00:00+00:00",
+          "2027-01-02T07:00:00+00:00", "2027-01-02T19:00:00+00:00"]]
+      ]) {
+        const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", limit: 4,
+          frequencyDefaults: { byCode: { BID: clocks }, byFrequency: { "freq:2/d": clocks } } };
+        expect(nextDueDoses(input, options)).toStrictEqual(expected);
+        const detailed = nextDueDosesDetailed(input, options);
+        expect(detailed.map(dose => dose.time)).toStrictEqual(expected);
+        for (const dose of detailed)
+          expect(dose.administration.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toStrictEqual({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(plain).toStrictEqual(originalPlain);
   });
 });

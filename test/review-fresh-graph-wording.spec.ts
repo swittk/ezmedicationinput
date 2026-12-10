@@ -1588,7 +1588,17 @@ describe("FULL622223 complete authored instruction ownership", () => {
             expect(hasUntranslatedText(input, "th"), form).toBe(true);
           } else expect(en.toLowerCase(), form).toContain("eye pain");
         } else expect(en.toLowerCase(), form).not.toContain("skip");
-        expect(fixture.row.additionalInstruction, form).toBeUndefined();
+        const rows = form === "projectedR5" ? input as FhirDosage[]
+          : form === "projectedR6" ? (input as FhirR6DosageInstruction).step!.flatMap(step => step.component!)
+          : undefined;
+        if (rows) {
+          expect(rows, form).toHaveLength(1);
+          for (const row of rows) for (const advice of row.additionalInstruction ?? []) {
+            for (const label of [advice.text, ...(advice.coding ?? []).map(coding => coding.display)]) {
+              if (label) expect(label, form).not.toMatch(/^\s*skip\s+this\s+dose\s*[.!]?\s*$/iu);
+            }
+          }
+        }
       } else if (fixture.family === "boolean") {
         expect(member.syntax?.instructionGraph?.relations?.[0].condition, form)
           .toMatchObject({ operator: fixture.operator, operands: [{ text: "dizziness" }, { text: "nausea" }] });
@@ -5269,6 +5279,17 @@ describe("FULL623589 review cycle role and condition preservation", () => {
           expect(th).toContain("จากนั้นเว้นยา 13 วัน");
         }
       } else if (fixture.kind === "rate") {
+        expect(member.amounts).toHaveLength(fixture.qualified ? 2 : 1);
+        if (fixture.qualified) {
+          const calculated = member.amounts![1];
+          expect(calculated.role?.coding).toContainEqual({
+            system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "calculated", display: "Calculated"
+          });
+          expect(calculated.rate).toMatchObject({
+            value: 20, unit: "mL/h", code: "mL/h", system: "http://unitsofmeasure.org"
+          });
+          expect(calculated.rateRange).toBeUndefined();
+        }
         const amount = member.amounts![0];
         expect(amount.role?.text).toBe(fixture.expectedEn);
         expect(amount.role?.coding).toContainEqual({ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type",
@@ -5457,8 +5478,8 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
         expect(member.amounts![0].quantity).toMatchObject({ value: 10, unit: "mL" });
         expect(member.schedule!.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
         expect(member.schedule!.recurrence!.courseLength).toBeUndefined();
-        expect(text("en")).toMatch(/\bGargle\b[^.;]*30\s+seconds/iu);
-        expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*30\s*วินาที/u);
+        expect(text("en")).toMatch(/\bGargle\b[^.;]*(?<![\d.,])30\s+seconds\b/iu);
+        expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?<![\d.,])30\s*วินาที/u);
         if (fixture.lead === "unless") {
           expect(text("en")).toMatch(/unless[^.]*pain/iu);
           expect(text("th")).toMatch(/เว้นแต่[^.]*pain/iu);
@@ -15231,6 +15252,12 @@ describe("FULL6274849664 Release direct condition and finding ownership", () => 
         if (fixture.expected.timeTarget !== null)
           expect(complete.split("อาหารเช้า").length - 1).toBe(1);
         else expect(complete).not.toContain("อาหารเช้า");
+        for (const preview of [complete, texts.long]) {
+          if (fixture.expected.secondLabel)
+            expect(preview).toMatch(/โทรคลินิกถ้าปวด\s*หลังอาหารเช้า(?=\s*(?:[.;]|$))/u);
+          if (fixture.id === "I09-measured-time")
+            expect(preview).toMatch(/ห้ามขับรถถ้าเวียนศีรษะ\s*30\s*นาที\s*หลังอาหารเช้า(?=\s*(?:[.;]|$))/u);
+        }
         if (fixture.expected.secondLabel) {
           expect(texts.long.indexOf("หลังอาหารเช้า")).toBeGreaterThan(
             texts.long.indexOf(fixture.expected.secondLabel));
@@ -15279,5 +15306,208 @@ describe("FULL6274849664 Release direct condition and finding ownership", () => 
       expect(input).toStrictEqual(before);
     }
     expect(fixture).toStrictEqual(originalFixture);
+  });
+});
+
+
+describe("FULL6277018727 selected clinical graph and condition ownership", () => {
+  const api = ReleaseGraph627484;
+  const fresh = <V>(value: V): V => JSON.parse(JSON.stringify(value));
+  const query = {"orderedAt":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":2,"from":"2027-01-01T00:00:00Z"};
+  const mondayQuery = {"orderedAt":"2027-01-04T00:00:00Z","timeZone":"UTC","limit":2,"from":"2027-01-04T00:00:00Z"};
+  const graphs: Array<{
+    id: string; finding: string; r5: ReleaseGraph627484.FhirDosage;
+    graph: ReleaseGraph627484.CanonicalInstructionGraph; excludeMonday?: boolean;
+    expected: { english?: string; registered?: boolean; selected?: boolean; qualified?: boolean;
+      leading?: boolean; complete?: boolean; selectedRow?: string };
+  }> = [
+    JSON.parse("{\"id\":\"I09-observation-day-before-duration\",\"finding\":\"I09\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"sequence\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"counsel\",\"i18n\":{\"th\":\"โทร\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\",\"en\":\"the clinic\"}},{\"role\":\"time\",\"text\":\"08:00 on the day before 24 hours of observation\",\"normalized\":\"08:00\",\"relation\":\"before\",\"quantity\":{\"value\":15,\"unit\":\"min\"},\"i18n\":{\"en\":\"08:00 on the day before 24 hours of observation\"}}],\"span\":{\"start\":0,\"end\":0},\"sourceText\":\"\"}]},\"expected\":{\"english\":\"15 minutes before 08:00 on the day before 24 hours of observation\"}}"),
+    JSON.parse("{\"id\":\"I09-observation-duration-before-event\",\"finding\":\"I09\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"sequence\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"counsel\",\"i18n\":{\"th\":\"โทร\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\",\"en\":\"the clinic\"}},{\"role\":\"time\",\"text\":\"08:00 on the day 24 hours before observation\",\"normalized\":\"08:00\",\"relation\":\"before\",\"quantity\":{\"value\":15,\"unit\":\"min\"},\"i18n\":{\"en\":\"08:00 on the day 24 hours before observation\"}}],\"span\":{\"start\":0,\"end\":0},\"sourceText\":\"\"}]},\"expected\":{\"english\":\"15 minutes before 08:00 on the day 24 hours before observation\"}}"),
+    JSON.parse("{\"id\":\"I09-displaced-clock-complete\",\"finding\":\"I09\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"sequence\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"counsel\",\"i18n\":{\"th\":\"โทร\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\",\"en\":\"the clinic\"}},{\"role\":\"time\",\"text\":\"15 minutes before 08:00 on the day before surgery\",\"normalized\":\"08:00\",\"relation\":\"before\",\"quantity\":{\"value\":15,\"unit\":\"min\"},\"i18n\":{\"en\":\"15 minutes before 08:00 on the day before surgery\"}}],\"span\":{\"start\":0,\"end\":0},\"sourceText\":\"\"}]},\"expected\":{\"english\":\"15 minutes before 08:00 on the day before surgery\"}}"),
+    JSON.parse("{\"id\":\"I10-argument-coding-only\",\"finding\":\"I10\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"role\":\"condition\",\"text\":\"\",\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}],\"codings\":[{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"}]}}]},\"expected\":{\"registered\":true,\"selected\":false}}"),
+    JSON.parse("{\"id\":\"I10-same-code-other-system\",\"finding\":\"I10\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"role\":\"condition\",\"text\":\"\",\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}],\"codings\":[{\"system\":\"urn:other:clinical\",\"code\":\"404640003\"}]}}]},\"expected\":{\"registered\":false,\"selected\":false}}"),
+    JSON.parse("{\"id\":\"I10-conflicting-finding-codes\",\"finding\":\"I10\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"role\":\"condition\",\"text\":\"\",\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}],\"codings\":[{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\"}]}}]},\"expected\":{\"registered\":false,\"selected\":false}}"),
+    JSON.parse("{\"id\":\"I10-independent-standing-qualifier\",\"finding\":\"I10\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"role\":\"condition\",\"text\":\"dizziness while standing\",\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}],\"i18n\":{\"th\":\"คลินิกระบุอาการเวียนหัวขณะยืน\"},\"codings\":[{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"}]}}]},\"expected\":{\"registered\":false,\"selected\":true}}"),
+    JSON.parse("{\"id\":\"I11-implicit-on-with-second-hold\",\"finding\":\"I11\",\"r5\":{\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00\"]}}},\"graph\":{\"sourceText\":\"Skip on Mondays and on the day of your blood test\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"warning\",\"predicate\":{\"lemma\":\"skip\",\"display\":\"Skip\",\"semanticClass\":\"withhold-administration\"},\"sourceText\":\"Skip on Mondays and on the day of your blood test\",\"span\":{\"start\":0,\"end\":49},\"args\":[{\"role\":\"time\",\"text\":\"Mondays\",\"normalized\":\"mon\",\"span\":{\"start\":8,\"end\":15}}]}]},\"expected\":{\"qualified\":true},\"excludeMonday\":true}"),
+    JSON.parse("{\"id\":\"I11-explicit-on-with-second-hold\",\"finding\":\"I11\",\"r5\":{\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00\"]}}},\"graph\":{\"sourceText\":\"Skip on Mondays and on the day of your blood test\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"warning\",\"predicate\":{\"lemma\":\"skip\",\"display\":\"Skip\",\"semanticClass\":\"withhold-administration\"},\"sourceText\":\"Skip on Mondays and on the day of your blood test\",\"span\":{\"start\":0,\"end\":49},\"args\":[{\"role\":\"time\",\"text\":\"Mondays\",\"normalized\":\"mon\",\"span\":{\"start\":8,\"end\":15},\"relation\":\"on\"}]}]},\"expected\":{\"qualified\":true},\"excludeMonday\":true}"),
+    JSON.parse("{\"id\":\"I11-monday-only\",\"finding\":\"I11\",\"r5\":{\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00\"]}}},\"graph\":{\"sourceText\":\"Skip on Mondays\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"warning\",\"predicate\":{\"lemma\":\"skip\",\"display\":\"Skip\",\"semanticClass\":\"withhold-administration\"},\"sourceText\":\"Skip on Mondays\",\"span\":{\"start\":0,\"end\":15},\"args\":[{\"role\":\"time\",\"text\":\"Mondays\",\"normalized\":\"mon\",\"span\":{\"start\":8,\"end\":15}}]}]},\"expected\":{\"qualified\":false},\"excludeMonday\":true}"),
+    JSON.parse("{\"id\":\"I12-before-breakfast-scopes-leading-guard\",\"finding\":\"I12\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"additionalInstruction\":[{\"id\":\"direct-warning\",\"text\":\"If you feel dizzy, call the clinic\",\"_text\":{\"id\":\"direct-warning-text\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"en\"},{\"url\":\"content\",\"valueString\":\"If you feel dizzy, call the clinic\"}]}]}}]},\"graph\":{\"sourceText\":\"If you feel dizzy, call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":19,\"end\":34},\"sourceText\":\"call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"text\":\"If you feel dizzy\",\"span\":{\"start\":0,\"end\":17},\"condition\":{\"role\":\"condition\",\"text\":\"dizzy\",\"normalized\":\"Dizziness\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\",\"display\":\"Dizziness\"},\"i18n\":{\"en\":\"dizzy\",\"th\":\"เวียนศีรษะ\"},\"span\":{\"start\":12,\"end\":17}},\"conditionTiming\":{\"role\":\"time\",\"text\":\"breakfast\",\"normalized\":\"CM\",\"relation\":\"before\",\"i18n\":{\"en\":\"breakfast\",\"th\":\"อาหารเช้า\"},\"sourceId\":\"independent-time\",\"sourceExtensions\":[{\"url\":\"urn:clinic:timing-owner\",\"valueString\":\"retain\"}]}}]},\"expected\":{\"selectedRow\":\"If you feel dizzy, call the clinic\",\"leading\":true,\"complete\":false}}"),
+    JSON.parse("{\"id\":\"I12-complete-timed-translation\",\"finding\":\"I12\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"additionalInstruction\":[{\"id\":\"direct-warning\",\"text\":\"If you feel dizzy, call the clinic\",\"_text\":{\"id\":\"direct-warning-text\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"en\"},{\"url\":\"content\",\"valueString\":\"If you feel dizzy before breakfast, call the clinic\"}]}]}}]},\"graph\":{\"sourceText\":\"If you feel dizzy, call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":19,\"end\":34},\"sourceText\":\"call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"text\":\"If you feel dizzy\",\"span\":{\"start\":0,\"end\":17},\"condition\":{\"role\":\"condition\",\"text\":\"dizzy\",\"normalized\":\"Dizziness\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\",\"display\":\"Dizziness\"},\"i18n\":{\"en\":\"dizzy\",\"th\":\"เวียนศีรษะ\"},\"span\":{\"start\":12,\"end\":17}},\"conditionTiming\":{\"role\":\"time\",\"text\":\"breakfast\",\"normalized\":\"CM\",\"relation\":\"before\",\"i18n\":{\"en\":\"breakfast\",\"th\":\"อาหารเช้า\"},\"sourceId\":\"independent-time\",\"sourceExtensions\":[{\"url\":\"urn:clinic:timing-owner\",\"valueString\":\"retain\"}]}}]},\"expected\":{\"selectedRow\":\"If you feel dizzy before breakfast, call the clinic\",\"leading\":true,\"complete\":true}}"),
+    JSON.parse("{\"id\":\"I12-terminal-guard-takes-trailing-time\",\"finding\":\"I12\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"additionalInstruction\":[{\"id\":\"direct-warning\",\"text\":\"Call the clinic if you feel dizzy\",\"_text\":{\"id\":\"direct-warning-text\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"en\"},{\"url\":\"content\",\"valueString\":\"Call the clinic if you feel dizzy\"}]}]}}]},\"graph\":{\"sourceText\":\"Call the clinic if you feel dizzy\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"text\":\"if you feel dizzy\",\"span\":{\"start\":16,\"end\":33},\"condition\":{\"role\":\"condition\",\"text\":\"dizzy\",\"normalized\":\"Dizziness\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\",\"display\":\"Dizziness\"},\"i18n\":{\"en\":\"dizzy\",\"th\":\"เวียนศีรษะ\"},\"span\":{\"start\":28,\"end\":33}},\"conditionTiming\":{\"role\":\"time\",\"text\":\"breakfast\",\"normalized\":\"CM\",\"relation\":\"before\",\"i18n\":{\"en\":\"breakfast\",\"th\":\"อาหารเช้า\"},\"sourceId\":\"independent-time\",\"sourceExtensions\":[{\"url\":\"urn:clinic:timing-owner\",\"valueString\":\"retain\"}]}}]},\"expected\":{\"selectedRow\":\"Call the clinic if you feel dizzy\",\"leading\":false,\"complete\":false}}")
+  ];
+
+  for (const fixture of graphs) it(fixture.id, () => {
+    const original = structuredClone(fixture);
+    const row = fresh(fixture.r5);
+    (row.extension ??= []).push(api.buildInstructionGraphExtension(fixture.graph)!);
+    if (fixture.excludeMonday) api.setDosageExcludedWeekdays(row, [api.FhirDayOfWeek.Monday]);
+    const originalRow = structuredClone(row);
+    const native = api.importCanonicalCourse([row]);
+    const projected = api.projectCanonicalCourse(native);
+    for (const input of [native, fresh([row]), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input);
+      const course = api.importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      const graph = member.syntax?.instructionGraph;
+      const en = api.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = api.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (fixture.finding === "I11") {
+        expect(member.excludedWeekdays).toStrictEqual([api.FhirDayOfWeek.Monday]);
+        if (fixture.expected.qualified) {
+          expect(graph?.actions[0].args[0].relation).toBe(fixture.graph.actions[0].args[0].relation);
+          expect(th.split(fixture.graph.sourceText)).toHaveLength(2);
+          expect(en.split(fixture.graph.sourceText)).toHaveLength(2);
+        } else {
+          expect(en.toLowerCase().match(/monday/g)).toHaveLength(1);
+          expect(th.match(/จันทร์/g)).toHaveLength(1);
+        }
+        expect(api.nextDueDoses(input, mondayQuery)).toStrictEqual([
+          "2027-01-05T08:00:00+00:00", "2027-01-06T08:00:00+00:00"
+        ]);
+        expect(api.calculateTotalUnits({ dosage: input, ...mondayQuery, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 1, unit: "tab" });
+      } else {
+        expect(graph?.actions).toMatchObject(fixture.graph.actions);
+        if (fixture.graph.relations) expect(graph?.relations).toMatchObject(fixture.graph.relations);
+        expect(api.nextDueDoses(input, query)).toStrictEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        if (fixture.finding === "I09") {
+          expect(en.toLowerCase()).toContain("call the clinic " + fixture.expected.english!);
+          expect(en.match(/15 minutes before 08:00/ig)).toHaveLength(1);
+          expect(en.match(/on the day/ig)).toHaveLength(1);
+        } else if (fixture.finding === "I10") {
+          expect(en.match(/call the clinic/ig)).toHaveLength(1);
+          if (fixture.expected.registered) {
+            expect(en.toLowerCase()).toContain("dizziness");
+            expect(th.match(/เวียนศีรษะ/g)).toHaveLength(1);
+          } else if (fixture.expected.selected) {
+            expect(en.toLowerCase()).toContain("dizziness while standing");
+            expect(th).toContain("คลินิกระบุอาการเวียนหัวขณะยืน");
+          } else {
+            expect(en.toLowerCase()).not.toContain("dizz");
+            expect(th).not.toContain("เวียนศีรษะ");
+          }
+        } else {
+          const rendered = en.toLowerCase();
+          expect(rendered).toContain(fixture.expected.selectedRow!.toLowerCase());
+          expect(rendered.match(/call the clinic/g)).toHaveLength(1);
+          expect(rendered.match(/breakfast/g)).toHaveLength(1);
+          expect(rendered).toContain("if you feel dizzy before breakfast");
+          expect(rendered).not.toContain("call the clinic before breakfast");
+          if (fixture.expected.complete || !fixture.expected.leading)
+            expect(rendered.match(/dizzy/g)).toHaveLength(1);
+        }
+      }
+      if (fixture.id === "I12-before-breakfast-scopes-leading-guard" ||
+          fixture.id === "I10-argument-coding-only") {
+        for (const returned of ["", "Complete clinic wording."]) {
+          let calls = 0;
+          const provider: NonNullable<NonNullable<ReleaseGraph627484.FormatOptions["i18n"]>["formatLong"]> =
+            function(this: unknown, context) {
+              calls++;
+              expect(this).toEqual(expect.objectContaining({ formatLong: provider }));
+              expect(arguments.length).toBe(1);
+              expect(context.defaultText).toBe(en);
+              expect(context.formatDefault("long")).toBe(en);
+              expect(context.formatDefault("long")).toBe(en);
+              return returned;
+            };
+          expect(api.formatSig(input, "long", { locale: "en", realizationMode: "normalized",
+            i18n: { formatLong: provider } })).toBe(returned);
+          expect(calls).toBe(1);
+        }
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(row).toStrictEqual(originalRow);
+    expect(fixture).toStrictEqual(original);
+  });
+
+  const procedures: Array<{
+    id: string; finding: string; source: string;
+    expected: { immediate?: boolean; overnight?: boolean; parts?: Partial<ReleaseGraph627484.AdviceArgument>[] };
+  }> = [
+    JSON.parse("{\"id\":\"B03-immediate-twelve-hours\",\"finding\":\"B03\",\"source\":\"Immediately leave on for 12 hours\",\"expected\":{\"immediate\":true,\"overnight\":false}}"),
+    JSON.parse("{\"id\":\"B03-duration-only\",\"finding\":\"B03\",\"source\":\"Leave on for 12 hours\",\"expected\":{\"immediate\":false,\"overnight\":false}}"),
+    JSON.parse("{\"id\":\"B03-immediate-overnight\",\"finding\":\"B03\",\"source\":\"Immediately leave on overnight\",\"expected\":{\"immediate\":true,\"overnight\":true}}"),
+    JSON.parse("{\"id\":\"B04-distinct-in-and-with\",\"finding\":\"B04\",\"source\":\"Sprinkle the granules in applesauce and with water\",\"expected\":{\"parts\":[{\"role\":\"material\",\"relation\":\"in\",\"text\":\"applesauce\",\"span\":{\"start\":25,\"end\":35}},{\"role\":\"substance\",\"relation\":\"with\",\"text\":\"water\",\"span\":{\"start\":45,\"end\":50}}]}}"),
+    JSON.parse("{\"id\":\"B04-repeated-with\",\"finding\":\"B04\",\"source\":\"Sprinkle the granules with milk and with water\",\"expected\":{\"parts\":[{\"role\":\"substance\",\"relation\":\"with\",\"text\":\"milk and with water\",\"span\":{\"start\":27,\"end\":46}}]}}"),
+    JSON.parse("{\"id\":\"B04-mixed-or-fallback\",\"finding\":\"B04\",\"source\":\"Sprinkle the granules in applesauce or with yogurt\",\"expected\":{\"parts\":[{\"role\":\"material\",\"relation\":\"in\",\"text\":\"applesauce or with yogurt\",\"span\":{\"start\":25,\"end\":50}}]}}")
+  ];
+  for (const fixture of procedures) it(fixture.id, () => {
+    const parsed = api.parseSig(fixture.source);
+    const inputs = [parsed.meta.canonical.course!, fresh(api.toFhirR5Dosages(parsed.fhir, parsed.course)),
+      fresh(parsed.fhirNext)];
+    for (const input of inputs) {
+      const before = structuredClone(input);
+      const member = api.importCanonicalCourse(input).stages[0].administrations[0];
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.sourceText).toBe(fixture.source);
+      expect(graph.actions).toHaveLength(1);
+      const action = graph.actions[0];
+      const en = api.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (fixture.finding === "B03") {
+        const th = api.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        const times = action.args.filter(arg => arg.role === api.AdviceArgumentRole.Time);
+        const durations = action.args.filter(arg => arg.role === api.AdviceArgumentRole.Duration);
+        expect(action.predicate.lemma).toBe("leave");
+        expect(times).toHaveLength(fixture.expected.immediate ? 1 : 0);
+        if (fixture.expected.immediate) expect(times[0].conceptId).toBe("immediacy");
+        expect(durations).toHaveLength(1);
+        expect(en.match(/immediately/ig) ?? []).toHaveLength(fixture.expected.immediate ? 1 : 0);
+        expect(th.match(/ทันที/g) ?? []).toHaveLength(fixture.expected.immediate ? 1 : 0);
+        if (fixture.expected.overnight) {
+          expect(en.match(/overnight/ig)).toHaveLength(1);
+          expect(th.match(/ข้ามคืน/g)).toHaveLength(1);
+        } else {
+          expect(durations[0].quantity).toMatchObject({ value: 12, unit: "h" });
+          expect(en.match(/for 12 hours/ig)).toHaveLength(1);
+          expect(th.match(/12\s*ชั่วโมง/g)).toHaveLength(1);
+          if (!fixture.expected.immediate) expect(en).toBe("Leave on for 12 hours.");
+        }
+      } else {
+        expect(action.predicate.lemma).toBe("sprinkle");
+        expect(action.args[0]).toMatchObject({ role: api.AdviceArgumentRole.Object, text: "the granules" });
+        const vehicles = action.args.slice(1);
+        expect(vehicles).toMatchObject(fixture.expected.parts!);
+        for (const vehicle of vehicles)
+          expect(fixture.source.slice(vehicle.span!.start, vehicle.span!.end)).toBe(vehicle.text);
+        if (fixture.id === "B04-distinct-in-and-with") {
+          expect(vehicles[1].coding).toMatchObject({ system: "http://snomed.info/sct", code: "11713004" });
+          expect(en).toContain("in applesauce");
+          expect(en).toContain("with water");
+        } else if (fixture.id === "B04-repeated-with") {
+          expect(vehicles[0].components?.map(part => part.text)).toStrictEqual(["milk", "and", "water"]);
+        } else expect(en).toBe(fixture.source + ".");
+      }
+      expect(api.nextDueDoses(input, query)).toStrictEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  const comparisons: Array<{
+    id: string; left: ReleaseGraph627484.FhirR6DosageInstruction;
+    right: ReleaseGraph627484.FhirR6DosageInstruction;
+    expected: { clinical: "equivalent" | "indeterminate"; structural: "different" };
+  }> = [
+    JSON.parse("{\"id\":\"B05-permuted-singletons\",\"finding\":\"B05\",\"left\":{\"step\":[{\"component\":[{\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tablet\",\"system\":\"http://standardterms.edqm.eu\",\"code\":\"15054000\"}}],\"condition\":[{\"text\":\"rash persists\",\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic\",\"extension\":[{\"url\":\"predicate\",\"extension\":[{\"url\":\"kind\",\"valueCode\":\"state\"},{\"url\":\"name\",\"valueString\":\"rash persists\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"expected\",\"valueBoolean\":true},{\"url\":\"finding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"wording\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"condition\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"aspect\",\"valueCode\":\"persists\"}]}]}]}]}]}]}]},\"right\":{\"step\":[{\"component\":[{\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tablet\",\"system\":\"http://standardterms.edqm.eu\",\"code\":\"15054000\"}}],\"condition\":[{\"text\":\"rash persists\",\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic\",\"extension\":[{\"url\":\"predicate\",\"extension\":[{\"url\":\"kind\",\"valueCode\":\"state\"},{\"url\":\"name\",\"valueString\":\"rash persists\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"expected\",\"valueBoolean\":true},{\"url\":\"finding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"wording\",\"extension\":[{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"role\",\"valueCode\":\"condition\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"aspect\",\"valueCode\":\"persists\"}]}]}]}]}]}]}]},\"expected\":{\"clinical\":\"equivalent\",\"structural\":\"different\"}}"),
+    JSON.parse("{\"id\":\"B05-unknown-child\",\"finding\":\"B05\",\"left\":{\"step\":[{\"component\":[{\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tablet\",\"system\":\"http://standardterms.edqm.eu\",\"code\":\"15054000\"}}],\"condition\":[{\"text\":\"rash persists\",\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic\",\"extension\":[{\"url\":\"predicate\",\"extension\":[{\"url\":\"kind\",\"valueCode\":\"state\"},{\"url\":\"name\",\"valueString\":\"rash persists\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"expected\",\"valueBoolean\":true},{\"url\":\"finding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"wording\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"condition\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"aspect\",\"valueCode\":\"persists\"}]}]}]}]}]}]}]},\"right\":{\"step\":[{\"component\":[{\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tablet\",\"system\":\"http://standardterms.edqm.eu\",\"code\":\"15054000\"}}],\"condition\":[{\"text\":\"rash persists\",\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic\",\"extension\":[{\"url\":\"predicate\",\"extension\":[{\"url\":\"kind\",\"valueCode\":\"state\"},{\"url\":\"name\",\"valueString\":\"rash persists\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"expected\",\"valueBoolean\":true},{\"url\":\"finding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"wording\",\"extension\":[{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"role\",\"valueCode\":\"condition\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"aspect\",\"valueCode\":\"persists\"},{\"url\":\"urn:clinic:unmodeled-condition\",\"valueString\":\"retain\"}]}]}]}]}]}]}]},\"expected\":{\"clinical\":\"indeterminate\",\"structural\":\"different\"}}"),
+    JSON.parse("{\"id\":\"B05-duplicate-singleton\",\"finding\":\"B05\",\"left\":{\"step\":[{\"component\":[{\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tablet\",\"system\":\"http://standardterms.edqm.eu\",\"code\":\"15054000\"}}],\"condition\":[{\"text\":\"rash persists\",\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic\",\"extension\":[{\"url\":\"predicate\",\"extension\":[{\"url\":\"kind\",\"valueCode\":\"state\"},{\"url\":\"name\",\"valueString\":\"rash persists\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"expected\",\"valueBoolean\":true},{\"url\":\"finding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"wording\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"condition\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"aspect\",\"valueCode\":\"persists\"}]}]}]}]}]}]}]},\"right\":{\"step\":[{\"component\":[{\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tablet\",\"system\":\"http://standardterms.edqm.eu\",\"code\":\"15054000\"}}],\"condition\":[{\"text\":\"rash persists\",\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic\",\"extension\":[{\"url\":\"predicate\",\"extension\":[{\"url\":\"kind\",\"valueCode\":\"state\"},{\"url\":\"name\",\"valueString\":\"rash persists\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"expected\",\"valueBoolean\":true},{\"url\":\"finding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"wording\",\"extension\":[{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"role\",\"valueCode\":\"condition\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"aspect\",\"valueCode\":\"persists\"},{\"url\":\"text\",\"valueString\":\"rash persists\"}]}]}]}]}]}]}]},\"expected\":{\"clinical\":\"indeterminate\",\"structural\":\"different\"}}"),
+    JSON.parse("{\"id\":\"B05-primitive-annotation\",\"finding\":\"B05\",\"left\":{\"step\":[{\"component\":[{\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tablet\",\"system\":\"http://standardterms.edqm.eu\",\"code\":\"15054000\"}}],\"condition\":[{\"text\":\"rash persists\",\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic\",\"extension\":[{\"url\":\"predicate\",\"extension\":[{\"url\":\"kind\",\"valueCode\":\"state\"},{\"url\":\"name\",\"valueString\":\"rash persists\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"expected\",\"valueBoolean\":true},{\"url\":\"finding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"wording\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"condition\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"aspect\",\"valueCode\":\"persists\"}]}]}]}]}]}]}]},\"right\":{\"step\":[{\"component\":[{\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tablet\",\"system\":\"http://standardterms.edqm.eu\",\"code\":\"15054000\"}}],\"condition\":[{\"text\":\"rash persists\",\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic\",\"extension\":[{\"url\":\"predicate\",\"extension\":[{\"url\":\"kind\",\"valueCode\":\"state\"},{\"url\":\"name\",\"valueString\":\"rash persists\"},{\"url\":\"text\",\"valueString\":\"rash persists\"},{\"url\":\"expected\",\"valueBoolean\":true},{\"url\":\"finding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"wording\",\"extension\":[{\"url\":\"text\",\"valueString\":\"rash persists\",\"_valueString\":{\"id\":\"local-clinical-note\"}},{\"url\":\"role\",\"valueCode\":\"condition\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"271807003\",\"display\":\"Eruption of skin\"}},{\"url\":\"aspect\",\"valueCode\":\"persists\"}]}]}]}]}]}]}]},\"expected\":{\"clinical\":\"indeterminate\",\"structural\":\"different\"}}")
+  ];
+  for (const fixture of comparisons) it(fixture.id, () => {
+    for (const [left, right] of [[fresh(fixture.left), fresh(fixture.right)],
+      [fresh(fixture.right), fresh(fixture.left)]]) {
+      const before = structuredClone([left, right]);
+      const clinical = api.compareDosages(left, right);
+      expect(clinical.status).toBe(fixture.expected.clinical);
+      expect(api.areDosagesEquivalent(left, right)).toBe(fixture.expected.clinical === "equivalent");
+      if (fixture.expected.clinical === "equivalent") expect(clinical.differences).toStrictEqual([]);
+      else expect(clinical.differences.some(d => d.reason === "unknown-content")).toBe(true);
+      expect(api.compareDosages(left, right, { mode: "structural" }).status).toBe(fixture.expected.structural);
+      expect([left, right]).toStrictEqual(before);
+    }
   });
 });

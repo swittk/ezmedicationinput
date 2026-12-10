@@ -840,6 +840,14 @@ describe("FULL6274849664 Release selected role safety boundary and locale", () =
         for (const part of fixture.expected.contains) expect(text).toContain(part);
         for (const part of fixture.expected.absent ?? []) expect(text).not.toContain(part);
         for (const part of fixture.expected.once ?? []) expect(text.split(part).length - 1).toBe(1);
+        if (fixture.id === "I02-multiple-labelled-amounts-control") {
+          const doses = text.split(";").filter(part => part.includes("เม็ด")).map(part => part.trim());
+          expect(doses).toHaveLength(2);
+          expect(doses).toEqual(expect.arrayContaining([
+            expect.stringMatching(/^ขนาดยา\s*\(ใช้สำหรับขนาดยาเริ่มต้นเท่านั้น\):\s*(?:ครั้งละ\s*)?2\s*เม็ด$/u),
+            expect.stringMatching(/^ขนาดยา\s*\(ขนาดยาต่อเนื่อง\):\s*(?:ครั้งละ\s*)?1\s*เม็ด$/u)
+          ]));
+        }
       }
       const projected = Release627484.projectCanonicalCourse(course);
       if (fixture.kind === "role") {
@@ -915,5 +923,56 @@ describe("FULL6274849664 Release selected role safety boundary and locale", () =
       expect(input).toStrictEqual(before);
     }
     expect(fixture).toStrictEqual(originalFixture);
+  });
+});
+
+describe("standalone coded advice on plain dosage inputs", () => {
+  const advice = { text: "May cause drowsiness", coding: [
+    { system: SNOMED, code: "418639000", display: "Warning. May cause drowsiness" }
+  ] };
+  const component = { text: "May cause drowsiness.", additionalInstruction: [advice] };
+  const r6 = { renderedInstruction: advice.text, step: [{ component: [component] }] };
+
+  it("renders the single registered instruction once in the requested language", () => {
+    for (const wire of [[component], r6]) {
+      const before = JSON.stringify(wire);
+      for (const value of [wire, importCanonicalCourse(wire)]) {
+        for (const realizationMode of ["normalized", "roundtrip"] as const) {
+          expect(formatSig(value, "long", { locale: "en", realizationMode })).toBe("May cause drowsiness.");
+          expect(formatSig(value, "long", { locale: "th", realizationMode })).toBe("อาจทำให้ง่วงซึม.");
+        }
+        expect(hasUntranslatedText(value, "th")).toBe(false);
+      }
+      expect(JSON.stringify(wire)).toBe(before);
+    }
+  });
+
+  it("keeps an independent member, an unrelated header and both repeated instructions", () => {
+    const independent = { ...component, text: "Take one tablet after lunch." };
+    expect(formatSig([independent], "long", { locale: "en" })).toBe("Take one tablet after lunch; May cause drowsiness.");
+    const header = { ...r6, renderedInstruction: "Only use when instructed." };
+    const preview = formatSig(header, "long", { locale: "en" });
+    expect(preview).toContain("Only use when instructed.");
+    expect(preview.match(/May cause drowsiness/gu)).toHaveLength(1);
+    const repeated = [{ additionalInstruction: [advice, { ...advice }] }];
+    expect(formatSig(repeated, "long", { locale: "en" }).match(/May cause drowsiness/gu)).toHaveLength(2);
+  });
+
+  it("retains the separate source when a provider owns the wording", () => {
+    const provider = { formatShort: () => "See label", formatLong: () => "Clinic recommendation." };
+    for (const style of ["short", "long"] as const) {
+      const text = formatSig(r6, style, { locale: "en", i18n: provider });
+      expect(text).toContain(style === "short" ? "See label" : "Clinic recommendation.");
+      expect(text).toContain("May cause drowsiness");
+    }
+  });
+
+  it("keeps a supplied header translation even when it uses the stock source spelling", () => {
+    const given = { ...r6, _renderedInstruction: withPrimitiveTranslation(undefined, "th", advice.text) };
+    for (const input of [given, importCanonicalCourse(given)]) {
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain(advice.text);
+      expect(text).toContain("อาจทำให้ง่วงซึม");
+    }
   });
 });
