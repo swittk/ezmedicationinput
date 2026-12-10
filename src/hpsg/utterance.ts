@@ -2447,6 +2447,22 @@ function filterMatchingEventTargets(
   return out;
 }
 
+/** A separate warning following an already selected calendar program
+ * extends that same authored passage. Its own condition and opaque rows
+ * travel together; no other Dose acquires a copy of the directive. */
+function calendarProgramContinuation(head: HpsgSynsem, adjunct: HpsgSign): boolean {
+  const previous = head.valence.patientInstruction?.sourceRange;
+  if (!previous) return false;
+  const s = adjunct.synsem, boundary = s.cont.clinicalAdjunct?.programBoundary;
+  if (!boundary?.implicit || boundary.sourceRange.start < previous.end ||
+      !head.valence.instructionWithholding?.some(member => member.frame.span.start >= previous.start &&
+        member.frame.span.end <= previous.end) || s.valence.instructionWithholding?.length ||
+      s.head.method || s.head.dose || s.head.schedule || s.valence.prn ||
+      s.cont.clinicalAdjunct?.conditionTarget || !negativeAdjunct(adjunct)) return false;
+  return s.valence.instructionActions!.every(frame => frame.force === AdviceForce.Warning &&
+    frame.polarity === AdvicePolarity.Negate && frame.span.start >= boundary.sourceRange.end);
+}
+
 function composeAdjunct(
   head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false
@@ -2459,7 +2475,11 @@ function composeAdjunct(
   let composingProgramBoundary = false;
   // The actual source-owning calendar program preserves its authored body.
   // Other recipients inherit only its clinical restriction through their own rule.
-  if (!conditional && anatomicalCalendarTargets(adjunct)?.length &&
+  if (headSide === "left" && previous?.sourceRange && calendarProgramContinuation(head.synsem, adjunct)) {
+    const start = previous.sourceRange.start, end = sourceRange(adjunct).end;
+    targetDaughter = { ...targetDaughter, valence: { ...targetDaughter.valence,
+      patientInstruction: { text: context.state.input.slice(start, end), sourceRange: { start, end } } } };
+  } else if (!conditional && anatomicalCalendarTargets(adjunct)?.length &&
       actions?.length && (!previous || previous.sourceRange)) {
     const range = sourceRange(adjunct);
     let allInside = true;
@@ -6648,8 +6668,9 @@ function extend(
     selectedMethodAction(adjacent.valence.instructionActions, adjacent.head.method);
   const localEvent = repeat && repeat.force === AdviceForce.Sequence && repeat.polarity !== AdvicePolarity.Negate &&
     isRepeatedAdministrationAction(frameActionDefinition(repeat, context.options));
+  const localProgram = headSide === "left" && calendarProgramContinuation(adjacent, adjunct);
   const distribute = patternHead || patternRoute || Boolean(mealRelation) || course ||
-    !localEvent && sharedAdjunct(adjunct, value, phase);
+    !localEvent && !localProgram && sharedAdjunct(adjunct, value, phase);
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
   const deferredSchedule = headSide === "left" && distribute && scheduleAdjunct(adjunct) &&
@@ -6966,7 +6987,9 @@ function extend(
       utteranceAdjunctSigns.set(scope, adjunct);
       adjuncts = adjuncts ? adjuncts.concat(scope) : [scope];
     }
-  } else if (entirePhrase) {
+  } else if (entirePhrase && !localProgram) {
+    // A continuation already belongs to its program. Only a shared daughter
+    // can extend its domain when another conjunct subsequently joins.
     const scope: HpsgUtteranceAdjunct = { synsem: adjunct.synsem, sourceRange: adjRange,
       from: domainStart, to: domainEnd };
     utteranceAdjunctSigns.set(scope, adjunct);

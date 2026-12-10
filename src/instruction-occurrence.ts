@@ -11,9 +11,26 @@ function bindAuthoredOccurrence(frame: AdviceFrame, sourceOffset: number): void 
  * inherit or rebase it. Identities are scoped to one original course; the same
  * wording at another source range is a different occurrence. */
 export function bindAuthoredInstructionOccurrences(clause: CanonicalSigClause, sourceOffset: number): void {
-  for (const action of clause.instructionGraph?.actions ?? []) bindAuthoredOccurrence(action, sourceOffset);
-  for (const instruction of clause.additionalInstructions ?? [])
-    for (const frame of instruction.frames ?? []) bindAuthoredOccurrence(frame, sourceOffset);
+  const actions = clause.instructionGraph?.actions;
+  for (const action of actions ?? []) bindAuthoredOccurrence(action, sourceOffset);
+  let positions: Map<AdviceFrame, number | undefined> | undefined;
+  for (const instruction of clause.additionalInstructions ?? []) {
+    for (const frame of instruction.frames ?? []) {
+      bindAuthoredOccurrence(frame, sourceOffset);
+      if (!actions || actions.length < 2) continue;
+      // A projected row is a separate shell of the same authored occurrence.
+      // Preserve its ordinal in the selected graph, including repeated words.
+      if (!positions) {
+        positions = new Map();
+        for (const action of actions) {
+          const origin = selectedActionOrigin(action);
+          positions.set(origin, positions.has(origin) ? undefined : action.sequenceIndex);
+        }
+      }
+      const position = positions.get(selectedActionOrigin(frame));
+      if (position !== undefined) frame.sequenceIndex = position;
+    }
+  }
 }
 
 /** Registered withholding may retain sequence force. Its selected authored
