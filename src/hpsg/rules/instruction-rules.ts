@@ -93,6 +93,7 @@ import {
   activityEventNominalAt,
   administrationWindowTemplateAt,
   maximumCountLeadAt,
+  independentActivityMaximumAt,
   medicationAmountAt,
   hasPrecedingMedicationAmount,
   sourceRangeOverlapsContextDate,
@@ -1683,6 +1684,7 @@ function workflowInstructionAt(
     return undefined;
   }
 
+  const temporalRelation = resolveActionRelationSurface(firstLower);
   const bodyTokens: Token[] = [];
   for (; cursor < context.limit; cursor += 1) {
     const token = context.tokens[cursor];
@@ -1690,6 +1692,7 @@ function workflowInstructionAt(
       break;
     }
     const lower = normalizeTokenLower(token);
+    if (bodyTokens.length > 1 && independentActivityMaximumAt(context, temporalRelation, first.index + 1, cursor)) break;
     const previousLower = bodyTokens.length ? normalizeTokenLower(bodyTokens[bodyTokens.length - 1]) : "";
     const nextLower = context.tokens[cursor + 1] ? normalizeTokenLower(context.tokens[cursor + 1]) : "";
     const actionDefinition = resolveMedicationInstructionAction(lower, context.options);
@@ -1746,7 +1749,6 @@ function workflowInstructionAt(
   // A complete registered temporal Activity is composed by the main-chart
   // governor/nominal construction. The workflow fallback keeps only wording
   // that has no such complete lexical daughter.
-  const temporalRelation = resolveActionRelationSurface(firstLower);
   const activityNominal = temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After
     ? activityEventNominalAt(context, first.index + 1) : undefined;
   const bodyEnd = bodyTokens[bodyTokens.length - 1].index + 1;

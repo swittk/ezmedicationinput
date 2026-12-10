@@ -31,7 +31,7 @@ import { cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, m
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
-  maximumDosePerPeriodAt, maximumConstituentAt,
+  maximumDosePerPeriodAt, maximumConstituentAt, independentActivityMaximumAt,
   maximumCountLeadAt,
   clinicalDurationAt,
   immediateTreatmentOriginAt,
@@ -6203,6 +6203,9 @@ export function instructionActionLexicalCandidates(
     let completedValence: ReturnType<typeof buildActionFrame>;
     let measuredReference: AdviceArgument | undefined;
     let referenceCadence: AdviceArgument | undefined;
+    // An Action can itself supply a governed Activity nominal. A bare
+    // procedure cannot absorb a separate medication maximum as an Object.
+    const governingRelation = !measured && start > 0 ? actionArgumentRelation(key(parts[start - 1])) : undefined;
     let activityRelationStart: number | undefined;
     let accompanimentRelationStart: number | undefined;
     let mediumStart: number | undefined;
@@ -6599,6 +6602,18 @@ export function instructionActionLexicalCandidates(
            markedCountNominalAt({ tokens: parts, options, limit: end }, index))) {
         end = index;
         break;
+      }
+      if (prefix?.polarity !== AdvicePolarity.Negate &&
+          (governingRelation || primaryAmount?.unit && activityRelationStart !== undefined) &&
+          MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index]))) {
+        const context = { tokens: parts, options, limit: end };
+        if (governingRelation && independentActivityMaximumAt(context, governingRelation, start, index) ||
+            primaryAmount?.unit && activityRelationStart !== undefined && primaryAmount.end <= activityRelationStart &&
+            independentActivityMaximumAt(context, actionArgumentRelation(key(parts[activityRelationStart])),
+              activityRelationStart + 1, index)) {
+          end = index;
+          break;
+        }
       }
       // A complete Time closes before a separate typed maximum adjunct.
       // Whole registered nominals and negative directives retain their scope.

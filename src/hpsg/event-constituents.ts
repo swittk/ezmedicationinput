@@ -394,7 +394,15 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       return relation === AdviceRelation.Without || relation === AdviceRelation.With;
     })) ||
       boundedEventLexicon(context)) {
-    for (let end = start; end < context.limit && opaqueNominalWord(context, end); end++) {
+    // Inside a temporal complement a Route adjective can modify a noun
+    // ("oral surgery"). Require its noun and keep the standalone Route.
+    const adjective = INSTRUCTION_NOMINAL_ARTICLES.has(lead) ? start + 1 : start;
+    const modified = (priorRelation === AdviceRelation.Before || priorRelation === AdviceRelation.After) &&
+      quantityTokenAvailable(context, adjective) && hasRouteMeaning(context.tokens[adjective]) &&
+      opaqueNominalWord(context, adjective + 1);
+    for (let end = start; end < context.limit; end++) {
+      if (modified && end === adjective) continue;
+      if (!opaqueNominalWord(context, end)) break;
       if (directSite && end >= registeredActivity!.end) break;
       // An unresolved nominal is a lexical fallback. An exact registered or
       // already typed nominal at this span supplies its own reading.
@@ -1217,6 +1225,13 @@ function combineEventLeftWithClinicalRight(
       const targeted = method?.headClass === "administration" && !method.procedureHead &&
         selectedActionOwnsMethod(action, method) && selectedSite?.actionOwner &&
         selectedActionOrigin(selectedSite.actionOwner) === origin;
+      // A bare Activity has no medication Amount or recipient to constrain.
+      // A separately selected maximum belongs outside this Event.
+      const schedule = right.synsem.head.schedule;
+      if (schedule && !measured && !targeted && l.kind === "head" &&
+          (l.heads[0].relation === "before" || l.heads[0].relation === "after") &&
+          (schedule.maxDosePerPeriod?.length || schedule.maxDosePerAdministration?.length ||
+           schedule.occurrenceCap || schedule.countMax !== undefined)) return undefined;
       const coordination = right.synsem.cont.coordinationMarker, coordinationRange = coordination?.sourceRange;
       // A complete list of this Action's actual Clock daughters closes its
       // internal conjunction before the governing Event takes the nominal.

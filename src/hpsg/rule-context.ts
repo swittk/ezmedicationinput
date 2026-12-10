@@ -775,6 +775,20 @@ export function isIndependentMaximum(
     predicateScope === "prn" && ACTION_SEQUENCE_MARKERS.has(nextSurface);
 }
 
+/** A measured administration's temporal argument closes before a
+ * separate Maximum. Keep complete registered Activity names intact
+ * and leave ambiguous comparative episode counts with the predicate. */
+export function independentActivityMaximumAt(
+  context: QuantityLexicalContext, relation: AdviceRelation | undefined, nominal: number, index: number
+): boolean {
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After || nominal >= index ||
+      !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(context.tokens[index]))) return false;
+  const maximum = maximumConstituentAt(context, index);
+  if (!maximum || maximum.headStart !== index || !isIndependentMaximum(context, nominal, maximum, "condition")) return false;
+  const activity = activityEventNominalAt(context, nominal);
+  return !activity || activity.end <= index;
+}
+
 /** Numeric and locale-licensed named clocks share one end complement owner. */
 export function courseEndClockAt(tokens: readonly Token[], start: number, limit = tokens.length,
   endLead = tokens[start - 1]):
