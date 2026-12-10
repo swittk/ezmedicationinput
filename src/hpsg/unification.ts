@@ -695,7 +695,7 @@ function hasInstructionWitnesses(rows: HpsgInstructionFeature[] | undefined, sco
 function composeMaterialReferenceInstructions(
   left: HpsgSynsem, right: HpsgSynsem, actions: AdviceFrame[] | undefined,
   instructions: HpsgInstructionFeature[] | undefined, context: HpsgUnificationContext,
-  split: number | undefined
+  split: number | undefined, pendingConditionTargets?: readonly AdviceFrame[]
 ): { actions: AdviceFrame[]; instructions: HpsgInstructionFeature[] | undefined } | undefined {
   const leftActions = left.valence.instructionActions, rightActions = right.valence.instructionActions;
   if (!actions?.length || !leftActions?.length || !rightActions?.length) return undefined;
@@ -824,6 +824,10 @@ function composeMaterialReferenceInstructions(
           daughter.cont.clinicalAdjunct?.programBoundary && boundary(daughter.cont.clinicalAdjunct.programBoundary)) joined = true;
     }
     if (!referenced && !complemented && !joined) continue;
+    // An unclosed condition can change the required relation of an
+    // otherwise matching Action. Preserve its lexical row until the
+    // actual condition has selected its full set of conjuncts.
+    if (pendingConditionTargets && witness.some(frame => owns(pendingConditionTargets, frame))) continue;
     const frames = witness.map(frame => selected[actions.indexOf(frame)]);
     // A row can also own an independent coordinated prohibition. Carry its
     // complete actual frame group; the existing coding consumer keeps every
@@ -4033,7 +4037,8 @@ function eventMaySupplyOwnedAmount(events: HpsgSynsem["cont"]["eventSelections"]
 export function unifySynsem(
   left: HpsgSynsem,
   right: HpsgSynsem,
-  context: HpsgUnificationContext
+  context: HpsgUnificationContext,
+  pendingConditionTargets?: readonly AdviceFrame[]
 ): HpsgSynsem | undefined {
   if (left.cont.utterance || right.cont.utterance) return undefined;
   let instructionCondition: HpsgSynsem["valence"]["instructionCondition"];
@@ -4120,7 +4125,7 @@ export function unifySynsem(
       left.valence.instructionActions?.length && right.valence.instructionActions?.length
     ? composeMaterialReferenceInstructions(left, right, instructionActions, mergedInstructions, context,
         left.valence.instructionActions === leftActions && right.valence.instructionActions === rightActions
-          ? split : undefined)
+          ? split : undefined, pendingConditionTargets)
     : undefined;
   if (materialReferences) instructionActions = materialReferences.actions;
   const bound = bindSelectedActionEvents(instructionActions, eventSelections,
@@ -5174,19 +5179,17 @@ function dischargeCoordinationMarker(synsem: HpsgSynsem): HpsgSynsem {
     : synsem;
 }
 
-function actionCoordinationSynsem(
-  left: HpsgSign, right: HpsgSign, first: HpsgSynsem, second: HpsgSynsem, context: HpsgUnificationContext
-): HpsgSynsem | undefined {
-  const complement = dischargeCoordinationMarker(second);
-  const combined = unifySynsem(dischargeCoordinationMarker(first), complement, context);
-  if (!combined) return undefined;
+/** Determine the actual scope obligation before the two daughters
+ * can license a joint coding. A fronted predicate can still select the
+ * right conjunct. Its independent lexical code is only provisional. */
+function coordinatedConditionDependency(left: HpsgSign, first: HpsgSynsem, second: HpsgSynsem) {
   const marker = first.cont.coordinationMarker ?? second.cont.coordinationMarker;
   const rightFrames = second.valence.instructionActions;
   if (marker?.coordination !== "conjunction" || marker.implicit || !marker.sourceRange ||
       !rightFrames?.length || second.valence.instructionCondition ||
       second.valence.instructionConditionAntecedents?.length || second.cont.scopedAdministrations?.length ||
       second.cont.clinicalAdjunct || conditionTargetIsAdministration(second, rightFrames) ||
-      rightFrames.some(frame => frame.span.start < marker.sourceRange!.end)) return combined;
+      rightFrames.some(frame => frame.span.start < marker.sourceRange!.end)) return;
   const scope = first.cont.scopedAdministrations?.find(value =>
     value.condition.sourceEnd <= value.condition.targetStart &&
     value.condition.targetEnd <= marker.sourceRange!.start &&
@@ -5194,7 +5197,7 @@ function actionCoordinationSynsem(
       value.condition.targetEnd <= frame.span.start && frame.span.end <= marker.sourceRange!.start) &&
     !left.tokens.some(token => value.condition.targetEnd <= token.sourceStart &&
       token.sourceEnd <= marker.sourceRange!.start && /^[;.!?]$/u.test(token.original)));
-  if (!scope) return combined;
+  if (!scope) return;
   const condition = scope.condition;
   const antecedent = first.valence.instructionConditionAntecedents?.find(value =>
     !value.alternative && !value.clinicalGuard && value.predicate === condition.predicate &&
@@ -5202,7 +5205,20 @@ function actionCoordinationSynsem(
     value.targetStart === condition.targetStart && value.targetEnd === condition.targetEnd);
   const predicate = antecedent && CONDITION_PREDICATE_SIGNS.get(antecedent);
   if (!antecedent || !predicate || conditionTargetIsAdministration(
-      { ...first, head: scope.head, valence: { ...first.valence, site: scope.site } }, condition.frames)) return combined;
+      { ...first, head: scope.head, valence: { ...first.valence, site: scope.site } }, condition.frames)) return;
+  return { scope, antecedent, predicate };
+}
+
+function actionCoordinationSynsem(
+  left: HpsgSign, right: HpsgSign, first: HpsgSynsem, second: HpsgSynsem, context: HpsgUnificationContext
+): HpsgSynsem | undefined {
+  const complement = dischargeCoordinationMarker(second);
+  const pending = coordinatedConditionDependency(left, first, second);
+  const combined = unifySynsem(dischargeCoordinationMarker(first), complement, context,
+    pending ? second.valence.instructionActions : undefined);
+  if (!combined || !pending) return combined;
+  const { scope, antecedent, predicate } = pending;
+  const condition = scope.condition;
   const selected = selectedInstructionCondition(predicate,
     { ...right, synsem: complement }, context.sourceText);
   if (!selected) return undefined;
