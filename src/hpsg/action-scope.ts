@@ -955,7 +955,26 @@ export function selectEventDaughters(
       if (selected) selected[idx] = event;
       continue;
     }
-    const scope = selectedActionScope(event.source, actions, dose, method, event.owner);
+    let scope = selectedActionScope(event.source, actions, dose, method, event.owner);
+    // A local Immediate and its contiguous directional Activity form
+    // one temporal argument. An unbound anchor cannot instead supply a
+    // medication time across the procedure that owns Immediate.
+    if (!scope.owner && !event.owner && !event.administration && !event.inheritedAdministration &&
+        !event.initialActivity && actions && event.kind === "complement" &&
+        event.daughters.length === 1 && !event.daughters[0].quantity &&
+        (event.daughters[0].relation === AdviceRelation.Before ||
+          event.daughters[0].relation === AdviceRelation.After) &&
+        event.timing.arguments.length === 1 && event.timing.arguments[0].role === AdviceArgumentRole.Activity) {
+      for (const candidate of actions) {
+        if (candidate.span.end !== event.source.start) continue;
+        const immediate = candidate.args.find(arg => arg.role === AdviceArgumentRole.Time &&
+          arg.conceptId === "immediacy" && arg.span?.end === event.source.start);
+        if (immediate && selectedActionAttachment(candidate, dose, method, immediate) === "procedure") {
+          scope = { owner: candidate, attachmentClass: "procedure" };
+          break;
+        }
+      }
+    }
     const owner = scope.owner;
     // The same selected prepared consumer may own Immediate as a local
     // argument while its actual Event child supplies the executable trigger.

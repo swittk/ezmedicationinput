@@ -533,23 +533,33 @@ function repeatedEventHeadAdjunct(sign: HpsgSign): HpsgSynsem["cont"]["eventSele
   // fills the Amount's temporal slot. Exclude only its own current heads and
   // instruction Events from that proof. The entire daughter still unifies.
   const scopes = s.cont.scopedAdministrations;
-  if (scopes?.length) {
+  if (scopes?.length || actions.length > 1) {
     const scoped = new Set<AdviceFrame>();
-    for (const scope of scopes) {
+    for (const scope of scopes ?? []) {
       if (scope.head.dose || !scope.condition.frames.length) return undefined;
       for (const target of scope.condition.frames) {
         if (target === frame || actions.indexOf(target) < 0) return undefined;
         scoped.add(target);
       }
     }
-    for (const action of actions) if (action !== frame && !scoped.has(action)) return undefined;
+    // A following procedure selects its own local arguments. Its presence
+    // does not give this repeated head an Amount or an independent cadence.
+    // A course continuation also refers to the existing administration.
+    for (const action of actions) {
+      if (action === frame || scoped.has(action)) continue;
+      if (action.span.start < frame.span.end || action.args.some(arg => arg.quantity) ||
+          action.predicate.semanticClass !== "course" &&
+            (action.predicate.semanticClass === "administration" ||
+              selectedActionAttachment(action, s.head.dose, method) !== "procedure")) return undefined;
+      scoped.add(action);
+    }
     const local: HpsgEventSelection[] = [];
     for (const event of events) {
       if (!event.owner || !scoped.has(event.owner)) local.push(event);
       else if (event.representation !== "instruction") return undefined;
     }
     events = local;
-  } else if (actions.length !== 1) return undefined;
+  }
   const origin = selectedActionOrigin(frame);
   const measuredChoice = events.some(event => event.coordination === "disjunction" &&
     event.daughters.some(daughter => daughter.quantity));
@@ -6916,12 +6926,26 @@ function join(
   const nextMethod = next.synsem.head.method;
   if (connective.kind === "independent" && connective.implicit && rightValue.members.length === 1 &&
       !next.choice && !next.allowance && nextMethod?.procedureHead &&
-      !next.synsem.head.dose && !next.synsem.head.schedule && !next.synsem.valence.prn &&
+      !next.synsem.head.dose && (!next.synsem.head.schedule ||
+        next.synsem.head.schedule.attachmentClass === "procedure") && !next.synsem.valence.prn &&
       // A later warning can leave just its delimiter on the procedure.
       // It does not give that Method its own medication administration.
       (!next.synsem.cont.clinicalAdjunct || unqualifiedProcedureRecipient(next.synsem,
         selectedMethodAction(next.synsem.valence.instructionActions ?? [], nextMethod)))) {
     const pActs = prior.synsem.valence.instructionActions, nActs = next.synsem.valence.instructionActions;
+    // A recurring administration also supplies a recipient without a
+    // measured Amount. A local procedure whose Site is already its own
+    // argument supplies no additional administration across the boundary.
+    const recurring = prior.synsem.head.method;
+    const site = next.synsem.valence.site;
+    if (recurring?.headClass === "administration" && prior.synsem.valence.temporal?.recurrenceRanges?.length &&
+        site?.actionOwner && !site.administrationOwner && !nextMethod.doseReference) {
+      const owner = selectedMethodAction(nActs ?? [], nextMethod);
+      if (owner && selectedActionOrigin(site.actionOwner) === selectedActionOrigin(owner) &&
+          (localPreparation(owner) || nextMethod.headClass === "procedure") &&
+          pActs?.some(action => action.polarity !== AdvicePolarity.Negate &&
+            selectedActionOwnsMethod(action, recurring))) return undefined;
+    }
     const combinedActs = pActs && nActs ? pActs.concat(nActs) : (pActs ?? nActs ?? []);
     if (selectedMethodScopePair(nextMethod, prior.synsem.head.dose, undefined, combinedActs)?.headClass === "procedure") return undefined;
   }

@@ -2579,6 +2579,24 @@ function completeBoundEvent(
       frame.args.indexOf(event.arguments[0]) >= 0 && frame.span.end === event.source.end)
     return { ...event, owner: frame,
       instruction: { ...ownerInstruction, text: frame.sourceText, frames: [frame] } };
+  // A selected Activity may complete the same provisional warning as a
+  // measured Time. Only the literal source row and its own source-language
+  // echo follow the extended span. Independent translations stay local.
+  if (ownerInstruction && original && event.arguments?.length === 1 &&
+      event.arguments[0].role === AdviceArgumentRole.Activity && frame.args.indexOf(event.arguments[0]) >= 0 &&
+      bindings.get(frame)?.predecessor === original && frame.span.start === original.span.start &&
+      original.span.end <= event.source.start && frame.span.end === event.source.end &&
+      original.sourceText && ownerInstruction.text === original.sourceText &&
+      frame.sourceText.length === frame.span.end - frame.span.start &&
+      frame.sourceText.slice(0, original.span.end - frame.span.start) === original.sourceText &&
+      !frame.sourceText.slice(original.span.end - frame.span.start, event.source.start - frame.span.start).trim() &&
+      frame.sourceText.slice(event.source.start - frame.span.start) === event.sourceText) {
+    const translations = ownerInstruction.i18n;
+    const keys = translations && Object.keys(translations);
+    if (!translations || keys?.length === 1 && translations[keys[0]] === original.sourceText)
+      return { ...event, owner: frame, instruction: { ...ownerInstruction, text: frame.sourceText, frames: [frame],
+        ...(translations && keys ? { i18n: { [keys[0]]: frame.sourceText } } : {}) } };
+  }
   // A selected WITH complement completes its actual authored warning. Its
   // provisional adjunct row does not introduce another warning occurrence.
   if (full?.attachment === "independent" && !full.coding && original &&
@@ -3080,9 +3098,15 @@ export function bindSelectedActionEvents(
       reading.arguments[0].relation && reading.arguments[0].span === reading.source &&
       reading.instruction?.attachment === "administration" &&
       !reading.instruction.coding && !reading.instruction.i18n;
+    const activity = !closedBinding && reading.kind === "complement" &&
+      reading.representation === "instruction" && reading.timing &&
+      reading.arguments?.length === 1 && reading.arguments[0].role === AdviceArgumentRole.Activity &&
+      reading.arguments[0].relation === reading.daughters[0]?.relation &&
+      reading.instruction?.attachment === "administration" &&
+      !reading.instruction.coding && !reading.instruction.i18n;
     if (!actionEvent && owner.force === AdviceForce.Warning &&
         owner.polarity === AdvicePolarity.Negate && reading.daughters.length === 1 &&
-        (reading.daughters[0].relation === AdviceRelation.With || measuredTime) && rows) {
+        (reading.daughters[0].relation === AdviceRelation.With || measuredTime || activity) && rows) {
       const origin = selectedActionOrigin(owner);
       for (let r = 0, length = rows.length; r < length; r++) {
         const row = rows[r];
