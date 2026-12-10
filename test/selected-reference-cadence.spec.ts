@@ -225,3 +225,71 @@ describe("selected reference PRN", () => {
     }
   });
 });
+
+describe("selected reference Event and Clock", () => {
+  it.each([
+    ["each morning at 08:00", "MORN", "08:00", "ทุกเช้า", false],
+    ["every night at 20:00", "NIGHT", "20:00", "ทุกคืน", false],
+    ["for 3 days every night at 21:00", "NIGHT", "21:00", "ทุกคืน", true],
+    ["each evening at 20:45 for 3 days", "EVE", "20:45", "ทุกเย็น", true],
+    ["ทุกเช้า เวลา 09:00 นาน 3 วัน", "MORN", "09:00", "ทุกเช้า", true],
+    ["every morning at 08:00 as needed for pain", "MORN", "08:00", "ทุกเช้า", false]
+  ] as const)("keeps one timed Event on the selected follow-up, %s", (tail, code, time, label, bounded) => {
+    const source = tail.startsWith("ทุก")
+      ? "รับประทาน 2 เม็ด ครั้งเดียว แล้วรับประทาน 1 เม็ด หลังครั้งแรก 7 วัน " + tail
+      : prefix + anchor + " " + tail + ".";
+    const native = parseClauseSign(source).synsem;
+    const owner = native.valence.instructionReferences![0].frame;
+    const clock = native.valence.temporal!.clocks![0];
+    expect(clock.owner).toBe(owner);
+    expect(clock.selectedScope).toBe("procedure");
+    expect(owner.args.some(arg => arg === clock.arguments![0])).toBe(true);
+    const event = owner.args.find(arg => arg.normalized === code)!;
+    expect(event.authoredPhrase).toBe(true);
+    expect(native.cont.eventSelections?.some(value => value.owner === owner && value.arguments?.[0] === event) ||
+      native.valence.temporal?.constraints?.some(value => value.owner === owner && value.argument === event)).toBe(true);
+    for (const input of forms(source)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const initial = members[0];
+      expectInitialOnly(initial.schedule?.recurrence);
+      expect(initial.asNeeded).not.toBe(true);
+      const args = initial.syntax!.instructionGraph!.actions[0].args;
+      const times = args.filter(arg => arg.role === "time" && !arg.quantity);
+      expect(times.map(arg => arg.normalized)).toEqual([code, time + ":00"]);
+      for (const arg of times) expect(source.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
+      if (bounded) expect(args.find(arg => arg.role === "duration")?.quantity).toEqual({ value: 3, unit: "d" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(th.split(time)).toHaveLength(2);
+      expect(th).toContain(label);
+      expect(th.indexOf(time)).toBeGreaterThan(th.indexOf(label));
+      expect(th.slice(th.indexOf(label), th.indexOf(time))).not.toContain("และ");
+      expect(en.split(time)).toHaveLength(2);
+      expect(en).not.toMatch(/and at /u);
+      if (tail.includes("pain")) expect(th).toContain("เมื่อปวด");
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+  it("retains parallel clocks but keeps a choice unexpanded", () => {
+    for (const input of forms(prefix + anchor + " every morning at 08:00 and 09:00.")) {
+      const initial = importCanonicalCourse(input).stages[0].administrations[0];
+      expectInitialOnly(initial.schedule?.recurrence);
+      const args = initial.syntax!.instructionGraph!.actions[0].args;
+      expect(args.filter(arg => arg.role === "time" && !arg.quantity).map(arg => arg.normalized))
+        .toEqual(["MORN", "08:00:00", "09:00:00"]);
+    }
+    const choice = "each night at 21:00 or 22:00";
+    for (const input of forms(prefix + anchor + " " + choice + ".")) {
+      const initial = importCanonicalCourse(input).stages[0].administrations[0];
+      expectInitialOnly(initial.schedule?.recurrence);
+      const args = initial.syntax!.instructionGraph!.actions[0].args;
+      expect(args.some(arg => arg.text.includes(choice))).toBe(true);
+      expect(args.some(arg => arg.normalized === "21:00:00" || arg.normalized === "22:00:00")).toBe(false);
+    }
+  });
+});
