@@ -93,10 +93,15 @@ function appendRelation(result: HpsgInstructionRelation[], relation: HpsgInstruc
   result[index] = relation;
 }
 
+/** Punctuation alone does not order independently qualified advice.
+ * Overt temporal relations keep their own authority in both views. */
+function independentAdvice(action: AdviceFrame | undefined): boolean {
+  return action?.force === AdviceForce.Warning || action?.force === AdviceForce.Caution ||
+    action?.force === AdviceForce.Instruction && !!action.modality;
+}
+
 function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boolean {
-  if (relation.implicit && (relation.from.action?.force === AdviceForce.Warning ||
-      relation.from.action?.force === AdviceForce.Caution || relation.to.action?.force === AdviceForce.Warning ||
-      relation.to.action?.force === AdviceForce.Caution)) return false;
+  if (relation.implicit && (independentAdvice(relation.from.action) || independentAdvice(relation.to.action))) return false;
   for (const scoped of synsem.cont.scopedAdministrations ?? []) {
     const condition = scoped.condition;
     const targets = condition.targetRanges ?? [{ start: condition.targetStart, end: condition.targetEnd }];
@@ -348,9 +353,8 @@ class NativeInstructionRelationView implements HpsgInstructionRelationView {
     const relation = this.edge && index === this.insertion ? this.edge
       : this.inheritedAt(this.edge && index > this.insertion ? index - 1 : index);
     // This view is constructed only when every scoped domain is absent.
-    return relation.implicit && (relation.from.action?.force === AdviceForce.Warning ||
-      relation.from.action?.force === AdviceForce.Caution || relation.to.action?.force === AdviceForce.Warning ||
-      relation.to.action?.force === AdviceForce.Caution) ? undefined : relation;
+    return relation.implicit && (independentAdvice(relation.from.action) || independentAdvice(relation.to.action))
+      ? undefined : relation;
   }
 
   markerAtSlot(index: number): HpsgInstructionRelationMarker | undefined {

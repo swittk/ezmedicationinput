@@ -4,6 +4,8 @@ import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { realizeSelectedInstructionAction } from "../instruction-graph";
+import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
+import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
@@ -2724,11 +2726,11 @@ function completeBoundEvent(
     ? event : { ...event, owner: frame, instruction: undefined };
   const instruction = event.instruction;
   if (!event.arguments?.length || instruction?.attachment !== "administration") return event;
-  const provisionalTake = !instruction.coding && !instruction.i18n && original &&
+  const provisional = !instruction.coding && !instruction.i18n && original &&
     original.force === AdviceForce.Instruction && original.authoredOccurrenceId === undefined &&
     original.predicate.lemma === "take" && original.predicate.semanticClass === "administration" &&
-    intrinsicActionDirective(original) === undefined && intrinsicActionDirective(frame) !== undefined &&
-    frame.predicate.lemma !== "take";
+    intrinsicActionDirective(original) === undefined && intrinsicActionDirective(frame) !== undefined;
+  const provisionalTake = provisional && frame.predicate.lemma !== original.predicate.lemma;
   // The opaque WITH argument of an explicit warning completes its direct
   // Object. Its provisional administration row has no separate imperative.
   if (provisionalTake && !ownerInstruction && frame.force === AdviceForce.Warning &&
@@ -2762,6 +2764,13 @@ function completeBoundEvent(
       argument.role === AdviceArgumentRole.Material)) {
     const text = realizeSelectedInstructionAction(local, "en");
     if (text) selectedInstruction.text = text;
+  } else if (provisional && instruction.text && frame.predicate.lemma === original.predicate.lemma &&
+      frame.force === AdviceForce.Instruction && frame.modality && !original.modality &&
+      frame.polarity !== AdvicePolarity.Negate && !event.arguments.some(argument => argument.authoredPhrase) &&
+      !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en")) {
+    // The nominal already supplied the body. Its selected head also owns
+    // the modal. Keep provider wording and authored phrases intact.
+    selectedInstruction.text = getInstructionActionLocaleAdapter("en").applyPositiveModality(instruction.text, local);
   }
   return { ...event, instruction: selectedInstruction, owner: frame };
 }
