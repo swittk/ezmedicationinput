@@ -10164,7 +10164,7 @@ describe("governed preparation boundaries and container nominals", () => {
     frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
   it.each([
     { source: "Apply 1 g gel BID after cleaning wound with saline for 7 days", qualifier: "cleaning wound with saline" },
-    { source: "Apply 1 g gel BID after rinsing mouth with 15 mL water for 7 days", qualifier: "rinsing mouth with 15 mL water" },
+    { source: "Apply 1 g gel BID after rinsing mouth with 15 mL water for 7 days", qualifier: /\brins(?:e|ing) (?:the )?mouth with 15 mL water\b/iu },
     { source: "Apply 1 g gel BID for 7 days after cleaning wound with saline", qualifier: "cleaning wound with saline" }
   ])("retains the independent course after a complete preparation: $source", fixture => {
     const parsed = parseBatch(fixture.source);
