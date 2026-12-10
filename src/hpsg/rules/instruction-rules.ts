@@ -242,8 +242,9 @@ function isExplicitDoseLead(context: HpsgClauseContext, index: number): boolean 
 
 function startsTypedAdministrationComplement(context: HpsgClauseContext, start: number): boolean {
   if (isExplicitDoseLead(context, start)) return true;
-  // Registered quantity connectors retain the following medication amount
-  // as a typed daughter; they do not turn it into unstructured advice.
+  // The same measured nominal owns its span with or without a leading
+  // count connector. In particular, a fractional numeral and its optional
+  // article must not become free advice between two timed administrations.
   let amountStart = start;
   while (amountStart < context.limit) {
     const token = context.tokens[amountStart];
@@ -252,7 +253,7 @@ function startsTypedAdministrationComplement(context: HpsgClauseContext, start: 
     amountStart++;
   }
   const amountToken = context.tokens[amountStart];
-  if (amountStart > start && amountStart < context.limit && amountToken &&
+  if (amountStart < context.limit && amountToken &&
       !context.state.consumed.has(amountToken.index) && medicationAmountAt(context, amountStart)) return true;
   let cursor = start;
   const first = context.tokens[cursor];
