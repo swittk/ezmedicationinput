@@ -19,7 +19,7 @@ import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, sel
 import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeDisjunction, temporalArgument } from "./action-directives";
 import { selectClockDaughters, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
-import { hasRecurringSchedule } from "./schedule-recurrence";
+import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { bindAdministrationDuration, closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedRelativePhaseInterval } from "./duration-valence";
@@ -1915,13 +1915,37 @@ function doseSource(sign: HpsgSign): TextRange | undefined {
 function independentlyTimedAmount(sign: HpsgSign): boolean {
   return Boolean(sign.synsem.head.dose && doseSource(sign) && independentlyTimed(sign));
 }
+/** A complete Site--Amount--cadence daughter can identify an independent
+ * recipient without a clock. Its own source ranges exclude a Course or
+ * cadence borrowed from before that recipient's Amount. This does not license
+ * bare repeated quantities or an unresolved anatomical conjunct. */
+function independentlyTargetedCadence(sign: HpsgSign): boolean {
+  const { head, valence } = sign.synsem, amount = doseSource(sign);
+  const dose = head.dose, site = valence.site, schedule = head.schedule;
+  if (!dose || dose.defaulted || !dose.unit || !amount ||
+      !site?.coding?.code || !site.range || site.coordination ||
+      site.locationOnly || site.lateralComplement || site.range.end > amount.start ||
+      !hasRecurringTiming(schedule, false, false) || !schedule?.sourceRanges?.length) return false;
+  const range = sourceRange(sign);
+  if (site.range.start < range.start || amount.end > range.end) return false;
+  for (const owned of schedule.sourceRanges) {
+    if (owned.start < amount.end || owned.end > range.end) return false;
+  }
+  return true;
+}
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
   const first = a ? memberSigns.get(a)! : left, second = b ? memberSigns.get(b)! : right;
   const from = doseSource(first), to = doseSource(second);
-  if (!from || !to || from.end > to.start ||
-      !independentlyTimedAmount(first) || !independentlyTimedAmount(second)) return false;
+  if (!from || !to || from.end > to.start) return false;
+  if (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) {
+    if (!independentlyTargetedCadence(first) || !independentlyTargetedCadence(second)) return false;
+    const firstTarget = first.synsem.valence.site!.coding!, secondTarget = second.synsem.valence.site!.coding!;
+    // Distinct selected recipient nominals establish this unmarked boundary.
+    // Equal target codes still require the ordinary independent-time license.
+    if (firstTarget.system === secondTarget.system && firstTarget.code === secondTarget.code) return false;
+  }
   // Unmarked Amount succession cannot move a preposed condition across the
   // preceding complete administration. An actual connector selects that
   // guarded clause through the ordinary pending-link construction instead.
@@ -6885,7 +6909,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
           a.force !== AdviceForce.Warning && a.force !== AdviceForce.Caution)
     );
     const nativeConstraints: NativeUtteranceConstraints = {
-      administration: isAdministration, independentlyTimedAmount: independentlyTimedAmount(sign), connective,
+      administration: isAdministration,
+      independentlyTimedAmount: independentlyTimedAmount(sign) || independentlyTargetedCadence(sign), connective,
       terminalBody: isAdministration || terminalInstruction(sign),
       acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) ? 1 : 0) |
