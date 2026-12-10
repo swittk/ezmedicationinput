@@ -848,6 +848,32 @@ function registeredRouteAlias<T>(phrase: string, entries: Readonly<Record<string
   return undefined;
 }
 
+/** The selected dose can stop at an independently spelled Route.
+ * A route inferred from anatomy does not supply a lexical boundary. */
+export function explicitRouteEnd(context: HpsgClauseContext, start: number, compound: boolean): number | undefined {
+  const token = context.tokens[start];
+  if (!token) return undefined;
+  const lead = normalizeTokenLower(token);
+  const custom = context.options?.routeMap;
+  if (!custom && !DEFAULT_ROUTE_PREFIXES[lead] && !getRouteMeaning(token)) return undefined;
+  // A relation needs a second word of an actual route alias. Do not
+  // consult Site providers early for an ordinary material preposition.
+  if (compound) {
+    if (start + 1 >= context.limit) return undefined;
+    const phrase = lead + " " + normalizeTokenLower(context.tokens[start + 1]);
+    if (!registeredRouteAlias(phrase, DEFAULT_ROUTE_PREFIXES) &&
+        !(custom && registeredRouteAlias(phrase,
+          context.clinicalCache.customRoutePrefixes ??= routeAliasPrefixes(custom)))) return undefined;
+  }
+  for (const sign of routeLexicalRule().match(context, start)) {
+    if (compound && sign.tokens.length === 1) continue;
+    if (!ROUTE_SITE_PREPOSITIONS.has(lead) || sign.evidence[0].configuredRoute ||
+        registeredRouteAlias(sign.tokens.map(normalizeTokenLower).join(" "), DEFAULT_ROUTE_SYNONYMS))
+      return sign.span.end;
+  }
+  return undefined;
+}
+
 /** An action needs a route boundary. The chart selects its extent and value. */
 export function hasGovernedRouteAt(tokens: readonly Token[], start: number, options?: ParseOptions): boolean {
   const first = tokens[start];

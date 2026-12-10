@@ -5782,7 +5782,8 @@ function governedResultOwnsHead(
  * every recognized head remains available, and no candidate consumes, negates,
  * hides or completes another head. The chart owns those decisions. */
 export function instructionActionLexicalCandidates(
-  sourceText: string, options?: ParseOptions, parts = lexInput(sourceText, options)
+  sourceText: string, options?: ParseOptions, parts = lexInput(sourceText, options),
+  routeEndAt?: (start: number, compound: boolean) => number | undefined
 ): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals"> {
   const heads = parts.map((part, start) => {
     const prefix = prefixedActionAt(parts, start, options);
@@ -5825,8 +5826,11 @@ export function instructionActionLexicalCandidates(
       key(parts[argumentStart]) === "," ? argumentStart + 1 : argumentStart;
     const leadingCoordination = !wholeNominal && leadingCoordinationStart < end
       ? coordinationConnectorKind(key(parts[leadingCoordinationStart])) : "unknown";
-    const primaryAmount = !wholeNominal && leadingCoordination === "unknown" && definitionCanRepresentPrimaryAdministration(definition)
+    const primary = definitionCanRepresentPrimaryAdministration(definition);
+    const measured = !wholeNominal && leadingCoordination === "unknown" &&
+      (primary || definition.definesDose && definition.acceptsAmount)
       ? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
+    const primaryAmount = primary ? measured : undefined;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let governedNominal: ReturnType<typeof buildActionFrame>;
     let completedValence: ReturnType<typeof buildActionFrame>;
@@ -6036,11 +6040,23 @@ export function instructionActionLexicalCandidates(
           break;
         }
       }
-      // The complete measured nominal has closed this head's Object slot.
-      // A licensed Route, PRN or marked count remains its own lexical daughter.
+      // An explicit Route can follow a complete dose or a dose-defining
+      // preparation. A bare preposition still governs its own complement,
+      // and a route adjective inside a longer nominal is not a boundary.
+      if (measured?.unit && measured.end === index && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+        const routeEnd = routeEndAt?.(index, Boolean(argumentRelation));
+        if (routeEnd !== undefined && routeEnd <= end &&
+            (routeEnd === end || isExplicitPrnClauseLead(parts, routeEnd) ||
+              cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, routeEnd) ||
+              relationHasGrammarFeature(actionArgumentRelation(key(parts[routeEnd])), "accompanimentComplement")) &&
+            !resolveMedicationInstructionConcept(canonicalTokenRange(parts, index, routeEnd), options)) {
+          end = index;
+          break;
+        }
+      }
+      // A registered PRN or marked count remains its own lexical daughter.
       if (primaryAmount?.unit && primaryAmount.end === index &&
           (isExplicitPrnClauseLead(parts, index) ||
-           !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate && hasGovernedRouteAt(parts, index, options) ||
            markedCountNominalAt({ tokens: parts, options, limit: end }, index))) {
         end = index;
         break;

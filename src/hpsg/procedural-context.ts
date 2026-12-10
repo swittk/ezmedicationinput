@@ -17,7 +17,7 @@ import { clinicalDurationAt, normalizeTokenLower, parseClockToken, type HpsgClau
 import { guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
-import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
+import { explicitDoseLexicalEnd, contextualDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, cycleSchedulesForContext } from "./rules/timing-rules";
 import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefore, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
 
@@ -27,12 +27,13 @@ const INSTRUCTION_CANDIDATE_CACHE = new WeakMap<object, InstructionCandidates>()
 /** Retain intrinsic lexical alternatives once per clause. No candidate supplies
  * another head's scope, opacity, polarity or completed argument ownership. */
 export function getInstructionActionCandidates(
-  context: Pick<HpsgClauseContext, "state" | "options" | "rawTokens">
+  context: HpsgClauseContext
 ): InstructionCandidates {
   const cached = INSTRUCTION_CANDIDATE_CACHE.get(context.state);
   if (cached) return cached;
   const candidates = instructionActionLexicalCandidates(
-    context.state.input, context.options, context.rawTokens
+    context.state.input, context.options, context.rawTokens,
+    (start, compound) => explicitRouteEnd(context, start, compound)
   );
   INSTRUCTION_CANDIDATE_CACHE.set(context.state, candidates);
   return candidates;
@@ -40,7 +41,7 @@ export function getInstructionActionCandidates(
 
 /** These are intrinsic candidates; only chart selection grants an action role. */
 export function getProceduralFrames(
-  context: Pick<HpsgClauseContext, "state" | "options" | "rawTokens">
+  context: HpsgClauseContext
 ): AdviceFrame[] {
   return getInstructionActionCandidates(context).frames;
 }
