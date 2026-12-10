@@ -3,7 +3,7 @@ import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, has
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
-import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences } from "./action-binding";
+import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
 import { localizedValue } from "../localization";
@@ -681,6 +681,23 @@ function scopeDirectiveSynsem(
     valence.instructionManners = nextManners;
   }
   let cont = synsem.cont;
+  let eventChanges: SelectedEventChange[] | undefined;
+  if (origRows && scopedRows && cont.eventSelections) {
+    const events = cont.eventSelections;
+    let selectedEvents: Array<(typeof events)[number]> | undefined;
+    for (let i = 0; i < events.length; i++) {
+      const event = events[i];
+      const index = event.instruction ? origRows.indexOf(event.instruction) : -1;
+      if (index < 0 || scopedRows[index] === event.instruction) continue;
+      // This constructor scoped this exact row. Keep its Event view on that
+      // same row so native valence closure can discharge the provisional view.
+      const selectedEvent = { ...event, instruction: scopedRows[index] };
+      if (!selectedEvents) selectedEvents = events.slice();
+      selectedEvents[i] = selectedEvent;
+      (eventChanges ??= []).push({ before: event, after: selectedEvent });
+    }
+    if (selectedEvents) cont = { ...cont, eventSelections: selectedEvents };
+  }
   const scopes = cont.scopedAdministrations;
   if (origRows && scopedRows && scopes) {
     let selectedScopes: typeof scopes | undefined;
@@ -704,7 +721,9 @@ function scopeDirectiveSynsem(
     if (selectedScopes) cont = { ...cont, scopedAdministrations: selectedScopes };
   }
   const result = Object.assign({}, synsem, { head, valence, cont });
-  return changedActions ? publishSelectedActionOccurrences(result) : result;
+  return changedActions || eventChanges?.length
+    ? publishSelectedActionOccurrences(result, result.head.method, result.valence.instructionActions, eventChanges)
+    : result;
 }
 
 function appendImplicitCommaCoordinations(
