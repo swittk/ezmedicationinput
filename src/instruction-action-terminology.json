@@ -451,6 +451,7 @@
       "argumentParser": "site-relation",
       "realizer": "site-relation",
       "argumentParserConfig": {
+        "incorporatedMaterialAlias": "ล้างด้วย",
         "secondaryConcepts": ["small_amount"]
       },
       "administrationMethod": {

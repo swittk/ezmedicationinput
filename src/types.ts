@@ -1615,6 +1615,8 @@ export interface MedicationInstructionActionDefinition {
   /** Declarative realization family used by English/Thai graph generation. */
   realizer?: MedicationInstructionActionRealizer;
   argumentParserConfig?: {
+    /** Registered head containing the material governor; its adjacent noun fills WITH. */
+    incorporatedMaterialAlias?: string;
     /** Declared role of a bare direct nominal, before generic anatomical fallback. */
     directObjectRole?: AdviceArgumentRole.Object;
     /** The communication head selects a recipient nominal, including unknown recipient wording. */

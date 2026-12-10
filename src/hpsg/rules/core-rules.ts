@@ -5,7 +5,7 @@ import { quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
-import { intrinsicActionDirective } from "../action-binding";
+import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import lexicalClasses from "../lexical-classes.json";
 import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
@@ -551,16 +551,35 @@ export function directActionNominalSign(
     members.push(member);
   }
   if (!members.length || members[members.length - 1].sourceEnd !== nominal.span.end) return undefined;
+  const method = sign.synsem.head.method;
+  const incorporated = actionValence?.definition?.argumentParserConfig?.incorporatedMaterialAlias;
+  const material = incorporated && sign.tokens.length === 1 && sign.tokens[0].lower === incorporated &&
+    method?.procedureHead && !amountSpan &&
+    nominal.argument.role === AdviceArgumentRole.Object && !nominal.argument.coding &&
+    selectedAction.args.every(argument => argument === nominal.argument ||
+      argument.span && argument.span.start >= nominal.span!.end)
+    ? { ...nominal.argument, role: AdviceArgumentRole.Substance, relation: AdviceRelation.With } : undefined;
   const noun = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.action.directNominal",
     lexicalCategory: "instruction", tokens: members,
-    synsem: { head: {}, valence: { nominalArgument: nominal.argument }, cont: {} }, score: members.length });
+    synsem: { head: {}, valence: { nominalArgument: material ?? nominal.argument }, cont: {} }, score: members.length });
   // Preserve the Method's existing reference/Site scope; a procedural head
   // without a Method remains exactly that same actual head.
-  const method = sign.synsem.head.method;
-  const synsem: HpsgSynsem = !method || method.doseReference || selectedAction.args.some(argument =>
+  let synsem: HpsgSynsem = !method || method.doseReference || !material && selectedAction.args.some(argument =>
     argument.role === AdviceArgumentRole.Site) ? sign.synsem : { ...sign.synsem,
     head: { ...sign.synsem.head, method: { ...method, headClass: "procedure" },
       route: sign.synsem.head.route ? { ...sign.synsem.head.route, attachmentClass: "procedure" } : undefined } };
+  if (material) {
+    // An incorporated governor and its actual adjacent nominal form a
+    // complete procedure. Later locative and temporal slots still require
+    // daughters; a lexical frame envelope cannot discharge those slots.
+    const span = { start: selectedAction.span.start, end: nominal.span.end };
+    const base = selectActionArguments(selectedAction, selectedAction.args);
+    const frame = preserveSelectedActionOrigin(base, { ...base, args: [material],
+      relation: AdviceRelation.With, span, sourceText: context.state.input.slice(span.start, span.end) });
+    synsem = { ...synsem, valence: { ...synsem.valence, instructionActions: [frame],
+      instructionDirectives: synsem.valence.instructionDirectives?.map(directive =>
+        directive.frame === selectedAction ? { ...directive, frame } : directive) } };
+  }
   const fs = combineSignFeatureStructures(sign.fs, noun.fs, "head-complement-phrase", "left", synsem);
   return fs ? { ...sign, type: "head-complement-phrase", synsem, fs,
     tokens: [...sign.tokens, ...noun.tokens], span: { start: sign.span.start, end: noun.span.end },
