@@ -2,7 +2,7 @@ import { STARTS_DECIMAL, ALL_DECIMAL, DECIMAL_RANGE } from "../unicode-patterns"
 import type { ParseOptions } from "../types";
 import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
-import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
+import { compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
   parseClockToken, parseClockAt, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
@@ -1255,16 +1255,50 @@ function completeDoseLexeme(
     sourceEnd, sourceText: original, surfaceIndices: [...surfaceIndices], derived: true };
 }
 
+/** A zero denominator cannot yield two independent quantities. Protect
+ * the complete nominal after locale normalization, including a registered
+ * unit, without consuming a clock list or a slash-separated schedule. */
+function invalidFractionEnd(tokens: LexToken[], start: number, options?: ParseOptions): number | undefined {
+  let index = start;
+  if (DOSE_COMPARATOR_SYMBOLS[tokens[index].lower]) index++;
+  const first = tokens[index];
+  if (!first || first.lower.indexOf("/") < 0 && !tokens[index + 1]?.lower.startsWith("/")) return;
+  let text = first.lower;
+  if (text.indexOf("/") < 0) text += tokens[++index].lower;
+  if (text.endsWith("/") && tokens[index + 1]) text += tokens[++index].lower;
+  // An already-completed fraction beside a slash belongs to a longer series.
+  if (first.kind === LexKind.Number && first.sourceText?.includes("/") ||
+      tokens[index].kind === LexKind.Number && tokens[index].sourceText?.includes("/")) return;
+  const parts = text.match(/^([~≈<>≥≤]=?)?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\/(0+(?:\.0+)?)([a-zμµ]*)$/u);
+  if (!parts || parts[1] && !DOSE_COMPARATOR_SYMBOLS[parts[1]] || tokens[index + 1]?.lower.startsWith("/")) return;
+  if (parts[3]) return normalizeClinicalDoseUnit(parts[3], options) ? index + 1 : undefined;
+  return directDoseUnitAfter({ tokens, options }, index + 1)?.end ?? index + 1;
+}
+
 /** Complete local numeric constituents and dotted unit continuations.
  * A unit abbreviation may continue into a licensed duration or Time phrase,
  * but its period remains a sentence boundary before independent advice. Locale
  * normalization has supplied the canonical unit/relation/numeric daughters. */
 function completeNumericLexemes(tokens: LexToken[], input: string, options?: ParseOptions, hasCompactRange = false): LexToken[] {
   if (!hasCompactRange && !/[./]/u.test(input)) return tokens;
+  const slash = input.includes("/");
   let output = 0;
   for (let cursor = 0; cursor < tokens.length; cursor += 1) {
     let token = tokens[cursor];
     const whole = tokens[output - 1];
+    if (slash && (token.lower.includes("/") || tokens[cursor + 1]?.lower.startsWith("/") || DOSE_COMPARATOR_SYMBOLS[token.lower]) &&
+        token.lower !== "/" && !whole?.lower.endsWith("/")) {
+      const end = invalidFractionEnd(tokens, cursor, options);
+      if (end !== undefined) {
+        const sourceEnd = tokens[end - 1].sourceEnd, original = input.slice(token.sourceStart, sourceEnd);
+        const indices = new Set(token.surfaceIndices);
+        for (let i = cursor + 1; i < end; i++) for (const index of tokens[i].surfaceIndices) indices.add(index);
+        cursor = end - 1;
+        token = { kind: LexKind.Word, original, lower: original.toLowerCase(), sourceText: original,
+          index: output, sourceStart: token.sourceStart, sourceEnd, surfaceIndices: [...indices],
+          invalidFraction: true, derived: true };
+      }
+    }
     if (hasCompactRange && whole?.kind === LexKind.NumberRange && whole.high !== undefined &&
         DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(token.canonical ?? token.lower) &&
         numeralsSeparatedBySpace(whole, token.sourceStart, input)) {

@@ -54,7 +54,7 @@ function selectDoseDefault(
   const selected = dose?.attachmentClass !== "procedure" ? dose : undefined;
   // Dimensional quantities own their numerator/unit and projection. Context
   // cannot turn an explicit rate or unresolved weighted amount into one tablet.
-  if (selected?.clinicalQuantity) return dose;
+  if (selected?.clinicalQuantity || selected?.invalidFraction) return dose;
   const hasAmount = selected?.value !== undefined || selected?.range !== undefined;
   let unit = selected?.unit;
   if (unit === undefined && (hasAmount || options?.assumeSingleDiscreteDose)) {
@@ -126,6 +126,8 @@ function selectCompletenessWarnings(synsem: HpsgSynsem, warn: (warning: string) 
   const site = synsem.valence.site?.attachmentClass !== "procedure" ? synsem.valence.site : undefined;
   const schedule = synsem.head.schedule?.attachmentClass !== "procedure" ? synsem.head.schedule : undefined;
   const amount = dose?.value !== undefined || dose?.range !== undefined || dose?.clinicalQuantity?.projectedDose;
+  if (dose?.invalidFraction)
+    warn("The dose fraction has a zero denominator. Check the written amount before use.");
   if (route?.code === RouteCode["Oral route"] && synsem.valence.prn && !amount)
     warn("Incomplete sig: missing dose for oral administration.");
   if (route?.code === RouteCode["Topical route"] && site?.text && !synsem.valence.prn && !hasStructuredTiming(schedule))

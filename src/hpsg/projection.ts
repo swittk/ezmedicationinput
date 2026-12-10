@@ -701,7 +701,14 @@ export function projectHpsgSignToState(
     state.primaryClause.dose.allocation = dose.allocation;
 
   const schedule = sign.synsem.head.schedule;
-  if (schedule && schedule.attachmentClass !== "procedure") {
+  // Invalid explicit quantities retain their selected Time and its evidence
+  // for review only. Do not publish a schedule to execution or supply.
+  const provisional = dose?.invalidFraction && dose.attachmentClass !== "procedure" && schedule &&
+    schedule.attachmentClass !== "procedure" ? new ParserState(state.input, tokens) : undefined;
+  if (schedule && provisional) {
+    applySchedule(provisional, schedule, deps);
+    state.primaryClause.provisionalSchedule = provisional.primaryClause.schedule;
+  } else if (schedule && schedule.attachmentClass !== "procedure") {
     applySchedule(state, schedule, deps);
     if (schedule.eventAlternatives) {
       let source: ParserState["eventAlternativeSource"], ambiguous = false;
@@ -750,7 +757,7 @@ export function projectHpsgSignToState(
     if (!evidence.tokenIndices.length) {
       continue;
     }
-    if (schedule?.attachmentClass !== "procedure") appendScheduleEvidence(state, evidence, tokens, schedule);
+    if (schedule?.attachmentClass !== "procedure") appendScheduleEvidence(provisional ?? state, evidence, tokens, schedule);
     const startIndex = Math.min(...evidence.tokenIndices);
     const endIndex = Math.max(...evidence.tokenIndices);
     deps.recordEvidence(
@@ -770,6 +777,14 @@ export function projectHpsgSignToState(
         ...projected, spans: spans.map(span => ({ ...span }))
       });
     }
+  }
+  // Coded executable Timing cannot carry provisional times. Keep each
+  // original timing span with its selected evidence in the review text.
+  if (provisional) for (const range of schedule?.sourceRanges ?? []) {
+    const text = state.input.slice(range.start, range.end);
+    const evidence = state.primaryClause.provisionalSchedule?.evidence?.filter(item =>
+      item.spans.some(span => range.start <= span.start && span.end <= range.end));
+    projectInstructionsToState([{ text, attachment: "administration", evidence }], state, sign.synsem);
   }
 }
 

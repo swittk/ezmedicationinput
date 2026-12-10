@@ -181,7 +181,7 @@ type CompleteRouteFeatureFields = AssertNoMissingFields<
 >;
 type CompleteDoseFeatureFields = AssertNoMissingFields<
   Exclude<keyof HpsgDoseFeature,
-    "allocation" | "occurrenceMaximum" | "defaulted" | "defaultedUnit" | "actionBinding" | "attachmentClass" |
+    "allocation" | "invalidFraction" | "occurrenceMaximum" | "defaulted" | "defaultedUnit" | "actionBinding" | "attachmentClass" |
     "value" | "range" | "unit" | "comparator" | "clinicalQuantity" | "divisionCount" | "divisionInstruction">
 >;
 type CompleteDoseActionBindingFields = AssertNoMissingFields<
@@ -373,6 +373,7 @@ const K_SOURCE_RANGES = hashKey("sourceRanges"), K_DOSE_REF = hashKey("doseRefer
 const K_SUPPORT_VERB = hashKey("supportVerb"), K_APP_VERB = hashKey("applicationVerb"), K_PROC_HEAD = hashKey("procedureHead");
 const K_HEAD_CLASS = hashKey("headClass"), K_TEXT_EL = hashKey("textElement"), K_ATTACH_CLASS = hashKey("attachmentClass");
 const K_OCCURRENCE_MAXIMUM = hashKey("occurrenceMaximum");
+const K_INVALID_FRACTION = hashKey("invalidFraction");
 const K_ALLOCATION = hashKey("allocation"), K_DEFAULTED = hashKey("defaulted"), K_DEFAULTED_UNIT = hashKey("defaultedUnit");
 const K_ACTION_BINDING = hashKey("actionBinding"), K_CLIN_QTY = hashKey("clinicalQuantity");
 const K_DIV_COUNT = hashKey("divisionCount"), K_DIV_INST = hashKey("divisionInstruction");
@@ -634,6 +635,7 @@ function equalDoseFeature(a: HpsgDoseFeature | undefined, b: HpsgDoseFeature | u
   if (a.value !== b.value || a.unit !== b.unit || a.comparator !== b.comparator ||
       a.attachmentClass !== b.attachmentClass || a.allocation !== b.allocation ||
       a.defaulted !== b.defaulted || a.defaultedUnit !== b.defaultedUnit ||
+      a.invalidFraction !== b.invalidFraction ||
       a.occurrenceMaximum !== b.occurrenceMaximum || a.divisionCount !== b.divisionCount) return false;
   if (!equalDoseRange(a.range, b.range)) return false;
   if (a.actionBinding !== b.actionBinding) {
@@ -1580,6 +1582,7 @@ export class NativeRelationAdmissionHash {
     if (d.comparator !== undefined) { hash = (hash + Math.imul(K_COMPARATOR ^ hashStr(d.comparator), 0x01000193)) >>> 0; count++; }
     if (d.clinicalQuantity !== undefined) { hash = (hash + Math.imul(K_CLIN_QTY ^ hashStructuredValue(d.clinicalQuantity, this.values), 0x01000193)) >>> 0; count++; }
     if (d.occurrenceMaximum) { hash = (hash + Math.imul(K_OCCURRENCE_MAXIMUM ^ hashBool(true), 0x01000193)) >>> 0; count++; }
+    if (d.invalidFraction) { hash = (hash + Math.imul(K_INVALID_FRACTION ^ hashBool(true), 0x01000193)) >>> 0; count++; }
     if (d.divisionCount !== undefined) { hash = (hash + Math.imul(K_DIV_COUNT ^ hashNumber(d.divisionCount), 0x01000193)) >>> 0; count++; }
     if (d.divisionInstruction !== undefined) { hash = (hash + Math.imul(K_DIV_INST ^ this.hashInstructionExpr(d.divisionInstruction), 0x01000193)) >>> 0; count++; }
     const result = Math.imul(hash ^ count, 0x01000193) >>> 0;

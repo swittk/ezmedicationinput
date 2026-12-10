@@ -99,7 +99,7 @@ function closed(sign: HpsgSign, lateralComplement = false): boolean {
 function administrationDaughter(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   return Boolean(cont.utterance ||
-    head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity) ||
+    head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.invalidFraction) ||
     head.method && (head.schedule || valence.site || head.method.doseReference ||
       cont.eventSelections?.some(event => event.coordination === "disjunction")));
 }
@@ -110,7 +110,7 @@ function administration(sign: HpsgSign): boolean {
   if (head.method && valence.instructionActions?.some(frame =>
       frame.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(frame, head.method!))) return false;
   if (!closed(sign) || head.method?.headClass === "procedure" || head.dose?.attachmentClass === "procedure") return false;
-  if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity) ||
+  if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.invalidFraction) ||
       head.method && (head.schedule || valence.site || repeatedEventHeadAdjunct(sign.synsem))) return true;
   const reference = head.method?.doseReference;
   if (!reference || head.method?.headClass !== "administration") return false;

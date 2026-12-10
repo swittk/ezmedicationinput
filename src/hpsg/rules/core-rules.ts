@@ -1941,6 +1941,15 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
         context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
+    if (token.invalidFraction) {
+      const text = token.original;
+      return [lexicalSign({
+        type: "dose-sign", rule: "hpsg.lex.dose.invalidFraction", lexicalCategory: "dose", tokens,
+        synsem: { head: { dose: { invalidFraction: true } },
+          valence: { instructions: [{ text, attachment: "administration" }] },
+          cont: { clauseKind: "administration" } }
+      })];
+    }
     const distributivePrefixes = DOSE_PER_TARGET_NOMINAL_PREFIXES.get(normalizeTokenLower(token));
     const nominalPrefixes = distributivePrefixes ?? DOSE_TOTAL_NOMINAL_PREFIXES.get(normalizeTokenLower(token));
     if (nominalPrefixes) {

@@ -2279,6 +2279,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!first || context.state.consumed.has(first.index)) {
       return [];
     }
+    if (first.invalidFraction) return [];
     // A recognized quantity or cumulative limit owns its complete phrase.
     // Other advice remains an independent sign.
     if (context.clinicalCache.quantityTokenIndices?.has(first.index)) return [];

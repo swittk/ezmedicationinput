@@ -43,6 +43,8 @@ export interface LexToken {
   value?: number;
   /** A numeric slash lexeme can supply the proper fractional part of a mixed amount. */
   fractionNumeral?: true;
+  /** The written fraction and any selected unit form one unresolved nominal. */
+  invalidFraction?: true;
   low?: number;
   high?: number;
   sourceStart: number;
