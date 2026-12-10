@@ -1,3 +1,5 @@
+import { hasAdviceArgumentFacts } from "../advice";
+import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-parser";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation } from "./instruction-relations";
@@ -88,6 +90,7 @@ function withLexicalArguments(
       const signs = rule.match(context, start);
       if (!signs.length) return signs;
       const amountReadings: HpsgSign[] = [];
+      let independentAmounts: HpsgSign[] | undefined;
       for (const sign of signs) {
         const dose = sign.synsem.head.dose;
         if (sign.type !== "dose-sign" || !dose || dose.actionBinding || !sign.tokens.length) continue;
@@ -98,17 +101,29 @@ function withLexicalArguments(
         // A prefixed and a bare lexical reading share the actual verb head,
         // but each licenses its own Amount. Keep those intrinsic alternatives
         // until the selected head/complement mother discharges one identity.
+        let bareHead = false;
         for (const action of prepareInstructionCandidates(context).actions) {
           if (action.frame === binding.frame) continue;
           const candidate = intrinsicActionDirective(action.frame)?.head;
           if (!candidate || candidate.start !== head.start || candidate.end !== head.end) continue;
+          if (!action.frame.args.length && action.frame.span.end === candidate.end &&
+              action.frame.predicate.lemma === binding.frame.predicate.lemma &&
+              definitionCanRepresentPrimaryAdministration(action.definition)) bareHead = true;
           const selected = selectedDoseArgumentBinding(context, dose, first, last, sign.span.start, action);
           if (!selected?.actionBinding || selected.actionBinding.frame !== action.frame) continue;
           const synsem = { ...sign.synsem, head: { ...sign.synsem.head, dose: selected } };
           amountReadings.push({ ...sign, synsem, fs: signFeatureStructure(sign.type, synsem) });
         }
+        // A bare medication head can also have a longer lexical reading whose
+        // opaque Object overlaps its Amount. Preserve the original quantified
+        // daughter as well as both bound readings. Only the selected mother
+        // can decide whether that head actually governs the quantity.
+        if (bareHead && dose.unit && !binding.preparation && binding.argument.role === AdviceArgumentRole.Amount &&
+            binding.frame.args.some(argument => argument.role === AdviceArgumentRole.Object &&
+              argument.span && argument.span.start < first && argument.span.end === last &&
+              !hasAdviceArgumentFacts(argument))) (independentAmounts ??= []).push(sign);
       }
-      return (amountReadings.length ? signs.concat(amountReadings) : signs).map((sign) => {
+      const bound = (amountReadings.length ? signs.concat(amountReadings) : signs).map((sign) => {
         if (!sign.tokens.length || sign.type === "conditional-sign") return sign;
         const original = sign.synsem;
         // Only these existing lexical daughters can acquire a selected binding.
@@ -189,6 +204,7 @@ function withLexicalArguments(
           : signFeatureStructure(sign.type, synsem);
         return Object.assign({}, sign, { synsem, fs });
       });
+      return independentAmounts ? bound.concat(independentAmounts) : bound;
     }
   };
 }

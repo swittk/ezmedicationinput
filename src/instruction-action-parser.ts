@@ -6066,7 +6066,10 @@ export function instructionActionLexicalCandidates(
     if (negativeAlternativeStarts && opaqueObject?.role === AdviceArgumentRole.Object &&
         !hasAdviceArgumentFacts(opaqueObject)) {
       for (const boundary of negativeAlternativeStarts) {
-        if (boundary <= argumentStart || boundary >= end) continue;
+        // A negative administration can stand alone. When the registered
+        // marker immediately follows its head, the shorter reading has no
+        // Object. The complete nominal reading remains available above.
+        if (boundary >= end) continue;
         const alternative = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
           options, prefix, undefined, undefined, elapsed, match);
         if (alternative) candidates.push(alternative);
