@@ -1138,6 +1138,36 @@ function cadenceBeforeDuration(input: InstructionActionRealizationInput & Select
   return Boolean(duration?.span && time.span.end <= duration.span.start);
 }
 
+/** A transfer has a moved object and a destination. A typed
+ * Substance can fill either role, according to its own governor. */
+function transferArgumentContent(c: InstructionActionRealizationInput) {
+  let { theme, destination, amount } = c;
+  let nominal: AdviceArgument | undefined, measured: AdviceArgument | undefined;
+  for (const arg of c.frame.args) {
+    if (arg.role === AdviceArgumentRole.Amount) measured ??= arg;
+    if (!arg.relation && (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object))
+      nominal ??= arg;
+    if (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material) continue;
+    if (!arg.relation && !theme) theme = c.translateArgumentConcept(arg);
+    if (relationHasSemanticClass(arg.relation, "locative") && !destination)
+      destination = c.translateArgumentConcept(arg);
+  }
+  // A complete terminology label or opaque noun can include its
+  // measured daughter. Both source containment and the actual label
+  // must agree before that one occurrence can stand for the Amount.
+  if (amount && theme && nominal?.span && measured?.span && measured.text &&
+      nominal.span.start <= measured.span.start && measured.span.end <= nominal.span.end) {
+    const offset = measured.span.start - nominal.span.start;
+    const supplied = theme.slice(offset, offset + measured.text.length);
+    if (supplied.toLowerCase() === amount.toLowerCase() &&
+        supplied.toLowerCase() === measured.text.toLowerCase()) {
+      theme = theme.slice(0, offset) + amount + theme.slice(offset + supplied.length);
+      amount = undefined;
+    }
+  }
+  return { theme, destination, amount };
+}
+
 function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
   switch (realizer) {
     case "source-faithful": {
@@ -1155,8 +1185,10 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const time = realizeTimeArgument(c);
       return `${c.label}${container ? ` ${container}` : ""}${c.manner ? ` ${c.manner}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${c.activity ? ` ${relation} ${c.activity}` : ""}${time ? ` ${time}` : ""}`;
     }
-    case "theme-destination-amount":
-      return `${c.label}${c.theme ? ` ${c.theme}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.destination ? ` into ${c.destination}` : ""}`;
+    case "theme-destination-amount": {
+      const { theme, destination, amount } = transferArgumentContent(c);
+      return `${c.label}${theme ? ` ${theme}` : ""}${amount ? ` ${amount}` : ""}${destination ? ` into ${destination}` : ""}`;
+    }
     case "mix-substance": {
       const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
         coextensiveAmount, primaryAmount, substanceAmount } = mixArgumentContent(c);
@@ -1343,8 +1375,10 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const time = realizeTimeArgument(c);
       return `${c.label}${container ?? ""}${thaiAsciiSeparated(c.manner)}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${c.activity ? `${relation}${c.activity}` : ""}${time ?? ""}`;
     }
-    case "theme-destination-amount":
-      return `${c.label}${c.theme ?? ""}${c.destination ? `ลง${c.destination}` : ""}${c.amount ? ` ${c.amount}` : ""}`;
+    case "theme-destination-amount": {
+      const { theme, destination, amount } = transferArgumentContent(c);
+      return `${c.label}${theme ?? ""}${destination ? `ลง${destination}` : ""}${amount ? ` ${amount}` : ""}`;
+    }
     case "mix-substance": {
       const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
         coextensiveAmount, primaryAmount, substanceAmount } = mixArgumentContent(c);

@@ -6434,6 +6434,24 @@ export function instructionActionLexicalCandidates(
           }
         }
       }
+      // A material qualifier may also be a bare action lexeme. An
+      // overt determiner after a locative or a selected Substance
+      // below the transfer head licenses the nominal reading.
+      if (competingHead && !nextHead.prefix && definition.argumentParser === "theme-destination-amount" &&
+          nextHead.argumentStart < end) {
+        const noun = parts[nextHead.argumentStart];
+        if ((nextHead.match.definition.materialModifier || BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[index]))) &&
+            index >= argumentStart + 2 && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[index - 1])) &&
+            relationHasSemanticClass(actionArgumentRelation(key(parts[index - 2])), "locative") &&
+            noun.kind === LexKind.Word && !actionAtDirectiveBoundary(parts, nextHead.argumentStart) &&
+            !heads[nextHead.argumentStart]) materialModifier = true;
+        else if (index === argumentStart) {
+          const last = nextHead.argumentStart + 1;
+          const label = canonicalTokenRange(parts, index, last);
+          materialModifier = internalArgument(label, sourceFor(parts, index, last, sourceText), options)?.role ===
+            AdviceArgumentRole.Substance;
+        }
+      }
       // Let the declared course or safety valence bind an adjacent nonfinite
       // Activity. A separate directive or measured command still starts a head.
       const directActivity = competingHead && !nextHead.prefix && index === argumentStart &&
