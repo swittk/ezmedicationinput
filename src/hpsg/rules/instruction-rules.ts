@@ -976,7 +976,13 @@ function unresolvedMaterialQualifier(
   for (const argument of frame.args) {
     if (argument.role === AdviceArgumentRole.Amount && argument.quantity) return false;
     if (!argument.relation && (argument.role === AdviceArgumentRole.Theme ||
-        argument.role === AdviceArgumentRole.Object)) material = true;
+        argument.role === AdviceArgumentRole.Object)) {
+      // A preposed Theme and the target after its own predicate are separate
+      // complements. Only a postverbal nominal can carry that qualifier.
+      const head = argument.role === AdviceArgumentRole.Theme && argument.span
+        ? intrinsicActionDirective(frame)?.head : undefined;
+      if (!head || !argument.span || argument.span.end > head.start) material = true;
+    }
     if (argument.role === AdviceArgumentRole.Object && argument.span &&
         relationHasSemanticClass(argument.relation, "locative") && !argument.conceptId &&
         !argument.quantity && !argument.coding && !argument.codings?.length && !argument.components?.length &&
