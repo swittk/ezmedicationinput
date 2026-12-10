@@ -592,10 +592,19 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     right.synsem.valence.temporal?.constraints?.some(constraint =>
       constraint.value.countMax === right.synsem.head.schedule!.countMax &&
       constraint.sourceRange === right.synsem.head.schedule!.sourceRanges?.[0]);
-  const temporal = connective?.kind === "coordination" && connective.implicit === true &&
-    schedule && (cap || right.synsem.head.schedule!.duration !== undefined ||
-      cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length) ||
-      Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right));
+  // A lexical anchor and a phrasal event can both supply a complete
+  // schedule dependent. A lexical anchor must cover this very daughter
+  // and still be available for attachment to an administration.
+  const anchors = right.synsem.valence.temporal?.eventAnchors;
+  const temporal = connective.implicit === true && schedule &&
+    (anchors?.length === 1 && !anchors[0].owner && !anchors[0].onset &&
+      anchors[0].sourceRange.start === right.tokens[0].sourceStart &&
+      anchors[0].sourceRange.end === right.tokens[right.tokens.length - 1].sourceEnd &&
+      right.synsem.head.schedule?.when?.some(event => event === anchors[0].event) ||
+    connective.kind === "coordination" &&
+      (cap || right.synsem.head.schedule!.duration !== undefined ||
+        cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length) ||
+        Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right)));
   // A complete authored PRN selects its actual local comma without becoming
   // another administration or reopening the preceding instruction body.
   const prn = right.synsem.valence.prn;
