@@ -197,9 +197,19 @@ function pendingCalendarAmount(sign: HpsgSign): boolean {
   for (const key of Object.keys(s.valence))
     if (s.valence[key as keyof typeof s.valence] !== undefined && key !== "temporal" && key !== "instructionAmounts" &&
         !(reference && key === "instructions")) return false;
-  for (const key of Object.keys(s.cont))
-    if (s.cont[key as keyof typeof s.cont] !== undefined && key !== "clauseKind") return false;
   const temporal = s.valence.temporal, ranges = temporal?.doseRanges, clocks = temporal?.clocks;
+  for (const key of Object.keys(s.cont)) {
+    if (s.cont[key as keyof typeof s.cont] === undefined || key === "clauseKind") continue;
+    // A complete local day predicate can already qualify the second
+    // clocked Amount. Only its administration head remains open.
+    const day = s.cont.clinicalAdjunct;
+    if (key !== "clinicalAdjunct" || !day?.calendarDayCondition || !day.condition ||
+        !equalStructuredValues(day.condition, day.calendarDayCondition) ||
+        day.conditionTarget || day.withholding || day.unresolved || day.programBoundary ||
+        day.courseStart || day.courseEnd || day.treatmentPause || hasCalendarRestriction(s) ||
+        day.localRanges.length !== 1 || day.localRanges[0].end !== actual.end ||
+        !clocks?.length || !clocks.every(clock => clock.sourceRange.end <= day.localRanges[0].start)) return false;
+  }
   return Boolean(ranges?.length === 1 && ranges[0].start === range.start && ranges[0].end === range.end &&
     (!s.valence.instructionAmounts || s.valence.instructionAmounts.every(value => value.dose === dose && !value.method)) &&
     (reference && !clocks?.length || clocks?.length && clocks.every(clock => !clock.owner && clock.selectedScope === "administration" &&
