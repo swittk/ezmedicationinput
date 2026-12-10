@@ -1613,13 +1613,21 @@ export function sharedEventArguments(
 /** A selected relation-choice head owns this provisional, untyped Time.
  * Actual nominal arguments and annotated/unknown facts are not discharged. */
 export function selectedEventChoiceHeadArgument(
-  argument: AdviceArgument, event: HpsgEventSelection, nominalStart: number
+  argument: AdviceArgument, event: HpsgEventSelection, tokens: HpsgSign["tokens"],
+  selected: HpsgSynsem, owner: AdviceFrame
 ): boolean {
-  return Boolean(argument.span && event.alternativeDaughters?.length &&
-    event.daughters.every(daughter => !daughter.unresolved) &&
-    event.source.start <= argument.span.start && argument.span.end <= nominalStart &&
-    coordinatedRelationChoice(argument, true, [event]) &&
-    candidateCoordinatedArgument(argument, true, event.source, true));
+  const span = argument.span;
+  if (!span || !event.timing || !coordinatedRelationChoice(argument, true, [event]) ||
+      !candidateCoordinatedArgument(argument, true, event.source, true) ||
+      event.daughters.some(daughter => daughter.unresolved)) return false;
+  if (event.alternativeDaughters?.length &&
+      event.daughters.every(daughter => span.end <= tokens[daughter.nominal.start].sourceStart)) return true;
+  // A provisional Time may cover the rest of the choice and its Course.
+  // Never discharge an uncovered token or a different governor's bound.
+  if (event.owner !== owner || event.timing.schedule.eventAlternatives !== selected.head.schedule?.eventAlternatives ||
+      span.end <= event.source.end) return false;
+  const course = selectedEventCourseRange(selected, event);
+  return !!course && span.end === course.end && tokens[event.end]?.sourceStart === course.start;
 }
 
 function coordinatedDoseOwner(

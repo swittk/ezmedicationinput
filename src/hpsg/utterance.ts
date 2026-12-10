@@ -111,7 +111,7 @@ function administration(sign: HpsgSign): boolean {
       frame.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(frame, head.method!))) return false;
   if (!closed(sign) || head.method?.headClass === "procedure" || head.dose?.attachmentClass === "procedure") return false;
   if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity) ||
-      head.method && (head.schedule || valence.site || repeatedEventHeadAdjunct(sign))) return true;
+      head.method && (head.schedule || valence.site || repeatedEventHeadAdjunct(sign.synsem))) return true;
   const reference = head.method?.doseReference;
   if (!reference || head.method?.headClass !== "administration") return false;
   // A complete selected medication reference is an administration without
@@ -535,8 +535,8 @@ function punctuatedLinker(
 /** A complete measured Event choice can repeat an administration head without
  * introducing another Amount. Its actual Event daughters own every argument;
  * the ordinary daughter unifier still checks the preceding Method and Dose. */
-function repeatedEventHeadAdjunct(sign: HpsgSign): HpsgSynsem["cont"]["eventSelections"] {
-  const s = sign.synsem, method = s.head.method, actions = s.valence.instructionActions;
+function repeatedEventHeadAdjunct(s: HpsgSynsem): HpsgSynsem["cont"]["eventSelections"] {
+  const method = s.head.method, actions = s.valence.instructionActions;
   let events = s.cont.eventSelections;
   if (!events?.length || !actions?.length ||
       method?.headClass !== "administration" || !method.sourceRange || s.head.dose ||
@@ -4922,7 +4922,9 @@ function fuseRepeatedQualifierMembers(
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       !closed(first) || !closed(second)) return undefined;
   const manner = link.implicit && repeatedMethodManner(first.synsem, second.synsem);
-  const events = manner ? second.synsem.cont.eventSelections : target ? undefined : repeatedEventHeadAdjunct(second);
+  const qualifier = !manner && !target && link.implicit && second.synsem.head.schedule?.eventAlternatives?.length
+    ? selectRetainedEventArguments(second.synsem, second.synsem, context) : second.synsem;
+  const events = manner ? second.synsem.cont.eventSelections : target ? undefined : repeatedEventHeadAdjunct(qualifier);
   const time = !target && !manner && link.implicit && repeatedMethodTime(first.synsem, second.synsem);
   const clocks = time && !events && second.synsem.valence.temporal?.clocks;
   const clock = clocks && clocks.length === 1 ? clocks[0] : undefined;
@@ -4940,7 +4942,7 @@ function fuseRepeatedQualifierMembers(
       !connective.implicit && !(accompaniment && connective.kind === "coordination")) return undefined;
   // This construction selects the actual delimiter as the adjunct marker.
   // Ordinary independent utterance daughters remain available to other heads.
-  const marked = clauseMother(connector, second, second.synsem,
+  const marked = clauseMother(connector, second, events ? qualifier : second.synsem,
     manner || target ? "hpsg.cx.utterance.marked-manner-site" : "hpsg.cx.utterance.marked-event-choice");
   const selected = marked && combineSigns(first, marked, context.deps,
     manner || target ? "hpsg.cx.utterance.repeated-manner-site" : "hpsg.cx.utterance.repeated-event-administration");
@@ -5911,8 +5913,7 @@ function selectRetainedEventArguments(
       event.owner && selectedActionOrigin(event.owner) === origin && events.some(current =>
         current.source === event.source && (
           eventNominalArgument(argument, event, context) && !eventNominalArgument(argument, current, context) ||
-          selectedEventChoiceHeadArgument(argument, event, Math.min(...event.daughters.map(daughter =>
-            context.tokens[daughter.nominal.start].sourceStart)))))));
+          selectedEventChoiceHeadArgument(argument, event, context.tokens, selected, action)))));
     let frame = selectActionArguments(action, removed);
     for (const event of events) for (const argument of event.timing?.arguments ?? [])
       if (eventNominalArgument(argument, event, context) &&
