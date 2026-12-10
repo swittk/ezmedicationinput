@@ -5299,6 +5299,23 @@ function elapsedClockAt(
   };
 }
 
+/** A calendar or Event nominal can govern a following independent Clock.
+ * Share the actual registered boundary with the selected Clock construction. */
+export function referenceClockNominal(
+  parts: Lexeme[], governor: number, end: number, options?: ParseOptions
+) {
+  if (governor + 3 >= end) return undefined;
+  const relation = resolveActionRelationSurface(key(parts[governor]));
+  if (!relation || !relationHasGrammarFeature(relation, "timeComplement")) return undefined;
+  const first = governor + 1;
+  const calendar = relation === AdviceRelation.On ? weekdayNominalAt({ tokens: parts, options, limit: end }, first) : undefined;
+  const event = calendar ? undefined : eventTimingExpressionAt(parts, first);
+  const boundary = calendar?.end ?? (event && first + event.length);
+  if (!boundary || calendar?.alternative || boundary >= end ||
+      !CLOCK_LEAD_TOKENS.has(key(parts[boundary]))) return undefined;
+  return { relation, first, calendar, event, boundary };
+}
+
 function referenceClocksAt(
   parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions
 ): { args: AdviceArgument[]; end: number; extent: number } | undefined {
@@ -5972,6 +5989,31 @@ export function instructionActionLexicalCandidates(
       if (!prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
           definitionCanRepresentPrimaryAdministration(definition) &&
           index > argumentStart && isExplicitPrnClauseLead(parts, index)) {
+        // A measured reference can also close at a selected Time or
+        // Duration. Only a complete terminal daughter licenses this cut.
+        if (primaryAmount?.unit && primaryAmount.end < index && !PRN_STANDALONE_REASON_LEADS.has(key(parts[index]))) {
+          const reference = measuredReference ??
+            measuredFirstDoseArgumentFromParts(parts, argumentStart, index, sourceText, 0, options);
+          if (reference?.span) {
+            const complete = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+              options, prefix, reference, undefined, elapsed, match);
+            if (complete && complete.frame.args.indexOf(reference) >= 0) {
+              let closed = complete.frame.args.some(argument =>
+                argument.span?.end === parts[index - 1].sourceEnd && (argument.role === AdviceArgumentRole.Time ||
+                  argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Substance));
+              if (!closed) {
+                const after = partIndexAfterAbsoluteSourceEnd(parts, reference.span.end, 0);
+                const nominal = after !== undefined && referenceClockNominal(parts, after, index, options);
+                if (nominal) closed = referenceClocksAt(parts, nominal.boundary, sourceText, 0, options)?.extent === index;
+              }
+              if (closed) {
+                completedValence = complete;
+                end = index;
+                break;
+              }
+            }
+          }
+        }
         const time = argumentFromParts(parts, argumentStart, index, sourceText, undefined, options);
         if (time?.role === AdviceArgumentRole.Time && (time.conceptId || time.coding?.code)) {
           end = index;

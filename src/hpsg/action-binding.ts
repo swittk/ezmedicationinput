@@ -19,6 +19,7 @@ import type { HpsgEventSelection } from "./event-constituents";
 interface BoundAction {
   origin: AdviceFrame;
   predecessor?: AdviceFrame;
+  localPrn?: AdviceArgument;
   events: readonly HpsgEventSelection[];
   dischargedArguments?: readonly AdviceArgument[];
   selectedArguments?: readonly AdviceArgument[];
@@ -212,19 +213,18 @@ export function selectedActionAdjunctDaughters(
     // administration. Ordinary procedures can accompany a separately scheduled
     // medication; proximity alone never moves their neighboring cadence.
     if (cadences?.length || bound || clocks) {
-      const origin = selectedActionOrigin(owner);
+      const occurrences = selectedActionOccurrences(actions!);
       let selected = false;
       for (const reference of references ?? []) {
-        if (selectedActionOrigin(reference.frame) === origin && owner.args.indexOf(reference.argument) >= 0) {
+        if (occurrences.current(reference.frame) === owner && owner.args.indexOf(reference.argument) >= 0) {
           selected = true;
           break;
         }
       }
       if (!selected) return undefined;
     } else if (adjunct.valence.instructionActions?.length) return undefined;
-    // Only an actual local recurrence licenses its following course bound.
-    // The prior selected owner and the same-mother recurrence are equivalent;
-    // neither a neighboring procedure nor a bare enclosing frame suffices.
+    // A measured reference can govern a local recurrence or a complete
+    // as-needed course. A neighboring procedure cannot supply that license.
     if (bound || clocks) {
       if (bound && owner.args.some(argument => argument.role === AdviceArgumentRole.Duration)) return undefined;
       const boundary = bound?.sourceRange ?? clocks!.sourceRange;
@@ -234,7 +234,13 @@ export function selectedActionAdjunctDaughters(
           selectedActionOrigin(value.owner) === origin && value.selectedScope === "procedure" &&
           value.sourceRange.end === owner.span.end && value.value.period !== undefined &&
           value.value.periodUnit !== undefined);
-      if (!ownsCadence) return undefined;
+      // The same modifier may already have joined this exact Action,
+      // or it can arrive with its Duration as one daughter.
+      const prior = bound && bindings.get(owner)?.localPrn;
+      const ownsPrn = bound && (prior && prior.span?.end === owner.span.end && owner.args.indexOf(prior) >= 0 ||
+        prn?.enabled && !prn.conditional && prn.instructionArguments?.some(argument =>
+          argument.role === AdviceArgumentRole.Manner && argument.span && argument.span.end <= boundary.start));
+      if (!ownsCadence && !ownsPrn) return undefined;
     }
     let end = owner.span.end;
     for (const argument of arguments_) {
@@ -273,18 +279,21 @@ export function selectedActionAdjunctDaughters(
     const span = { start: owner.span.start, end };
     const frame = preserveSelectedActionOrigin(owner, { ...owner,
       args: [...owner.args, ...arguments_], span, sourceText: sourceText(span.start, span.end) });
-    const origin = selectedActionOrigin(owner);
-    const replace = (value: AdviceFrame) => selectedActionOrigin(value) === origin ? frame : value;
+    if (references?.length && prn?.enabled && !prn.conditional && prn.instructionArguments?.length) {
+      const manner = arguments_.find(argument => argument.role === AdviceArgumentRole.Manner);
+      if (manner) bindings.get(frame)!.localPrn = manner;
+    }
+    // Rebind the selected reference and its temporal daughters together.
+    // Event-local rows retain their own arguments, even with a common origin.
+    const selected = publishSelectedActionOccurrences(target, target.head.method,
+      actions!.map(value => value === owner ? frame : value));
     const consumedTokenIndices = adjunctSign.tokens.filter(token =>
       clockSpan && clockSpan.start <= token.sourceStart && token.sourceEnd <= clockSpan.end || arguments_.some(argument =>
       argument.span!.start <= token.sourceStart && token.sourceEnd <= argument.span!.end))
       .map(token => token.index);
     return {
       consumedTokenIndices,
-      target: { ...target, valence: { ...target.valence,
-        instructionActions: actions!.map(replace),
-        instructions: target.valence.instructions?.map(value => value.frames
-          ? { ...value, frames: value.frames.map(replace) } : value) } },
+      target: selected,
       adjunct: { ...adjunct, head: selectedHead, valence: { ...adjunct.valence,
         prn: prn?.instructionArguments?.length ? undefined : prn,
         ...(constraints?.length || bound ? { temporal: { ...temporal,

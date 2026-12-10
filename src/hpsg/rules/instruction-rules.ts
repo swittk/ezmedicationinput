@@ -9,7 +9,7 @@ import { isFirstAdministrationReference } from "../../instruction-concept-termin
 import { isInstructionSeparator } from "./advice-nominal-rules";
 import { selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
-import { preposedActionDaughters } from "../../instruction-action-parser";
+import { preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
@@ -59,6 +59,7 @@ import {
   FREE_TEXT_DIRECTIVE_STARTS,
   CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   PRODUCT_METHOD_REALIZATIONS,
+  PRN_STANDALONE_REASON_LEADS,
   COUNT_CONNECTOR_WORDS_DATA,
   COMPACT_LIST_SEPARATORS,
   INSTRUCTION_DURATION_UNITS,
@@ -96,8 +97,8 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { weekdayNominalAt, timeOfDayRule, cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
-import { ACTION_DISCOURSE_CONNECTORS, eventTimingExpressionAt, CLOCK_LEAD_TOKENS } from "../lexical-classes";
+import { timeOfDayRule, cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { ACTION_DISCOURSE_CONNECTORS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const OPAQUE_COORDINATION_RULE = connectorLexicalRule();
@@ -590,16 +591,10 @@ function selectedReferenceClocks(
   context: HpsgClauseContext, sign: HpsgSign, frame: AdviceFrame,
   edge: number, duration: AdviceArgument | undefined
 ): HpsgSign[] | undefined {
-  const governor = edge >= 0 ? sign.tokens[edge + 1] : undefined;
-  if (!governor || governor.index + 2 >= sign.span.end) return undefined;
-  const relation = resolveActionRelationSurface(normalizeTokenLower(governor));
-  if (!relation || !relationHasGrammarFeature(relation, "timeComplement")) return undefined;
-  const first = governor.index + 1, start = context.tokens[first].sourceStart;
-  const calendar = relation === AdviceRelation.On ? weekdayNominalAt(context, first) : undefined;
-  const event = calendar ? undefined : eventTimingExpressionAt(context.tokens, first);
-  const boundary = calendar?.end ?? (event && first + event.length);
-  if (!boundary || calendar?.alternative || boundary >= sign.span.end ||
-      !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[boundary]))) return undefined;
+  const nominal = referenceClockNominal(context.tokens, sign.tokens[edge + 1].index, sign.span.end, context.options);
+  if (!nominal) return undefined;
+  const { relation, first, calendar, event, boundary } = nominal;
+  const start = context.tokens[first].sourceStart;
   const nominalEnd = context.tokens[boundary - 1].sourceEnd;
   const text = context.state.input.slice(start, nominalEnd);
   const results: HpsgSign[] = [];
@@ -796,6 +791,34 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
     if (results.length) (readings ??= []).push(...results);
   }
   return readings?.length ? readings : [sign];
+}
+
+/** A contiguous, explicit PRN can complete the same selected reference
+ * before ordinary chart expansion. Keep every licensed daughter. A guard
+ * or an unfilled reason still needs the ordinary attachment alternatives. */
+function completeReferencePrn(context: HpsgClauseContext, head: HpsgSign): HpsgSign[] | undefined {
+  const references = head.synsem.valence.instructionReferences;
+  const start = head.span.end;
+  if (references?.length !== 1 || start >= context.tokens.length ||
+      PRN_STANDALONE_REASON_LEADS.has(normalizeTokenLower(context.tokens[start])) ||
+      !isExplicitPrnClauseLead(context.tokens, start, context.state.consumed)) return undefined;
+  const owner = references[0].frame;
+  if (head.synsem.valence.instructionActions?.length !== 1 ||
+      head.synsem.valence.instructionActions[0] !== owner ||
+      owner.span.end !== context.tokens[start - 1].sourceEnd) return undefined;
+  const results: HpsgSign[] = [];
+  for (const daughter of prnAt(context, start)) {
+    const prn = daughter.synsem.valence.prn;
+    if (!prn?.enabled || prn.conditional || !prn.instructionArguments?.length) return undefined;
+    const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.reference-prn");
+    const selected = complete?.synsem.valence.instructionReferences?.[0];
+    if (!complete || !selected || selected.argument !== references[0].argument ||
+        selected.frame.span.end !== context.tokens[daughter.span.end - 1].sourceEnd ||
+        complete.synsem.valence.prn || !selected.frame.args.some(value =>
+          value.role === AdviceArgumentRole.Manner && value.span?.end === selected.frame.span.end)) return undefined;
+    results.push(complete);
+  }
+  return results.length ? results : undefined;
 }
 
 function matchProceduralActionAt(
@@ -1280,7 +1303,11 @@ function matchProceduralActionAt(
           evidence: [...sign.evidence, { rule: "hpsg.cx.treatmentPause", tokenIndices: tokens.map(token => token.index) }]
         };
       }
-      signs.push(...completeLexicalGovernedArgument(context, sign));
+      for (const head of completeLexicalGovernedArgument(context, sign)) {
+        const selected = completeReferencePrn(context, head);
+        if (selected) signs.push(...selected);
+        else signs.push(head);
+      }
     }
     const heads = signs.slice();
     for (const head of heads) {
