@@ -1193,6 +1193,14 @@ export function selectEventDaughters(
   });
 }
 
+/** The declaration belongs to the selected lexical directive. Other actions
+ * may share its code or display without sharing its conditional scope. */
+function isSafetyScopeTarget(frame: AdviceFrame): boolean {
+  return frame.polarity === AdvicePolarity.Negate ||
+    frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
+    intrinsicActionDirective(frame)?.safetyScopeTarget === true;
+}
+
 /** A closed fronted Activity and its actual following procedural head form a
  * condition. The original event and action remain the construction daughters. */
 export function selectedActivityCondition(
@@ -1227,7 +1235,7 @@ export function selectedActivityCondition(
     fullText: sourceText?.(event.source.start, last.sourceEnd) ?? text + " " + owner.sourceText,
     sourceStart: event.source.start, sourceEnd: event.source.end,
     targetStart: first.sourceStart, targetEnd: last.sourceEnd, frames: [owner],
-    safety: owner.polarity === AdvicePolarity.Negate || owner.force === AdviceForce.Warning || owner.force === AdviceForce.Caution,
+    safety: isSafetyScopeTarget(owner),
     predicateTiming: { ...(event.timing?.arguments[0] ?? daughter.nominal.argument!), relation: daughter.relation as HpsgConditionFeature["relation"], span: source }
   };
 }
@@ -1625,8 +1633,7 @@ export function selectedInstructionCondition(
     : daughter.sourceEnd;
   const text = delimiter > daughter.sourceEnd
     ? sourceText?.(daughter.sourceStart, delimiter) ?? daughter.text : daughter.text;
-  const safety = frames.some(frame => frame.polarity === AdvicePolarity.Negate ||
-    frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution);
+  const safety = frames.some(isSafetyScopeTarget);
   return { relation: daughter.relation, text,
     fullText: sourceText?.(Math.min(first.sourceStart, daughter.sourceStart), Math.max(last.sourceEnd, daughter.sourceEnd)) ??
       daughter.text + " " + frames.map(frame => frame.sourceText).join(" "),

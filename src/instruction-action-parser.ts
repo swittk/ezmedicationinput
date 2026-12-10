@@ -6525,6 +6525,7 @@ export function instructionActionLexicalCandidates(
         head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },
         ...(prefix?.explicitDirective || definition.semanticClass === "avoidance" ? { explicit: true as const } : {}),
         ...(prefix?.requiresCoordination ? { dependent: true as const } : {}),
+        ...(definition.safetyScopeTarget ? { safetyScopeTarget: true as const } : {}),
         ...(activityForm ? { activityForm } : {}),
         ...(definition.argumentParserConfig?.implicitComplement ? { implicitComplement: true as const } : {}),
         ...(requiredPolarity ? { requiredPolarity } : {}),

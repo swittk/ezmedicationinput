@@ -341,6 +341,8 @@ export interface HpsgInstructionDirective {
   explicit?: true;
   /** This lexical prefix requires an already established coordinated directive. */
   dependent?: true;
+  /** The selected lexical head owns guarded safety advice. */
+  safetyScopeTarget?: true;
   /** Intrinsic registered verbal form; its scope is selected by a mother. */
   activityForm?: "nonfinite" | "dual-use";
   /** A complete registered head supplies its own complement. */

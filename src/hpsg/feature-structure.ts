@@ -127,6 +127,7 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
     SOURCE_START: featureAtom(directive.head.start, "number"), SOURCE_END: featureAtom(directive.head.end, "number"),
     ...(directive.explicit ? { EXPLICIT: featureAtom(true, "boolean") } : {}),
     ...(directive.dependent ? { DEPENDENT: featureAtom(true, "boolean") } : {}),
+    ...(directive.safetyScopeTarget ? { SAFETY_SCOPE_TARGET: featureAtom(true, "boolean") } : {}),
     ...(directive.activityForm ? { FORM: featureAtom(directive.activityForm, "string") } : {}),
     ...(directive.directObjectRole ? { DIRECT_OBJECT_ROLE: featureAtom(directive.directObjectRole, "string") } : {}),
     ...(directive.directObjectCategory ? { DIRECT_OBJECT_CATEGORY: featureAtom(directive.directObjectCategory, "string") } : {}),

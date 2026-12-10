@@ -88,7 +88,7 @@ type CompleteAdviceFrameFields = AssertNoMissingFields<
 type CompleteRangeFields = AssertNoMissingFields<Exclude<keyof TextRange, "start" | "end">>;
 type CompleteDirectiveFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionDirective,
-    "frame" | "head" | "explicit" | "dependent" | "activityForm" | "implicitComplement" |
+    "frame" | "head" | "explicit" | "dependent" | "safetyScopeTarget" | "activityForm" | "implicitComplement" |
     "directObjectRole" | "directObjectCategory" | "directObjectCoordinations" |
     "unresolvedCoordinationTail" | "accompanimentAmounts" | "complementRelation" | "complementSource" | "requiredPolarity">
 >;
@@ -326,6 +326,7 @@ const K_RECIPIENT_DOMAIN = hashKey("recipientDomain"), K_CONDITION = hashKey("co
 const K_ALT_GROUP = hashKey("alternativeGroup"), K_BOUNDARY_PENDING = hashKey("boundaryPending");
 const K_FRAME = hashKey("frame"), K_HEAD = hashKey("head"), K_EXPLICIT = hashKey("explicit");
 const K_DEPENDENT = hashKey("dependent"), K_ACTIVITY_FORM = hashKey("activityForm"), K_IMPLICIT_COMP = hashKey("implicitComplement");
+const K_DIR_SAFETY = hashKey("safetyScopeTarget");
 const K_DIR_OBJ_ROLE = hashKey("directObjectRole"), K_DIR_OBJ_CAT = hashKey("directObjectCategory");
 const K_DIR_OBJ_COORDS = hashKey("directObjectCoordinations"), K_UNRES_TAIL = hashKey("unresolvedCoordinationTail");
 const K_ACCOMP_AMOUNTS = hashKey("accompanimentAmounts"), K_COMP_REL = hashKey("complementRelation"), K_COMP_SOURCE = hashKey("complementSource"), K_REQ_POL = hashKey("requiredPolarity");
@@ -950,6 +951,7 @@ function equalDirective(a: HpsgInstructionDirective, b: HpsgInstructionDirective
   if (a === b) return true;
   if (a.head.start !== b.head.start || a.head.end !== b.head.end ||
       a.explicit !== b.explicit || a.dependent !== b.dependent ||
+      a.safetyScopeTarget !== b.safetyScopeTarget ||
       a.activityForm !== b.activityForm || a.implicitComplement !== b.implicitComplement ||
       a.directObjectRole !== b.directObjectRole || a.directObjectCategory !== b.directObjectCategory ||
       a.complementRelation !== b.complementRelation || a.requiredPolarity !== b.requiredPolarity) return false;
@@ -1984,6 +1986,7 @@ export class NativeRelationAdmissionHash {
     let count = 2;
     if (d.explicit !== undefined) { hash = (hash + Math.imul(K_EXPLICIT ^ hashBool(d.explicit), 0x01000193)) >>> 0; count++; }
     if (d.dependent !== undefined) { hash = (hash + Math.imul(K_DEPENDENT ^ hashBool(d.dependent), 0x01000193)) >>> 0; count++; }
+    if (d.safetyScopeTarget !== undefined) { hash = (hash + Math.imul(K_DIR_SAFETY ^ hashBool(d.safetyScopeTarget), 0x01000193)) >>> 0; count++; }
     if (d.activityForm !== undefined) { hash = (hash + Math.imul(K_ACTIVITY_FORM ^ hashStr(d.activityForm), 0x01000193)) >>> 0; count++; }
     if (d.implicitComplement !== undefined) { hash = (hash + Math.imul(K_IMPLICIT_COMP ^ hashBool(d.implicitComplement), 0x01000193)) >>> 0; count++; }
     if (d.directObjectRole !== undefined) { hash = (hash + Math.imul(K_DIR_OBJ_ROLE ^ hashStr(d.directObjectRole), 0x01000193)) >>> 0; count++; }
