@@ -8,7 +8,7 @@ import { completeDirectiveArguments, selectedAdviceCodingFrames, actionDirective
 import { selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { completeSelectedAdministrationNominal, selectedActionAttachment, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { completeSelectedAdministrationNominal, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -2349,18 +2349,11 @@ function selectedActionCalendarDaughters(
     if (weekdays && member && calendarMarker?.coordination === "disjunction" &&
         calendarMarker.sourceRange && !target.cont.coordinationMarker) {
       const boundary = calendarMarker.sourceRange;
-      const times = action.args.filter(value => value.role === AdviceArgumentRole.Time);
-      const previous = times.length === 1 ? times[0] : undefined;
       const owned = target.valence.temporal?.constraints;
+      const previous = selectedActionWeekdayTime(action, owned, occurrences);
       const selected = target.cont.clinicalAdjunct;
       const selectedRange = selected?.conditionTarget?.sourceActionRanges;
-      if (previous?.span && previous.relation === AdviceRelation.On &&
-          owned?.length && owned.every(value => value.owner &&
-            occurrences.current(value.owner) === action && value.selectedScope === "procedure" &&
-            value.value.dayOfWeek?.length && previous.span!.start <= value.sourceRange.start &&
-            value.sourceRange.end <= previous.span!.end) &&
-          Math.min(...owned.map(value => value.sourceRange.start)) === previous.span.start &&
-          Math.max(...owned.map(value => value.sourceRange.end)) === previous.span.end &&
+      if (previous?.span && owned &&
           (span.end <= boundary.start && boundary.end <= previous.span.start ||
             previous.span.end <= boundary.start && boundary.end <= span.start) &&
           selectedRange?.length === 1 && selectedRange[0].start === action.span.start &&

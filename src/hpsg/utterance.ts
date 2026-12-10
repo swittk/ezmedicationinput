@@ -16,7 +16,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeDisjunction, temporalArgument } from "./action-directives";
 import { selectClockDaughters, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -2443,17 +2443,11 @@ function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
     // A selected Calendar choice is complete advice, not an executable set of
     // excluded days. Its actual Time and weekday daughters can still accompany
     // the preceding administration without manufacturing a punctuation link.
-    const daughters = s.valence.instructionWithholding, constraints = s.valence.temporal?.constraints;
+    const daughters = s.valence.instructionWithholding;
     const occurrences = selectedActionOccurrences(actions);
     if (clinical || daughters?.length !== 1 || !daughters[0].adviceOnly ||
-        occurrences.current(daughters[0].frame) !== action || !constraints?.length ||
-        !constraints.every(value => value.owner && occurrences.current(value.owner) === action &&
-          value.selectedScope === "procedure" && value.value.dayOfWeek?.length)) return false;
-    const times = action.args.filter(argument => argument.role === AdviceArgumentRole.Time);
-    const time = times.length === 1 ? times[0] : undefined;
-    return Boolean(time?.span && time.relation === AdviceRelation.On &&
-      time.span.start === Math.min(...constraints.map(value => value.sourceRange.start)) &&
-      time.span.end === Math.max(...constraints.map(value => value.sourceRange.end)));
+        occurrences.current(daughters[0].frame) !== action) return false;
+    return Boolean(selectedActionWeekdayTime(action, s.valence.temporal?.constraints, occurrences));
   }
   return Boolean(s.valence.instructionWithholding?.some(daughter =>
     !daughter.adviceOnly && selectedActionOrigin(daughter.frame) === selectedActionOrigin(action))) &&

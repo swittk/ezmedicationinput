@@ -9,7 +9,7 @@ import { normalizeTokenLower, isInstructionQuantityNominalConnector } from "./le
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, sameArgumentQuantity } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
-import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
 
 interface BoundAction {
@@ -252,6 +252,32 @@ export function selectedActionOccurrences(actions: readonly AdviceFrame[]): Sele
   };
   selectedActionIndexes.set(actions, index);
   return index;
+}
+
+/** Read the one existing weekday Time owned by this selected occurrence.
+ * Constraint owners resolve through the caller's immutable occurrence index;
+ * an origin match never substitutes for the actual current Action. */
+export function selectedActionWeekdayTime(
+  action: AdviceFrame, constraints: readonly HpsgScheduleConstraintDaughter[] | undefined,
+  occurrences: SelectedActionOccurrenceIndex
+): AdviceArgument | undefined {
+  let time: AdviceArgument | undefined;
+  for (const argument of action.args) {
+    if (argument.role !== AdviceArgumentRole.Time) continue;
+    if (time) return undefined;
+    time = argument;
+  }
+  if (!time?.span || time.relation !== AdviceRelation.On || !constraints?.length) return undefined;
+  let start = Infinity, end = -Infinity;
+  for (const constraint of constraints) {
+    if (!constraint.owner || occurrences.current(constraint.owner) !== action ||
+        constraint.selectedScope !== "procedure" || !constraint.value.dayOfWeek?.length) return undefined;
+    start = Math.min(start, constraint.sourceRange.start);
+    end = Math.max(end, constraint.sourceRange.end);
+  }
+  // Exact hull equality also entails containment of each constraint range.
+  // Return the actual selected argument, without copying or rewriting it.
+  return time.span.start === start && time.span.end === end ? time : undefined;
 }
 
 export interface SelectedEventChange {
