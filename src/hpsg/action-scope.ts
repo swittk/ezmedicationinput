@@ -939,7 +939,7 @@ export function selectEventDaughters(
           daughterHasAdministration(sibling, event.source)
         );
         if (!availableAdministration) isInstruction = true;
-      } else if (scope.argument?.role === AdviceArgumentRole.Activity &&
+      } else if (!event.inheritedAdministration && scope.argument?.role === AdviceArgumentRole.Activity &&
           method?.procedureHead && !method.doseReference &&
           selectedActionOwnsMethod(owner, method) &&
           !(binding && selectedActionOrigin(binding.administration ?? binding.frame) === ownerOrigin)) {

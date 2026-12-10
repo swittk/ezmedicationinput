@@ -1056,7 +1056,7 @@ function primaryInstructionActionIndex(
 }
 
 export function instructionGraphRichPrimaryAction(
-  clause: CanonicalSigClause
+  clause: CanonicalSigClause, nativeActivityOffsetWording = false
 ): AdviceFrame | undefined {
   const graph = clause.instructionGraph;
   if (!graph?.actions.length) return undefined;
@@ -1073,7 +1073,10 @@ export function instructionGraphRichPrimaryAction(
       clause.schedule.activityTiming?.length
     )
   );
-  if (!hasCanonicalAdministration || primaryActionCoveredByCanonicalClause(action, clause, action)) return undefined;
+  if (!hasCanonicalAdministration) return undefined;
+  const displayed = nativeActivityOffsetWording && clause.dose && clause.schedule?.activityTiming?.length
+    ? frameWithCanonicalPrimaryContext(action, clause, true) : action;
+  if (primaryActionCoveredByCanonicalClause(displayed, clause, action, action)) return undefined;
   const rich = action.relation || action.args.some(arg => [
     AdviceArgumentRole.Duration, AdviceArgumentRole.Time, AdviceArgumentRole.Activity,
     AdviceArgumentRole.Material, AdviceArgumentRole.Result, AdviceArgumentRole.Destination,

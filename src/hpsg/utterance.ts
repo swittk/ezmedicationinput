@@ -5,7 +5,8 @@ import { generalEventOperandClosed } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { argumentEventTiming } from "../instruction-graph-ownership";
+import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
+import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { normalizeBodySiteKey } from "../maps";
@@ -4346,6 +4347,73 @@ function closeRelativePointDaughters(value: HpsgUtterance): HpsgUtterance {
   return members ? { ...value, members } : value;
 }
 
+/** A registered Repeat selects its own measured Event. The same action
+ * occurrence has to govern the Method and the actual Event daughter. */
+function measuredRepeat(s: HpsgSynsem, context: HpsgClauseContext): AdviceFrame | undefined {
+  const events = s.cont.eventSelections, method = s.head.method;
+  if (events?.length !== 1 || !method || method.headClass !== "administration") return undefined;
+  const event = events[0], owner = event.owner;
+  if (!owner || owner.force !== AdviceForce.Sequence || owner.polarity === AdvicePolarity.Negate ||
+      !event.timing || event.condition || event.daughters.length !== 1 || !event.daughters[0].quantity ||
+      event.daughters[0].recurring || !selectedActionOwnsMethod(owner, method) ||
+      !isRepeatedAdministrationAction(frameActionDefinition(owner, context.options))) return undefined;
+  return owner;
+}
+
+/** An explicit product can be selected by a compound Method or an actual
+ * direct object. Never treat an unclassified object as a missing one. */
+function repeatProduct(s: HpsgSynsem, frame: AdviceFrame): string | null | undefined {
+  const product = s.head.method?.productFormKey ?? s.head.route?.productFormKey;
+  if (product) return product;
+  for (const arg of frame.args) {
+    if (!arg.relation && (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Material))
+      return arg.conceptId ?? null;
+  }
+  return undefined;
+}
+
+/** Complete the additional administration after the coordination has both
+ * daughters. Its Event supplies the timing. Only a compatible antecedent
+ * supplies an omitted Amount or Site, never a standing recurrence. */
+function selectMeasuredRepeat(
+  prior: HpsgUtteranceMember, target: HpsgUtteranceMember, context: HpsgClauseContext
+): HpsgUtteranceMember {
+  const a = prior.synsem, b = target.synsem, amount = a.head.dose, binding = amount?.actionBinding;
+  if (!binding || !amount || amount.defaulted || binding.preparation || amount.attachmentClass === "procedure" ||
+      prior.choice || target.choice || prior.allowance || target.allowance || prior.phase !== target.phase ||
+      !a.head.method?.coding || !b.head.method?.coding || a.head.method.coding.code !== b.head.method.coding.code ||
+      a.head.method.coding.system !== b.head.method.coding.system) return target;
+  const first = inheritedTimeOwner(a);
+  if (!first || first.polarity === AdvicePolarity.Negate) return target;
+  const head = measuredRepeat(b, context);
+  if (!head || selectedActionOrigin(head) === selectedActionOrigin(first)) return target;
+  const product = repeatProduct(a, first), repeated = repeatProduct(b, head);
+  // The lexical default is available even before clause defaults have run.
+  // An explicit Route always outranks it on its own daughter.
+  const from = a.head.route?.code ?? a.head.method.defaultRoute;
+  const to = b.head.route?.code ?? b.head.method.defaultRoute;
+  const compatible = product !== null && repeated !== null && (!product || !repeated || product === repeated) &&
+    from === to &&
+    !selectedAdministrationRate(a) && !selectedAdministrationRate(b);
+  const dose = b.head.dose ?? (compatible
+    ? { ...amount, actionBinding: { ...binding, administration: head } } : undefined);
+  const site = b.valence.site ?? (compatible && a.valence.site?.attachmentClass !== "procedure" ? a.valence.site : undefined);
+  const event = b.cont.eventSelections![0];
+  // Even a distinct product has selected the additional use as a regimen
+  // Event. No quantity or anatomical target is licensed by that fact alone.
+  const selected = !dose && event.representation === "instruction"
+    ? { ...b, cont: { ...b.cont, eventSelections: [{ ...event, inheritedAdministration: true as const }] } } : b;
+  const scoped = selectEventDaughters(selected, b.valence.instructionActions, dose, b.head.method, b.cont.condition, a);
+  const timing = scoped.head.schedule;
+  if (!timing || scoped.cont.eventSelections?.[0].representation !== "schedule") return target;
+  const schedule = dose && timing.count === undefined && timing.countMax === undefined && !scoped.valence.prn &&
+    !hasRecurringSchedule(timing, false) && !hasScheduleKeys(timing, COURSE) && !timing.timeOfDay?.length &&
+    !timing.eventAlternatives?.length && !timing.openEndedStart
+    ? { ...timing, count: 1 } : timing;
+  return changedMember(target, { ...scoped, head: { ...scoped.head, dose, schedule },
+    valence: site === scoped.valence.site ? scoped.valence : { ...scoped.valence, site } });
+}
+
 function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
@@ -4388,6 +4456,11 @@ function composeUtteranceDaughters(
         current = changedMember(current, selected.right);
         refined = true;
       }
+    }
+    if (completeSource && link?.kind === "coordination" && members.length &&
+        current.synsem.cont.eventSelections?.length && adjacent[link.from]?.kind !== "coordination") {
+      const selected = selectMeasuredRepeat(members[members.length - 1], current, context);
+      if (selected !== current) { current = selected; refined = true; }
     }
     const fused = members.length && link
       ? composeProcedureMembers(members[members.length - 1], current, link, context, procedureIndexes) ??
@@ -6248,11 +6321,15 @@ function selectedDoseEventBetween(member: HpsgUtteranceMember, from: number, to:
  * Actual local recurrence, Clock or owned Event daughters distinguish two
  * measured recipients; borrowed timing does not establish another local scope. */
 function postposedAdjunctHasLocalTiming(
-  prior: HpsgUtteranceMember, adjacent: HpsgUtteranceMember, adjunct: HpsgSign
+  prior: HpsgUtteranceMember, adjacent: HpsgUtteranceMember, adjunct: HpsgSign, context: HpsgClauseContext
 ): boolean {
   const predicate = adjunct.synsem.valence.instructionCondition, prn = adjunct.synsem.valence.prn;
   const localPrn = prn?.enabled && prn.sourceRange && !adjunct.synsem.head.schedule;
   const clinicalPredicate = predicate?.predicate && predicate.clinicalGuard && predicate.clinicalCondition;
+  // The explicit repeat owns the postfix guard even when the Amount is
+  // elliptical. A preposed guard still scopes over the coordination.
+  if ((prn?.enabled || predicate?.predicate || adjunct.synsem.cont.clinicalAdjunct?.condition) &&
+      measuredRepeat(adjacent.synsem, context)) return true;
   if (!localPrn && !clinicalPredicate) return false;
   const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(adjacent)!);
   if (!first || !last || first.end > last.start) return false;
@@ -6561,7 +6638,18 @@ function extend(
   // The numeric compound gives its actual lexical Route and broad Meal relation
   // shared scope. Targeted clinical daughters retain the ordinary recipient logic.
   const patternRoute = Boolean(value.mealPattern && adjunct.type === "route-sign" && adjunct.synsem.head.route);
-  const distribute = patternHead || patternRoute || Boolean(mealRelation) || course || sharedAdjunct(adjunct, value, phase);
+  // An explicit repeat selects its own following measured Event before
+  // distribution. The standing cadence is not another target for that Event.
+  const adjacent = value.members[edge].synsem;
+  const event = headSide === "left" && adjunct.synsem.cont.eventSelections?.length === 1
+    ? adjunct.synsem.cont.eventSelections[0] : undefined;
+  const repeat = event?.timing && event.daughters.length === 1 && event.daughters[0].quantity &&
+    adjacent.head.method && adjacent.valence.instructionActions &&
+    selectedMethodAction(adjacent.valence.instructionActions, adjacent.head.method);
+  const localEvent = repeat && repeat.force === AdviceForce.Sequence && repeat.polarity !== AdvicePolarity.Negate &&
+    isRepeatedAdministrationAction(frameActionDefinition(repeat, context.options));
+  const distribute = patternHead || patternRoute || Boolean(mealRelation) || course ||
+    !localEvent && sharedAdjunct(adjunct, value, phase);
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
   const deferredSchedule = headSide === "left" && distribute && scheduleAdjunct(adjunct) &&
@@ -6639,7 +6727,6 @@ function extend(
   const boundOnly = boundSchedule && Object.keys(boundSchedule).every(key =>
     key === "sourceRanges" || key === "attachmentClass" ||
     ["count", "countMax", "occurrenceCap", "maxDosePerPeriod"].indexOf(key) >= 0);
-  const adjacent = value.members[edge].synsem;
   const selectedBounds = headSide === "left" && !entirePhrase && boundOnly
     ? selectScheduleConstraintDaughters(adjunct.synsem.valence.temporal?.constraints,
         adjacent.valence.instructionActions, adjacent.head.dose, adjacent.head.method) : undefined;
@@ -6666,7 +6753,7 @@ function extend(
       if (!ownsBounds) continue;
     }
     if (index !== edge && headSide === "left" && !entirePhrase &&
-        postposedAdjunctHasLocalTiming(members[index], members[edge], adjunct)) continue;
+        postposedAdjunctHasLocalTiming(members[index], members[edge], adjunct, context)) continue;
     if (index !== edge && calendarAmount) {
       const amount = doseSource(memberSigns.get(members[index])!);
       if (!amount || amount.start !== calendarAmount.start || amount.end !== calendarAmount.end) continue;

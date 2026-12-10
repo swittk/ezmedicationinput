@@ -1050,6 +1050,27 @@ export function completeSelectedAdministrationNominal(
     }
   }
   const binding = dose?.actionBinding, amount = binding?.argument, source = amount?.span;
+  // A provisional measured Object can be exactly the selected Amount
+  // plus Route. Keep independent products and every uncovered source token.
+  const routeRange = route?.sourceRange;
+  if (sourceText && binding && !binding.preparation && source && amount?.quantity &&
+      routeRange && routeRange.start >= source.end && route?.attachmentClass !== "procedure" &&
+      !route?.productFormKey && dose?.attachmentClass !== "procedure" &&
+      method?.headClass === "administration" && actions?.length) {
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i];
+      if (action.args.indexOf(amount) < 0 || !selectedActionOwnsMethod(action, method)) continue;
+      for (const arg of action.args) {
+        if (arg.role !== AdviceArgumentRole.Object || arg.span?.start !== source.start ||
+            arg.span.end !== routeRange.end || arg.authoredPhrase || arg.sourceId || arg.sourceExtensions?.length ||
+            !equalStructuredValues(arg.quantity, amount.quantity) || hasAdviceArgumentFacts({ ...arg, quantity: undefined }) ||
+            sourceText(source.end, routeRange.start).trim()) continue;
+        const selected = actions.slice(), frame = selectActionArguments(action, [arg]);
+        selected[i] = frame;
+        return publishSelectedAdministrationAction(synsem, method, frame, selected);
+      }
+    }
+  }
   if (!sourceText || !binding || binding.preparation || dose?.attachmentClass === "procedure" ||
       amount?.role !== AdviceArgumentRole.Amount || !amount.quantity || !source ||
       method?.headClass !== "administration" || !route || !prn?.enabled || prn.conditional ||

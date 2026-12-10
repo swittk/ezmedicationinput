@@ -843,8 +843,9 @@ const MEDICATION_GUARD_HEAD: HpsgPhraseRule<GuardConstituentContext> = {
   combine(context, left, right) {
     const marker = left.synsem.cont.guard?.marker, predicate = right.synsem.cont.guard;
     if (!marker || !predicate?.expression || predicate.nominalComplements?.length) return undefined;
-    const positive = guardPredicateValue(predicate.expression,
-      left.synsem.cont.guard?.intervalEligibility || context.withholdingConsequent ? context : undefined);
+    // A selected guard licenses its registered finding in every position.
+    // Authored state keys remain the evaluation contract.
+    const positive = guardPredicateValue(predicate.expression, context);
     if (marker === "if" && !predicate.licensesBareIf && !guardHasMeasurement(positive) &&
         !context.withholdingConsequent) return undefined;
     // Explicit coordinated guard heads have already scoped each exception.

@@ -1453,15 +1453,16 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const monthDayPart = describeDayOfMonth(schedule);
     const calendarEventPart = describeCalendarEventsEnglish(schedule);
     const calendarBoundsPart = describeCalendarBoundsEnglish(schedule);
+    const singleOccurrence = condition && condition.kind !== "not" ? "once" : "once only";
     const countPart = schedule.countMax !== undefined && !standaloneOccurrenceCount
       ? schedule.count === undefined
         ? `for up to ${stripTrailingZero(schedule.countMax)} doses`
         : schedule.count === schedule.countMax
-          ? schedule.count === 1 ? "once only" : `for ${stripTrailingZero(schedule.count)} doses`
+          ? schedule.count === 1 ? singleOccurrence : `for ${stripTrailingZero(schedule.count)} doses`
           : `for ${stripTrailingZero(schedule.count)} to ${stripTrailingZero(schedule.countMax)} doses`
       : schedule.count !== undefined && !standaloneOccurrenceCount
         ? schedule.count === 1
-          ? "once only"
+          ? singleOccurrence
           : `for ${stripTrailingZero(schedule.count)} doses`
         : undefined;
     const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING);

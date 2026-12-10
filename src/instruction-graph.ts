@@ -111,6 +111,7 @@ import {
   actionMatchesCanonicalMethod,
   quantityCoveredByDose,
   sameAdviceArgumentMeaning,
+  instructionGraphRichPrimaryAction as selectRichPrimaryAction,
   primaryActionCoveredByCanonicalClause,
   primaryNominalCoveredBySelectedSource,
   isInstructionGraphDisplayWarning,
@@ -142,7 +143,6 @@ export {
   canonicalSiteOwnsPrimaryPhrase,
   instructionGraphPreparationOwnsDose,
   instructionGraphSourceConflictsWithDose,
-  instructionGraphRichPrimaryAction,
   instructionGraphRoundTripPrimaryAction,
   instructionGraphPrimarySiteRelation,
   instructionGraphPrimaryAdministrationModality,
@@ -2051,6 +2051,12 @@ export function realizeSelectedOpaqueDirective(
 function hasNativeActivityOffsetWording(clause: CanonicalSigClause): boolean {
   return Boolean(clause.schedule?.activityTiming?.length) &&
     !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks();
+}
+
+/** Use the same native Activity ownership for selecting and displaying a
+ * primary action. Registered wording providers keep their complete frames. */
+export function instructionGraphRichPrimaryAction(clause: CanonicalSigClause): AdviceFrame | undefined {
+  return selectRichPrimaryAction(clause, hasNativeActivityOffsetWording(clause));
 }
 
 /** A rich source action can carry its own Manner/Time but no Amount because a
