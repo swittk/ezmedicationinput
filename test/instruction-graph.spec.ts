@@ -9325,8 +9325,9 @@ describe("complete preparation nominals beside fractional amounts", () => {
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain(qualifier);
-        expect(text.split(qualifier)).toHaveLength(2);
+        const displayed = locale === "th" && qualifier === "warm water" ? "น้ำอุ่น" : qualifier;
+        expect(text).toContain(displayed);
+        expect(text.split(displayed)).toHaveLength(2);
         expect(text).toContain(String(value));
         expect(text.match(new RegExp(String(value).replace(".", "\\.") + "(?![0-9])", "g"))).toHaveLength(1);
         if (material.endsWith("8 am")) {
@@ -9438,7 +9439,7 @@ describe("measured nominal modifiers retain action ownership", () => {
         }
         for (const locale of ["en", "th"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-          expect(text.split("warm water")).toHaveLength(2);
+          expect(text.split(locale === "en" ? "warm water" : "น้ำอุ่น")).toHaveLength(2);
           expect(text).toContain(locale === "en" ? "10 mL" : "10 มิลลิลิตร");
           expect(text).not.toContain(locale === "en" ? "; then" : "จากนั้น");
           if (material.endsWith("8 am")) {
@@ -9532,7 +9533,7 @@ describe("fragment recovery respects selected material nominals", () => {
       }
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain("warm water");
+        expect(text).toContain(locale === "en" ? "warm water" : "น้ำอุ่น");
         expect(text).toContain("120");
         expect(text).not.toMatch(/then warm|อุ่นน้ำ/u);
       }
@@ -9708,7 +9709,7 @@ describe("qualitative material prefixes retain action ownership", () => {
         const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(english).toContain("a small amount");
         expect(english).not.toMatch(/then warm/iu);
-        if (fixture.material === "warm water") expect(thai).toContain("warm water");
+        if (fixture.material === "warm water") expect(thai).toContain("น้ำอุ่น");
         expect(thai).not.toContain("อุ่นน้ำ");
       }
       expect(current.instruction).toBe(fixture.source);

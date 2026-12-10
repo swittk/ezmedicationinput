@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src";
+import { AdviceArgumentRole, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src";
 import { parseClauseSign } from "../src/parser";
 
 const time = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
@@ -68,5 +68,54 @@ describe("prepared material and use valence", () => {
     expect(actions.map(frame => frame.predicate.lemma)).toEqual(["dissolve", "warm"]);
     expect(actions[0].args).toContainEqual(expect.objectContaining({ text: "warm water", relation: "in" }));
     expect(actions[1].sourceText).toBe("warm the mixture");
+  });
+});
+
+describe("typed material modifiers", () => {
+  it.each([
+    ["ละลาย 1 เม็ดในน้ำอุ่นก่อนรับประทาน", "น้ำอุ่น", "warm water", true],
+    ["ละลาย 1 เม็ดในนมอุ่นก่อนรับประทาน", "นมอุ่น", "warm milk", false],
+    ["ละลาย 1 เม็ดในนมหรือน้ำอุ่นก่อนรับประทาน", "นมหรือน้ำอุ่น", "milk or warm water", false],
+    ["ละลาย 1 เม็ดในน้ำอุ่นหรือนมอุ่นก่อนรับประทาน", "น้ำอุ่นหรือนมอุ่น", "warm water or warm milk", false],
+    ["Dissolve 1 tablet in warm water or milk before taking", "น้ำอุ่นหรือนม", "warm water or milk", false],
+    ["Dissolve 1 tablet in milk or warm water before taking", "นมหรือน้ำอุ่น", "milk or warm water", false]
+  ] as const)("preserves the modifier and alternative order in %s", (source, th, en, waterOnly) => {
+    const sign = parseClauseSign(source);
+    expect(sign.synsem.valence.instructionActions?.map(frame => frame.predicate.lemma)).toEqual(["dissolve"]);
+    for (const input of savedViews(source)) {
+      const course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0], frame = member.syntax!.instructionGraph!.actions[0];
+      const material = frame.args.find(arg => arg.relation === "in")!;
+      expect(source.slice(material.span!.start, material.span!.end)).toBe(material.text);
+      expect(material.i18n).toMatchObject({ en, th });
+      if (en.includes(" or ")) {
+        expect(material.coding).toBeUndefined();
+        const [first, second] = en.split(" or ");
+        expect(material.components?.map(part => part.text)).toEqual([first, "or", second]);
+      }
+      expect(frame.args.some(arg => arg.role === "activity" && arg.relation === "before")).toBe(true);
+      const row = projectCanonicalCourse(course).fhir[0];
+      expect(row.route).toBeUndefined();
+      expect(row.additionalInstruction?.some(item => item.coding?.some(c => c.code === "417995008")) ?? false)
+        .toBe(waterOnly);
+      for (const [locale, label] of [["en", en], ["th", th]]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.split(label)).toHaveLength(2);
+      }
+    }
+  });
+
+  it("preserves a supplied whole nominal and a separate command", () => {
+    const sign = parseClauseSign("Dissolve 1 tablet in warm water then warm the mixture", {
+      instructionConceptMap: { "warm water": { code: "ww", role: AdviceArgumentRole.Substance, display: "soft water",
+        i18n: { th: "น้ำเฉพาะ" } } }
+    });
+    const actions = sign.synsem.valence.instructionActions!;
+    expect(actions.map(frame => frame.predicate.lemma)).toEqual(["dissolve", "warm"]);
+    expect(actions[0].args.find(arg => arg.relation === "in")).toMatchObject({
+      text: "warm water", conceptId: "ww", i18n: { th: "น้ำเฉพาะ" }
+    });
+    const independent = parseClauseSign("ละลาย 1 เม็ดในน้ำแล้วอุ่นยา");
+    expect(independent.synsem.valence.instructionActions?.map(frame => frame.predicate.lemma)).toEqual(["dissolve", "warm"]);
   });
 });
