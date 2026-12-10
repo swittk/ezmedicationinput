@@ -2193,6 +2193,22 @@ describe("HPSG calendar clock ellipsis", () => {
     }
   });
 
+  it.each([
+    "Take 1 tablet at 08:00 on weekdays and take 2 tablets on weekends.",
+    "Take 1 tablet at 08:00 on Monday and 2 tablets on Tuesday.",
+    "Take 1 tablet at 08:00 on weekdays and half a tablet at bedtime on weekends.",
+    "Take 1 tablet at 08:00 on weekdays, then half a tablet on weekends.",
+    "Take 1 tablet at 08:00 on weekdays and half a tablet as needed on weekends.",
+    "Take 1 tablet at 08:00 on weekdays or half a tablet on weekends.",
+    "Take 1 tablet at 08:00 and 20:00 on weekdays and half a tablet on weekends."
+  ])("keeps the clock local without one shared head, time and complete partition: %s", source => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses).toHaveLength(2);
+    expect(parsed.meta.canonical.clauses[0].schedule?.timeOfDay).toContain("08:00:00");
+    expect(parsed.meta.canonical.clauses[1].schedule?.timeOfDay).toBeUndefined();
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+  });
+
   it("preserves an explicit contrasting clock on the recipient", () => {
     const parsed = parseSig("Take 1 tablet at 08:00 on Monday Wednesday Friday and half a tablet at 20:00 on other days.");
     expect(parsed.meta.canonical.clauses.map(clause => clause.schedule?.timeOfDay))
