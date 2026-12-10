@@ -6,6 +6,7 @@ import { HPSG_TYPE_SYSTEM } from "./type-system";
 interface ConstraintNode {
   id: number; start: number; end: number; active: HpsgActiveConstraint; leaf?: HpsgSign;
   edges: { left: ConstraintNode; right: ConstraintNode }[];
+  omitted?: { score: number; minEvidence: number };
   bound?: { score: number; evidence: number };
 }
 interface LiveValue { sign: HpsgSign; node: ConstraintNode; live: boolean; slot: number }
@@ -136,14 +137,28 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     // closed complete goal. Keep the original partial path directly.
     let canContinue = closedRoots.length
       ? production.prepareContinuation?.(context, native, features) : undefined;
+    // A discarded edge is strictly below its node bound. Only a safe
+    // integer score lattice guarantees a full point of slack all the way
+    // to the root. Caller grammars can assign fractional scores.
+    let unitScoreGap = true;
+    let evidenceInc = Infinity;
     function bound(node: ConstraintNode): { score: number; evidence: number } {
       if (node.bound) return node.bound;
-      if (node.leaf) return node.bound = { score: node.leaf.score, evidence: node.leaf.evidence.length };
+      if (node.leaf) {
+        const score = node.leaf.score;
+        if (!Number.isSafeInteger(score)) unitScoreGap = false;
+        return node.bound = { score, evidence: node.leaf.evidence.length };
+      }
       let score = -Infinity, evidence = Infinity;
       for (const edge of node.edges) {
         const a = bound(edge.left), b = bound(edge.right);
-        const candidate = a.score + b.score + production.ranking!.scoreIncrement;
-        const proofs = a.evidence + b.evidence + production.ranking!.evidenceIncrement;
+        const sum = a.score + b.score, increment = production.ranking!.scoreIncrement;
+        const candidate = sum + increment;
+        if (unitScoreGap && (!Number.isSafeInteger(sum) || !Number.isSafeInteger(increment) ||
+            !Number.isSafeInteger(candidate))) unitScoreGap = false;
+        const stepEvidence = production.ranking!.evidenceIncrement;
+        const proofs = a.evidence + b.evidence + stepEvidence;
+        if (stepEvidence < evidenceInc) evidenceInc = stepEvidence;
         if (candidate > score || candidate === score && proofs < evidence) { score = candidate; evidence = proofs; }
       }
       return node.bound = { score, evidence };
@@ -177,6 +192,29 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     let preferred: Set<ConstraintNode> | undefined;
     let skippedOptimalEdge = false;
     const scoreInc = production.ranking?.scoreIncrement ?? 0;
+    // For non-integral families bound the actual omitted subforest. Every
+    // omitted proof first crosses a locally lower edge, either here or under
+    // an otherwise maximal edge. Preserve the original operand order because
+    // a descendant's strict loss can round to a tie at the root. Evidence is
+    // a separate lower bound over *all* proofs, including rounded ties.
+    function omitted(node: ConstraintNode): { score: number; minEvidence: number } {
+      if (node.omitted) return node.omitted;
+      if (node.leaf) return node.omitted = { score: -Infinity, minEvidence: bound(node).evidence };
+      const top = bound(node).score;
+      let score = -Infinity, minEvidence = Infinity;
+      for (const edge of node.edges) {
+        const a = bound(edge.left), b = bound(edge.right);
+        const l = omitted(edge.left), r = omitted(edge.right);
+        const total = a.score + b.score + scoreInc;
+        if (total < top) score = Math.max(score, total);
+        else {
+          if (l.score !== -Infinity) score = Math.max(score, l.score + b.score + scoreInc);
+          if (r.score !== -Infinity) score = Math.max(score, a.score + r.score + scoreInc);
+        }
+        minEvidence = Math.min(minEvidence, l.minEvidence + r.minEvidence + evidenceInc);
+      }
+      return node.omitted = { score, minEvidence };
+    }
     function collectTierNodes(tierRoots: readonly ConstraintNode[], target: Set<ConstraintNode>, optimalEdgesOnly: boolean): void {
       const pending: ConstraintNode[] = tierRoots.slice();
       while (pending.length) {
@@ -429,13 +467,20 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           const b = bound(node);
           const isDemanded = !wanted || wanted.has(node);
           // Once this demanded domain is exhausted it has no unseen optimal-edge values.
-          // Any skipped non-optimal edge inside wanted has score <= b.score - 1.
+          // Outside the integer proof use the original upper score. A smaller
+          // descendant bound can round up to a tie in an enclosing sum.
           if (isDemanded) {
             if (queue.length && !dominates({ ownedSource: own, features: feat, maximumFeatures, ...b, first }))
               return false;
-            if (skippedOptimalEdge && wanted && !dominates({
-              ownedSource: own, features: feat, maximumFeatures, score: b.score - 1, evidence: 0, first: earliestNative!
-            })) return false;
+            if (skippedOptimalEdge && wanted) {
+              const oldLimit = b.score - 1;
+              const residual = unitScoreGap ? undefined : omitted(node);
+              // Preserve every demand already required by the old bound.
+              const tighter = residual && residual.score > oldLimit ? residual : undefined;
+              if (!dominates({ ownedSource: own, features: feat, maximumFeatures,
+                score: tighter ? tighter.score : oldLimit, evidence: tighter ? tighter.minEvidence : 0,
+                first: earliestNative! })) return false;
+            }
             continue;
           }
           if (!dominates({ ownedSource: own, features: feat, maximumFeatures, ...b, first: earliestNative! })) return false;
