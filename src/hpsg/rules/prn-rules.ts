@@ -38,6 +38,9 @@ import {
 import {
   ACTION_DIRECTIVE_PREFIXES,
   AS_NEEDED_LEAD_PHRASES,
+  CLOCK_LEAD_TOKENS,
+  MEAL_RELATION_BY_TOKEN,
+  EVENT_PREPOSITIONS,
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
   INSTRUCTION_START_WORDS,
@@ -83,7 +86,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
-import { isScheduleLead, followingCourseDurationHeaderAt } from "./timing-rules";
+import { isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
 
@@ -272,6 +275,17 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
   return false;
 }
 
+/** A timed adjunct need not be preceded by an indication. Its complete
+ * temporal complement keeps the governor with the Event or Clock. */
+function prnTimeAt(context: HpsgClauseContext, cursor: number, lower: string, hasReason: boolean): boolean {
+  if ((hasReason || CLOCK_LEAD_TOKENS.has(lower) || MEAL_RELATION_BY_TOKEN.has(lower) ||
+      context.tokens[cursor].kind === LexKind.Number) && isScheduleLead(context, cursor)) return true;
+  if (EVENT_TIMING_TOKENS[lower] && (cursor + 1 >= context.limit ||
+      isPunctuation(normalizeTokenLower(context.tokens[cursor + 1])))) return true;
+  return EVENT_PREPOSITIONS.has(lower) && eventTimingPhraseRule().match(context, cursor)
+    .some(sign => sign.synsem.head.schedule?.when?.length && sign.synsem.head.schedule.attachmentClass !== "procedure");
+}
+
 /** The ordinary reason boundary is shared with bounded selected-extent lookup. */
 function endsPrnReasonAt(
   context: HpsgClauseContext, cursor: number, hasReason: boolean
@@ -317,15 +331,15 @@ function endsPrnReasonAt(
       !canContinuePrnReasonAfterSeparator(context, cursor)) return true;
   return !PRN_REASON_COORDINATORS.has(lower) &&
     (startsMaximumCountLead(context, cursor) || prnReasonBoundary(lower, context) ||
-      startsDoseComplement(context, cursor) || hasReason && isScheduleLead(context, cursor)) &&
+      startsDoseComplement(context, cursor) ||
+      prnTimeAt(context, cursor, lower, hasReason)) &&
     !isKnownPrnReasonText(context, lower);
 }
 
-/** Only a complete registered/selected indication can own this otherwise
- * available administration-site complement. A selected symptom head alone
- * does not choose its attachment. */
+/** A configured indication can own a complete site or time expression.
+ * A selected symptom head alone does not choose its attachment. */
 function selectedPrnReasonEnd(
-  context: HpsgClauseContext, reasonTokens: Token[], start: number
+  context: HpsgClauseContext, reasonTokens: Token[], start: number, temporal = false
 ): number | undefined {
   const options = context.options;
   const selections = options?.prnReasonSelections;
@@ -335,8 +349,10 @@ function selectedPrnReasonEnd(
   const parts = reasonTokens.slice();
   for (let cursor = start; cursor < context.limit; cursor++) {
     const token = context.tokens[cursor];
-    if (!token || context.state.consumed.has(token.index) ||
-        endsPrnReasonAt(context, cursor, true)) break;
+    if (!token || context.state.consumed.has(token.index)) break;
+    if (temporal ? isPunctuation(normalizeTokenLower(token)) ||
+        startsMedicationGuard(context, cursor) || startsDoseComplement(context, cursor)
+        : endsPrnReasonAt(context, cursor, true)) break;
     parts.push(token);
     const text = joinTokenText(parts);
     if (isKnownPrnReasonText(context, text)) return cursor + 1;
@@ -983,6 +999,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         continue;
       }
       if (PRN_REASON_LEAD_INS.has(lower)) {
+        if (prnBoundAt(context, cursor, lower)) break;
         // A consumed conditional marker owns the same predicate as a standalone lead.
         hasConditionalReasonLead = hasConditionalReasonLead || PRN_STANDALONE_REASON_LEADS.has(lower);
         tokens.push(leadIn);
@@ -1000,7 +1017,15 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
       }
-      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) break;
+      if (cursor >= selectedReasonEnd && endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) {
+        // A complete configured reason can contain a time-like word.
+        // Only an exact nominal selection can override this boundary.
+        const lead = normalizeTokenLower(candidate);
+        if (!EVENT_TIMING_TOKENS[lead] && !CLOCK_LEAD_TOKENS.has(lead) &&
+            !MEAL_RELATION_BY_TOKEN.has(lead) && !EVENT_PREPOSITIONS.has(lead)) break;
+        selectedReasonEnd = selectedPrnReasonEnd(context, reasonTokens, cursor, true) ?? -1;
+        if (selectedReasonEnd <= cursor) break;
+      }
       // A registered indication ends at another marked action condition.
       // Exact provider wording spanning that marker has precedence.
       if (reasonTokens.length &&
