@@ -72,7 +72,8 @@ import {
   INSTRUCTION_QUANTITY_UNIT_LABELS,
   MEAL_TIMING_BY_RELATION
 } from "./hpsg/lexical-classes";
-import { isAuthoredMeasuredTime, isFirstAdministrationReference, resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, isFirstAdministrationReference, resolveMedicationInstructionConcept,
+  getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -1936,6 +1937,21 @@ function realizeAction(
       : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
   let theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
     ? themeArg === objectArg ? objectText : argumentText(themeArg) : undefined;
+  // A trailing Amount can also be part of the selected Object. Align
+  // that exact occurrence with the current frame before shortening the
+  // displayed noun. An earlier matching concentration remains independent.
+  if (realizerKey === "object-time" && amount && amountArgument?.span && amountArgument.text &&
+      themeArg?.role === AdviceArgumentRole.Object && !themeArg.relation && theme && theme === themeArg.text) {
+    const offset = theme.length - amountArgument.text.length;
+    const start = amountArgument.span.start - frame.span.start - offset;
+    if (offset >= 0 && theme.toLowerCase().indexOf(amountArgument.text.toLowerCase()) === offset &&
+        amountArgument.span.end - amountArgument.span.start === amountArgument.text.length &&
+        (!themeArg.span || themeArg.span.start === frame.span.start + start && themeArg.span.end === amountArgument.span.end) &&
+        start >= 0 && frame.sourceText.startsWith(theme, start)) {
+      const nominal = argumentWithoutSourceAmount(themeArg, amountArgument);
+      if (nominal !== themeArg) theme = nominal ? argumentText(nominal) : undefined;
+    }
+  }
   if (realizerKey === "site-relation" && amount && amountArgument && themeArg && theme) {
     // A measured Theme already realizes its quantity. The selected source
     // occurrence proves when that quantity also supplies the standalone Amount.
@@ -2671,8 +2687,10 @@ export function instructionConditionRetainsAuthoredQualifier(
       span.end - span.start !== relation.text.length || body.end !== span.end || body.start <= span.start ||
       !selectedConditionCoversBody(condition, relation.text.slice(body.start - span.start), sourceLocale);
   }
+  // With no predicate or timing ranges, only the complete selected
+  // condition body can discharge the source wording of this relation.
   if (!("operator" in condition) && (!relation.conditionTiming ||
-      condition.measurement && !relation.conditionTiming.span)) {
+      (condition.measurement || !condition.span) && !relation.conditionTiming.span)) {
     const body = conditionRelationBody(relation.text, relation.kind);
     return Boolean(body && !selectedConditionCoversBody(condition, body, sourceLocale));
   }
@@ -2686,7 +2704,36 @@ function instructionConditionHasMeasurement(condition: CanonicalInstructionCondi
   return false;
 }
 
+/** The measured condition and its audit select the same complete Activity.
+ * A registered head cannot translate an extra authored qualification. */
+export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: string) {
+  if (timing.role !== AdviceArgumentRole.Activity || timing.authoredPhrase || !timing.quantity ||
+      timing.quantity.value === undefined && timing.quantity.range?.low === undefined &&
+        timing.quantity.range?.high === undefined ||
+      !getQuantityDurationUnit(timing.quantity) ||
+      (timing.relation !== AdviceRelation.Before && timing.relation !== AdviceRelation.After)) return undefined;
+  const selected = localizedValue(timing.i18n, locale) ??
+    (timing.normalized ? localizedTimeArgument(timing.normalized, locale) : undefined);
+  if (selected !== undefined) return { text: selected, retained: false };
+  const source = timing.text || translatedArgumentConcept(timing, locale);
+  const activity = instructionConceptDefinitionForWording(source, timing.coding);
+  if (activity?.role === AdviceArgumentRole.Activity) {
+    const label = localizedValue(activity.i18n, locale) ??
+      (baseLanguageTag(locale) === "en" ? activity.display : undefined);
+    if (label !== undefined) return { text: label, retained: false };
+  }
+  return { text: source, retained: Boolean(source) };
+}
+
 function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {
+  const anchor = measuredConditionActivityAnchor(timing, locale);
+  if (anchor && timing.quantity && timing.relation) {
+    return joinLocalizedTokens(locale, [
+      translatedQuantity(timing.quantity, locale),
+      localizeAdviceRelation(timing.relation, locale, "temporal") ?? timing.relation,
+      anchor.text
+    ]);
+  }
   return realizeTimeArgument({ locale, selectedTime: timing,
     timeRelation: timing.relation, time: translatedArgument(timing, locale) });
 }
@@ -2767,12 +2814,12 @@ function localizeConditionRelationText(
   // daughter adds to that wording rather than replacing it with a partial leaf.
   const timing = relation.conditionTiming;
   const wordingLocale = selectedInlineBody === undefined ? sourceLocale : targetLocale;
-  const separateTiming = timing && !guardIncludesTiming(relation, text, wordingLocale)
-    ? realizeConditionTiming(timing, targetLocale) : undefined;
+  const separate = timing && !guardIncludesTiming(relation, text, wordingLocale) ? timing : undefined;
   // A retained qualifier still needs every independent guard daughter.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
       (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale)) ||
       instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))) {
+    const separateTiming = separate ? realizeConditionTiming(separate, targetLocale) : undefined;
     const retained = separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
     if (selectedInlineBody !== undefined || !relation.condition) return retained;
     const measured = missingGuardMeasurement(relation,
@@ -2787,10 +2834,8 @@ function localizeConditionRelationText(
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale, undefined,
     sourceLanguage === targetLanguage);
   if (predicate) {
-    const body = separateTiming ? joinLocalizedTokens(targetLocale, [predicate, separateTiming])
-      : timing ? joinLocalizedTokens(targetLocale, [predicate,
-        timing.relation && localizeAdviceRelation(timing.relation, targetLocale),
-        translatedArgument(timing, targetLocale)]) : predicate;
+    const body = timing && !conditionWordingCoversTime(predicate, timing, targetLocale)
+      ? joinLocalizedTokens(targetLocale, [predicate, realizeConditionTiming(timing, targetLocale)]) : predicate;
     const lead = relation.restrictive && relation.kind === AdviceRelation.If
       ? resolveCourseLanguage(targetLocale).onlyIf : localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
     return targetAdapter.joinConditionLead(lead, body);
@@ -2816,6 +2861,7 @@ function localizeConditionRelationText(
         concept?.display ?? action?.display;
     }
   }
+  const separateTiming = separate ? realizeConditionTiming(separate, targetLocale) : undefined;
   if (body) {
     const lead = localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
     return targetAdapter.joinConditionLead(lead,
@@ -2993,7 +3039,7 @@ function directTimedGuard(wording: string, relation: SelectedInstructionConditio
         break;
       }
     }
-    return { suffix: tail.slice(0, limit).trim(), terminal: !opaqueTextIsMeaningful(tail.slice(limit)) };
+    return { guard, suffix: tail.slice(0, limit).trim(), terminal: !opaqueTextIsMeaningful(tail.slice(limit)) };
   }
   const retained = relation.text && locate(trimSemanticText(relation.text));
   if (retained) return retained;
@@ -3013,13 +3059,14 @@ function coveredConditionSupplement(
 ): string | undefined {
   const timing = relation.conditionTiming;
   const covered = timing && guardIncludesTiming(relation, wording, wordingLocale);
-  const time = timing && (!covered || direct && !direct.terminal)
+  let time = timing && (!covered || direct && !direct.terminal)
     ? realizeConditionTiming(timing, locale) : undefined;
   // The translated clause can cover the exact selected Time even when the
   // action preceding it changed. A later instruction cannot cover it.
-  if (time && direct?.suffix && direct.suffix.toLowerCase() === time.trim().toLowerCase()) return undefined;
+  if (time && direct?.suffix && direct.suffix.toLowerCase() === time.trim().toLowerCase()) time = undefined;
+  const guardWording = direct?.guard ?? wording;
   const measured = missingGuardMeasurement(relation,
-    wording && conditionRelationBody(wording, relation.kind), wordingLocale, locale);
+    guardWording && conditionRelationBody(guardWording, relation.kind), wordingLocale, locale);
   if (time && !(direct?.terminal ?? terminal)) {
     const guard = measured && !relation.restrictive
       ? getInstructionActionLocaleAdapter(locale).joinConditionLead(
@@ -4276,7 +4323,7 @@ function realizeInstructionGraphInternal(
           const guard = node.text.startsWith(before) && node.text.endsWith(after)
             ? node.text.slice(before.length, node.text.length - after.length) : undefined;
           const terminal = span.end === node.end && span.start > target.span.start;
-          const selected = terminal && relation.conditionTiming && !measured
+          const selected = terminal && relation.conditionTiming
             ? directTimedGuard(node.text, relation, locale) : undefined;
           const supplement = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
             guard, terminal, selected);

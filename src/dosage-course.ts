@@ -1,5 +1,6 @@
 import type { CanonicalChoice, CanonicalTrackCycle } from "./canonical/course";
-import { buildConditionExtension, parseConditionExtension, hasCodingMetadata, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { buildConditionExtension, parseConditionExtension, isModeledConditionExtension, hasCodingMetadata,
+  MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { appendClinicalConditionText, resolveCourseLanguage } from "./i18n";
 import { inferMedicationLocale } from "./locale-detection";
 import {courseFromR5} from "./adapters/r5-course";
@@ -2768,9 +2769,7 @@ export function isModeledR6ConditionLogic(extension: FhirR6Extension): boolean {
         if (!modeled(child)) return false;
       } else if (field.instructionCondition) {
         // Keep any companion metadata outside the modeled condition opaque.
-        const condition = parseConditionExtension(child as FhirExtension);
-        if (!condition || !equalStructuredValues(child, { ...buildConditionExtension(condition), url: child.url }))
-          return false;
+        if (!isModeledConditionExtension(child as FhirExtension)) return false;
       } else if (!field.value || child[field.value] === undefined ||
           Object.keys(child).some(key => key !== "url" && key !== field.value) ||
           field.value === "valueCoding" && hasCodingMetadata(child.valueCoding)) return false;

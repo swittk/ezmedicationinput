@@ -1,6 +1,6 @@
 import { nativeCallbackFieldsMatch } from "./native-callbacks";
 import { EVERY_INTERVAL_TOKENS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
-  eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+  eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { selectedActionSiteRelation } from "./hpsg/action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
@@ -592,14 +592,14 @@ export function conditionWordingCoversTime(
   return false;
 }
 
-/** A weekday can qualify either a meal or a clock without supplying
- * the selected Time's measured displacement. */
-function suppliedWeekdayQualifier(
+/** A complete cadence can qualify the anchor without expressing its displacement. */
+function suppliedCadenceQualifier(
   { tokens, limit }: ReturnType<typeof suppliedTimeContext>, start: number
 ): boolean {
   if (start + 1 >= limit || !EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(tokens[start]))) return false;
-  // The entire supplied suffix must be a weekday list. Keep its own wording
-  // and conjunction, without attributing the Time's offset to the weekdays.
+  if (start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]))) return true;
+  if (start + 2 < limit && clinicalDurationAt({ tokens, limit }, start + 1, true)?.end === limit) return true;
+  // Otherwise require the entire registered weekday list.
   let cursor = start + 1;
   while (cursor < limit) {
     if (!WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[cursor++]))) return false;
@@ -636,7 +636,7 @@ function suppliedTimeAnchor(
     // anchor. Other supplied wording can already express the complete Time.
     const qualifierStart = tokens[end]?.lower === "," ? end + 1 : end;
     const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
-    if (quantity && suppliedWeekdayQualifier(context, qualifierStart)) return anchorLabel;
+    if (quantity && suppliedCadenceQualifier(context, qualifierStart)) return anchorLabel;
     return qualifierStart + 1 < limit &&
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
       ? anchorLabel : undefined;
@@ -662,7 +662,7 @@ function suppliedTimeAnchor(
     const qualifierStart = tokens[clockEnd]?.lower === "," ? clockEnd + 1 : clockEnd;
     const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
     if (!quantity || qualifierStart + 1 >= limit ||
-        !suppliedWeekdayQualifier(context, qualifierStart) &&
+        !suppliedCadenceQualifier(context, qualifierStart) &&
         !relationHasSemanticClass(qualifier, "locative") && !relationHasSemanticClass(qualifier, "accompaniment"))
       return undefined;
     // A later displacement retains complete authored Time wording. This reader
