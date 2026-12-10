@@ -2059,17 +2059,24 @@ function terminalMannerArgument(
 
 function siteWithTerminalAdjuncts(
   parts: Lexeme[], start: number, endExclusive: number, input: string,
-  offset: number, options?: ParseOptions
+  offset: number, options?: ParseOptions, locativeRole?: AdviceArgumentRole.Site
 ): AdviceArgument[] | undefined {
   ({ start, endExclusive } = semanticArgumentBounds(parts, start, endExclusive));
-  const siteEndingAt = (end: number): AdviceArgument | undefined => {
+  const siteEndingAt = (end: number, role?: AdviceArgumentRole.Site): AdviceArgument | undefined => {
     const site = argumentFromParts(parts, start, end, input, undefined, options);
+    // An uncoded qualifier can modify a declared Site noun. Preserve the
+    // full nominal without assigning its head's concept to the whole.
+    if (role && site && unresolvedObjectArgument(site) && start + 1 < end) {
+      const head = resolveMedicationInstructionConcept(key(parts[end - 1]), options);
+      if (head?.role === AdviceArgumentRole.Site && head.administrationSiteReference)
+        return { ...site, role, span: rangeFor(parts, start, end, offset) };
+    }
     return site?.role === AdviceArgumentRole.Site
       ? { ...site, span: rangeFor(parts, start, end, offset) } : undefined;
   };
   const manner = terminalMannerArgument(parts, start, endExclusive, input, offset, options);
   if (manner && manner.start > start) {
-    const site = siteEndingAt(manner.start);
+    const site = siteEndingAt(manner.start, locativeRole);
     if (site) return [site, manner.argument];
   }
   for (let index = start + 1; index < endExclusive; index += 1) {
@@ -2335,7 +2342,8 @@ function appendDefaultRelationArguments(
   if (complement && relationHasSemanticClass(relation, "locative") &&
       (unresolvedObjectArgument(complement) || fallbackRole === AdviceArgumentRole.Site &&
         complement.role === AdviceArgumentRole.Site && !hasAdviceArgumentFacts(complement))) {
-    const selected = siteWithTerminalAdjuncts(parts, relIndex + 1, relationTargetEnd, input, offset, options);
+    const selected = siteWithTerminalAdjuncts(parts, relIndex + 1, relationTargetEnd, input, offset, options,
+      fallbackRole === AdviceArgumentRole.Site ? fallbackRole : undefined);
     if (selected) {
       // The locative selected the Site daughter; its trailing Time/Manner
       // daughters cannot take ownership of that same governor.

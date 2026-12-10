@@ -812,6 +812,16 @@ function matchAnchoredSite(
         (isPunctuation(candidateLower) || !siteModifierCanBridgeBoundary) &&
         !(selectedModifier && candidateLower === ",")
       ) {
+        // A configured complete Site may end in a word that otherwise
+        // starts a style daughter. Only an exact nominal owns this span.
+        if (context.options?.siteCodeMap && displayTokens.length && SITE_TRAILING_INSTRUCTION_WORDS.has(candidateLower)) {
+          const whole = context.state.input.slice(displayTokens[0].sourceStart, candidate.sourceEnd);
+          if (lookupBodySiteDefinition(context.options.siteCodeMap, normalizeBodySiteKey(whole))) {
+            phraseTokens.push(candidate);
+            displayTokens.push(candidate);
+            continue;
+          }
+        }
         const next = context.tokens[cursor + 1];
         const nextLower = next && !context.state.consumed.has(next.index)
           ? normalizeTokenLower(next)
