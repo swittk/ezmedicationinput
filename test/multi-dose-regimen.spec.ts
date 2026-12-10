@@ -2686,6 +2686,7 @@ describe("round 53: saved graph and calendar realization ownership", () => {
       const call = parseInstructionActions("Call clinic")[0];
       const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
         primaryAdministrationSpan: take.span,
+        primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 0 } },
         actions: [take, { ...call, span: { start: callStart, end: callStart + 11 } }],
         relations: [
           { kind: AdviceRelation.If, toActionIndex: 0, text: "if SBP > 160",
@@ -2693,6 +2694,7 @@ describe("round 53: saved graph and calendar realization ownership", () => {
           { kind: AdviceRelation.If, toActionIndex: 1, text: "if dizzy",
             span: { start: source.indexOf("if dizzy"), end: source.length } }
         ] };
+      expect(take.args[0]).toMatchObject({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" } });
       const row = rowForGraph(graph);
       const base = persist(parseSig("Take 1 tablet daily if SBP > 160").fhirNext.step![0].component[0]);
       const condition = mode === "current-threshold" ? [{ ...base.condition![0],
@@ -2706,6 +2708,7 @@ describe("round 53: saved graph and calendar realization ownership", () => {
         for (const locale of ["en", "th"]) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(text.match(new RegExp(mode === "current-threshold" ? "140" : "160", "gu"))).toHaveLength(1);
+          expect(text.match(/1 tablet|1 เม็ด/gu)).toHaveLength(1);
           if (mode === "current-threshold") expect(text).not.toContain("160");
           expect(text).toContain(locale === "en" ? "if dizzy" : "ถ้าเวียนศีรษะ");
           expect(text).toContain(locale === "en" ? "Call clinic" : "ติดต่อคลินิก");
@@ -2717,7 +2720,9 @@ describe("round 53: saved graph and calendar realization ownership", () => {
         }
         const exported = toFhirR5Dosages(input);
         expect(exported[0].extension).toContainEqual(annotation);
-        expect(parseInstructionGraphExtension(exported[0].extension)?.relations)
+        const decoded = parseInstructionGraphExtension(exported[0].extension)!;
+        expect(decoded.primaryOwnership).toEqual(graph.primaryOwnership);
+        expect(decoded.relations)
           .toEqual(graph.relations!.map(relation => ({
             ...relation,
             sourceKindCoding: { system: "http://snomed.info/sct", code: "421803000",
@@ -3620,8 +3625,12 @@ describe("round60 typed meaning and interchange ownership", () => {
   it.each(["en", "th"])("renders a graph-owned bedtime once beside its daily cadence: %s", locale => {
     const frame = fresh(parseInstructionActions("Swallow 1 tablet before bedtime")[0]);
     frame.sourceText = "";
+    const argumentIndex = frame.args.findIndex(arg => arg.role === AdviceArgumentRole.Amount);
+    expect(frame.args[argumentIndex]).toMatchObject({ quantity: { value: 1, unit: "tab" } });
+    const primaryOwnership = { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex } };
     const marker = buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en",
-      primaryAdministrationSpan: frame.span, actions: [frame] })!;
+      primaryAdministrationSpan: frame.span, primaryOwnership, actions: [frame] })!;
+    expect(parseInstructionGraphExtension([marker])?.primaryOwnership).toEqual(primaryOwnership);
     const wire: FhirR6DosageInstruction = { step: [{ component: [{
       doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
       timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming["Before Sleep"]] } },
@@ -3629,6 +3638,7 @@ describe("round60 typed meaning and interchange ownership", () => {
     }] }] };
     const text = formatSig(wire, "long", { locale, realizationMode: "roundtrip" });
     expect(text.match(locale === "en" ? /before sleep|bedtime/gu : /ก่อนนอน/gu)).toHaveLength(1);
+    expect(text.match(/1 tablet|1 เม็ด/gu)).toHaveLength(1);
     expect(text).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
     const control = fresh(wire); delete control.step![0].component[0].extension;
     expect(formatSig(control, "long", { locale, realizationMode: "roundtrip" }))
