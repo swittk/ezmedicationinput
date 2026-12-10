@@ -3144,17 +3144,26 @@ describe("adversarial independent graph quantity and dose-owner edits", () => {
     ["Swish 10 mL for 5 minutes",
       11, "mL", ["5 minutes"], ["10 mL"]],
     ["Take 1 tablet, then drink 5 mL",
-      3, "mL", ["drink 5 mL"], ["1 tablet"]],
+      3, "mL", ["drink 5 mL"], ["1 tablet"], 0],
     ["Take 1 tablet, then take 2 tablets",
-      3, "tab", ["take 2 tablets"], ["Take 1 tablet"]]
+      3, "tab", ["take 2 tablets"], ["Take 1 tablet"], 0]
   ] as const)("preserves separately quantified arguments after editing the primary amount: %s",
-    (source, amount, unit, retained, removed) => {
+    (source, amount, unit, retained, removed, callerPrimary?: 0) => {
       const parsed = parsePublicSig(source);
       const clause = { ...parsed.meta.canonical.clauses[0] };
-      const graph = clause.instructionGraph?.actions.length
+      const graph: CanonicalInstructionGraph = clause.instructionGraph?.actions.length
         ? clause.instructionGraph
         : { sourceText: source, sourceLocale: "en",
           actions: parseInstructionActions(source) };
+      // Only the two caller-assembled graphs designate the first Take as the edited dose.
+      if (callerPrimary !== undefined) {
+        expect(clause.dose).toMatchObject({ value: 1, unit: "tab" });
+        const first = graph.actions[callerPrimary];
+        expect(first.predicate.lemma).toBe("take");
+        const binding = manualPrimaryAmount(first, callerPrimary);
+        if (graph !== clause.instructionGraph) graph.primaryOwnership = binding;
+        expect(graph.primaryOwnership).toMatchObject(binding);
+      }
       const saved = JSON.stringify(graph);
       clause.dose = { value: amount, unit };
       const editedPublic = source.startsWith("Dissolve") ? JSON.parse(JSON.stringify(parsed.fhirNext)) : undefined;
@@ -3345,8 +3354,12 @@ describe("review 17: original action ownership and source quantity mirrors", () 
 
   it("retains the original dose action when both method and unit are edited on a spanless graph", () => {
     const source = "Take 1 tablet, then drink 100 mL water";
+    const actions = parseInstructionActions(source);
     const graph = { sourceText: source, sourceLocale: "en",
-      actions: parseInstructionActions(source) };
+      actions, primaryOwnership: manualPrimaryAmount(actions[0], 0) };
+    expect(actions[0].predicate.lemma).toBe("take");
+    expect(actions[0].args[graph.primaryOwnership.dose.argumentIndex].quantity)
+      .toMatchObject({ value: 1, unit: "tab" });
     expect(graph.actions).toHaveLength(2);
     const saved = JSON.stringify(graph);
     const clause = { ...parsePublicSig("Take 1 tablet").meta.canonical.clauses[0] };
@@ -3456,8 +3469,12 @@ describe("review 20: edited canonical administration cannot steal an independent
 
   it("still omits the true original canonical primary, not an unrelated later dose", () => {
     const original = "Take 1 tablet, then drink 5 mL";
+    const actions = parseInstructionActions(original);
     const graph = { sourceText: original, sourceLocale: "en",
-      actions: parseInstructionActions(original) };
+      actions, primaryOwnership: manualPrimaryAmount(actions[0], 0) };
+    expect(actions[0].predicate.lemma).toBe("take");
+    expect(actions[0].args[graph.primaryOwnership.dose.argumentIndex].quantity)
+      .toMatchObject({ value: 1, unit: "tab" });
     const clause = parsePublicSig("Take 1 tablet").meta.canonical.clauses[0];
     const text = realizeInstructionGraph(graph, "en", {
       omitCanonicalAdministration: clause, preferSourceText: true
@@ -3465,11 +3482,12 @@ describe("review 20: edited canonical administration cannot steal an independent
     expect(text).not.toContain("Take 1 tablet");
     expect(text).toContain("drink 5 mL");
 
-    // An explicit source primary span can identify that the Drink action
+    // The caller retargets both owners to identify that the Drink action
     // really was the canonical administration. In that case, only THAT
     // source-backed action is eligible for omission.
     const targeted = {
-      ...graph, primaryAdministrationSpan: { ...graph.actions[1].span }
+      ...graph, primaryOwnership: manualPrimaryAmount(actions[1], 1),
+      primaryAdministrationSpan: { ...graph.actions[1].span }
     };
     const drink = parsePublicSig("Drink 5 mL").meta.canonical.clauses[0];
     const realized = realizeInstructionGraph(targeted, "en", {
@@ -3478,6 +3496,16 @@ describe("review 20: edited canonical administration cannot steal an independent
     expect(realized).toContain("Take 1 tablet");
     expect(realized).not.toContain("drink 5 mL");
     expect(JSON.stringify(graph)).toContain("drink 5 mL");
+    // A separate graph has no link to this Drink clause, even with the same span and amount.
+    const independent = { sourceText: original, sourceLocale: "en", actions,
+      primaryAdministrationSpan: targeted.primaryAdministrationSpan };
+    const saved = JSON.stringify(independent);
+    const retained = realizeInstructionGraph(independent, "en", {
+      omitCanonicalAdministration: drink, preferSourceText: true
+    })!;
+    expect(retained).toContain("Take 1 tablet");
+    expect(retained).toContain("drink 5 mL");
+    expect(JSON.stringify(independent)).toBe(saved);
   });
 });
 
@@ -3516,6 +3544,15 @@ describe("November 16 explicit primary action owner", () => {
 });
 
 
+// The sender distinguishes the consuming action from the measured preparation.
+function manualDissolveAndDrink(actions: AdviceFrame[], drink: AdviceFrame) {
+  expect(actions[0].predicate.lemma).toBe("dissolve");
+  expect(actions[1]).toBe(drink);
+  const dose = manualPrimaryAmount(actions[0], 0).dose;
+  expect(actions[0].args[dose.argumentIndex].quantity).toMatchObject({ value: 2, unit: "tab" });
+  return { administrationActionIndex: 1, dose: { ...dose, preparation: "amount" as const } };
+}
+
 describe("November 16 rich amountless primary remains dose-editable", () => {
   it("retains an edited canonical dose beside an amountless rich Drink action in EN/TH", () => {
     const source = "Dissolve 2 tablets in water, then drink slowly";
@@ -3523,11 +3560,13 @@ describe("November 16 rich amountless primary remains dose-editable", () => {
     const drink = actions.find(action => action.predicate.lemma === "drink")!;
     drink.args = [{ role: AdviceArgumentRole.Manner, text: "slowly", normalized: "slowly" }];
     const graph = { sourceText: source, sourceLocale: "en", actions,
+      primaryOwnership: manualDissolveAndDrink(actions, drink),
       primaryAdministrationSpan: { ...drink.span } };
     const clause = { ...parsePublicSig("Drink 2 tablets").meta.canonical.clauses[0] };
     clause.dose = { value: 3, unit: "tab" };
     clause.instructionGraph = graph;
     expect(instructionGraphRichPrimaryAction(clause)).toBeDefined();
+    expect(instructionGraphRichPrimaryAction(clause)).toBe(drink);
     const original = JSON.stringify(graph);
     for (const locale of ["en", "th"] as const) {
       const text = formatCanonicalClause(clause, "long", resolveSigLocalization(locale));
@@ -4036,7 +4075,8 @@ describe("round31 edited action ownership", () => {
     const source = "Dissolve 2 tablets in water at 08:00 then drink at 09:00";
     const actions = parseInstructionActions(source);
     const drink = actions.find(action => action.predicate.lemma === "drink")!;
-    const graph = { sourceText: source, sourceLocale: "en", actions, primaryAdministrationSpan: drink.span };
+    const graph = { sourceText: source, sourceLocale: "en", actions,
+      primaryOwnership: manualDissolveAndDrink(actions, drink), primaryAdministrationSpan: drink.span };
     const initial: FhirDosage = {
       text: source, method: { text: "Drink" }, doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }],
       timing: { repeat: { timeOfDay: ["09:00:00"] } },
@@ -4047,6 +4087,8 @@ describe("round31 edited action ownership", () => {
     row.timing.repeat.timeOfDay = ["10:00:00"];
     const before = JSON.stringify(row), r6 = toDosageDetails([row]);
     for (const input of [row, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+        .toEqual(graph.primaryOwnership);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain("Dissolve 2 tablets");
