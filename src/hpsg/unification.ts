@@ -682,27 +682,43 @@ function composeMaterialReferenceInstructions(
     }
     frames.sort((a, b) => a.span.start - b.span.start);
     const candidate: HpsgInstructionFeature = { text: definition.text, frames };
-    const covered = rows?.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum &&
+    if (!rows?.length) continue;
+    const covered = rows.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum &&
       instructionRefines(candidate, row));
-    const codedSupport = codingFrames !== actions ? rows?.filter(row => row.coding && row.frames?.length &&
-      row.frames.every(frame => {
+    // A narrower registered warning may already have consumed the final
+    // uncoded row. Only a new joint over exact, strictly smaller components
+    // can add a summary without replacing any of the constituent rows.
+    const fullyCoded = !covered.length;
+    if (fullyCoded && (!joined || codingFrames === actions || frames.length !== witness.length ||
+        rows.some(row => sameCoding(row.coding, definition.coding) &&
+          frames.every(frame => rowSupports(row, frame))))) continue;
+    const codedSupport = codingFrames !== actions ? rows.filter(row => {
+      if (!row.coding || !row.frames?.length || fullyCoded && row.frames.length >= frames.length) return false;
+      const components: AdviceFrame[] = [];
+      for (const frame of row.frames) {
         const current = selectedOccurrences.current(frame);
-        return current !== undefined && frames.indexOf(current) >= 0;
-      }) &&
+        if (!current || frames.indexOf(current) < 0) return false;
+        components.push(codingFrames[selected.indexOf(current)]);
+      }
       // The component's registered exclusion belongs to that selected row,
       // not to the other complete instructions now joining it.
-      composedCodedAdviceActions(row.frames.map(frame =>
-        codingFrames[selected.indexOf(selectedOccurrences.current(frame)!)]),
-        row.coding, locale).length > 0) : undefined;
-    if (!covered?.length || covered.length + (codedSupport?.length ?? 0) < 2 ||
+      const matched = composedCodedAdviceActions(components, row.coding, locale);
+      return fullyCoded ? matched.length === components.length : matched.length > 0;
+    }) : undefined;
+    if (covered.length + (codedSupport?.length ?? 0) < 2 ||
         !frames.every(frame => covered.some(row => rowSupports(row, frame)) ||
           codedSupport?.some(row => rowSupports(row, frame)))) continue;
     if (codingFrames !== actions) {
       candidate.coding = { ...definition.coding, i18n: definition.i18n };
       if (definition.i18n) candidate.i18n = definition.i18n;
     }
-    candidate.attachment = covered.some(row => row.attachment === "independent") ? "independent" : "administration";
-    for (const row of covered) candidate.evidence = appendUniqueStructured(candidate.evidence, row.evidence);
+    const support = fullyCoded ? codedSupport! : covered;
+    candidate.attachment = support.some(row => row.attachment === "independent") ? "independent" : "administration";
+    for (const row of support) candidate.evidence = appendUniqueStructured(candidate.evidence, row.evidence);
+    if (fullyCoded) {
+      rows = [...rows, candidate];
+      continue;
+    }
     const replacements: HpsgInstructionFeature[] = [];
     if (frames.length > witness.length) {
       // As in lexical partial-code composition, the registered witness owns
@@ -721,7 +737,7 @@ function composeMaterialReferenceInstructions(
       }
     } else replacements.push(candidate);
     let emitted = false;
-    rows = rows!.reduce<HpsgInstructionFeature[]>((result, row) => {
+    rows = rows.reduce<HpsgInstructionFeature[]>((result, row) => {
       if (covered.indexOf(row) < 0) result.push(row);
       else if (!emitted) { result.push(...replacements); emitted = true; }
       return result;

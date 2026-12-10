@@ -9,6 +9,7 @@ import {
   composedCodedAdviceActions,
   partitionSelectedAdviceInstruction,
   adviceTemplateRepresentedActions,
+  selectedWarningWording,
   findAdditionalInstructionDefinitionByCoding,
   buildAdditionalInstructionFramesFromCoding,
   matchComposedAdviceCodings,
@@ -3842,6 +3843,14 @@ function realizeInstructionGraphInternal(
       // expressed. The existing locale provider owns that wording decision.
       if (!direct && (!coveredConditions || !usesAuthoredActionSource(frame, actionLocale)) ||
           direct && (binding && stockAdviceRepresentsAction(binding, actionIndex, locale) ||
+          // A complete prohibition can use its registered avoidance label
+          // without becoming an affirmative Action. Count only this emitted
+          // singleton as represented when checking an overlapping summary.
+          !registeredAdviceWording && !uncoveredExternalRelation &&
+          binding?.stockWording && binding.codingProved && binding.instruction.coding &&
+          binding.stockFrames?.length === 1 && binding.stockFrames[0] === graph.actions[actionIndex] &&
+          frame.polarity === AdvicePolarity.Negate &&
+          selectedWarningWording(binding.stockFrames[0], binding.instruction.coding) === "avoidance" ||
           binding && !binding.instruction.coding?.code && binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)) ||
           targetLanguage === sourceLanguage && binding?.range &&
           binding.range.start <= frame.span.start && frame.span.end <= binding.range.end &&
