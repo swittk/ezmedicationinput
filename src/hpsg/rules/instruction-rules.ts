@@ -17,7 +17,7 @@ import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../ev
 import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { selectAdditionalInstructionFromFrames, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
+import { adviceTemplateRepresentedActions, selectAdditionalInstructionFromFrames, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -866,7 +866,13 @@ function matchProceduralActionAt(
         // Retain its selected initial casing without replacing the source body.
         // A single modal frame keeps its registered realization; coordinated
         // directives retain the complete source wording of all selected daughters.
-        if (!instruction.coding?.code) {
+        // A qualifier code can annotate this whole selected directive without
+        // wording all of its polarity and arguments. Keep the native source
+        // wording owner unless the registered template represents every frame.
+        const wholeDirectiveWording = !instruction.coding?.code ||
+          instruction.frames.length === directiveFrames.length &&
+          adviceTemplateRepresentedActions(instruction.frames, instruction.coding).length !== instruction.frames.length;
+        if (wholeDirectiveWording) {
           const initial = instruction.text?.charAt(0) ?? text.charAt(0);
           const sourceI18n = frame.modality && directiveFrames.length === 1 &&
             frame.polaritySource !== "shared" && sourceTextCoversFrameMeaning(frame)

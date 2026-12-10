@@ -2557,7 +2557,9 @@ export function bindSelectedActionEvents(
       if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed, changes);
       continue;
     }
-    if (boundMaterialComplement(bound, boundReading)) {
+    // Completion can remove a provisional Material row from the Event. The
+    // selected reading still supplies the ownership proof for removing that row.
+    if (boundMaterialComplement(bound, reading)) {
       if (event.instruction) rows = removeSelectedInstruction(rows, event.instruction);
       const completed = completeBoundEvent(bound, boundReading, false);
       if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed, changes);
