@@ -1606,7 +1606,24 @@ export function selectedInstructionCondition(
     if (!consequent) return undefined;
   }
   const nested = targetSign.synsem.cont.scopedAdministrations;
-  if (nested?.length) {
+  const owned: TextRange[] | undefined = nested?.length ? actions.map(frame => frame.span) : undefined;
+  const postfixTime = daughter.relation === AdviceRelation.When && !daughter.clinicalGuard &&
+    !daughter.prnReading && last.sourceEnd <= daughter.sourceStart;
+  const relations = targetSign.synsem.cont.instructionRelations;
+  if (actions.length > 1 && relations?.length && (postfixTime || owned)) {
+    const occurrences = selectedActionOccurrences(actions);
+    for (const edge of relations) {
+      if (edge.kind !== AdviceRelation.Then || edge.implicit || !edge.from.action || !edge.to.action) continue;
+      const from = occurrences.current(edge.from.action), to = occurrences.current(edge.to.action);
+      if (!from || !to || from === to || from.span.end > edge.sourceRange.start ||
+          edge.sourceRange.end > to.span.start) continue;
+      // Close a trailing temporal predicate on the successor before sequencing.
+      // The completed edge then belongs to the constituent under an outer guard.
+      if (postfixTime && to.span.end === last.sourceEnd) return undefined;
+      owned?.push(edge.sourceRange);
+    }
+  }
+  if (nested?.length && owned) {
     // A closed conditional can be a target daughter again only as that complete
     // constituent. An unattached connective beside it has no head/complement
     // owner and must first compose in the predicate or action grammar.
@@ -1628,7 +1645,6 @@ export function selectedInstructionCondition(
         }
       }
     }
-    const owned: TextRange[] = actions.map(frame => frame.span);
     for (const scope of nested) owned.push(
       { start: scope.condition.sourceStart, end: scope.condition.sourceEnd },
       { start: scope.condition.targetStart, end: scope.condition.targetEnd });
