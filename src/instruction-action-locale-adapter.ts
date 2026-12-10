@@ -478,6 +478,63 @@ function suppliedTimeContext(label: string, locale: string) {
   return { tokens, limit };
 }
 
+/** Match the selected anchor with the existing provider readers, without rendering it. */
+function selectedTimeAnchorEnd(
+  context: ReturnType<typeof suppliedTimeContext>, source: string, start: number,
+  selected: AdviceArgument, locale: string
+): number | undefined {
+  const { tokens, limit } = context;
+  if (start >= limit) return undefined;
+  const normalized = selected.normalized ?? selected.text;
+  const event = eventTimingExpressionAt(tokens, start);
+  if (event?.timing === normalized) return start + event.length;
+  if (CLOCK_ARGUMENT.test(normalized)) {
+    const clock = parseClockAt(tokens, start, limit);
+    if (clock) {
+      const actual = clock.value.split(":"), expected = normalized.split(":");
+      let matches = true;
+      for (let part = 0; part < 3; part++) {
+        if (Number(actual[part] ?? 0) !== Number(expected[part] ?? 0)) {
+          matches = false;
+          break;
+        }
+      }
+      if (matches) return start + clock.tokens.length;
+    }
+  }
+  const retained = source.slice(tokens[start].sourceStart, tokens[limit - 1].sourceEnd).trim();
+  const weekday = localizedWeekdayArgument(normalized, locale);
+  if (weekday && localizedWeekdayArgument(retained, locale) === weekday) return limit;
+  const label = (localizedValue(selected.i18n, locale) ??
+    (selected.normalized === undefined ? selected.text : undefined))?.trim();
+  return label && retained === label ? limit : undefined;
+}
+
+/** Only the guard's own displayed words can cover its selected Time.
+ * A matching anchor alone cannot stand in for an offset or a governor. */
+export function conditionWordingCoversTime(
+  wording: string, selected: AdviceArgument, locale: string, whole = false
+): boolean {
+  const context = suppliedTimeContext(wording, locale);
+  const { tokens, limit } = context;
+  for (let i = 0; i < limit && (!whole || i === 0); i++) {
+    let start = i;
+    if (selected.quantity) {
+      const duration = clinicalDurationAt(context, i, true);
+      if (!duration || !suppliedTimeDurationMatches(duration, selected.quantity)) continue;
+      start = duration.end;
+      if (!selected.normalized && !selected.relation && start === limit) return true;
+    }
+    if (selected.relation) {
+      if (start >= limit || resolveActionRelationSurface(normalizeTokenLower(tokens[start])) !== selected.relation)
+        continue;
+      start++;
+    }
+    if (selectedTimeAnchorEnd(context, wording, start, selected, locale) === limit) return true;
+  }
+  return false;
+}
+
 function suppliedTimeAnchor(
   label: string, normalized: string, locale: string, quantity?: AdviceArgument["quantity"], relation?: AdviceRelation
 ): string | undefined {
