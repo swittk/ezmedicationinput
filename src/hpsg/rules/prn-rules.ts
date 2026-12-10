@@ -85,7 +85,7 @@ import {
 import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
 import { isScheduleLead, followingCourseDurationHeaderAt } from "./timing-rules";
 import { productRouteHint } from "./product-route";
-import { routeLexicalRule } from "./core-rules";
+import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
 
 function startsDoseComplement(context: HpsgClauseContext, start: number): boolean {
   const amount = context.tokens[start];
@@ -302,6 +302,14 @@ function endsPrnReasonAt(
           const action = actionMatchAt(context.tokens, body, context.options, false, body);
           if (action && body + action.length <= context.limit) return true;
         }
+      }
+      // A measured conjunct can inherit its Method. The coordinator
+      // belongs to the two administrations, not to the first reason.
+      if (actionStart !== cursor) {
+        const doseStart = isMedicationAdministrationMethod(normalizeTokenLower(head), context.options)
+          ? actionStart + 1 : actionStart;
+        const end = explicitDoseLexicalEnd(context.tokens, doseStart, context.options, context.limit);
+        if (end !== undefined && tokensAvailable(context, doseStart, end - doseStart)) return true;
       }
     }
   }

@@ -1569,6 +1569,16 @@ function closeAlternativeCadence(value: HpsgUtterance, context: HpsgClauseContex
   }
   return changed ? Object.assign({}, value, { members: changed }) : value;
 }
+/** The indication is local only when it is authored between distinct
+ * measured recipients. An inherited Dose or a suffix on the whole choice
+ * cannot establish that boundary. */
+function indicationBetweenAmounts(prior: HpsgUtteranceMember, next: HpsgUtteranceMember): boolean {
+  const prn = prior.synsem.valence.prn;
+  if (!prn?.enabled || !prn.sourceRange) return false;
+  const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(next)!);
+  return !!first && !!last && first.end <= prn.sourceRange.start && prn.sourceRange.end <= last.start;
+}
+
 /** A repeated lexical Method has a new source identity; an inherited head
  * retains the actual selected Method feature of its antecedent. */
 function sharedCadenceHead(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
@@ -7153,7 +7163,9 @@ function join(
     }
     // The selected calendar predicate already closes the preceding day domain;
     // this newly bound Amount and its own Clock keep a later cadence local.
-    if (!condition && !calendarAmountEllipsis && sharedCadenceHead(predecessor, donor)) cadenceDonor = donorIndex;
+    if (!condition && !calendarAmountEllipsis && sharedCadenceHead(predecessor, donor) &&
+        !(connective.kind === "alternative" && indicationBetweenAmounts(predecessor, rightMembers[0])))
+      cadenceDonor = donorIndex;
     // Only the actual cadence daughter licenses this fronted shared scope.
     // A course origin before the Amount is not a fronted cadence.
     const headStart = predecessor.synsem.head.method?.sourceRange?.start ?? doseSource(memberSigns.get(predecessor)!)?.start;
@@ -7404,9 +7416,25 @@ function postposedAdjunctHasLocalTiming(
   // elliptical. A preposed guard still scopes over the coordination.
   if ((prn?.enabled || predicate?.predicate || adjunct.synsem.cont.clinicalAdjunct?.condition) &&
       measuredRepeat(adjacent.synsem, context.options)) return true;
-  if (!localPrn && !clinicalPredicate) return false;
+  // In an alternative between two measured administrations the first
+  // local indication or Time can close its own branch. Do not distribute
+  // the second branch's independent complement back over that boundary.
+  const earlier = prior.synsem.valence.prn;
+  const timed = earlier?.enabled && earlier.sourceRange && (hasAnchors(adjunct.synsem.head.schedule) ||
+    hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE));
+  if (!timed && !localPrn && !clinicalPredicate) return false;
   const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(adjacent)!);
   if (!first || !last || first.end > last.start) return false;
+  if (prior.choice && (timed || localPrn) && last.end <= sourceRange(adjunct).start) {
+    const other = choiceInGroup(adjacent.choice, prior.choice.groupId);
+    if (other && other.branchId !== prior.choice.branchId) {
+      const local = (range: TextRange) => first.end <= range.start && range.end <= last.start;
+      if (indicationBetweenAmounts(prior, adjacent) ||
+          localPrn && hasAnchors(prior.synsem.head.schedule) &&
+            prior.synsem.head.schedule?.sourceRanges?.some(local)) return true;
+    }
+  }
+  if (!localPrn && !clinicalPredicate) return false;
   const priorTemporal = prior.synsem.valence.temporal, adjacentTemporal = adjacent.synsem.valence.temporal;
   const priorRecurrence = priorTemporal?.recurrenceRanges?.some(range =>
     first.end <= range.start && range.end <= last.start);
