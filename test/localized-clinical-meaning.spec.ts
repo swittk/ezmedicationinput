@@ -4510,11 +4510,27 @@ describe("complete PRN nominals before opaque action fallback", () => {
       expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(rows[0].asNeededFor).toEqual([{ text: "intrusive thoughts" }, { text: "unable to work" }]);
       const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
-      expect(graph?.opaqueSpans?.map(span => span.text) ?? []).toEqual(fixture.warning ? [warning] : []);
+      expect(graph?.opaqueSpans?.map(span => span.text) ?? []).toEqual([]);
       const output = normalized(input).toLowerCase();
       expect(output.split(reason)).toHaveLength(2);
       expect(output.split("unable to work")).toHaveLength(2);
-      if (fixture.warning) expect(output.split(warning)).toHaveLength(2);
+      if (fixture.warning) {
+        expect(course.stages[0].administrations[0].asNeeded).toBe(true);
+        expect(graph?.sourceText).toBe(source);
+        expect(graph?.relations ?? []).toEqual([]);
+        const duration = { role: "duration", relation: "for", quantity: { value: 30, unit: "min" } };
+        expect(graph?.actions).toMatchObject([
+          { predicate: { lemma: "take" }, polarity: "negate", args: [
+            { role: "object", text: "unlisted adjunct" }, duration
+          ] },
+          { predicate: { lemma: "eat-food" }, polarity: "negate", polaritySource: "shared", args: [duration] }
+        ]);
+        const object = graph!.actions[0].args[0];
+        expect(object.relation).toBeUndefined();
+        expect(object.coding).toBeUndefined();
+        expect(object.codings ?? []).toEqual([]);
+        expect(output.split("do not take unlisted adjunct for 30 minutes; do not eat food for 30 minutes")).toHaveLength(2);
+      }
       expect(course.instruction).toBe(source);
     }
   });

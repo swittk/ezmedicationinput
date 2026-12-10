@@ -11868,6 +11868,35 @@ describe("registered Thai administration activity guards", () => {
 });
 
 describe("fronted conditions with an unresolved selected consequent", () => {
+  function expectGuardedWarning(graph: import("../src/types").CanonicalInstructionGraph | undefined,
+    source: string, warning: string, rinse: boolean) {
+    const thai = warning.startsWith("หาก");
+    const when = warning.startsWith("When");
+    const kind = when ? "when" : warning.startsWith("unless") ? "unless" : "if";
+    const text = thai ? "หากมีอาการคลื่นไส้" : warning.slice(0, warning.indexOf(",") + 1);
+    const condition = when ? { operator: "any", operands: [{ text: "nauseated" }, { text: "dizzy" }] }
+      : thai ? { text: "มีอาการคลื่นไส้", coding: { code: "422587007" } }
+      : { text: warning.includes("fever") ? "fever after dinner" : "nauseated" };
+    expect(graph?.sourceText).toBe(source);
+    expect(graph?.opaqueSpans ?? []).toEqual([]);
+    expect(graph?.actions.map(a => a.predicate.lemma)).toEqual(
+      rinse ? ["take", "eat-food", "rinse_mouth"] : ["take", "eat-food"]);
+    const [take, eat, rinseAction] = graph!.actions;
+    const duration = { role: "duration", relation: "for", quantity: { value: 30, unit: "min" } };
+    expect(take).toMatchObject({ polarity: "negate", args: [
+      { role: "object", text: thai ? "สารเสริมคลินิก" : "unlisted adjunct" }, duration
+    ] });
+    expect(take.args[0].relation).toBeUndefined();
+    expect(take.args[0].coding).toBeUndefined();
+    expect(take.args[0].codings ?? []).toEqual([]);
+    expect(eat).toMatchObject({ polarity: "negate", polaritySource: "shared", args: [duration] });
+    expect(graph?.connectorSpans).toMatchObject([{
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }]);
+    expect(graph?.relations).toMatchObject([0, 1].map(toActionIndex => ({ kind, text, condition, toActionIndex })));
+    expect(source.slice(graph!.relations![0].span!.start, eat.span.end)).toBe(warning);
+    if (rinse) expect(rinseAction.polarity).not.toBe("negate");
+  }
   const end = "do not take unlisted adjunct or eat for 30 minutes";
   it.each([
     ["Take 1 tablet daily; ", "if nauseated, " + end, "", "en"],
@@ -11885,13 +11914,18 @@ describe("fronted conditions with an unresolved selected consequent", () => {
       expect(member.amounts[0].quantity.value).toBe(1);
       expect(member.asNeeded).not.toBe(true);
       expect(member.predicate).toBeUndefined();
-      expect(graph?.opaqueSpans).toEqual([{ start: standing.length, end: standing.length + warning.length, text: warning }]);
-      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(suffix ? ["rinse_mouth"] : []);
-      expect(graph?.relations).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expectGuardedWarning(graph, source, warning, !!suffix);
       const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
       expect(nextDueDoses(input, { ...query, limit: 1, evaluateCondition: () => false })).toEqual(["2027-01-04T09:00:00+00:00"]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
-      expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase().split(warning.toLowerCase())).toHaveLength(2);
+      const output = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+      const expected = locale === "th"
+        ? "รับประทานครั้งละ 1 เม็ด วันละครั้ง. หากมีอาการคลื่นไส้ห้ามรับประทานสารเสริมคลินิกเป็นเวลา 30 นาที และห้ามรับประทานอาหารเป็นเวลา 30 นาที."
+        : "take 1 tablet orally once daily. " + warning.slice(0, warning.indexOf(",") + 1).toLowerCase() +
+          " do not take unlisted adjunct for 30 minutes and do not eat food for 30 minutes" +
+          (suffix ? "; rinse mouth." : ".");
+      expect(output).toBe(expected);
     }
   });
   it.each(["", "; if nauseated, do not take unlisted adjunct or eat for 30 minutes"])(
@@ -11910,7 +11944,10 @@ describe("fronted conditions with an unresolved selected consequent", () => {
         expect(first.schedule?.recurrence?.courseLength?.value).toBe(7);
         expect(stages[1].start).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 7 } });
         expect(second.asNeeded).not.toBe(true);
-        if (suffix) expect(second.syntax?.instructionGraph?.opaqueSpans?.some(span => span.text === suffix.slice(2))).toBe(true);
+        if (suffix) {
+          expect(second.predicate).toBeUndefined();
+          expectGuardedWarning(second.syntax?.instructionGraph, source, suffix.slice(2), false);
+        }
       }
     });
 });

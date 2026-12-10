@@ -16157,10 +16157,23 @@ describe("selected relation ownership before coordinated warning actions", () =>
           quantity: { value: 30, unit: "min" }
         }));
       } else {
-        expect(warnings).toHaveLength(0);
-        expect(graph?.opaqueSpans).toContainEqual(expect.objectContaining({
-          text: "do not take unlisted adjunct or eat for 30 minutes"
-        }));
+        expect(administrations[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(administrations[0].predicate).toBeUndefined();
+        expect(graph?.sourceText).toBe(source);
+        expect(graph?.opaqueSpans ?? []).toEqual([]);
+        expect(graph?.relations ?? []).toEqual([]);
+        expect(graph?.actions).toEqual(warnings);
+        const duration = { role: AdviceArgumentRole.Duration, relation: AdviceRelation.For,
+          quantity: { value: 30, unit: "min" } };
+        expect(warnings).toMatchObject([
+          { predicate: { lemma: "take" }, args: [
+            { role: AdviceArgumentRole.Object, text: "unlisted adjunct" }, duration
+          ] },
+          { predicate: { lemma: "eat-food" }, polaritySource: "shared", args: [duration] }
+        ]);
+        expect(warnings[0].args[0].relation).toBeUndefined();
+        expect(warnings[0].args[0].coding).toBeUndefined();
+        expect(warnings[0].args[0].codings ?? []).toEqual([]);
       }
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toContain("unlisted adjunct");
