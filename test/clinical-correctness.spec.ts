@@ -8616,13 +8616,27 @@ describe("selected negative action groups retain their dose objects", () => {
 
   it("keeps independently affirmative dosage choices selectable", () => {
     const source = "Take 1 tablet daily or chew 2 tablets daily", parsed = parseBatch(source);
-    expect(createBoundaryPlan(source).relations).toContainEqual(expect.objectContaining({ kind: "alternative" }));
+    const choices = expectSelectedAlternativePair(parsed.items.map(item => item.fhir));
+    expect(expectSelectedAlternativePair(toFhirR5Dosages(parsed.fhirNext))).toEqual(choices);
     const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages[0].administrations;
+      expect(members.map(member => member.method?.text)).toEqual(["Take", "Chew"]);
+      expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(members.map(member => ({ groupId: member.choice?.groupId, branchId: member.choice?.branchId }))).toEqual(choices.map(({ groupId, branchId }) => ({ groupId, branchId })));
       expect(() => nextDueDoses(input, { ...options, limit: 2 })).toThrow(/alternativeChoices/);
       expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toThrow(/alternativeChoices/);
-      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d",
-        alternativeChoices: { "choice-1": "branch-2" } })).toMatchObject({ totalUnits: 4, unit: "tab" });
+      for (const [choice, totalUnits] of [[choices[0], 2], [choices[1], 4]] as const) {
+        const selected = { ...options, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDoses(input, { ...selected, limit: 2 })).toEqual([
+          "2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits, unit: "tab" });
+      }
+      expect(input).toEqual(before);
     }
   });
 });
