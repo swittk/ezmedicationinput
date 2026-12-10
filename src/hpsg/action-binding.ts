@@ -2332,6 +2332,27 @@ function selectEventTimeReading(frame: AdviceFrame, event: HpsgEventSelection): 
     const daughter = event.daughters[index];
     if (argument.role !== AdviceArgumentRole.Time || !argument.span || daughter.timing ||
         !daughter.nominal.event) return argument;
+    // The generic measured Event has only an authored Time placeholder.
+    // When the selected head already owns this entire measured complement,
+    // retain its actual Time, including the governor and both range ends.
+    // A mixed-unit range has no single quantity in the Action vocabulary.
+    const measure = daughter.quantity;
+    if (event.owner === frame && event.kind === "complement" && event.daughters.length === 1 &&
+        measure && !measure.bound && !measure.comparator && !daughter.unresolved &&
+        (daughter.relation === "before" || daughter.relation === "after") &&
+        argument.authoredPhrase && argument.span === event.source && !argument.relation && !argument.quantity) {
+      for (const time of frame.args) {
+        if (time.role !== AdviceArgumentRole.Time || time.relation !== daughter.relation ||
+            time.span?.start !== event.source.start || time.span.end !== event.source.end) continue;
+        const quantity = time.quantity;
+        if (quantity) {
+          if (time.normalized !== daughter.nominal.event.timing || quantity.unit !== measure.unit ||
+              quantity.comparator || (measure.ranged ? quantity.range?.low : quantity.value) !== measure.value) continue;
+        } else if (!measure.ranged || time.normalized) continue;
+        changed = true;
+        return time;
+      }
+    }
     // A recurring Event takes the entire quantified Time. The nominal
     // alone cannot replace its quantifier or the complete translated label.
     if (daughter.recurring && event.daughters.length === 1 && !daughter.relation && !daughter.quantity) {
