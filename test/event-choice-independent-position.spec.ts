@@ -783,3 +783,19 @@ it.each(["native", "r5", "r6"] as const)(
     }
     expect(JSON.stringify(input)).toBe(saved);
   });
+
+it.each([
+  ["Instill 1 drop in the right eye and 2 drops in the left eye", "at 22:00", 2],
+  ["Instill 1 drop in the right eye in the morning and 2 drops in the left eye", "at bedtime", 1],
+  ["Instill 1 drop in the right eye 30 minutes before or 60 minutes after breakfast and 2 drops in the left eye", "at bedtime", 1]
+] as const)("binds an independent position to its own Event domain: %s", (heads, time, expected) => {
+  const parsed = parseSig(heads + " 30 minutes before or 60 minutes after breakfast " + time + " for 3 doses");
+  for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+    const positions = importCanonicalCourse(input).stages.flatMap(s => s.administrations).filter(member => {
+      const rec = member.schedule?.recurrence;
+      return rec?.anchors?.[0] === "HS" || rec?.clocks?.[0] === "22:00:00";
+    });
+    expect(positions).toHaveLength(expected);
+    expect(positions.map(p => p.amounts?.[0].quantity?.value)).toEqual(expected === 2 ? [1, 2] : [2]);
+  }
+});
