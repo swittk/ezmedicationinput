@@ -1800,11 +1800,11 @@ export const lexicalSubstanceClosure: HpsgLexicalClosure<HpsgClauseContext> = {
  * It uses the same phrase rule and returns every candidate; it does not select
  * an owner or install an opaque range before the main chart resolves ambiguity. */
 export function eventComplementCandidatesAt(
-  context: HpsgClauseContext, start: number, selectedDurationEnd?: number
+  context: HpsgClauseContext, start: number, selectedDurationEnd?: number, materialEnd?: number
 ): HpsgSign[] {
   if (!quantityTokenAvailable(context, start)) return [];
   const lower = normalizeTokenLower(context.tokens[start]);
-  const prepositionalTime = !mealRelationFromToken(lower);
+  const prepositionalTime = !mealRelationFromToken(lower) && materialEnd === undefined;
   const measured = selectedDurationEnd !== undefined && isEventOffsetQualifiedLead(context, start, lower);
   if (prepositionalTime && !EVENT_PREPOSITIONS.has(lower) && !measured) return [];
   const lexical = eventConstituentLexicalRule();
@@ -1824,6 +1824,7 @@ export function eventComplementCandidatesAt(
   }
   const candidates: HpsgSign[] = [];
   for (const head of heads) for (const nominal of lexical.match(context, head.span.end)) {
+    if (materialEnd !== undefined && nominal.span.end !== materialEnd) continue;
     const syntax = nominal.synsem.cont.eventSyntax;
     const selectedHead = head.synsem.cont.eventSyntax;
     const unresolved = selectedHead?.kind === "head" &&

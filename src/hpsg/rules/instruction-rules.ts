@@ -518,6 +518,83 @@ export const PROCEDURE_DURATION_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   }
 };
 
+/** An already selected Duration argument may follow the governed Event.
+ * Its actual bound must discharge that exact argument once. Unifying it as
+ * a new administration schedule would donate the bound to the initial dose. */
+function closeReferenceBound(
+  context: HpsgClauseContext, phrase: HpsgSign, duration: AdviceArgument, end: number
+): HpsgSign[] {
+  const results: HpsgSign[] = [], start = phrase.span.end;
+  if (!duration.span || duration.span.start !== context.tokens[start]?.sourceStart ||
+      duration.span.end !== context.tokens[end - 1]?.sourceEnd || !duration.quantity ||
+      duration.quantity.value === undefined || duration.quantity.comparator || duration.quantity.range) return results;
+  for (const rule of SCHEDULE_COMPLEMENT_RULES) for (const bound of rule.match(context, start)) {
+    const schedule = bound.synsem.head.schedule, ranges = bound.synsem.valence.temporal?.durations;
+    if (bound.span.end !== end || !schedule || ranges?.length !== 1 || ranges[0].kind !== "duration" ||
+        ranges[0].relation !== duration.relation || ranges[0].sourceRange.start !== duration.span.start ||
+        ranges[0].sourceRange.end !== duration.span.end || schedule.duration !== duration.quantity.value ||
+        schedule.durationUnit !== duration.quantity.unit || schedule.durationMax !== undefined ||
+        schedule.durationComparator || !phrase.synsem.valence.instructionActions?.some(owner =>
+          owner.args.indexOf(duration) >= 0)) continue;
+    const fs = combineSignFeatureStructures(phrase.fs, bound.fs, "head-complement-phrase", "left", phrase.synsem);
+    if (!fs) continue;
+    const consumedTokenIndices = phrase.consumedTokenIndices.concat(bound.consumedTokenIndices);
+    results.push({ ...phrase, type: "head-complement-phrase", fs,
+      span: { start: phrase.span.start, end }, tokens: phrase.tokens.concat(bound.tokens),
+      consumedTokenIndices, score: phrase.score + bound.score,
+      evidence: [...phrase.evidence, ...bound.evidence, { rule: "hpsg.cx.action.reference-bound", tokenIndices: consumedTokenIndices }],
+      construction: { kind: "head-complement", operation: "scope", headSide: "left",
+        leftType: phrase.type, rightType: bound.type } });
+  }
+  return results;
+}
+
+/** Only the actual Event head and its complete, registered nominal can
+ * close an uncovered material complement. Preserve every derivation. */
+function selectedReferenceMaterials(
+  context: HpsgClauseContext, sign: HpsgSign, frame: AdviceFrame
+): HpsgSign[] | undefined {
+  if (!sign.synsem.valence.instructionReferences?.some(reference => reference.frame === frame &&
+      frame.args.indexOf(reference.argument) >= 0) || sign.synsem.cont.eventSelections?.length) return undefined;
+  const results: HpsgSign[] = [];
+  for (const argument of frame.args) {
+    if (!argument.span || argument.span.end >= frame.span.end ||
+        argument.role !== AdviceArgumentRole.Duration && !isFirstAdministrationReference(argument)) continue;
+    const edge = sign.tokens.findIndex(token => token.sourceEnd === argument.span!.end);
+    const governor = edge >= 0 ? sign.tokens[edge + 1] : undefined;
+    if (!governor) continue;
+    const relation = resolveAdviceRelationSurface(normalizeTokenLower(governor));
+    if (relation !== AdviceRelation.Without) continue;
+    // A complete following bound can close the phrase independently. The
+    // nominal may not consume part of that bound or an unselected tail.
+    const duration = frame.args.find(value => value.role === AdviceArgumentRole.Duration &&
+      value.span && value.span.start > governor.sourceEnd);
+    const end = duration ? sign.tokens.find(token => token.sourceStart === duration.span!.start)?.index : sign.span.end;
+    if (end === undefined || end <= governor.index + 1) continue;
+    const last = context.tokens[end - 1].sourceEnd;
+    // The unfilled lexical span has no alternative fact to discharge. A
+    // selected argument, even an opaque enclosing one, keeps its own reading.
+    if (frame.args.some(value => !value.span ||
+        value.span.end > governor.sourceStart && value.span.start < last)) continue;
+    for (const candidate of eventComplementCandidatesAt(context, governor.index, undefined, end)) {
+      const event = candidate.synsem.cont.eventSelections?.[0];
+      if (!event || event.representation !== "instruction" || event.source.start !== governor.sourceStart ||
+          event.source.end !== last || event.daughters.length !== 1 || event.daughters[0].relation !== relation ||
+          !event.daughters[0].nominal.argument?.conceptId) continue;
+      const tokens = sign.tokens.slice(0, edge + 1);
+      const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
+        synsem: sign.synsem, score: sign.score - (sign.tokens.length - tokens.length) });
+      const complete = combineSigns(head, candidate, context.deps, "hpsg.cx.action.material-complement");
+      if (!complete?.synsem.cont.eventSelections?.some(selected => selected.owner &&
+          selected.daughters[0] === event.daughters[0] &&
+          complete.synsem.valence.instructionActions?.indexOf(selected.owner) === 0)) continue;
+      if (!duration) results.push(complete);
+      else results.push(...closeReferenceBound(context, complete, duration, sign.span.end));
+    }
+  }
+  return results;
+}
+
 /** A lexical Action still selects its complete governed Event daughter.
  * Compose that actual nominal through the ordinary Event rule rather than
  * consuming its source solely inside a flat instruction word. */
@@ -526,6 +603,8 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
   if (actions?.length !== 1 || !sign.tokens.length ||
       sign.tokens.some((token, index) => token.index !== sign.span.start + index)) return [sign];
   const frame = actions[0], last = sign.tokens[sign.tokens.length - 1];
+  const governed = selectedReferenceMaterials(context, sign, frame);
+  if (governed?.length) return governed;
   for (const argument of frame.args) {
     if ((argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) ||
         argument.relation !== AdviceRelation.With || !argument.span || argument.span.end !== last.sourceEnd) continue;
