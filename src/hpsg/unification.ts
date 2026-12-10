@@ -3318,6 +3318,16 @@ function selectedUnresolvedWithholdingAdvice(
   return selected;
 }
 
+/** A disjunction of marked indications is one adjunct. Both daughters
+ * must be standalone indications, with no independent administration,
+ * route, or schedule attached to either member. */
+function indicationOperand(s: HpsgSynsem): HpsgPrnFeature | undefined {
+  const indication = s.valence.prn;
+  return indication?.reasons?.length && !s.head.method && !s.head.dose && !s.head.schedule && !s.head.route &&
+    !s.valence.site && !s.valence.instructionActions?.length && !s.valence.instructions?.length &&
+    !s.cont.clinicalAdjunct && !s.cont.condition && !s.cont.eventSelections?.length ? indication : undefined;
+}
+
 function unifyClinicalAdjunctsAndCoordination(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -3338,7 +3348,7 @@ function unifyClinicalAdjunctsAndCoordination(
   eventAnchors: NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"],
   eventSelections: HpsgSynsem["cont"]["eventSelections"]
 ): UnifiedAdjunctState | undefined {
-  const prn = mergePrn(left.valence.prn, right.valence.prn);
+  let prn = mergePrn(left.valence.prn, right.valence.prn);
   if (prn === undefined && left.valence.prn && right.valence.prn) {
     return undefined;
   }
@@ -3382,6 +3392,23 @@ function unifyClinicalAdjunctsAndCoordination(
   );
   if (coordinationMarker === undefined &&
       left.cont.coordinationMarker && right.cont.coordinationMarker) return undefined;
+  if (prn && coordinationMarker?.coordination === "disjunction" && !coordinationMarker.implicit &&
+      coordinationMarker.sourceRange && left.valence.prn && right.valence.prn) {
+    const first = left.valence.prn.sourceRange, second = right.valence.prn.sourceRange;
+    if (first && second && first.end <= coordinationMarker.sourceRange.start &&
+        coordinationMarker.sourceRange.end <= second.start) {
+      // A sign that already selected a Method, Amount, or independent
+      // adjunct cannot consume this marker as an indication coordinator.
+      // The administration-choice construction owns that separate reading.
+      if (!indicationOperand(left) || !indicationOperand(right)) return undefined;
+      // A trigger belongs to its own symptom. A mixed list has no shared
+      // trigger even for two occurrences of the same named symptom.
+      prn = { ...prn, sourceRange: { start: first.start, end: second.end },
+        triggerPhase: left.valence.prn.triggerPhase === right.valence.prn.triggerPhase
+          ? left.valence.prn.triggerPhase : undefined };
+      coordinationMarker = undefined;
+    }
+  }
   let closedTemporalCoordination: TextRange | undefined;
   if (coordinationMarker && closesSelectedTemporalCoordination(
       left, right, coordinationMarker, clocks, eventAnchors, eventSelections, instructionActions)) {
