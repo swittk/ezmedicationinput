@@ -3795,7 +3795,7 @@ describe("round58 qualified rate ownership and Thai unit aliases", () => {
     expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 500, unit: "mL" });
     expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toBeUndefined();
     expect(parsed.meta.canonical.clauses[0].additionalInstructions)
-      .toContainEqual({ text: "not more than 1000 units/hr" });
+      .toEqual([{ text: "not more than 1000 units/hr", attachment: "administration" }]);
     expect(parsed.meta.canonical.clauses[0].schedule?.maxDosePerPeriod).toBeUndefined();
     expect(parsed.fhir).toHaveLength(1);
     expect(parsed.fhirNext.step).toHaveLength(1);
@@ -3807,6 +3807,7 @@ describe("round58 qualified rate ownership and Thai unit aliases", () => {
         expect(amount.rateRatio).toBeUndefined();
       }
       expect(JSON.stringify(dose)).toContain("not more than 1000 units/hr");
+      expect(dose.additionalInstruction).toEqual([{ text: "not more than 1000 units/hr" }]);
     }
   });
   it("keeps an explicitly licensed approximate rate with its comparator", () => {
@@ -3931,7 +3932,7 @@ describe("round63 local timing and quantity ownership", () => {
     expect(parsed.meta.canonical.clauses[0].dose?.comparator).toBe(comparator);
     expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toBeUndefined();
     expect(parsed.meta.canonical.clauses[0].additionalInstructions)
-      .toContainEqual({ text: "not more than 1000 units/hr" });
+      .toEqual([{ text: "not more than 1000 units/hr", attachment: "administration" }]);
     expect(parsed.meta.canonical.clauses[0].schedule?.maxDosePerPeriod).toBeUndefined();
     expect(parsed.fhir).toHaveLength(1);
     expect(parsed.fhirNext.step).toHaveLength(1);
@@ -3944,6 +3945,7 @@ describe("round63 local timing and quantity ownership", () => {
         expect(dose.rateRatio).toBeUndefined();
       }
       expect(JSON.stringify(row)).toContain("not more than 1000 units/hr");
+      expect(row.additionalInstruction).toEqual([{ text: "not more than 1000 units/hr" }]);
     }
     const licensed = parsePublicSig("Infuse " + amount + " at approximately 1000 units/hr");
     expect(licensed.meta.canonical.clauses[0].clinicalQuantity?.numerator)
