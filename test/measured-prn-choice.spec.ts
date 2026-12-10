@@ -64,4 +64,27 @@ describe("measured alternatives after an indication", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("pain or fever");
     }
   });
+  it("separates conditional need from both authored indications", () => {
+    const source = "Take 1 tablet if needed for pain or 2 tablets if needed for fever";
+    for (const input of freshViews(source)) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members.map(x => x.syntax?.prn?.reason?.text)).toEqual(["pain", "fever"]);
+      expect(members.map(x => x.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(members.map(x => x.asNeeded)).toEqual([true, true]);
+      expect(members[0].choice?.groupId).toBeTruthy();
+      expect(members[1].choice?.groupId).toBe(members[0].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+    }
+  });
+
+  it("keeps a bounded need without inventing a reason", () => {
+    for (const input of freshViews("Take 1 tablet if needed for 3 days")) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.asNeeded).toBe(true);
+      expect(member.syntax?.prn?.reason).toBeUndefined();
+      const duration = member.schedule?.recurrence?.courseLength;
+      expect(duration?.value).toBe(3);
+      expect(duration?.code ?? duration?.unit).toBe("d");
+    }
+  });
 });
