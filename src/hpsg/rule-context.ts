@@ -105,6 +105,8 @@ export interface HpsgClauseContext {
     /** Exact timing daughters owned by a complete, admitted unguarded schedule. */
     /** Typed nominal signs requested before generic instruction fallback. */
     siteLookahead?: Map<number, HpsgSign[]>;
+    /** Anchored Site daughters requested by an earlier measured action. */
+    anchoredSiteLookahead?: Map<number, HpsgSign[]>;
     /** The actual local marker and predicate candidates reused by lexical consumers. */
     conditionMarkerLookahead?: Map<number, IntrinsicConditionMarker | undefined>;
     conditionLookahead?: Map<number, HpsgSign[]>;

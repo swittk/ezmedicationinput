@@ -545,6 +545,19 @@ const NON_SITE_ANCHORED_PARTS = Array.from(
   NON_SITE_ANCHORED_PHRASES, (surface) => surface.split(" ")
 );
 
+/** A reference head can request the very same anchored Site signs before
+ * the chart reaches their position. The regular lexical pass still checks
+ * availability and independently established quantity ownership. */
+export function selectedAnchoredSites(context: HpsgClauseContext, start: number): HpsgSign[] {
+  const cache = context.clinicalCache.anchoredSiteLookahead ??= new Map();
+  let signs = cache.get(start);
+  if (!signs) {
+    signs = siteLexicalRule().match(context, start);
+    cache.set(start, signs);
+  }
+  return signs;
+}
+
 /** An explicit selected argument governor owns its site constituent. Without
  * one, procedure-owned anatomy cannot become the medication site. */
 export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgClauseContext> {
@@ -558,6 +571,8 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     // A licensed "at ~100 mL/hr" rate is not an unknown body site.
     // Reuse the preceding clinical lexical contribution; no extra scan.
     if (context.clinicalCache.quantityTokenIndices?.has(token.index)) return signs;
+    const requested = governorStart === undefined && context.clinicalCache.anchoredSiteLookahead?.get(start);
+    if (requested) return requested;
     // The complete licensed NEXT + day/daypart nominal owns its modifier.
     // Outside that constituent, ordinary site anchoring remains available.
     const nextDay = nextDayOnsetAt(context.tokens, start, context.limit);

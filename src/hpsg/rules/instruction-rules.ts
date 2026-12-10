@@ -1,3 +1,4 @@
+import { recurringEventLabels } from "../../locale-realization";
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { hasOpenInstructionDirective, scopeOpaqueDirectiveInstruction } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
@@ -12,7 +13,7 @@ import { combineSigns, unifySynsem } from "../unification";
 import { preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
-import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
+import { selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
 import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
@@ -680,6 +681,88 @@ function selectedReferenceClocks(
   return results;
 }
 
+/** An explicit anatomical daughter belongs to the referenced action.
+ * Its route hint and target count must not schedule the earlier dose. */
+function selectedReferenceSites(
+  context: HpsgClauseContext, sign: HpsgSign, frame: AdviceFrame,
+  edge: number, duration: AdviceArgument | undefined
+): HpsgSign[] | undefined {
+  const governor = sign.tokens[edge + 1];
+  const lower = normalizeTokenLower(governor);
+  if (!SITE_ANCHORS.has(lower)) return undefined;
+  const relation = resolveActionRelationSurface(lower);
+  if (!relation || !relationHasSemanticClass(relation, "locative")) return undefined;
+  const end = duration ? sign.tokens.find(token => token.sourceStart === duration.span!.start)?.index : sign.span.end;
+  if (end === undefined || end <= governor.index + 1) return undefined;
+  const last = context.tokens[end - 1].sourceEnd;
+  const overlap = frame.args.filter(value => !value.span ||
+    value.span.end > governor.sourceStart && value.span.start < last);
+  const prior = overlap[0];
+  // An unresolved Time projection can cover the anatomical noun and
+  // its following Event. Never replace registered or qualified content.
+  if (overlap.length && (overlap.length !== 1 || prior.role !== AdviceArgumentRole.Time ||
+      prior.relation !== relation || !prior.normalized || prior.span?.start !== sign.tokens[edge + 2].sourceStart ||
+      prior.span.end !== last || Object.keys(prior).some(key => key !== "role" && key !== "text" &&
+        key !== "normalized" && key !== "relation" && key !== "span"))) return undefined;
+  const results: HpsgSign[] = [];
+  for (const daughter of selectedAnchoredSites(context, governor.index)) {
+    const site = daughter.synsem.valence.site;
+    const boundary = daughter.span.end;
+    if (boundary > end || !site?.range || !site.text ||
+        site.range.end !== context.tokens[boundary - 1].sourceEnd || !site.coding?.code && !site.i18n) continue;
+    const argument: AdviceArgument = { role: AdviceArgumentRole.Site, text: site.text, normalized: site.text,
+      relation, span: site.range, i18n: site.i18n, administrationTargetCount: site.administrationTargetCount,
+      ...(site.coding ? { coding: site.coding, codings: [site.coding] } : {}) };
+    const tokens = sign.tokens.slice(0, edge + 1);
+    const finish = (timing?: HpsgSign, times?: readonly AdviceArgument[]) => {
+      const args = prior ? frame.args.filter(value => value !== prior) : frame.args.slice();
+      args.push(argument);
+      if (times) args.push(...times);
+      const owner = preserveSelectedActionOrigin(frame, { ...frame, args });
+      const synsem = publishSelectedActionOccurrences(sign.synsem, sign.synsem.head.method, [owner]);
+      const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
+        synsem, score: sign.score - (sign.tokens.length - tokens.length) });
+      let complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.reference-site");
+      if (!complete) return;
+      if (timing) complete = combineSigns(complete, timing, context.deps, "hpsg.cx.action.reference-time");
+      // Event unification may refine the frame. All three daughters
+      // must now belong to that same current occurrence.
+      const valence = complete?.synsem.valence, current = valence?.instructionActions?.[0];
+      if (!complete || !current || selectedActionOrigin(current) !== selectedActionOrigin(owner) ||
+          valence?.site?.actionOwner !== current || valence.site.attachmentClass !== "procedure" ||
+          !valence.instructionReferences?.some(value => value.frame === current)) return;
+      if (timing && !valence.temporal?.clocks?.some(value =>
+          value.owner === current && value.selectedScope === "procedure") &&
+          !complete.synsem.cont.eventSelections?.some(event => event.owner === current &&
+            event.representation === "instruction" && event.arguments?.every(value => current.args.indexOf(value) >= 0)))
+        return;
+      if (!duration) results.push(complete);
+      else results.push(...closeReferenceBound(context, complete, duration, sign.span.end));
+    };
+    if (boundary === end) {
+      if (!prior) finish();
+      continue;
+    }
+    if (!prior && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[boundary]))) {
+      for (const clock of CLOCK_COMPLEMENT_RULE.match(context, boundary)) {
+        const value = clock.synsem.valence.temporal?.clocks?.[0];
+        if (clock.span.end === end && !value?.relation && value?.arguments?.length) finish(clock, value.arguments);
+      }
+    }
+    for (const timing of EVENT_COMPLEMENT_RULE.match(context, boundary)) {
+      const event = timing.synsem.cont.eventSelections?.[0];
+      if (timing.span.end !== end || event?.daughters.length !== 1 || event.timing?.arguments.length !== 1) continue;
+      const nominal = event.daughters[0], code = nominal.nominal.event?.timing;
+      if (!code || prior && code !== prior.normalized || nominal.quantity || nominal.unresolved) continue;
+      const time = nominal.recurring ? { role: AdviceArgumentRole.Time, text: event.sourceText,
+        span: event.source, normalized: code, authoredPhrase: true as const, i18n: recurringEventLabels(code) }
+        : event.timing.arguments[0];
+      finish(timing, [time]);
+    }
+  }
+  return results;
+}
+
 /** Only the actual Event head and its complete, registered nominal can
  * close an uncovered material complement. Preserve every derivation. */
 function selectedReferenceMaterials(
@@ -744,6 +827,8 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
     if (edge >= 0 && edge + 2 < sign.tokens.length) {
       const clocks = selectedReferenceClocks(context, sign, frame, edge, duration);
       if (clocks?.length) (readings ??= []).push(...clocks);
+      const sites = selectedReferenceSites(context, sign, frame, edge, duration);
+      if (sites?.length) (readings ??= []).push(...sites);
       const governed = selectedReferenceMaterials(context, sign, frame, edge, duration);
       if (governed?.length) (readings ??= []).push(...governed);
     }

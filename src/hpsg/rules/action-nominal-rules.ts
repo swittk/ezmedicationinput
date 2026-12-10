@@ -1,4 +1,6 @@
 import { AdviceArgumentRole, type AdviceArgument } from "../../types";
+import { hasAdviceArgumentFacts } from "../../advice";
+import { countFrequencyNominalAt } from "./timing-rules";
 import { equalStructuredValues } from "../../stable-structure";
 import { selectedActionValenceAt } from "../procedural-context";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
@@ -92,6 +94,15 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
           if (after.some(candidate => context.state.consumed.has(candidate.index)) ||
               (after.length ? after[after.length - 1] : amountSign.tokens[amountSign.tokens.length - 1]).sourceEnd !== nominal.span.end)
             continue;
+          // An independent occurrence count is not a product name.
+          // Require the complete residual nominal to be that exact Count,
+          // without displacing qualified, registered or preparation objects.
+          if (!before.length && after.length && !binding.preparation && licensed.attachmentClass === "administration" &&
+              nominal.argument.role === AdviceArgumentRole.Object && !nominal.argument.authoredPhrase &&
+              !hasAdviceArgumentFacts({ ...nominal.argument, quantity: undefined })) {
+            const count = countFrequencyNominalAt(context, amountSign.span.end);
+            if (count?.schedule.count !== undefined && count.end === after[after.length - 1].index + 1) continue;
+          }
           let sign: HpsgSign | undefined = amountSign;
           if (preparationTheme) {
             const synsem = { ...amountSign.synsem, head: { ...amountSign.synsem.head,
