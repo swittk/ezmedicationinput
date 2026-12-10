@@ -38,11 +38,14 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
       }
       if (lead === "unless") {
         expect(members[0].predicate).toMatchObject({
-          kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" }
+          kind: "not", condition: {
+            kind: "state", name: "pain", expected: true, text: "pain",
+            finding: { system: "http://snomed.info/sct", code: "22253000", display: "Pain" }
+          }
         });
-        expect(preview(input, "en")).toMatch(/unless[^.]*pain/iu);
-        expect(preview(input, "th")).toMatch(/เว้นแต่[^.]*pain/iu);
-        expect(hasUntranslatedText(input, "th")).toBe(true);
+        expect(preview(input, "en")).toBe("Gargle 10 mL for 30 seconds twice daily unless painful.");
+        expect(preview(input, "th")).toBe("กลั้วคอ 10 มิลลิลิตร นาน 30 วินาที วันละ 2 ครั้ง เว้นแต่ ปวด.");
+        expect(hasUntranslatedText(input, "th")).toBe(false);
         for (const pain of [false, true]) {
           const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
             evaluateMedicationCondition(condition, { pain }) };
