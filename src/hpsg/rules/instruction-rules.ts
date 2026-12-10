@@ -7,7 +7,7 @@ import { isMedicationDosageFormConcept } from "../../instruction-concept-termino
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator } from "./advice-nominal-rules";
-import { extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
+import { selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
 import { preposedActionDaughters } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
@@ -575,15 +575,20 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
     });
     if (!daughters.length) continue;
     const tokens = sign.tokens.slice(0, start);
+    // The selected bounded Time owns this measure. Discharge only the exact
+    // provisional Duration; a genuine procedure Duration remains protected by
+    // the shared Action/Event compatibility rule.
+    const selectedHead = selectActionArguments(frame, [argument]);
+    const headSynsem = publishSelectedActionOccurrences(sign.synsem, sign.synsem.head.method, [selectedHead]);
     const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
-      synsem: sign.synsem, score: sign.score - (sign.tokens.length - tokens.length) });
+      synsem: headSynsem, score: sign.score - (sign.tokens.length - tokens.length) });
     const results: HpsgSign[] = [];
     for (const daughter of daughters) {
       const event = daughter.synsem.cont.eventSelections![0];
       // This head selects this complete Time daughter. Its actual owner is
       // known before binding; a truncated lexical envelope is not authority to
       // turn the Activity suffix into an independent command.
-      const selected = { ...event, owner: frame };
+      const selected = { ...event, owner: selectedHead };
       const synsem: HpsgSynsem = { ...daughter.synsem, cont: { ...daughter.synsem.cont,
         eventSyntax: { kind: "phrase", selection: selected }, eventSelections: [selected] } };
       const owned = { ...daughter, synsem, fs: { ...daughter.fs, features: { ...daughter.fs.features,
