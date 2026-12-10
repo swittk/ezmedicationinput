@@ -2730,8 +2730,9 @@ function finalizeLongThaiComplex(
     const parts = [formatPatientInstructionSentence(preGraphInstruction, false),
       formatPatientInstructionSentence(graphInstruction, false), fallbackPatientInstruction]
       .filter((value): value is string => Boolean(value));
-    if (deferredDirections?.current || authoredPrimary || clause.clinicalAdjuncts?.condition || clause.clinicalAdjuncts?.excludedDates?.length ||
-        clause.clinicalAdjuncts?.excludedWeekdays?.length) {
+    if (deferredDirections?.current || authoredPrimary || clause.clinicalAdjuncts?.excludedDates?.length ||
+        clause.clinicalAdjuncts?.excludedWeekdays?.length || clause.clinicalAdjuncts?.condition &&
+        instructionPreview.renderedWithholdingCondition !== clause.clinicalAdjuncts.condition) {
       const primary = composeNativePrimaryDirections(authoredPrimary ? "" : verb, authoredPrimary,
         clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionLocale);
       parts.unshift(parts.length ? formatPatientInstructionSentence(primary)! : primary);

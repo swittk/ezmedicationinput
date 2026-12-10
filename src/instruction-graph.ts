@@ -3511,6 +3511,8 @@ interface ClauseInstructionRealization {
   postAdministrationSeparator?: string;
   /** Clocks realized by the selected dose owner in this preview. */
   renderedDoseClocks?: readonly string[];
+  /** The complete medication predicate expressed by an emitted prohibition. */
+  renderedWithholdingCondition?: MedicationCondition;
 }
 interface ClauseInstructionContext {
   clause: CanonicalSigClause;
@@ -4595,6 +4597,16 @@ function realizeInstructionGraphInternal(
       }
     }
     if (preview && node.scheduledClocks?.length) preview.result.renderedDoseClocks = node.scheduledClocks;
+    // A bound prohibition may express the live predicate without a separate
+    // administration. Only count an IF actually emitted with its own target.
+    if (preview && !primary && preview.clause.clinicalAdjuncts?.condition) {
+      const guard = node.emittedGuard ?? (node.postposedCondition ? node.conditionRelation : undefined);
+      const current = preview.clause.clinicalAdjuncts.condition;
+      if (guard?.targetBindingComplete && guard.kind === AdviceRelation.If && guard.condition &&
+          graph.actions[guard.toActionIndex]?.polarity === AdvicePolarity.Negate &&
+          samePrimaryConditionOccurrence(current, guard.condition, true, true))
+        preview.result.renderedWithholdingCondition = current;
+    }
     // Record actual emitted actions after condition/node selection. A complete
     // authored row can realize several actions; each keeps its own source ID.
     if (options?.displayedWarnings) {

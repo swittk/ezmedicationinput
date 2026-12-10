@@ -1575,7 +1575,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const parts = [formatPatientInstructionSentence(preGraphInstruction, false),
       formatPatientInstructionSentence(graphInstruction, false), fallbackPatientInstruction]
       .filter((value): value is string => Boolean(value));
-    if (deferredDirections?.current || authoredPrimary || condition || hasCalendarQualifiers) {
+    if (deferredDirections?.current || authoredPrimary || hasCalendarQualifiers ||
+        condition && instructionPreview.renderedWithholdingCondition !== condition) {
       const primary = composeNativePrimaryDirections(
         authoredPrimary ? "" : verb, authoredPrimary, condition, words, deferredDirections, clause, adviceLocale);
       parts.unshift(parts.length ? formatPatientInstructionSentence(primary)! : primary);
