@@ -5015,12 +5015,47 @@ const AMOUNT_SOURCE = new Set(["actionBinding", "defaulted", "defaultedUnit"]);
 const METHOD_SOURCE = new Set(["sourceRange", "sourceRanges"]);
 const ROUTE_SOURCE = new Set(["sourceRange", "sourceRanges", "attachmentClass"]);
 const ANCHOR_SOURCE = new Set(["when", "timeOfDay", "sourceRanges", "attachmentClass"]);
+const WINDOW_SOURCE = new Set(["eventWindow", "period", "periodUnit", "timingCode", "sourceRanges", "attachmentClass"]);
+/** A punctual Event can fill the start of the same administration's
+ * recurring window. Both lexical Amounts are retained as daughters. */
+function selectedWindowOrigin(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink
+): boolean {
+  if (link.kind !== "sequence" || link.implicit || !link.phaseBoundary || link.condition ||
+      left.choice || right.choice || left.allowance || right.allowance || left.daughters || right.daughters) return false;
+  const a = left.synsem, b = right.synsem, x = a.head.schedule, y = b.head.schedule;
+  const window = y?.eventWindow;
+  if (!window || window.start === window.end || x?.when?.length !== 1 || x.when[0] !== window.start ||
+      x.timeOfDay?.length || !sameFields(x, undefined, ANCHOR_SOURCE) || !sameFields(y, undefined, WINDOW_SOURCE) ||
+      !y.period || y.periodUnit !== FhirPeriodUnit.Hour && y.periodUnit !== FhirPeriodUnit.Minute &&
+      y.periodUnit !== FhirPeriodUnit.Second) return false;
+  // The later measured interval must depend on this actual head. A second
+  // lexical governor, a separate course or a changed Amount keeps its phase.
+  const dose = a.head.dose, following = b.head.dose, owner = dose?.actionBinding?.frame;
+  if (!owner || !dose || !following || !dose.unit || dose.value === undefined || dose.range ||
+      dose.comparator || dose.clinicalQuantity || dose.defaulted || following.defaulted ||
+      dose.actionBinding?.preparation || following.actionBinding || a.head.method?.headClass !== "administration" ||
+      b.head.method !== a.head.method || b.valence.instructionActions?.length ||
+      a.valence.instructionActions?.length !== 1 || a.valence.instructionActions[0] !== owner ||
+      owner.polarity === AdvicePolarity.Negate || owner.force !== AdviceForce.Sequence ||
+      a.valence.prn || a.cont.clinicalAdjunct || a.cont.guard || a.cont.regimenAdjustment ||
+      b.cont.regimenAdjustment || a.cont.scopedAdministrations?.length) return false;
+  const event = a.cont.eventSelections?.length === 1 && a.cont.eventSelections[0];
+  const cadence = b.valence.temporal, amounts = cadence?.doseRanges, ranges = cadence?.recurrenceRanges;
+  return !!event && event.owner === owner && event.representation === "schedule" &&
+    event.timing?.schedule.when?.length === 1 && event.timing.schedule.when[0] === window.start &&
+    event.source.end <= link.sourceRange.start && !!cadence?.independentCadence &&
+    amounts?.length === 1 && ranges?.length === 1 && link.sourceRange.end <= amounts[0].start &&
+    amounts[0].end <= ranges[0].start && ranges[0].end <= right.sourceRange.end;
+}
 function fuseTimedMembers(
-  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink, context: HpsgClauseContext
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink, context: HpsgClauseContext,
+  completeSource: boolean
 ): HpsgUtteranceMember | undefined {
   const a = left.synsem, b = right.synsem;
-  // Timed fusion selects two measured members of the same coordination phase.
-  if (link.kind !== "coordination" || left.phase !== right.phase || !a.head.dose || !b.head.dose) return undefined;
+  const origin = completeSource && b.head.schedule?.eventWindow && selectedWindowOrigin(left, right, link);
+  if (!origin && (link.kind !== "coordination" || left.phase !== right.phase) ||
+      !a.head.dose || !b.head.dose) return undefined;
   const method = a.head.method ?? b.head.method;
   const omitted = a.head.method ? b : a, headed = a.head.method ? a : b;
   const omittedBinding = omitted.head.dose?.actionBinding;
@@ -5049,14 +5084,18 @@ function fuseTimedMembers(
       !equalStructuredValues(a.cont.scopedAdministrations, b.cont.scopedAdministrations) ||
       !equalStructuredValues(a.cont.guard, b.cont.guard) ||
       !equalStructuredValues(left.choice, right.choice) ||
-      !sameFields(a.head.schedule, b.head.schedule, ANCHOR_SOURCE)) return undefined;
+      !origin && !sameFields(a.head.schedule, b.head.schedule, ANCHOR_SOURCE)) return undefined;
   const x = a.head.schedule, y = b.head.schedule;
-  if (!(x?.when?.length || x?.timeOfDay?.length) || !(y?.when?.length || y?.timeOfDay?.length) ||
-      equalStructuredValues(x.when, y.when) && equalStructuredValues(x.timeOfDay, y.timeOfDay)) return undefined;
+  if (!x || !y || !origin && (!(x.when?.length || x.timeOfDay?.length) || !(y.when?.length || y.timeOfDay?.length) ||
+      equalStructuredValues(x.when, y.when) && equalStructuredValues(x.timeOfDay, y.timeOfDay))) return undefined;
   if (x.attachmentClass && y.attachmentClass && x.attachmentClass !== y.attachmentClass) return undefined;
   const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
-  const synsem = unifySynsem(first.synsem, second.synsem, context.deps);
-  const selected = synsem && clauseMother(first, second, synsem, "hpsg.cx.regimen.coordinated-timing-anchors");
+  // The selected Event is still the actual Action argument. Its window
+  // supplies the occurrence, so it adds no independent punctual frequency.
+  const initial = origin ? { ...a, head: { ...a.head, schedule: { ...x, when: undefined } } } : first.synsem;
+  const synsem = unifySynsem(initial, second.synsem, context.deps);
+  const selected = synsem && clauseMother(first, second, synsem,
+    origin ? "hpsg.cx.regimen.interval-window-origin" : "hpsg.cx.regimen.coordinated-timing-anchors");
   if (!selected) return undefined;
   const markerTokens = context.tokens.filter(token => link.sourceRange.start <= token.sourceStart &&
     token.sourceEnd <= link.sourceRange.end);
@@ -5357,7 +5396,7 @@ function composeUtteranceDaughters(
         fuseSupportMembers(members[members.length - 1], current, link, context) ??
         fuseRepeatedQualifierMembers(members[members.length - 1], current, link, context) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
-        fuseTimedMembers(members[members.length - 1], current, link, context) : undefined;
+        fuseTimedMembers(members[members.length - 1], current, link, context, completeSource) : undefined;
     if (fused) { members[members.length - 1] = fused; changed = true; }
     else members.push(current);
     mapping[index] = members.length - 1;
