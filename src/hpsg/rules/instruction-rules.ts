@@ -696,9 +696,11 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
   const reference = sign.synsem.valence.instructionReferences?.find(value =>
     value.frame === frame && frame.args.indexOf(value.argument) >= 0);
   const anchorEnd = reference?.argument.span?.end;
+  // Each licensed construction supplies its own complete readings. A
+  // successful derivation for one sense cannot close another sense's slot.
+  let readings: HpsgSign[] | undefined;
   if (anchorEnd !== undefined && anchorEnd < frame.span.end && !sign.synsem.cont.eventSelections?.length) {
-    const recurring = selectedReferenceEvents(context, sign, frame, anchorEnd);
-    if (recurring?.length) return recurring;
+    readings = selectedReferenceEvents(context, sign, frame, anchorEnd);
     let edge = sign.tokens.findIndex(token => token.sourceEnd === anchorEnd);
     let duration = frame.args.find(value => value.role === AdviceArgumentRole.Duration &&
       value.span && value.span.start >= anchorEnd);
@@ -709,9 +711,9 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
     }
     if (edge >= 0 && edge + 2 < sign.tokens.length) {
       const clocks = selectedReferenceClocks(context, sign, frame, edge, duration);
-      if (clocks?.length) return clocks;
+      if (clocks?.length) (readings ??= []).push(...clocks);
       const governed = selectedReferenceMaterials(context, sign, frame, edge, duration);
-      if (governed?.length) return governed;
+      if (governed?.length) (readings ??= []).push(...governed);
     }
   }
   for (const argument of frame.args) {
@@ -738,10 +740,10 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
       candidate.synsem.valence.instructionActions?.some(action =>
         selectedActionOrigin(action) === selectedActionOrigin(frame)));
     const synsem = method ? unifySynsem(sign.synsem, method.synsem, context.deps) : sign.synsem;
-    if (!synsem) return [];
+    if (!synsem) return readings ?? [];
     const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
       synsem, score: sign.score - (sign.tokens.length - tokens.length) });
-    const results: HpsgSign[] = [];
+    const results = readings ?? [];
     for (const daughter of daughters) {
       const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.material-complement");
       if (complete) results.push(complete);
@@ -791,9 +793,9 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
       const complete = combineSigns(head, owned, context.deps, "hpsg.cx.action.measured-time-complement");
       if (complete) results.push(complete);
     }
-    if (results.length) return results;
+    if (results.length) (readings ??= []).push(...results);
   }
-  return [sign];
+  return readings?.length ? readings : [sign];
 }
 
 function matchProceduralActionAt(
