@@ -7682,7 +7682,22 @@ function extend(
     if (conditionalTargets) {
       for (let i = 0; i < conditionalTargets.length; i++) if (conditionalTargets[i].quantifier !== "both") { refineCal = true; break; }
     }
-    if (refineCal) value = refineEventCalendarMembers(value, context, targets);
+    if (refineCal) {
+      const refined = refineEventCalendarMembers(value, context, targets);
+      // Refinement distributes one administration over its actual Time
+      // positions. A Course daughter preceding a selective guard must first
+      // saturate that administration; the guard cannot take the Course into
+      // just its selected position. A duration inside the predicate or
+      // consequent retains its own attachment.
+      if (refined.members.length !== value.members.length && headSide === "left" &&
+          conditionalTargets && adjunct.synsem.head.schedule?.duration !== undefined) {
+        const durations = adjunct.synsem.valence.temporal?.durations;
+        if (durations && adjunct.synsem.cont.scopedAdministrations?.some(scope =>
+            durations.some(d => d.kind === "duration" && !d.selectedScope && !d.treatmentOrigin &&
+              d.sourceRange.end <= scope.condition.sourceStart))) return undefined;
+      }
+      value = refined;
+    }
   }
   let completedCourseEdge: HpsgSign | undefined, preparedCourse = false;
   // Close the actual consuming daughter before a shared Course gives the

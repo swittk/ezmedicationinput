@@ -493,10 +493,12 @@ export function scopeScheduleConstraints(
   // An actual selected local daughter owns its complete cadence contribution.
   // Independently authored cadence keeps its own source or admitted daughter.
   const localCadence = sourceCadence &&
-    schedule.sourceRanges!.every(range => local.some(member =>
-      member.value.period !== undefined && member.value.periodUnit !== undefined &&
-      sameRange(member.sourceRange, range))) &&
+    // A list of constraints can share its first daughter's recurrence.
+    // Every contributing range must be local, but the coordinated members
+    // need not each repeat the period of their shared head.
+    schedule.sourceRanges!.every(range => local.some(member => sameRange(member.sourceRange, range))) &&
     local.find(member =>
+      schedule.sourceRanges!.some(range => sameRange(member.sourceRange, range)) &&
       member.value.frequency === schedule.frequency && member.value.frequencyMax === schedule.frequencyMax &&
       member.value.period === schedule.period && member.value.periodMax === schedule.periodMax &&
       member.value.periodUnit === schedule.periodUnit);
@@ -1711,7 +1713,13 @@ export function selectedProcedurePrnDaughtersCompatible(
         const consequent = guardConsequentPrefixAt(tokens, head, antecedent.sourceEnd);
         if (consequent.explicitConsequent && consequent.prefix &&
             consequent.start === head - consequent.prefix.parts.length &&
-            tokens[consequent.start - 1]?.sourceEnd === antecedent.sourceEnd) return false;
+            // A predicate can include the space up to its consequent.
+            // In either representation the same adjacent tokens meet at
+            // this boundary; an intervening delimiter remains separate.
+            (tokens[consequent.start - 1]?.sourceEnd === antecedent.sourceEnd ||
+             tokens[consequent.start]?.sourceStart === antecedent.sourceEnd &&
+             antecedent.predicate && !("operator" in antecedent.predicate) &&
+             tokens[consequent.start - 1]?.sourceEnd === antecedent.predicate.span?.end)) return false;
       }
     }
     const marker = antecedent.consequentMarker;
