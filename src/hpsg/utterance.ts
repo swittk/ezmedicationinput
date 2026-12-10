@@ -7646,6 +7646,37 @@ function frontedAdministrationInstruction(sign: HpsgSign): boolean {
     Boolean(row.evidence?.some(evidence => evidence.lexicalCategory === "instruction" &&
       evidence.spans?.some(span => span.start === range.start && span.end === range.end)));
 }
+/** A selected independent head can be the whole first clause even
+ * without an administration. Its own row and every selected Event must
+ * already belong to this occurrence. No pending Time may migrate across
+ * the delimiter to the following administration. */
+function frontedInstructionHead(sign: HpsgSign): boolean {
+  // This daughter supplies the left boundary itself. Inside an existing
+  // clause, a preceding connective may still govern that same Action.
+  if (sign.span.start !== 0) return false;
+  const { head, valence, cont } = sign.synsem;
+  const actions = valence.instructionActions, rows = valence.instructions;
+  if (actions?.length !== 1 || !rows?.length || head.dose || head.method?.headClass === "administration" ||
+      head.schedule && head.schedule.attachmentClass !== "procedure" ||
+      valence.prn || cont.condition || cont.guard || cont.clinicalAdjunct || cont.utterance) return false;
+  const owner = actions[0];
+  if (owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
+      owner.span.start !== sign.tokens[0].sourceStart || owner.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  for (const event of cont.eventSelections ?? [])
+    if (event.owner !== owner || event.representation !== "instruction") return false;
+  for (const row of rows)
+    if (row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === owner) return true;
+  return false;
+}
+
+/** A marked warning supplies its own independent scope. The preceding
+ * instruction can host it without introducing a medication dose. */
+function markedInstructionWarning(sign: HpsgSign): boolean {
+  return sign.type === "utterance-adjunct-phrase" &&
+    !!sign.synsem.cont.clinicalAdjunct?.programBoundary && negativeAdjunct(sign);
+}
+
 /** Shared eligibility for the fronted preparation daughter and its classifier. */
 function completeAffirmedPreparation(sign: HpsgSign): boolean {
   const s = sign.synsem, actions = s.valence.instructionActions;
@@ -7693,13 +7724,21 @@ function applyExtendPendingRight(
       }
     }
   }
-  // An affirmed, complete material or device preparation owns its local procedural Time. The
-  // actual sentence delimiter marks the following administration daughter;
-  // ordinary adjunct composition then retains both authored Actions.
-  if (!frontedSchedule && !frontedInstruction && !frontedWarning) {
-    if (pending.kind !== "independent" || !completeAffirmedPreparation(adjunct)) return undefined;
-  }
+  // A complete preparation or independent initial instruction owns its
+  // local procedural Time. The delimiter belongs to its actual successor.
   const connector = connectiveSigns.get(pending), prior = value.members[0], target = memberSigns.get(prior)!;
+  if (!frontedSchedule && !frontedInstruction && !frontedWarning) {
+    if (pending.kind !== "independent") return undefined;
+    if (!completeAffirmedPreparation(adjunct)) {
+      if (!frontedInstructionHead(adjunct)) return undefined;
+      // A Method reading alone cannot promote a second procedure to an
+      // administration. Require an actual Amount or its selected Action.
+      const { head, valence } = target.synsem;
+      const action = head.method && valence.instructionActions &&
+        selectedMethodAction(valence.instructionActions, head.method);
+      if (!head.dose && action?.predicate.semanticClass !== "administration") return undefined;
+    }
+  }
   if (!connector || !administration(target) || adjunct.span.end !== connector.span.start ||
       connector.span.end !== target.span.start) return undefined;
   const synsem = frontedSchedule || frontedInstruction
@@ -7867,7 +7906,7 @@ function extend(
   const calendarAdjunct = headSide === "left" && unmarkedCalendarAdjunct(adjunct);
   let value = phrase.synsem.cont.utterance ??
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct) &&
-      administration(phrase) ? utterance(phrase) : undefined);
+      (administration(phrase) || markedInstructionWarning(adjunct) && frontedInstructionHead(phrase)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
   const closure = selectedDirectiveClosure(adjunct), method = adjunct.synsem.head.method;
   // A preceding administration head can select the compound as its actual
@@ -8988,7 +9027,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
         s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
-      completeAffirmedPreparation(sign) || terminalInstruction(sign)
+      completeAffirmedPreparation(sign) || terminalInstruction(sign) || frontedInstructionHead(sign)
     );
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
@@ -9085,7 +9124,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 12 : undefined,
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
-    const adjunct = !a && b ? b : a && !b ? a : b && leftAdministration &&
+    const adjunct = !a && b ? b : a && !b ? a : b && (leftAdministration ||
+      a && markedInstructionWarning(b) && frontedInstructionHead(a)) &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;
     if (!adjunct || !adjunctConstraints?.adjunct) return undefined;
@@ -9121,6 +9161,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     { left: administrationDaughter, right: administrationDaughter },
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: terminalInstruction, right: sign => sign.type === "connector-sign" },
+    { left: frontedInstructionHead, right: markedInstructionWarning },
     { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" ||
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) }
   ],
