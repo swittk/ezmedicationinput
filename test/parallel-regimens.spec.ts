@@ -6090,10 +6090,19 @@ describe("review867 selected dated alternatives", () => {
     expect(native.stages[0].administrations[0].schedule?.recurrence?.calendarWindow?.end).toBeUndefined();
     expect(native.stages[1].administrations.map(member => member.schedule?.recurrence?.calendarWindow?.start))
       .toEqual(["2026-12-05", "2026-12-08"]);
-    for (const [branchId, betweenStarts] of [["branch-2", 6], ["branch-3", 3]] as const) {
+    expect(native.stages[0].administrations[0].choice).toBeUndefined();
+    const [early, late] = native.stages[1].administrations.map(member => member.choice!);
+    // Select the two authored start dates using their actual exported addresses.
+    expect(early.groupId).toBeTruthy();
+    expect(late.groupId).toBe(early.groupId);
+    expect(early.branchId).toBeTruthy();
+    expect(late.branchId).toBeTruthy();
+    expect(late.branchId).not.toBe(early.branchId);
+    expect([early, late]).toMatchObject([{ selectionBehavior: "exactly-one" }, { selectionBehavior: "exactly-one" }]);
+    for (const [branchId, betweenStarts] of [[early.branchId, 6], [late.branchId, 3]] as const) {
       for (const dosage of [native, saved(projection.fhir), saved(projection.fhirNext)]) {
         const before = JSON.stringify(dosage);
-        const selected = { ...query, alternativeChoices: { "choice-1": branchId } };
+        const selected = { ...query, alternativeChoices: { [early.groupId]: branchId } };
         expect(nextDueDoses(dosage, selected)).toEqual([
           "2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00", "2026-12-03T08:00:00+00:00",
           "2026-12-04T08:00:00+00:00", "2026-12-05T08:00:00+00:00", "2026-12-06T08:00:00+00:00",
@@ -6106,8 +6115,11 @@ describe("review867 selected dated alternatives", () => {
           .toMatchObject({ totalUnits: betweenStarts, unit: "tab" });
         const current = importCanonicalCourse(dosage);
         expect(current.stages[0].administrations[0].schedule?.recurrence?.calendarWindow?.end).toBeUndefined();
-        expect(current.stages[1].administrations.map(member => member.choice))
-          .toEqual([{ groupId: "choice-1", branchId: "branch-2", selectionBehavior: "exactly-one" }, { groupId: "choice-1", branchId: "branch-3", selectionBehavior: "exactly-one" }]);
+        expect(current.stages[0].administrations[0].choice).toBeUndefined();
+        expect(current.stages[1].administrations.map(member => member.choice)).toEqual([
+          { groupId: early.groupId, branchId: early.branchId, selectionBehavior: "exactly-one" },
+          { groupId: early.groupId, branchId: late.branchId, selectionBehavior: "exactly-one" },
+        ]);
         expect(projectCanonicalCourse(current).fhirNext.step[0].component[0].extension).toContainEqual(note);
         expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
         expect(JSON.stringify(dosage)).toBe(before);
