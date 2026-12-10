@@ -47,7 +47,7 @@ function pop(queue: Work[]): Work {
  * is dominated; diagnostic forest access resumes this same agenda. */
 export function constraintForest<TContext>(context: TContext, grammar: HpsgGrammar<TContext>,
   stagedRules: ReadonlySet<HpsgPhraseRule<TContext>>, native: HpsgSign[], limit: number,
-  compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>) {
+  compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>, projectRootRanks = false) {
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
@@ -91,6 +91,36 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       const node = { id: nodes.length, start: sign.span.start, end: sign.span.end, active, leaf: sign, edges: [] };
       index(node); leaves.push(node);
     }
+    // Every complete binary derivation tiles [0, limit) with adjacent leaf
+    // spans. A leaf can participate only if its start is reachable from 0
+    // and its end can reach limit. Leave every original leaf in the live
+    // inventory: these two indexes serve the preliminary proof only.
+    let prefix: Uint8Array | undefined, suffix: Uint8Array | undefined;
+    if (projectRootRanks && features !== undefined && leaves.length &&
+        leaves.every(n => Number.isInteger(n.start) && Number.isInteger(n.end) &&
+          n.start >= 0 && n.start < n.end && n.end <= limit)) {
+      prefix = new Uint8Array(spanStride); suffix = new Uint8Array(spanStride);
+      prefix[0] = suffix[limit] = 1;
+      for (let i = 0; i < limit; i++) if (prefix[i] && byStart[i]) {
+        for (const leaf of byStart[i]!) prefix[leaf.end] = 1;
+      }
+      for (let i = limit; i > 0; i--) if (suffix[i] && byEnd[i]) {
+        for (const leaf of byEnd[i]!) suffix[leaf.start] = 1;
+      }
+      // The loop above sees only leaves. Compact each bucket in place
+      // without changing birth order or the identity numbers from classify.
+      const compact = (bucket: ConstraintNode[]) => {
+        let size = 0;
+        for (const leaf of bucket) {
+          if (prefix![leaf.start] && suffix![leaf.end]) bucket[size++] = leaf;
+        }
+        bucket.length = size;
+      };
+      for (let i = 0; i <= limit; i++) {
+        if (byStart[i]) compact(byStart[i]!);
+        if (byEnd[i]) compact(byEnd[i]!);
+      }
+    }
     const pair = (left: ConstraintNode, right: ConstraintNode) => {
       stats.filteringPairs++;
       const active = production.compose(context, left.active, right.active, left.start, left.end, right.end);
@@ -107,6 +137,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     // from the constructive agenda, without first expanding every possibility.
     if (features !== undefined) for (let cursor = 0; cursor < nodes.length; cursor++) {
       const current = nodes[cursor];
+      if (prefix && (!prefix[current.start] || !suffix![current.end])) continue;
       for (const neighbor of byEnd[current.start] ?? []) if (neighbor.id < current.id) pair(neighbor, current);
       for (const neighbor of byStart[current.end] ?? []) if (neighbor.id < current.id) pair(current, neighbor);
     }
@@ -168,12 +199,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     // remains live for exact release if the top tier does not certify best.
     interface RootTier { own: number; feat: number; score: number; evidence: number; roots: ConstraintNode[] }
     const tiers: RootTier[] = [];
-    if (features !== undefined && closedRoots.length) {
-      const scored = closedRoots.map(root => {
-        const b = bound(root);
-        const own = ownedSourceBound?.(root.active);
-        return { root, own: own ?? Infinity, feat: featureBound(root), score: b.score, evidence: b.evidence };
-      });
+    interface ProjectedRoot { root: ConstraintNode; own: number; feat: number }
+    let deferredRanks: ProjectedRoot[] | undefined;
+    function appendTiers(scored: (ProjectedRoot & { score: number; evidence: number })[]): void {
       scored.sort((a, b) =>
         (b.own === a.own ? 0 : b.own > a.own ? 1 : -1) ||
         (b.feat === a.feat ? 0 : b.feat > a.feat ? 1 : -1) ||
@@ -187,6 +215,36 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         } else {
           tiers.push({ own: item.own, feat: item.feat, score: item.score, evidence: item.evidence, roots: [item.root] });
         }
+      }
+    }
+    function scoreRoot(item: ProjectedRoot) {
+      const b = bound(item.root);
+      return { root: item.root, own: item.own, feat: item.feat, score: b.score, evidence: b.evidence };
+    }
+    if (features !== undefined && closedRoots.length) {
+      if (!projectRootRanks || closedRoots.length === 1) {
+        appendTiers(closedRoots.map(root => {
+          const b = bound(root);
+          const own = ownedSourceBound?.(root.active);
+          return { root, own: own ?? Infinity, feat: featureBound(root), score: b.score, evidence: b.evidence };
+        }));
+      } else {
+        // Source and feature bounds strictly precede score. Compute only the
+        // leading block's score proofs; retain every other root for release.
+        let maxOwned = -Infinity, maxFeatures = -Infinity;
+        const projected = closedRoots.map(root => {
+          const own = ownedSourceBound?.(root.active) ?? Infinity, feat = featureBound(root);
+          if (own > maxOwned || (own === maxOwned && feat > maxFeatures)) {
+            maxOwned = own; maxFeatures = feat;
+          }
+          return { root, own, feat };
+        });
+        const leading = [];
+        for (const item of projected) {
+          if (item.own === maxOwned && item.feat === maxFeatures) leading.push(scoreRoot(item));
+          else (deferredRanks ??= []).push(item);
+        }
+        appendTiers(leading);
       }
     }
     let preferred: Set<ConstraintNode> | undefined;
@@ -235,7 +293,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     if (features !== undefined && tiers.length) {
       preferred = new Set<ConstraintNode>();
       collectTierNodes(tiers[0].roots, preferred, true);
-      if (preferred.size === nodes.length && !skippedOptimalEdge && tiers.length === 1 && closedRoots.length === roots.length) {
+      if (preferred.size === nodes.length && !skippedOptimalEdge && !deferredRanks && tiers.length === 1 && closedRoots.length === roots.length) {
         preferred = undefined;
       } else {
         stats.goalNodes += preferred.size;
@@ -325,7 +383,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (!active) return;
         let node = getCell(left.sign.span.start, right.sign.span.end, active.key);
         if (!node) {
-          if (features !== undefined) throw new Error("Constructive input escaped its declared partial constraint domain");
+          // A diagnostic release may reach a partial span outside the
+          // preliminary domain. Keep the check strict everywhere inside it.
+          if (features !== undefined && (!prefix || prefix[left.sign.span.start] && suffix![right.sign.span.end]))
+            throw new Error("Constructive input escaped its declared partial constraint domain");
           node = { id: nodes.length, start: left.sign.span.start, end: right.sign.span.end, active, edges: [] };
           setCell(left.sign.span.start, right.sign.span.end, active.key, node); nodes.push(node); stats.nodes++;
         }
@@ -464,6 +525,16 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         for (const node of closedRoots) {
           const own = ownedSourceBound?.(node.active);
           const feat = featureBound(node);
+          if (deferredRanks && !node.bound && wanted && !wanted.has(node)) {
+            // The rank comparator reaches these getters only after source
+            // and feature ties. No synthetic score or repeated comparison.
+            if (!dominates({
+              ownedSource: own, features: feat, maximumFeatures, first: earliestNative!,
+              get score() { return bound(node).score; },
+              get evidence() { return bound(node).evidence; }
+            })) return false;
+            continue;
+          }
           const b = bound(node);
           const isDemanded = !wanted || wanted.has(node);
           // Once this demanded domain is exhausted it has no unseen optimal-edge values.
@@ -525,6 +596,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean,
         canStop?: (ownedSourceUpper: number | undefined) => boolean) {
         if (agenda.selectComplete(visit, dominates, canStop)) return;
+        if (deferredRanks) {
+          appendTiers(deferredRanks.map(scoreRoot));
+          deferredRanks = undefined;
+        }
         // Incrementally expand remaining tiers before falling back to full release.
         for (let t = 1; t < tiers.length; t++) {
           const tier = tiers[t];

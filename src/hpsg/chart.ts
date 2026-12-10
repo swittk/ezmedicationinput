@@ -656,7 +656,8 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   signs: HpsgSign[],
   limit: number,
   orders: WeakMap<HpsgSign, SignAgendaOrder>,
-  ownedSource: (sign: HpsgSign) => number
+  ownedSource: (sign: HpsgSign) => number,
+  projectRootRanks: boolean
 ): HpsgChartParseResult {
   let best: HpsgSign | undefined;
   const visited: HpsgSign[] = [];
@@ -666,7 +667,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
         compareAgendaOrder(orders.get(sign)!.first, orders.get(best)!.first) < 0) best = sign;
   };
   for (const sign of signs) visit(sign);
-  const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders);
+  const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks);
   let sourceUpper: number | undefined;
   const complete = (sign: HpsgSign) => sign.span.start === 0 && sign.span.end === limit &&
     sign.consumedTokenIndices.length === limit && !openSelection(sign) &&
@@ -735,7 +736,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   context: TContext,
   grammar: HpsgGrammar<TContext>,
   options: HpsgChartOptions = {},
-  lexicalClosure?: HpsgLexicalClosure<TContext>
+  lexicalClosure?: HpsgLexicalClosure<TContext>,
+  // Only for grammar-owned immutable leaf scores, proof lengths and
+  // additive increments. Preserve eager reads on arbitrary callers.
+  projectRootRanks = false
 ): HpsgChartParseResult {
   const limit = options.limit ?? context.tokens.length;
   const signs: HpsgSign[] = [];
@@ -1037,5 +1041,5 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     for (const sign of signs) if (isBetterSign(sign, best, ownedSource)) best = sign;
     return { signs, best };
   }
-  return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource);
+  return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks);
 }

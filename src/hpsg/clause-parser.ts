@@ -740,7 +740,7 @@ const DURATION_GRAMMAR = durationGrammar(unifyAdjacentDaughter);
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {
   const result = parseHpsgChart(context, buildGrammar(context), {
     limit: context.limit
-  }, lexicalSubstanceClosure);
+  }, lexicalSubstanceClosure, true);
   const best = result.best;
   // Every selected fragment, including a licensed discontinuous daughter,
   // is already a chart mother. Projection never assembles another reading.
