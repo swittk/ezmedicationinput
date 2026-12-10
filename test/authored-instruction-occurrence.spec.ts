@@ -29,6 +29,35 @@ describe("authored instruction occurrence ownership", () => {
     }
   });
 
+  it.each([
+    ["Use after meals; rinse with clean water after use", ["after"]],
+    ["Take 1 tablet after meals; rinse with clean water before use", ["before"]],
+    ["Use after meals; rinse with clean water after use; rinse with clean water before use", ["after", "before"]]
+  ] as const)("keeps selected arguments on the same action after a primary administration in %s", (source, order) => {
+    const parsed = parseSig(source, { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/rinse with clean water (?:before|after) use/gu))
+        .toEqual(order.map(when => `rinse with clean water ${when} use`));
+      expect(th.match(/ล้างด้วยน้ำสะอาด(?:ก่อน|หลัง)ใช้/gu))
+        .toEqual(order.map(when => when === "before" ? "ล้างด้วยน้ำสะอาดก่อนใช้" : "ล้างด้วยน้ำสะอาดหลังใช้"));
+      expect(occurrences(en, "rinse")).toBe(order.length);
+      expect(occurrences(th, "ล้าง")).toBe(order.length);
+      expect(th).not.toMatch(/[a-z]/iu);
+    }
+  });
+
+  it("retains separately translated pieces of the same selected action", () => {
+    const course = fresh(parseSig("Use after meals; rinse with clean water after use").meta.canonical.course!);
+    const rows = course.stages[0].administrations[0].syntax!.additionalInstructions!;
+    rows[0].i18n = { th: "ชำระด้วยน้ำสะอาด" };
+    rows[1].i18n = { th: "เมื่อใช้เสร็จแล้ว" };
+    const th = formatSig(course, "long", { locale: "th", realizationMode: "normalized" });
+    expect(occurrences(th, "ชำระด้วยน้ำสะอาด")).toBe(1);
+    expect(occurrences(th, "เมื่อใช้เสร็จแล้ว")).toBe(1);
+  });
+
   it("keeps a distinct authored translation on the selected occurrence", () => {
     const course = fresh(parseSig("Rinse with clean water before use; rinse with clean water after use").meta.canonical.course!);
     const row = course.stages[0].administrations[0].syntax!.additionalInstructions![0];
