@@ -866,6 +866,14 @@ function closesSelectedTemporalCoordination(
       }
       if (!found) return false;
     }
+    // Without an overt Action, the selected schedule Event and Clock
+    // still saturate the same open administration Time. No procedural or
+    // independently governed argument may acquire that scope here.
+    if (!nextOwner && !nextScope && "event" in value && !value.administration &&
+        !actions?.length && clocks?.length && eventSelections?.some(event =>
+          !event.owner && !event.administration && event.representation === "schedule" &&
+          event.timing?.anchors?.some(anchor => anchor.event === value.event &&
+            anchor.sourceRange === value.sourceRange))) nextScope = "administration";
     if (nextOwner) {
       nextOwner = occurrences.current(nextOwner);
       if (!nextOwner) return false;
@@ -4333,7 +4341,7 @@ function daypartEventAdjunctSynsem(
  * @param mealSign Daughter supplying a recognized meal or daypart modifier.
  * @param context Existing source ranges, used only for adjacency/coordination.
  */
-function fixedClockEventAdjunctSynsem(
+export function fixedClockEventAdjunctSynsem(
   clockSign: HpsgSign, mealSign: HpsgSign, context: HpsgUnificationContext,
   mealSynsem: HpsgSynsem = mealSign.synsem
 ): { synsem: HpsgSynsem; qualifiedDaypartTokens?: number[] } | undefined {

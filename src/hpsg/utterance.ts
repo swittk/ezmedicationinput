@@ -16,7 +16,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
+import { combineSigns, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -645,10 +645,10 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
       anchors[0].sourceRange.start === right.tokens[0].sourceStart &&
       anchors[0].sourceRange.end === right.tokens[right.tokens.length - 1].sourceEnd &&
       right.synsem.head.schedule?.when?.some(event => event === anchors[0].event) ||
+    Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right) ||
     connective.kind === "coordination" &&
       (cap || right.synsem.head.schedule!.duration !== undefined ||
-        cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length) ||
-        Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right)));
+        cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length)));
   // A complete authored PRN selects its actual local comma without becoming
   // another administration or reopening the preceding instruction body.
   const prn = right.synsem.valence.prn;
@@ -2882,6 +2882,14 @@ function composeAdjunct(
   // an authored delimiter. Ordinary adjacency must not reuse its open target.
   const targetScope = linkedCalendar || adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional) ||
     headSide === "left" && unmarkedCalendarAdjunct(adjunct);
+  // Scope unifies the selected daughters directly. Apply the same
+  // Clock–Event qualification as ordinary adjacency before that step.
+  if (targetScope && headSide === "left" && targetDaughter === adjunct.synsem &&
+      adjunct.type === "utterance-adjunct-phrase" && targetDaughter.cont.eventSelections?.length &&
+      head.synsem.head.schedule?.timeOfDay?.length) {
+    const qualified = fixedClockEventAdjunctSynsem(head, adjunct, context.deps);
+    if (qualified) targetDaughter = qualified.synsem;
+  }
   let unified = targetScope
     ? unifySynsem(headSide === "left" ? head.synsem : targetDaughter,
       headSide === "left" ? targetDaughter : head.synsem, context.deps) : undefined;
@@ -4660,6 +4668,29 @@ function repeatedMethodRecipient(a: HpsgSynsem, b: HpsgSynsem) {
   return selectsCompleteSite(frame, site) ? frame : undefined;
 }
 
+/** An unfilled Time argument can be supplied by a repeated Method.
+ * Require the bound administration itself, and the dependent's own
+ * temporal argument. A second recurrence or an explicit Amount has an
+ * independent head, even when the two Methods happen to agree. */
+function repeatedMethodTime(a: HpsgSynsem, b: HpsgSynsem) {
+  const binding = a.head.dose?.actionBinding, method = a.head.method, repeated = b.head.method;
+  const frame = b.valence.instructionActions?.length === 1 && b.valence.instructionActions[0];
+  const target = a.head.schedule, schedule = b.head.schedule;
+  if (!binding || binding.preparation || binding.administration && binding.administration !== binding.frame ||
+      !method?.verb || method.headClass !== "administration" || method.doseReference ||
+      !repeated || repeated.verb !== method.verb || repeated.headClass !== "administration" || repeated.doseReference ||
+      (a.head.route?.code ?? method.defaultRoute) !== (b.head.route?.code ?? repeated.defaultRoute) ||
+      !frame || frame.polarity === AdvicePolarity.Negate || frame.modality || frame.force !== AdviceForce.Sequence ||
+      frame.predicate.lemma !== binding.frame.predicate.lemma || !selectedActionOwnsMethod(binding.frame, method) ||
+      !selectedActionOwnsMethod(frame, repeated) || b.head.dose || b.valence.prn || b.valence.site ||
+      b.valence.instructionCondition || b.cont.condition || b.cont.guard || b.cont.scopedAdministrations?.length ||
+      b.cont.clinicalAdjunct || !schedule || target?.when?.length || target?.timeOfDay?.length ||
+      target?.activityTiming?.length || a.cont.eventSelections?.length ||
+      Object.keys(schedule).some(key => key !== "sourceRanges" && key !== "attachmentClass" &&
+        key !== "when" && key !== "timeOfDay")) return undefined;
+  return frame;
+}
+
 /** A repeated qualifying head restricts the preceding administration.
  * Select the same marked daughter and ordinary adjunct unification. */
 function fuseRepeatedQualifierMembers(
@@ -4678,7 +4709,13 @@ function fuseRepeatedQualifierMembers(
       !closed(first) || !closed(second)) return undefined;
   const manner = link.implicit && repeatedMethodManner(first.synsem, second.synsem);
   const events = manner ? second.synsem.cont.eventSelections : target ? undefined : repeatedEventHeadAdjunct(second);
-  if (!manner && !events && !target) return undefined;
+  const time = !target && !manner && link.implicit && repeatedMethodTime(first.synsem, second.synsem);
+  const clocks = time && !events && second.synsem.valence.temporal?.clocks;
+  const clock = clocks && clocks.length === 1 ? clocks[0] : undefined;
+  if (!manner && !events && !target && !(time && clock?.owner && clock.selectedScope === "administration" &&
+      selectedActionOrigin(clock.owner) === selectedActionOrigin(time) && clock.arguments?.length &&
+      clock.arguments.length === time.args.length &&
+      time.args.every(arg => arg.role === AdviceArgumentRole.Time && clock.arguments!.some(actual => equalStructuredValues(actual, arg))))) return undefined;
   // The link retains its typed polarity even when its actual connector is
   // the composed punctuation-plus-linker daughter.
   const connective = link;
@@ -4704,7 +4741,11 @@ function fuseRepeatedQualifierMembers(
   const qualified = generic?.timing?.schedule.when?.length && first.synsem.head.schedule?.timeOfDay?.length &&
     selected.synsem.cont.eventSelections?.some(event => event.source === generic.source && event.timing &&
       !event.timing.schedule.when?.length && event.owner === generic.owner);
-  if (generic && !qualified && (!accompaniment || first.synsem.head.schedule?.when?.length)) {
+  if (clock && (!selected.synsem.valence.temporal?.clocks?.some(item =>
+      item.sourceRange === clock.sourceRange && item.owner && clock.owner &&
+      selectedActionOrigin(item.owner) === selectedActionOrigin(clock.owner)) ||
+      !clock.values.every(value => selected.synsem.head.schedule?.timeOfDay?.some(actual => actual === value)))) return undefined;
+  if (generic && !qualified && !time && (!accompaniment || first.synsem.head.schedule?.when?.length)) {
     const owner = dose?.actionBinding && selectedActionOrigin(dose.actionBinding.frame);
     // This is the existing selected generic-to-specific Event refinement,
     // not ordinary merging of another unquantified administration.
