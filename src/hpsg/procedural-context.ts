@@ -204,7 +204,15 @@ export function prepareInstructionCandidates(context: HpsgClauseContext): Action
     const localDuration = dependent || action.definition?.procedural && localProcedureDurationSpan(action.frame, action.definition)
       ? action.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)
       : undefined;
-    registerActionLexicalValence(action.frame, action.dose, localDuration);
+    // A procedure with a direct nominal and a registered Method can be
+    // projected through either lexical head. The actual argument identifies
+    // the common obligation, even when the Method is consumed first.
+    const frame = action.frame;
+    const nominal = action.attachmentClass === "procedure" && action.definition?.procedural &&
+      action.definition.administrationMethod && frame.force === AdviceForce.Sequence &&
+      !frame.polarity && !frame.modality && frame.args.length === 1 &&
+      frame.args[0].role === AdviceArgumentRole.Substance ? frame.args[0] : undefined;
+    registerActionLexicalValence(frame, action.dose, localDuration, nominal);
   }
   state.registered = true;
   return state.selection;

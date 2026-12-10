@@ -54,14 +54,14 @@ export function intrinsicActionDirective(frame: AdviceFrame): HpsgInstructionDir
 }
 
 const actionLexicalValences = new WeakMap<AdviceFrame, {
-  dose?: HpsgDoseFeature; localDuration?: AdviceArgument }>();
+  dose?: HpsgDoseFeature; localDuration?: AdviceArgument; nominal?: AdviceArgument }>();
 
 /** These are intrinsic argument licenses of a lexical head. They assign no
  * scope to neighboring candidates or to any unselected source interval. */
 export function registerActionLexicalValence(
-  frame: AdviceFrame, dose?: HpsgDoseFeature, localDuration?: AdviceArgument
+  frame: AdviceFrame, dose?: HpsgDoseFeature, localDuration?: AdviceArgument, nominal?: AdviceArgument
 ): void {
-  actionLexicalValences.set(frame, { dose, localDuration });
+  actionLexicalValences.set(frame, { dose, localDuration, nominal });
 }
 
 export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
@@ -2910,7 +2910,20 @@ function bindEvent(
   bindings.set(next, { origin: prior?.origin ?? frame, predecessor: frame, events: selectedEvents,
     sourceText: provenance, dischargedArguments: prior?.dischargedArguments, selectedArguments: prior?.selectedArguments });
   // The row and actual Action retain the same completed Event identity.
-  selectedEvents.push(completeBoundEvent(next, event, actionEvent, ownerInstruction));
+  // An independent lexical row and an adjunct can realize the very same
+  // selected nominal. Resolve its local wording first. A provider's distinct
+  // wording is an independent contribution and must survive the binding.
+  const incorporated = ownerInstruction && !(frame.force === AdviceForce.Warning &&
+    frame.polarity === AdvicePolarity.Negate);
+  const completed = completeBoundEvent(next, event, actionEvent, incorporated ? undefined : ownerInstruction);
+  const row = completed.instruction;
+  if (incorporated && row?.attachment === "administration" && row.text && ownerInstruction.text &&
+      row.text.toLowerCase() === ownerInstruction.text.toLowerCase() &&
+      frame.sourceText === next.sourceText && frame.span.start === next.span.start &&
+      frame.span.end === next.span.end && event.arguments?.length === 1 &&
+      next.args.indexOf(event.arguments[0]) >= 0)
+    selectedEvents.push({ ...completed, owner: next, instruction: { ...ownerInstruction, frames: [next] } });
+  else selectedEvents.push(completed);
   return next;
 }
 
@@ -3237,19 +3250,41 @@ export function bindSelectedActionEvents(
       reading.arguments[0].relation === reading.daughters[0]?.relation &&
       reading.instruction?.attachment === "administration" &&
       !reading.instruction.coding && !reading.instruction.i18n;
-    if (!actionEvent && owner.force === AdviceForce.Warning &&
-        owner.polarity === AdvicePolarity.Negate && reading.daughters.length === 1 &&
-        (reading.daughters[0].relation === AdviceRelation.With || measuredTime || activity) && rows) {
+    const warning = owner.force === AdviceForce.Warning && owner.polarity === AdvicePolarity.Negate;
+    // The selected daughter is the lexical argument itself. Span overlap
+    // or a match between two independently built argument values is weaker.
+    const daughter = reading.daughters.length === 1 ? reading.daughters[0] : undefined;
+    const nominal = daughter?.nominal.argument;
+    const incorporated = !closedBinding && !warning && nominal && reading.representation === "instruction" &&
+      reading.instruction?.attachment === "administration" && !reading.instruction.coding &&
+      !reading.instruction.i18n && !reading.timing && reading.arguments?.length === 1 &&
+      nominal.relation && nominal.relation === daughter?.relation && nominal.relation === reading.arguments[0].relation &&
+      owner.span.start <= reading.source.start && reading.source.end <= owner.span.end &&
+      owner.args.indexOf(nominal) >= 0;
+    if (!actionEvent && rows && daughter && (incorporated ||
+        warning && (daughter.relation === AdviceRelation.With || measuredTime || activity))) {
       const origin = selectedActionOrigin(owner);
       for (let r = 0, length = rows.length; r < length; r++) {
         const row = rows[r];
         if (row.attachment === "independent" && !row.coding && row.frames?.length === 1 &&
-            (measuredTime ? !row.i18n && row.frames[0] === owner && row.text === owner.sourceText :
+            (measuredTime || incorporated ? !row.i18n && row.frames[0] === owner && row.text === owner.sourceText :
               selectedActionOrigin(row.frames[0]) === origin &&
               row.frames[0].span.start === owner.span.start && row.frames[0].span.end === owner.span.end)) {
           ownerInstruction = row;
           break;
         }
+      }
+      // A Method projection can lack the independent row. Only its
+      // original head and the very same licensed nominal can supply it.
+      if (!ownerInstruction && incorporated && owner.sourceText &&
+          owner.span.end === reading.source.end && owner === origin &&
+          nominal === actionLexicalValences.get(owner)?.nominal && rows.indexOf(reading.instruction!) >= 0) {
+        ownerInstruction = { text: owner.sourceText, frames: [owner], attachment: "independent" };
+        // The Method selected this Event via its local complement. A
+        // registered reader can observe that derivation independently of
+        // the lexical row, so retain the daughter's actual source evidence.
+        if ((!context || !canPlanNativeUnification(context)) && reading.instruction?.evidence)
+          ownerInstruction.evidence = reading.instruction.evidence;
       }
     }
     const bound = closedBinding ? owner : bindEvent(owner, reading, sourceText, ownerInstruction,
@@ -3264,14 +3299,15 @@ export function bindSelectedActionEvents(
     }
     if (ownerInstruction && boundReading.instruction?.attachment === "independent" &&
         boundReading.instruction.frames?.[0] === bound) {
+      const independent = rows!.indexOf(ownerInstruction) >= 0;
       let updatedRows: CanonicalAdditionalInstructionExpr[] | undefined;
       for (let r = 0, length = rows!.length; r < length; r++) {
         const row = rows![r];
-        if (!(r in rows!) || row === event.instruction && row !== ownerInstruction) {
+        if (!(r in rows!) || row === event.instruction && row !== ownerInstruction && independent) {
           updatedRows ??= rows!.slice(0, r);
           continue;
         }
-        const replacement = row === ownerInstruction ? boundReading.instruction! : row;
+        const replacement = row === ownerInstruction || row === event.instruction ? boundReading.instruction! : row;
         if (!updatedRows && replacement !== row) updatedRows = rows!.slice(0, r);
         if (updatedRows) updatedRows.push(replacement);
       }
