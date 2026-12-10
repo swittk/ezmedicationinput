@@ -6484,6 +6484,16 @@ export function instructionActionLexicalCandidates(
       if (!prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
           definitionCanRepresentPrimaryAdministration(definition) &&
           index > argumentStart && isExplicitPrnClauseLead(parts, index)) {
+        // A registered Activity closes its own temporal complement
+        // before an independently authored PRN, just as a Clock does.
+        if (primaryAmount?.unit && activityRelationStart !== undefined &&
+            primaryAmount.end <= activityRelationStart && activityRelationStart + 1 < index) {
+          const activity = activityEventNominalAt({ tokens: parts, options, limit: end }, activityRelationStart + 1);
+          if (activity?.activity && activity.end === index) {
+            end = index;
+            break;
+          }
+        }
         // An actual anatomical complement following the measured Amount
         // closes before a PRN lead. An unresolved product stays nominal.
         if (primaryAmount?.unit && primaryAmount.end + 1 < index &&

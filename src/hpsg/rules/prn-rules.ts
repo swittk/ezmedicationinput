@@ -71,6 +71,7 @@ import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { ACTION_SEQUENCE_MARKERS } from "../../relation-terminology";
 import {
   clinicalDurationAt,
+  activityEventNominalAt,
   HpsgClauseContext,
   maximumCountLeadAt,
   maximumOccurrenceAt,
@@ -280,6 +281,9 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
 function prnTimeAt(context: HpsgClauseContext, cursor: number, lower: string, hasReason: boolean): boolean {
   if ((hasReason || CLOCK_LEAD_TOKENS.has(lower) || MEAL_RELATION_BY_TOKEN.has(lower) ||
       context.tokens[cursor].kind === LexKind.Number) && isScheduleLead(context, cursor)) return true;
+  if (MEAL_RELATION_BY_TOKEN.has(lower) &&
+      relationHasGrammarFeature(resolveActionRelationSurface(lower), "activityFallback") &&
+      activityEventNominalAt(context, cursor + 1)?.activity) return true;
   if (EVENT_TIMING_TOKENS[lower] && (cursor + 1 >= context.limit ||
       isPunctuation(normalizeTokenLower(context.tokens[cursor + 1])))) return true;
   return EVENT_PREPOSITIONS.has(lower) && eventTimingPhraseRule().match(context, cursor)
