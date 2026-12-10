@@ -62,6 +62,7 @@ import {
   DOSE_NUMBER_WORDS,
   DOSE_FRACTION_WORDS,
   clinicalDurationAt,
+  RELATIVE_INTERVAL_TRAILING_RELATIONS,
   EVENT_ARTICLE_TOKENS,
   EVENT_PREPOSITIONS,
   FREE_TEXT_DIRECTIVE_STARTS,
@@ -2273,6 +2274,57 @@ function unresolvedFractionNoun(context: HpsgClauseContext, start: number): numb
       !medicationAmountAt(context, start) && hasPrecedingMedicationAmount(context, start - 1)) return noun;
 }
 
+/** A bare measure is not another Amount. Keep the selected relative
+ * Clock with its measure; neither its anchor nor an ungoverned interval
+ * can license a new due time. Procedures and registered units retain
+ * their own argument structures. */
+function coordinatedElapsedAdjuncts(context: HpsgClauseContext, link: number): HpsgSign[] | undefined {
+  const start = link + 1;
+  const elapsed = clinicalDurationAt(context, start, true);
+  if (!elapsed || medicationAmountAt(context, start)) return;
+  const amountEnd = precedingMedicationAmountEnd(context, link);
+  if (amountEnd === undefined) return;
+  const amount = context.tokens[amountEnd - 1];
+  const owner = selectedActionValenceAt(context, amount.sourceStart, amount.sourceEnd);
+  if (owner?.attachmentClass === "procedure") return;
+
+  const source = (end: number) => opaqueSourceInstruction(context, context.tokens.slice(start, end), [context.tokens[link]]);
+  const tail = elapsed.end < context.limit ? normalizeTokenLower(context.tokens[elapsed.end]) : "";
+  const relation = resolveActionRelationSurface(tail, ["temporal"]);
+  const directional = relation === AdviceRelation.Before || relation === AdviceRelation.After;
+  const anchor = directional ? elapsed.end + 1 : elapsed.end;
+  const readings: HpsgSign[] = [];
+  if (anchor < context.limit) for (const clock of CLOCK_COMPLEMENT_RULE.match(context, anchor)) {
+    if (clock.span.start !== elapsed.end || !clock.synsem.valence.temporal?.clocks?.length) continue;
+    // An administration already bounded by its own course cannot trade
+    // that bound for a second one attached to the unresolved clock.
+    const prior = durationNominalAt(context.tokens, amountEnd, link);
+    const local = prior?.span.end === link ? durationNominalAt(context.tokens, clock.span.end, context.limit) : undefined;
+    readings.push(source(local?.synsem.valence.temporal?.durations?.[0]?.relation === AdviceRelation.For
+      ? local.span.end : clock.span.end));
+  }
+  if (readings.length) return readings;
+  if (relation === AdviceRelation.For &&
+      durationNominalAt(context.tokens, elapsed.end, context.limit)?.synsem.valence.temporal?.durations?.length)
+    return [source(elapsed.end)];
+
+  // Only an already closed regimen licenses an independent interval
+  // here. A mixed duration or a following overt repeat retains its head.
+  if (amountEnd >= link || EVENT_TIMING_TOKENS[elapsed.unitSurface!]) return;
+  const later = RELATIVE_INTERVAL_TRAILING_RELATIONS.get(tail) === AdviceRelation.After;
+  const end = elapsed.end + (later ? 1 : 0);
+  const terminal = end === context.limit || end < context.limit && isPunctuation(normalizeTokenLower(context.tokens[end]));
+  const course = later && !terminal ? durationNominalAt(context.tokens, end, context.limit) : undefined;
+  if (!terminal && course?.synsem.valence.temporal?.durations?.[0]?.relation !== AdviceRelation.For) return;
+  const prior = durationNominalAt(context.tokens, amountEnd, link);
+  if (prior?.span.end === link && prior.synsem.valence.temporal?.durations?.[0]?.relation === AdviceRelation.For)
+    return [source(course?.span.end ?? end)];
+  if (closedCadenceNominalEnd(context, amountEnd) === link ||
+      CLOCK_COMPLEMENT_RULE.match(context, amountEnd).some(clock =>
+        clock.span.end === link && clock.synsem.valence.temporal?.clocks?.length))
+    return [source(end)];
+}
+
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.instruction", (context, start) => {
     const first = context.tokens[start];
@@ -2299,25 +2351,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       cursor += 1;
     }
     if (!consumed.length && coordinationConnectorKind(normalizeTokenLower(first)) === "conjunction") {
-      // A bare elapsed measure has no Before/After governor to connect
-      // it to a plain clock. Keep the qualified nominal together instead
-      // of detaching the clock as a second time for the preceding dose.
-      const elapsed = clinicalDurationAt(context, cursor + 1, true);
-      const amountEnd = elapsed && elapsed.end < context.limit && !medicationAmountAt(context, cursor + 1)
-        ? precedingMedicationAmountEnd(context, cursor) : undefined;
-      // Require the prior Amount to select a complete Clock or cadence.
-      // A procedure or infusion with its own Duration cannot donate it.
-      if (elapsed && amountEnd !== undefined && amountEnd < cursor &&
-          (closedCadenceNominalEnd(context, amountEnd) === cursor ||
-            CLOCK_COMPLEMENT_RULE.match(context, amountEnd).some(sign => sign.span.end === cursor &&
-              sign.synsem.valence.temporal?.clocks?.length))) {
-        const readings: HpsgSign[] = [];
-        for (const clock of CLOCK_COMPLEMENT_RULE.match(context, elapsed.end)) {
-          if (clock.span.start === elapsed.end && clock.synsem.valence.temporal?.clocks?.length)
-            readings.push(opaqueSourceInstruction(context, context.tokens.slice(cursor + 1, clock.span.end), [first]));
-        }
-        if (readings.length) return readings;
-      }
+      const elapsed = coordinatedElapsedAdjuncts(context, cursor);
+      if (elapsed?.length) return elapsed;
       if (unresolvedFractionNoun(context, cursor + 1) !== undefined) {
         consumed.push(first);
         cursor++;

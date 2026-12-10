@@ -64,6 +64,7 @@ import {
   DOSE_COMPARATOR_SYMBOLS,
   doseComparatorNumberAt,
   doseRangeNumberAt,
+  clinicalDurationAt,
   millionDoseNumberAt,
   compactMillionDoseNumber,
   DOSE_ADDITIVE_QUANTITY_CONNECTORS,
@@ -2007,6 +2008,14 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       : undefined;
     const rangedNumber = doseRangeNumberAt(context.tokens, start, context.limit);
     const wordFraction = numerator === undefined ? DOSE_FRACTION_WORDS.get(lower) : undefined;
+    // A complete coordinated Duration owns its numeral. Ellipsis needs
+    // an independent cardinal. Registered medication units and ambiguous
+    // dayparts still have their own dose readings.
+    if (!amount && (numerator !== undefined || wordFraction !== undefined) && start > 0 &&
+        coordinationConnectorKind(normalizeTokenLower(context.tokens[start - 1])) === "conjunction") {
+      const elapsed = clinicalDurationAt(context, start, true);
+      if (elapsed && elapsed.end > start + 1 && !EVENT_TIMING_TOKENS[elapsed.unitSurface!]) return [];
+    }
     const lexicalWord = token.canonical ?? token.lower;
     const millionValue = compactMillionDoseNumber(lexicalWord.startsWith(".")
       ? lexicalWord.replace(/\.+$/gu, "") : lower);

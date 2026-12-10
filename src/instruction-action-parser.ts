@@ -6268,6 +6268,23 @@ export function instructionActionLexicalCandidates(
         end = index;
         break;
       }
+      // A Clock list or course closes before a coordinated measured
+      // relative Clock. Neither clock is an Object or an Activity of
+      // the administration, even if a course follows the second one.
+      if (primaryAmount?.unit && primaryAmount.end < index && prefix?.polarity !== AdvicePolarity.Negate &&
+          coordinationConnectorKind(key(parts[index])) === "conjunction") {
+        const measure = eventOffsetQuantityAt({ tokens: parts, options, limit: end }, index + 1);
+        const relation = measure && resolveActionRelationSurface(key(parts[measure.next]));
+        if (measure && (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+            parseClockAt(parts, measure.next + 1, end) &&
+            (CLOCK_LEAD_TOKENS.has(key(parts[primaryAmount.end])) &&
+              referenceClocksAt(parts, primaryAmount.end, sourceText, 0, options)?.extent === index ||
+             DURATION_LEAD_TOKENS.has(key(parts[primaryAmount.end])) &&
+              durationNominalAt(parts, primaryAmount.end, index)?.span.end === index)) {
+          end = primaryAmount.end;
+          break;
+        }
+      }
       // The same measured-dose coordination used by the chart closes a
       // complete temporal complement before its independent Amount. Whole
       // selected nominals and unresolved Activity wording keep their extent.
