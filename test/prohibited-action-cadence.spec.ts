@@ -1,6 +1,6 @@
 import { serializeCanonicalContext } from "../src/fhir";
 import { expect, it } from "vitest";
-import { fromFhir, nextDueDosesDetailed, parseSig } from "../src/index";
+import { formatSig, fromFhir, nextDueDosesDetailed, parseSig } from "../src/index";
 
 const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
 
@@ -65,4 +65,22 @@ it("leaves a clinic's coded timed warning under its own wording authority", () =
       { url: "lang", valueCode: "th" }, { url: "content", valueString: "ข้อความเฉพาะคลินิก" }
     ]) })
   ]));
+});
+
+it.each([
+  ["Do not shake twice daily", "ห้ามเขย่าวันละ 2 ครั้ง"],
+  ["Do not swallow twice daily", "ห้ามกลืนวันละ 2 ครั้ง"],
+  ["Do not shake twice daily for 5 days", "ห้ามเขย่าวันละ 2 ครั้ง เป็นเวลา 5 วัน"]
+])("keeps every selected prohibition argument in both languages and both wires for %s", (en, th) => {
+  for (const locale of ["en", "th"] as const) {
+    const result = parseSig(locale === "en" ? en : th, { locale });
+    for (const source of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(source));
+      const original = JSON.stringify(input);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(en + ".");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(th + ".");
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(JSON.stringify(input)).toBe(original);
+    }
+  }
 });
