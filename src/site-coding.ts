@@ -9,7 +9,9 @@ import {
   SiteCodeSuggestion,
   SiteCodeSuggestionsResult
 } from "./types";
-import { objectEntries } from "./utils/object";
+import { objectEntries, objectFromEntries } from "./utils/object";
+import { baseLanguageTag } from "./localization";
+import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { lexInput } from "./lexer/lex";
 import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithInheritedLaterality, getBodySiteAdministrationTargetCount } from "./body-site-target";
@@ -72,6 +74,7 @@ function runSiteCodingResolutionSync(
   }
 
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
+  const suppliedI18n = resolution !== defaultDefinition ? resolution?.i18n : undefined;
   if (!resolution && defaultDefinition) {
     // A typed ellipsis may already select the complete registered nominal while
     // the lookup retains its shorter authored source. Preserve that proven
@@ -82,10 +85,8 @@ function runSiteCodingResolutionSync(
   }
 
   if (resolution) {
-    applySiteDefinition(internal, resolution);
-    // An explicit choice pins a supplied display. Dictionary and resolver
-    // defaults continue to follow the ordinary translation export option.
-    if (selection && internal.siteCoding?.i18n) internal.siteSource = "selection";
+    applySiteDefinition(internal, resolution, suppliedI18n);
+    if (suppliedI18n) internal.siteSource = selection || customDefinition ? "selection" : "resolver";
   } else {
     internal.siteCoding = undefined;
   }
@@ -151,6 +152,7 @@ async function runSiteCodingResolutionAsync(
   }
 
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
+  const suppliedI18n = resolution !== defaultDefinition ? resolution?.i18n : undefined;
   if (!resolution && defaultDefinition) {
     // A typed ellipsis may already select the complete registered nominal while
     // the lookup retains its shorter authored source. Preserve that proven
@@ -161,10 +163,8 @@ async function runSiteCodingResolutionAsync(
   }
 
   if (resolution) {
-    applySiteDefinition(internal, resolution);
-    // An explicit choice pins a supplied display. Dictionary and resolver
-    // defaults continue to follow the ordinary translation export option.
-    if (selection && internal.siteCoding?.i18n) internal.siteSource = "selection";
+    applySiteDefinition(internal, resolution, suppliedI18n);
+    if (suppliedI18n) internal.siteSource = selection || customDefinition ? "selection" : "resolver";
   } else {
     internal.siteCoding = undefined;
   }
@@ -274,7 +274,9 @@ function pickSiteSelection(
   return undefined;
 }
 
-function applySiteDefinition(internal: ParserState, definition: BodySiteDefinition): void {
+function applySiteDefinition(
+  internal: ParserState, definition: BodySiteDefinition, suppliedI18n: BodySiteDefinition["i18n"]
+): void {
   const priorSiteText = internal.siteText;
   const coding = definition.coding;
   const selectedI18n = mergeI18nRecords(definition.i18n, coding?.i18n);
@@ -286,7 +288,8 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
         i18n: selectedI18n
       }
     : undefined;
-  const selectedText = bodySiteTextWithInheritedLaterality(definition, internal.siteLookupRequest?.canonical);
+  const selectedText = bodySiteTextWithInheritedLaterality(
+    definition.text, coding, internal.siteLookupRequest?.canonical);
   const modifiers = internal.siteLookupRequest?.nominalModifiers;
   const selectedWords = modifiers?.length && selectedText
     ? new Set(lexInput(selectedText).map(token => token.canonical ?? token.lower)) : undefined;
@@ -317,9 +320,31 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
       selectedSite.i18n?.[locale] === text || selectedSite.coding?.i18n?.[locale] === text);
   if (internal.siteCoding || selectedI18n ||
       normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
-    internal.siteI18n = internal.siteCoding
+    const wholeI18n = suppliedI18n
+      ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => {
+        const adapter = getInstructionActionLocaleAdapter(locale);
+        const registered = adapter.locale === (baseLanguageTag(locale) ?? locale.toLowerCase());
+        let wholeText = registered && adapter.bodySiteLaterality
+          ? bodySiteTextWithInheritedLaterality(
+            text, coding, internal.siteLookupRequest?.canonical, adapter) ?? text
+          : text;
+        if (registered && modifiers?.length && adapter.bodySiteNominalModifiers) {
+          const selected = resolveBodySitePhrase(wholeText, undefined, { allowTerminalModifierInheritance: true });
+          const sourceCoding = internal.siteLookupRequest?.canonical
+            ? DEFAULT_BODY_SITE_SNOMED[internal.siteLookupRequest.canonical]?.coding : undefined;
+          // Only a recognized label for the same anatomy omits these source-owned
+          // modifiers. Complete or opaque provider wording retains its authority.
+          if (selected?.coding?.code && sourceCoding?.code === selected.coding.code &&
+              (sourceCoding.system ?? SNOMED_SYSTEM) === (selected.coding.system ?? SNOMED_SYSTEM)) {
+            const remaining = modifiers.filter(modifier => (selected.nominalModifiers?.indexOf(modifier) ?? -1) < 0);
+            if (remaining.length) wholeText = adapter.bodySiteNominalModifiers(wholeText, remaining) ?? wholeText;
+          }
+        }
+        return [locale, wholeText];
+      })) : suppliedI18n;
+    internal.siteI18n = wholeI18n ?? (internal.siteCoding
       ? retainsSelectedSite ? selectedSite?.i18n : undefined
-      : selectedI18n;
+      : selectedI18n);
   }
   if (definition.administrationTargetCount !== undefined) {
     internal.siteAdministrationTargetCount = definition.administrationTargetCount;

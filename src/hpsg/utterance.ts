@@ -6105,16 +6105,16 @@ function makeBranchMember(
 
 function applyJoinLateralSite(
   predecessor: HpsgUtteranceMember, successor: HpsgUtteranceMember,
-  connective: NonNullable<HpsgUtterance["pending"]>, connector: HpsgSign | undefined
+  connective: NonNullable<HpsgUtterance["pending"]>, connector: HpsgSign | undefined, context: HpsgClauseContext
 ): { successor: HpsgUtteranceMember; recipientDomain: HpsgRecipientDomain | undefined } | undefined {
   const lateral = successor.synsem.valence.site!;
   const source = predecessor.synsem.valence.site;
   if (connective.kind !== "coordination" || connector?.synsem.cont.coordinationMarker?.coordination !== "conjunction" ||
-      !source || source.lateralComplement || !hasSiteCode(source) || source.attachmentClass === "procedure" ||
+      !source || source.lateralComplement || source.attachmentClass === "procedure" ||
       !lateralSiteFragment(memberSigns.get(successor)!) || !lateral.range ||
       predecessor.sourceRange.end > connective.sourceRange.start ||
       lateral.range.start < connective.sourceRange.end) return undefined;
-  const definition = lateralBodySiteDefinition(source, lateral.lateralComplement!);
+  const definition = lateralBodySiteDefinition(source, lateral.lateralComplement!, context.options?.siteCodeMap);
   if (!definition) return undefined;
   const recipientDomain = lateralRecipientDomain(predecessor, successor, connector!);
   const nextSite: NonNullable<HpsgSynsem["valence"]["site"]> = Object.assign({}, lateral, {
@@ -6669,7 +6669,7 @@ function join(
   }
   let recipientDomain: HpsgRecipientDomain | undefined;
   if (successor.synsem.valence.site?.lateralComplement) {
-    const lateralResult = applyJoinLateralSite(predecessor, successor, connective, connector);
+    const lateralResult = applyJoinLateralSite(predecessor, successor, connective, connector, context);
     if (!lateralResult) return undefined;
     successor = lateralResult.successor;
     recipientDomain = lateralResult.recipientDomain;

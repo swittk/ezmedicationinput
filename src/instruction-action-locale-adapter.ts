@@ -1675,6 +1675,14 @@ export function applyBodySiteNominalModifiersThai(
 const TH_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "th",
   bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
+  bodySiteLaterality(text, laterality) {
+    // Apply the registered suffix only to a known Thai nominal. A supplied
+    // complete phrase remains authoritative even beside a broader Coding.
+    const nominal = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)];
+    if (!nominal?.coding || nominal.i18n?.th !== text) return text;
+    const suffix = BODY_SITE_LATERALITIES.find(side => side.textPrefix === laterality)?.localeSuffixes.th[0];
+    return suffix && !text.endsWith(suffix) ? text + suffix : text;
+  },
   materialQualifier: { position: "after", compose: (head, modifier) => head + modifier },
   composeAttributiveSite: (head, qualifiers) => `${head}ที่${qualifiers.join("และ")}`,
   bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation, symptomTranslation }) {

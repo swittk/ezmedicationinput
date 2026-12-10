@@ -104,7 +104,7 @@ function inheritedLateralSite(context: HpsgClauseContext, token: Token) {
   const lower = normalizeTokenLower(token);
   const laterality = BODY_SITE_LATERALITIES.find(value =>
     value.textPrefix === lower && value.textPrefix !== "both");
-  return laterality && lateralBodySiteDefinition(context.inheritedSite, laterality.code);
+  return laterality && lateralBodySiteDefinition(context.inheritedSite, laterality.code, context.options?.siteCodeMap);
 }
 
 /** A side alone is an open anatomical complement, not a completed Site. */

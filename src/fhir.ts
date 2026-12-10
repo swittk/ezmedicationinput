@@ -1658,7 +1658,8 @@ export function serializeCanonicalContext(
     // it through the existing primitive translation path even without optional
     // coding translations.
     const siteTextElement = options?.includeTranslationExtensions ||
-      (clause.site?.i18n && (clause.administrationTargetGroup || !siteCoding?.code))
+      (clause.site?.i18n && (clause.administrationTargetGroup || !siteCoding?.code ||
+        clause.site.source === "selection" || clause.site.source === "resolver"))
       ? buildTranslationPrimitiveElement(clause.site.i18n ?? siteCoding?.i18n)
       : undefined;
     const siteTargetCount = clause.site?.administrationTargetCount;
