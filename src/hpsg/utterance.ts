@@ -2236,6 +2236,28 @@ function bindConditionalTargetReferences(
   return selected === actions ? adjunct
     : publishSelectedActionOccurrences(adjunct, adjunct.head.method, selected);
 }
+// A targeted withholding may be followed by a separate administration
+// direction. Only the selected Manner, its row and its own Action establish
+// that independent scope. A follow-up inside the guard stays with its target.
+function independentAdministrationManner(adjunct: HpsgSynsem): boolean {
+  const { instructionActions: actions, instructionManners: manners, instructions } = adjunct.valence;
+  if (!manners?.length || !actions || !instructions) return false;
+  const held = pendingConditionalTarget(adjunct)?.withholding?.frames;
+  const relations = adjunct.cont.instructionRelations;
+  if (!held?.length || !relations) return false;
+  let present = false;
+  for (const frame of actions) {
+    if (held.indexOf(frame) >= 0) continue;
+    if (adjunct.cont.scopedAdministrations?.some(scope => scope.condition.frames.indexOf(frame) >= 0)) return false;
+    if (!manners.some(value => value.frame === frame && frame.args.indexOf(value.argument) >= 0 &&
+        value.instruction.attachment === "administration" && instructions.indexOf(value.instruction) >= 0)) return false;
+    if (!relations.some(link => link.kind === AdviceRelation.Then && link.implicit &&
+        link.to.action === frame && link.from.action && held.indexOf(link.from.action) >= 0)) return false;
+    present = true;
+  }
+  return present;
+}
+
 /** Clinical target selection keeps its binding distinct from the actual
  * independently attached warning and its selected condition/source. */
 function conditionalTargetDaughter(
@@ -4491,6 +4513,7 @@ function extendSelectedScope(
     }
     return false;
   }) ? selectors : undefined;
+  const shareManner = conditional && independentAdministrationManner(adjunct.synsem);
   for (let index = from; index <= to; index++) {
     if (scope.from <= index && index <= scope.to) continue;
     const original = memberSigns.get(members[index])!;
@@ -4504,7 +4527,7 @@ function extendSelectedScope(
     }
     const targets = anatomical?.filter(target => anatomicalCalendarTargetMatches(target, original.synsem));
     if (anatomical && !targets!.length) continue;
-    if (conditional && !conditional.some(item =>
+    if (conditional && !shareManner && !conditional.some(item =>
         eventCalendarTargetMatches(item, members[index], paired, adjunct.synsem))) continue;
     const selected = targets ? inheritCalendarAdjunct(original, adjunct, targets, context)
       : composeAdjunct(original, adjunct, context);
@@ -6391,7 +6414,8 @@ function extendMemberDaughters(
       : filterMatchingEventTargets(targets, daughter, hasPair, adjunct.synsem);
     const composed = anatomical && (index !== edge || at !== edgeDaughter)
       ? inheritCalendarAdjunct(source, adjunct, selectedTargets!, context)
-      : targets && (index !== edge || at !== edgeDaughter) && !selectedTargets?.length ? undefined
+      : targets && (index !== edge || at !== edgeDaughter) && !selectedTargets?.length &&
+          !independentAdministrationManner(adjunct.synsem) ? undefined
       : composeAdjunct(source, adjunct, context, headSide, selectedTargets, unresolved, incompatible);
     daughters[at] = composed ? changedMember(daughter, composed.synsem, composed) : daughter;
   }
@@ -6548,6 +6572,7 @@ function extend(
       if (!incompatible) break;
     }
   }
+  const shareManner = conditionalTargets && independentAdministrationManner(adjunct.synsem);
   // A complete bound that fills the adjacent selected Action's actual
   // argument is local to that occurrence. Equal values on another member
   // cannot make it a shared limit. Another recipient must contain this exact
@@ -6603,7 +6628,7 @@ function extend(
     // A conditional withholding target and its coordinated follow-up form
     // one guarded program. An unmatched sibling cannot inherit the rest of
     // that program independently of its actual withholding Action.
-    if ((anatomical || targets) && index !== edge && !selectedTargets?.length) continue;
+    if ((anatomical || targets) && index !== edge && !selectedTargets?.length && !shareManner) continue;
     const unresolved = index === edge && Boolean(unresolvedTargets?.length);
     if (unresolved) {
       const merged = selectedTargets ? selectedTargets.slice() : [];
