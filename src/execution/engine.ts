@@ -9761,7 +9761,10 @@ function calculateTotalUnitsSingle(
     if (quantityCaps.length < suppliedPeriodLimits)
       unevaluatedMaximumDose = true;
   }
-  const hasSafetyPolicy = Boolean(dosage.safety);
+  // A native author can supply the same numeric limits as a wire dosage
+  // without repeating its maximaDeclared flag. Both declare a maximum.
+  const declaredMaximum = dosage.safety?.maximaDeclared || !!dosage.limits?.length;
+  const hasSafetyPolicy = declaredMaximum || !!dosage.safety;
   const unresolvedOneTimeActivity = Boolean(
     dosage.schedule?.recurrence &&
       isSingleAdministrationRepeat(dosage.schedule.recurrence, dosage.schedule.explicitEvents) &&
@@ -10122,7 +10125,7 @@ function calculateTotalUnitsSingle(
     maximumExplanations.push("an unevaluable maximum-dose constraint was retained but could not be applied");
   if (hasUnevaluatedSafety(dosage.safety))
     maximumExplanations.push(UNEVALUATED_SAFETY_NOTE);
-  else if (dosage.safety?.maximaDeclared)
+  else if (declaredMaximum)
     maximumExplanations.push("the course retains declared maximum-dose limits");
   if (unresolvedOneTimeActivity)
     maximumExplanations.push(
@@ -11081,7 +11084,7 @@ function qualifyCourseSupply(course: CanonicalCourse, result: TotalUnitsResult):
       if (hasUnevaluatedSafety(step.safety)) { hasPartialSafety = true; break; }
     }
     for (const component of step.administrations) {
-      if (!component.safety) continue;
+      if (!component.safety && !component.limits?.length) continue;
       hasSafety = true;
       if (hasUnevaluatedSafety(component.safety)) { hasPartialSafety = true; break; }
     }
