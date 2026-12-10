@@ -529,7 +529,14 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // A complete calendar target may select its local punctuation daughter.
   // An explicit conjunction can still join the Calendar nominal's own members;
   // a complete right target alone does not license external adjunct scope.
-  const calendarTarget = Boolean(anatomical || eventCalendar);
+  // A partially resolved locative stays on its owning warning. It can consume
+  // the delimiter without licensing any anatomical recipient or amount-only hold.
+  const pendingSite = advice.cont.clinicalAdjunct?.conditionTarget;
+  const unresolvedSite = pendingSite?.hasUnconsumedSource && pendingSite.site &&
+    !pendingSite.members && !pendingSite.condition && !pendingSite.durationBounded &&
+    (pendingSite.excludedWeekdays?.length || pendingSite.excludedDates?.length) &&
+    actions?.length === 1 && actions[0].predicate.semanticClass === "withhold-administration";
+  const calendarTarget = Boolean(anatomical || eventCalendar || unresolvedSite);
   const schedule = scheduleAdjunct(right);
   const limit = schedule && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
   const clinical = right.synsem.cont.clinicalAdjunct;
@@ -2563,15 +2570,19 @@ function anatomicalCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTar
   const targets = target.members ?? [target];
   return targets.length && targets.every(target => target.site && !target.hasUnconsumedSource &&
     !target.durationBounded && !target.allocationUnresolved && !target.members &&
-    !(target.dose && (target.dose.value !== undefined || target.dose.range || !target.dose.unit)) &&
+    !(target.dose && (target.dose.range || target.dose.comparator || target.dose.defaulted || !target.dose.unit)) &&
     !target.when?.length && !target.timeOfDay?.length && !target.clockRanges?.length &&
     target.offset === undefined && target.offsetMin === undefined && target.offsetMax === undefined &&
     !target.condition && (target.excludedWeekdays?.length || target.excludedDates?.length)) ? targets : undefined;
 }
 function anatomicalCalendarTargetMatches(target: SelectedCalendarTarget, recipient: HpsgSynsem): boolean {
-  const site = recipient.valence.site;
-  return Boolean(site && selectsAnatomicalSite(target.site!, site) &&
-    (!target.dose || target.dose.unit === recipient.head.dose?.unit));
+  const site = recipient.valence.site, dose = recipient.head.dose;
+  if (!site || !selectsAnatomicalSite(target.site!, site)) return false;
+  if (!target.dose) return true;
+  if (!dose) return false;
+  // An authored amount restricts the selected anatomy, never just its unit.
+  return target.dose.value === undefined ? target.dose.unit === dose.unit
+    : sameScalarTargetDose(target.dose, dose) === true;
 }
 
 type SelectedCalendarTarget = NonNullable<NonNullable<HpsgSynsem["cont"]["clinicalAdjunct"]>["conditionTarget"]>;
@@ -6489,9 +6500,15 @@ function extend(
     for (let i = 0; i < conditionalTargets.length; i++) if (conditionalTargets[i].quantifier === "both") { conditionalPair = true; break; }
   }
   if (entirePhrase) {
+    // A postposed anatomical group selects its matching administrations even
+    // across independent punctuation. A sequence still closes this domain.
+    const siteGroup = headSide === "left" && anatomical &&
+      (anatomical.length > 1 || anatomical[0].site!.administrationTargetCount === 2);
     for (let i = 0; i < value.links.length; i++) {
       const link = value.links[i];
-      if (conditionalPair ? link.kind !== "sequence" || !link.phaseBoundary : link.kind !== "independent") continue;
+      if (siteGroup && link.kind === "independent" && link.implicit) continue;
+      if (!(siteGroup && link.kind === "sequence" && link.phaseBoundary) &&
+          (conditionalPair ? link.kind !== "sequence" || !link.phaseBoundary : link.kind !== "independent")) continue;
       if (headSide === "left") domainStart = link.to;
       else { domainEnd = link.from; break; }
     }
