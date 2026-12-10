@@ -736,7 +736,8 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
       valFeatures.ACTIONS = selectedActionValenceFeature(synsem.valence.instructionActions);
     if (synsem.valence.instructionSiteEllipsis) {
       valFeatures.INSTRUCTION_ELLIPSIS = featureNode("instruction-site-ellipsis-feature", {
-        GOVERNOR: selectedActionFeature(synsem.valence.instructionSiteEllipsis.governor),
+        ...(synsem.valence.instructionSiteEllipsis.governor ?
+          { GOVERNOR: selectedActionFeature(synsem.valence.instructionSiteEllipsis.governor) } : {}),
         ARGUMENT: selectedActionArgumentFeature(synsem.valence.instructionSiteEllipsis.argument),
         POLARITY: featureAtom("negate", "string"),
         SOURCE_START: featureAtom(synsem.valence.instructionSiteEllipsis.span.start, "number"),

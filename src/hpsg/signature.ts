@@ -770,7 +770,8 @@ export interface HpsgScheduleFeature {
 /** An authored negative Site complement whose omitted action must be supplied
  * by the same selected affirmative governor and its positive Site daughter. */
 export interface HpsgInstructionSiteEllipsis {
-  governor: AdviceFrame;
+  /** Only the selected affirmative Site and method can supply the shared head. */
+  governor?: AdviceFrame;
   argument: AdviceArgument;
   span: TextRange;
   text: string;

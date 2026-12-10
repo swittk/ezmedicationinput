@@ -10,7 +10,7 @@ import { isFirstAdministrationReference } from "../../instruction-concept-termin
 import { isInstructionSeparator } from "./advice-nominal-rules";
 import { selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
-import { preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
+import { negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
@@ -125,30 +125,24 @@ export function negativeSiteEllipsisLexicalRule(): HpsgLexicalRule<HpsgClauseCon
     if (!first || !previous || context.state.consumed.has(first.index) ||
         !isInstructionSeparator(context, start - 1) &&
         coordinationConnectorKind(normalizeTokenLower(previous)) !== "conjunction") return [];
-    const prefix = ACTION_COORDINATED_DIRECTIVE_PREFIXES.find(value =>
-      value.requiresCoordination && value.polarity === AdvicePolarity.Negate &&
-      value.parts.every((part, offset) => context.tokens[start + offset] &&
-        normalizeTokenLower(context.tokens[start + offset]) === part));
-    if (!prefix) return [];
-    const relationStart = start + prefix.parts.length, relationToken = context.tokens[relationStart];
-    if (!relationToken) return [];
-    const relation = resolveActionRelationSurface(normalizeTokenLower(relationToken));
-    if (!relationHasSemanticClass(relation, "locative")) return [];
-    const owner = selectedActionValenceAt(context, first.sourceStart, first.sourceEnd);
-    if (!owner || owner.frame.polarity === AdvicePolarity.Negate || owner.frame.span.end > first.sourceStart) return [];
-    const heads = tokensAvailable(context, start, prefix.parts.length);
+    const locative = negativeLocativeAt(context.tokens, start);
+    if (!locative) return [];
+    const { relation, relationStart } = locative;
+    const heads = tokensAvailable(context, start, relationStart - start);
     if (!heads) return [];
     const result: HpsgSign[] = [];
     for (const daughter of siteLexicalRule(start).match(context, relationStart)) {
       const site = daughter.synsem.valence.site;
       if (!site?.range || !site.text || daughter.span.start !== relationStart) continue;
       const tokens = heads.concat(daughter.tokens), range = rangeFromTokens(tokens)!;
-      const argument: AdviceArgument = { role: AdviceArgumentRole.Site, text: site.text,
+      const text = context.state.input.slice(site.range.start, site.range.end);
+      const argument: AdviceArgument = { role: AdviceArgumentRole.Site, text,
         normalized: site.text, relation, coding: site.coding,
         ...(site.coding ? { codings: [site.coding] } : {}),
-        i18n: site.i18n, administrationTargetCount: site.administrationTargetCount, span: site.range };
+        i18n: { [inferMedicationLocale(text, "en")]: text, ...site.i18n },
+        administrationTargetCount: site.administrationTargetCount, span: site.range };
       const synsem: HpsgSynsem = { head: {}, valence: { instructionSiteEllipsis: {
-        governor: owner.frame, argument, span: range,
+        argument, span: range,
         text: context.state.input.slice(range.start, range.end)
       } }, cont: {} };
       const head = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.instruction-negative-head", tokens: heads,
@@ -168,17 +162,23 @@ export function negativeSiteEllipsisLexicalRule(): HpsgLexicalRule<HpsgClauseCon
  * The negative marker/target is a separate authored occurrence from that head. */
 export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.instruction-site-ellipsis",
-  daughterKeys: [{ right: sign => Boolean(sign.synsem.valence.instructionSiteEllipsis) }],
+  daughterKeys: [{
+    left: sign => Boolean(sign.synsem.valence.site?.range && sign.synsem.head.method &&
+      sign.synsem.cont.coordinationMarker?.coordination === "conjunction"),
+    right: sign => Boolean(sign.synsem.valence.instructionSiteEllipsis)
+  }],
   combine(context, left, right) {
     const ellipsis = right.synsem.valence.instructionSiteEllipsis;
     if (!ellipsis || left.synsem.valence.instructionSiteEllipsis || left.span.end !== right.span.start) return undefined;
-    const origin = selectedActionOrigin(ellipsis.governor), site = left.synsem.valence.site;
-    const owner = left.synsem.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === origin);
+    const site = left.synsem.valence.site, method = left.synsem.head.method;
     const connector = left.synsem.cont.coordinationMarker;
-    if (!owner || owner.polarity === AdvicePolarity.Negate || !site?.actionOwner ||
-        selectedActionOrigin(site.actionOwner) !== origin ||
+    if (!site?.range || site.attachmentClass === "procedure" || !method ||
         connector?.coordination !== "conjunction" || !connector.sourceRange ||
-        connector.sourceRange.end > ellipsis.span.start) return undefined;
+        site.range.end > connector.sourceRange.start || connector.sourceRange.end > ellipsis.span.start) return undefined;
+    const owner = left.synsem.valence.instructionActions?.find(action => selectedActionOwnsMethod(action, method));
+    if (!owner || owner.polarity === AdvicePolarity.Negate || owner.modality ||
+        (site.actionOwner ? selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(owner) :
+          owner.span.end !== site.range.end) || owner.span.end > connector.sourceRange.start) return undefined;
     const frame: AdviceFrame = {
       force: AdviceForce.Warning, polarity: AdvicePolarity.Negate, predicate: owner.predicate,
       relation: ellipsis.argument.relation, args: [ellipsis.argument], span: ellipsis.span,
@@ -188,10 +188,9 @@ export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContex
       ...selectAdditionalInstructionFromFrames(ellipsis.text, [frame]), frames: [frame],
       text: realizeSelectedInstructionAction(frame, "en"), attachment: "independent"
     };
-    const labels: Record<string, string> = {};
-    for (const locale of localeKeys(frame.predicate.i18n, ellipsis.argument.i18n))
-      labels[locale] = realizeSelectedInstructionAction(frame, locale);
-    if (Object.keys(labels).length) row.i18n = labels;
+    // Project the selected negative frame in the requested locale.
+    // A generated translation here would freeze provider wording into
+    // an authored fact before a display locale was selected.
     const synsem: HpsgSynsem = { ...right.synsem,
       valence: { instructionActions: [frame], instructions: [row] },
       cont: { ...right.synsem.cont, clauseKind: "administration" } };
@@ -199,7 +198,10 @@ export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContex
       features: { ...right.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
     const result = combineSigns(left, closed, context.deps, "hpsg.cx.instruction-site-ellipsis");
     if (!result) return undefined;
-    const fs = combineSignFeatureStructures(left.fs, right.fs, result.type, "left", result.synsem);
+    const licensed = { ...right.synsem,
+      valence: { instructionSiteEllipsis: { ...ellipsis, governor: owner } } };
+    const daughter = { ...right.fs, features: { ...right.fs.features, SYNSEM: synsemFeatureStructure(licensed) } };
+    const fs = combineSignFeatureStructures(left.fs, daughter, result.type, "left", result.synsem);
     return fs ? { ...result, fs } : undefined;
   }
 };

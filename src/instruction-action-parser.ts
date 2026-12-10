@@ -4447,6 +4447,19 @@ function directivePrefixMatches(parts: Lexeme[], index: number, prefix: (typeof 
   return prefix.parts.every((part, offset) => key(parts[index + offset]) === part);
 }
 
+/** Omitted affirmative heads can only be shared across a licensed
+ * negative prefix followed by a locative, never an explicit second verb. */
+export function negativeLocativeAt(parts: Lexeme[], start: number) {
+  for (const prefix of ACTION_COORDINATED_DIRECTIVE_PREFIXES) {
+    if (!prefix.requiresCoordination || prefix.polarity !== AdvicePolarity.Negate ||
+        !directivePrefixMatches(parts, start, prefix)) continue;
+    const relationStart = start + prefix.parts.length;
+    const relation = resolveActionRelationSurface(key(parts[relationStart]));
+    if (relation && relationHasSemanticClass(relation, "locative")) return { relation, relationStart };
+  }
+  return undefined;
+}
+
 type ActionDirectiveSelection = Omit<PrefixedActionMatch, "match"> & { match?: ActionMatch };
 
 const ACTION_MODAL_DIRECTIVE_LEADS = new Set(
@@ -5902,6 +5915,16 @@ export function instructionActionLexicalCandidates(
           break;
         }
         (negativeAlternativeStarts ??= []).push(index);
+      }
+      // A negative locative selects a separate Site. It cannot donate
+      // its governor to the preceding affirmative application.
+      if (index > argumentStart && (definition.applicationVerb || primaryAmount?.unit) &&
+          prefix?.polarity !== AdvicePolarity.Negate &&
+          (LIST_SEPARATORS.has(key(parts[index - 1])) ||
+            coordinationConnectorKind(key(parts[index - 1])) === "conjunction") &&
+          negativeLocativeAt(parts, index)) {
+        end = index - 1;
+        break;
       }
       // A registered phase operator after a coordinator closes the withholding
       // head. Its Amount and timing remain independent chart daughters.
