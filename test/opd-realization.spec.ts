@@ -3022,6 +3022,72 @@ describe("round47 public saved graph conditions and partial quantities", () => {
     expect(JSON.stringify(row)).toBe(original);
   });
 
+  it("uses the resolved administration index for a saved guard regardless of sequence labels", () => {
+    for (const { postposed, wire } of conditionFixtures) for (const label of [0, undefined, 9]) {
+      const row = structuredClone(wire);
+      const fields = row.extension![0].extension!;
+      const action = fields.find(item => item.url === "action")!;
+      const index = action.extension!.find(item => item.url === "sequenceIndex")!;
+      if (label === undefined) action.extension = action.extension!.filter(item => item !== index);
+      else index.valueInteger = label;
+      fields.push({ url: "primaryOwnership", extension: [
+        { url: "resolved", valueBoolean: true },
+        { url: "administrationActionIndex", valueInteger: 0 },
+        { url: "doseActionIndex", valueInteger: 0 },
+        { url: "doseArgumentIndex", valueInteger: 0 },
+      ] });
+      const before = structuredClone(row);
+      const r6 = toDosageDetails([row]);
+      for (const input of [row, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
+        const saved = structuredClone(input);
+        const course = importCanonicalCourse(input);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+        expect(graph.primaryOwnership).toEqual({ administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 0 } });
+        expect(graph.actions).toHaveLength(1);
+        expect(graph.actions[0].sequenceIndex).toBe(label);
+        expect(graph.relations).toContainEqual(expect.objectContaining({
+          kind: AdviceRelation.If, toActionIndex: 0, text: "if able to swallow"
+        }));
+        for (const realizationMode of ["normalized", "roundtrip"] as const) {
+          const english = formatSig(input, "long", { locale: "en", realizationMode });
+          const thai = formatSig(input, "long", { locale: "th", realizationMode });
+          expect(english).toBe(postposed ? "Swallow 1 tablet if able to swallow." : "If able to swallow, swallow 1 tablet.");
+          const administration = realizationMode === "roundtrip" ? "กลืน 1 เม็ด" : "กลืนครั้งละ 1 เม็ด";
+          expect(thai).toBe(postposed ? `${administration} if able to swallow.` : `If able to swallow ให้${administration}.`);
+        }
+        expect(input).toStrictEqual(saved);
+      }
+      expect(row).toStrictEqual(before);
+    }
+  });
+
+  it("keeps distinct unlinked amounts and the guard without inventing a sequence from overlapping spans", () => {
+    const row = structuredClone(conditionFixtures.find(item => item.postposed)!.wire);
+    row.doseAndRate![0].doseQuantity!.value = 2;
+    const before = structuredClone(row);
+    const r6 = toDosageDetails([row]);
+    for (const input of [row, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
+      const saved = structuredClone(input);
+      const current = importCanonicalCourse(input).stages[0].administrations[0];
+      const graph = current.syntax!.instructionGraph!;
+      expect(graph.primaryOwnership).toBeUndefined();
+      expect(graph.relations).toEqual([expect.objectContaining({ kind: AdviceRelation.If, toActionIndex: 0 })]);
+      expect(current.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(graph.actions[0].args[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const english = formatSig(input, "long", { locale: "en", realizationMode });
+        const thai = formatSig(input, "long", { locale: "th", realizationMode });
+        expect(english).toBe("Swallow 2 tablets. Swallow 1 tablet if able to swallow.");
+        expect(thai).not.toContain("จากนั้น");
+        expect(thai.match(/2 เม็ด/gu)).toHaveLength(1);
+        expect(thai.match(/1 เม็ด if able to swallow/gu)).toHaveLength(1);
+      }
+      expect(input).toStrictEqual(saved);
+    }
+    expect(row).toStrictEqual(before);
+  });
+
   // The saved input is fixed independently of the current parser and encoder.
   const mixingFixtures: { side: string; status: string; wire: FhirDosage; expected: { en: string; th: string } }[] = [
     {
