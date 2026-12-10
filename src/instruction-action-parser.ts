@@ -2259,7 +2259,8 @@ function refineDefaultDirectObject(
       const selectedAmount = amount.span && offset + parts[argumentStart].sourceStart <= amount.span.start &&
         amount.span.end <= offset + parts[objectEnd - 1].sourceEnd ? amount : undefined;
       object = quantifiedEntityArgument(
-        parts, argumentStart, objectEnd, input, offset, object.role, options, object, selectedAmount) ?? object;
+        parts, argumentStart, objectEnd, input, offset, object.role, options, object, selectedAmount,
+        c.definition.applicationVerb && c.definition.definesDose) ?? object;
     }
     // Ingest advice already admits qualified fluid nominals. Reuse that
     // lexical owner without inventing a dose unit for an authored container.
@@ -2918,7 +2919,8 @@ function quantifiedEntityArgument(
   role: AdviceArgumentRole,
   options?: ParseOptions,
   selectedNominal?: AdviceArgument,
-  selectedQuantity?: AdviceArgument
+  selectedQuantity?: AdviceArgument,
+  application?: boolean
 ): AdviceArgument | undefined {
   if (end <= start) return undefined;
   const quantity = selectedQuantity ?? parseQuantityArgument(parts, start, end, input, offset, options);
@@ -2934,6 +2936,16 @@ function quantifiedEntityArgument(
     if (!entity && quantityEnd !== undefined && quantityEnd < end) {
       const nominalStart = instructionQuantityNominalStart(parts, quantityEnd, end);
       entity = argumentFromParts(parts, nominalStart, end, input, role, options);
+    }
+    // An application head already owns its measured Amount. If the only
+    // other daughter is a complete Site, that Site is not a measured product.
+    if (application && selectedQuantity && entity?.role === AdviceArgumentRole.Site &&
+        quantityStart !== undefined && quantityEnd !== undefined) {
+      if (quantityStart > start && quantityEnd === end)
+        return { ...entity, span: rangeFor(parts, start, quantityStart, offset) };
+      if (quantityStart === start && quantityEnd < end &&
+          instructionQuantityNominalStart(parts, quantityEnd, end) === quantityEnd)
+        return { ...entity, span: rangeFor(parts, quantityEnd, end, offset) };
     }
   } else {
     entity = selectedNominal ?? argumentFromParts(parts, start, end, input, role, options);
