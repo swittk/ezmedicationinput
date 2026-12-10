@@ -1622,6 +1622,49 @@ function selectedDailyTimeCount(schedule: HpsgScheduleFeature): number | undefin
   return count;
 }
 
+function eventChoiceGroup(event: HpsgEventSelection): string {
+  return "event-choice-" + event.source.start + "-" + event.source.end;
+}
+function eventChoiceBranch(index: number): string { return "branch-" + (index + 1); }
+
+/** A selective modifier can partition one administration into independent
+ * Clocks and Event options. Only the actual shared Event, Dose and Clock
+ * daughters can then supply a common Time for an explicit reference. */
+function partitionedTimeAntecedent(
+  members: readonly HpsgUtteranceMember[], indices: readonly number[]
+): HpsgUtteranceMember | undefined {
+  const independent = members[indices[0]], source = independent.synsem;
+  const clock = source.head.schedule, clocks = source.valence.temporal?.clocks;
+  if (independent.choice || !clock?.timeOfDay?.length || !clocks?.length || clock.eventAlternatives) return undefined;
+  const event = source.cont.eventSelections?.find(item =>
+    item.representation === "schedule" && item.timing?.schedule.eventAlternatives?.length);
+  const options = event?.timing?.schedule.eventAlternatives;
+  if (!event || !options || !source.head.dose) return undefined;
+  const schedule = { ...clock, eventAlternatives: options };
+  const whole = { ...source, head: { ...source.head, schedule } };
+  if (!splitEventCadence(whole, event)) return undefined;
+  // Verify that every selected branch still accounts for all its original
+  // positions. A replacement or a separately authored choice cannot donate.
+  let position = 1;
+  for (let branch = 0; branch < options.length; branch++) {
+    const option = options[branch];
+    let cursor = 0;
+    while (cursor < option.when!.length) {
+      if (position >= indices.length) return undefined;
+      const peer = members[indices[position++]], selected = peer.synsem.head.schedule;
+      if (!peer.choice || peer.choice.branchId !== eventChoiceBranch(branch) || peer.choice.nested ||
+          peer.choice.groupId !== eventChoiceGroup(event) ||
+          peer.synsem.head.dose !== source.head.dose || peer.synsem.valence.temporal?.clocks !== clocks ||
+          (peer.synsem.cont.eventSelections?.indexOf(event) ?? -1) < 0 ||
+          !selected?.when?.length || selected.timeOfDay?.length ||
+          selected.offset !== option.offset || selected.offsetMin !== option.offsetMin ||
+          selected.offsetMax !== option.offsetMax || CADENCE.some(key => selected[key] !== clock[key])) return undefined;
+      for (const anchor of selected.when) if (option.when![cursor++] !== anchor) return undefined;
+    }
+  }
+  return position === indices.length ? changedMember(independent, whole) : undefined;
+}
+
 /** Complete successor daughters select their local Time first. An explicit
  * PreviousTime or compatible omitted-Time cadence can then select the preceding
  * phase's actual Event/Clock domain. Course/allowance remains recipient-local. */
@@ -1634,6 +1677,7 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
   }
   let members = value.members;
   let changed: HpsgUtteranceMember[] | undefined;
+  let partitioned: Set<HpsgUtteranceMember> | undefined;
   for (const link of value.links) {
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const donor = members[link.from], source = donor.synsem.head.schedule;
@@ -1653,9 +1697,12 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
         }
       if (!common) break;
     }
-    if (!common) continue;
+    const recipients = phases.get(members[link.to].phase)!;
+    const whole = !common && recipients.some(index => members[index].synsem.head.schedule?.timingReference === "previous")
+      ? partitionedTimeAntecedent(members, phases.get(donor.phase)!) : undefined;
+    if (!common && !whole) continue;
     const dailyCount = selectedDailyTimeCount(source);
-    for (const index of phases.get(members[link.to].phase)!) {
+    for (const index of recipients) {
       const target = members[index], temporal = target.synsem.valence.temporal, schedule = target.synsem.head.schedule;
       const reference = schedule?.timingReference === "previous";
       const sameImplicitDailyCount = dailyCount !== undefined && schedule?.frequency === dailyCount &&
@@ -1682,13 +1729,16 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
           if (!equalStructuredValues(source[key], schedule?.[key])) { sameCadence = false; break; }
         if (!sameImplicitDailyCount && !sameCadence) continue;
       }
-      const selected = shareSchedule(target, donor, CONTINUATION_TIME, context);
+      if (whole && (!reference || hasScheduleKeys(schedule, CADENCE))) continue;
+      const selected = shareSchedule(target, whole ?? donor, whole ? [...CADENCE, ...CONTINUATION_TIME] : CONTINUATION_TIME, context);
       if (selected === target) continue;
+      if (whole) (partitioned ??= new Set()).add(selected);
       if (!changed) { changed = members.slice(); members = changed; }
       changed[index] = selected;
     }
   }
-  return changed ? Object.assign({}, value, { members: changed }) : value;
+  const result = changed ? Object.assign({}, value, { members: changed }) : value;
+  return partitioned ? refineEventCalendarMembers(result, context, undefined, undefined, partitioned) : result;
 }
 /** A finite selected date phase supplies the following recurrence's civil
  * origin. A missing Time is shared only when the predecessor daughters agree. */
@@ -3079,10 +3129,10 @@ function coordinatedEventClockPositions(
   return positions.length > 1 ? positions : undefined;
 }
 
-/** A restricted adjustment separates an independent Clock from one Event
+/** A selective attachment separates an independent Clock from one Event
  * option. The authored cadence counts the Clock positions plus any ONE
  * selected alternative. Prove that equation before projecting either side. */
-function splitAdjustmentCadence(source: HpsgSynsem, event: HpsgEventSelection): boolean {
+function splitEventCadence(source: HpsgSynsem, event: HpsgEventSelection): boolean {
   const schedule = source.head.schedule, binding = source.head.dose?.actionBinding;
   const clocks = schedule?.timeOfDay, options = schedule?.eventAlternatives;
   if (!binding || !event.owner || event.owner !== (binding.administration ?? binding.frame) ||
@@ -3114,13 +3164,17 @@ function splitAdjustmentCadence(source: HpsgSynsem, event: HpsgEventSelection): 
 
 /** Partition selected Time daughters; the existing helper retains their allowance. */
 function refineEventCalendarMembers(
-  value: HpsgUtterance, context: HpsgClauseContext, targets?: readonly SelectedCalendarTarget[], adjustment?: HpsgUtteranceMember
+  value: HpsgUtterance, context: HpsgClauseContext, targets?: readonly SelectedCalendarTarget[], adjustment?: HpsgUtteranceMember,
+  inherited?: ReadonlySet<HpsgUtteranceMember>
 ): HpsgUtterance {
   const members: HpsgUtteranceMember[] = [], first: number[] = [], last: number[] = [];
   const links: HpsgUtteranceLink[] = [];
   let changed = false;
   for (const item of value.members) {
     first.push(members.length);
+    if (inherited && !inherited.has(item)) {
+      members.push(item); last.push(members.length - 1); continue;
+    }
     const schedule = item.synsem.head.schedule;
     const adjustmentSchedule = adjustment?.synsem.head.schedule;
     const adjustmentChoice = !adjustment || item.phase === value.members[value.members.length - 1].phase &&
@@ -3153,8 +3207,8 @@ function refineEventCalendarMembers(
     const mixedPositions = targets && coordinatedEventClockPositions(item, targets);
     if (projections || split || splitClocks || mixedPositions) {
       changed = true;
-      const groupId = event ? "event-choice-" + event.source.start + "-" + event.source.end : undefined;
-      const partition = adjustment && projections && event && splitAdjustmentCadence(item.synsem, event);
+      const groupId = event ? eventChoiceGroup(event) : undefined;
+      const partition = adjustment && projections && event && splitEventCadence(item.synsem, event);
       for (const projection of projections ?? [{ schedule: schedule!, alternativeIndex: undefined }]) {
         const current = { ...schedule, ...projection.schedule };
         if (partition) {
@@ -3163,7 +3217,7 @@ function refineEventCalendarMembers(
           current.timingCode = undefined;
         }
         const choice = projection.alternativeIndex === undefined ? item.choice
-          : { groupId: groupId!, branchId: "branch-" + (projection.alternativeIndex + 1) };
+          : { groupId: groupId!, branchId: eventChoiceBranch(projection.alternativeIndex) };
         const parent = changedMember(item, { ...item.synsem, head: { ...item.synsem.head,
           schedule: current } }, undefined, item.phase, choice);
         const anchors = targets?.some(target => target.when?.length) && (current.when?.length ?? 0) > 1
@@ -5326,8 +5380,8 @@ function adjustmentEventProjection(
 ): HpsgEventSelection | undefined {
   if (event.representation !== "schedule" || !event.timing || !event.owner) return undefined;
   const branchIndex = event.alternativeDaughters && prior.choice?.groupId ===
-    "event-choice-" + event.source.start + "-" + event.source.end
-    ? event.alternativeDaughters.findIndex((_, index) => prior.choice!.branchId === "branch-" + (index + 1)) : -1;
+    eventChoiceGroup(event)
+    ? event.alternativeDaughters.findIndex((_, index) => prior.choice!.branchId === eventChoiceBranch(index)) : -1;
   if (event.alternativeDaughters && branchIndex < 0) return undefined;
   const branch = branchIndex < 0 ? event.daughters : event.alternativeDaughters![branchIndex];
   const schedule = branchIndex < 0 ? event.timing.schedule : event.timing.schedule.eventAlternatives?.[branchIndex];
