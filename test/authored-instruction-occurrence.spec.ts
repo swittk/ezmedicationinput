@@ -25,6 +25,28 @@ describe("authored instruction occurrence ownership", () => {
     }
   });
 
+  it.each([
+    ["Apply to arm and leg where itchy. Do not ingest.", 1, 1],
+    ["Apply to arm and leg. Do not ingest. Do not ingest.", 2, 2],
+    ["Apply to arm and leg. Do not ingest. Then apply to hand and foot. Do not ingest.", 2, 1]
+  ] as const)("keeps each opaque warning occurrence once per course and complete on each row: %s",
+    (source, courseCount, rowCount) => {
+      const p = parseSig(source);
+      expect(occurrences(p.longText, "do not ingest")).toBe(courseCount);
+      for (const input of [p.meta.canonical.course!, fresh(p.fhir), fresh(p.fhirNext)]) {
+        const before = JSON.stringify(input);
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(occurrences(text, "do not ingest")).toBe(courseCount);
+        }
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      for (const row of p.fhir) {
+        const text = formatSig(fresh(row), "long", { locale: "en", realizationMode: "normalized" });
+        expect(occurrences(text, "do not ingest")).toBe(rowCount);
+      }
+    });
+
   it("retains separate identical warnings at their independently authored source ranges", () => {
     const parsed = parseSig("1 tablet twice daily for 7 days. Do not crush. Then 1 tablet daily. Do not crush.");
     const ids = new Set<string>();
