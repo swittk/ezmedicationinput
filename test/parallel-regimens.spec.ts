@@ -2160,18 +2160,27 @@ describe("round36 execution admission and actual-clock ownership", () => {
     ]);
     expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 1, durationUnit: Unit.Day }).totalUnits).toBe(3);
     expect(JSON.stringify(input)).toBe(before);
-    // One target may admit both minimum amounts within the same cap.
-    const singleTarget = { ...member, targetCount: 1 };
-    expect(nextDueDoses(singleTarget, { ...options, limit: 2 })).toEqual([
+    // Select one eye in the actual Site as well. Changing only the count
+    // on a coded bilateral Site leaves a contradictory two-eye instruction.
+    const singleTarget = structuredClone(parseSig("Instill 1-2 drops in the left eye at 08:00 and 20:00")
+      .meta!.canonical!.course!.stages[0].administrations[0]);
+    singleTarget.limits = periodCap(3, 24, "drop");
+    expect(singleTarget.target?.text).toBe("left eye");
+    expect(nextDueDoses(wire(singleTarget, version), { ...options, limit: 2 })).toEqual([
       "2026-01-01T08:00:00+00:00", "2026-01-01T20:00:00+00:00",
     ]);
-    // Metric quantities already describe the total and must not multiply by target count.
-    const metric: CanonicalAdministration = { ...member, targetCount: 2,
+    // Metric amounts default to a total. An explicit per-target allocation
+    // overrides that default; do not copy it silently from the drop order.
+    const metric: CanonicalAdministration = { ...member, targetCount: 2, doseAllocation: undefined,
       amounts: [{ range: { low: { value: 1, unit: "mg" }, high: { value: 2, unit: "mg" } } }],
       limits: periodCap(3, 24, "mg") };
-    expect(nextDueDoses(metric, { ...options, limit: 2 })).toEqual([
-      "2026-01-01T08:00:00+00:00", "2026-01-01T20:00:00+00:00",
-    ]);
+    for (const doseAllocation of [undefined, "total", "per-target"] as const) {
+      const allocated = wire({ ...metric, doseAllocation }, version);
+      expect(nextDueDoses(allocated, { ...options, limit: 2 })).toEqual([
+        "2026-01-01T08:00:00+00:00",
+        doseAllocation === "per-target" ? "2026-01-02T08:00:00+00:00" : "2026-01-01T20:00:00+00:00",
+      ]);
+    }
   });
 
   it.each(versions)("keeps shifted candidates inside the actual exclusive stage end (%s)", version => {

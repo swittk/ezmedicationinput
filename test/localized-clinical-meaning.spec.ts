@@ -3715,20 +3715,29 @@ describe("selected Thai nominal modifier ownership", () => {
   it.each([
     ["thigh", "แต่ละต้นขา"], ["arm", "แต่ละแขน"],
     ["shoulder", "แต่ละไหล่"], ["cheek", "แต่ละแก้ม"],
-    ["knee", "แต่ละเข่า"], ["buttock", "แต่ละสะโพก"]
+    ["knee", "เข่าข้างละ"], ["buttock", "แต่ละสะโพก"]
   ])("retains the per-site nominal for each %s in native and fresh wire input", (site, thai) => {
     const parsed = parseSig("Apply 1 pump to each " + site + " daily");
+    // The registered paired Site carries the anatomy; allocation carries
+    // “each”. A compositional unpaired nominal keeps its own modifier.
+    const paired = site === "knee";
+    const english = paired ? "each of the knees" : "each " + site;
+    const target = paired ? "both knees" : "each " + site;
     const before = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const original = JSON.stringify(input);
       for (const style of ["short", "long"] as const) {
-        expect(normalized(input, "en", style)).toContain("each " + site);
+        expect(normalized(input, "en", style)).toContain(english);
         const th = normalized(input, "th", style);
         expect(th).toContain(thai);
-        expect(th.split("แต่ละ")).toHaveLength(2);
+        expect(th.split(paired ? "ข้างละ" : "แต่ละ")).toHaveLength(2);
       }
-      const projected = projectCanonicalCourse(importCanonicalCourse(input));
-      expect(projected.fhir[0].site?.text).toBe("each " + site);
+      const course = importCanonicalCourse(input);
+      if (paired) expect(course.stages[0].administrations[0]).toMatchObject({
+        target: { coding: [{ code: "36701003" }] }, targetCount: 2, doseAllocation: "per-target",
+      });
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhir[0].site?.text).toBe(target);
       expect(projected.fhir[0].doseAndRate![0].doseQuantity).toMatchObject({ value: 1 });
       expect(JSON.stringify(input)).toBe(original);
     }
