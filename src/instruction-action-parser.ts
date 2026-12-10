@@ -6291,14 +6291,28 @@ export function instructionActionLexicalCandidates(
         break;
       }
       // A Clock list or course closes before a coordinated measured
-      // relative Clock. Neither clock is an Object or an Activity of
-      // the administration, even if a course follows the second one.
+      // temporal adjunct. Neither Time can become an Object of
+      // the administration, even when a course follows the second.
       if (primaryAmount?.unit && primaryAmount.end < index && prefix?.polarity !== AdvicePolarity.Negate &&
-          coordinationConnectorKind(key(parts[index])) === "conjunction") {
-        const measure = eventOffsetQuantityAt({ tokens: parts, options, limit: end }, index + 1);
+          (coordinationConnectorKind(key(parts[index])) === "conjunction" || LIST_SEPARATORS.has(key(parts[index])))) {
+        const temporalContext = { tokens: parts, options, limit: end };
+        // In the opposite order, a complete measured Activity precedes
+        // the clock. The following Time belongs to its own conjunct.
+        if (CLOCK_LEAD_TOKENS.has(key(parts[index + 1])) && referenceClocksAt(parts, index + 1, sourceText, 0, options)) {
+          const offset = eventOffsetQuantityAt(temporalContext, primaryAmount.end);
+          const relation = offset && resolveActionRelationSurface(key(parts[offset.next]));
+          const event = offset && (relation === AdviceRelation.Before || relation === AdviceRelation.After)
+            ? activityEventNominalAt(temporalContext, offset.next + 1) : undefined;
+          if (event?.activity && event.end === index) {
+            end = primaryAmount.end;
+            break;
+          }
+        }
+        const measure = eventOffsetQuantityAt(temporalContext, index + 1);
         const relation = measure && resolveActionRelationSurface(key(parts[measure.next]));
         if (measure && (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
-            parseClockAt(parts, measure.next + 1, end) &&
+            (parseClockAt(parts, measure.next + 1, end) ||
+              activityEventNominalAt(temporalContext, measure.next + 1)?.activity) &&
             (CLOCK_LEAD_TOKENS.has(key(parts[primaryAmount.end])) &&
               referenceClocksAt(parts, primaryAmount.end, sourceText, 0, options)?.extent === index ||
              DURATION_LEAD_TOKENS.has(key(parts[primaryAmount.end])) &&
