@@ -1,7 +1,8 @@
 import { compareAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { constraintForest } from "./constraint-forest";
 import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
-import { AdviceArgumentRole } from "../types";
+import { AdviceArgumentRole, type CanonicalInstructionCondition } from "../types";
+import { hasAdviceArgumentFacts } from "../advice";
 import type { HpsgEventComplement } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenActionDose } from "./action-binding";
@@ -50,6 +51,39 @@ function tokenSpanLength(sign: HpsgSign): number {
   return Math.max(0, sign.span.end - sign.span.start);
 }
 
+/** Predicate syntax owns its markers, but an opaque operand has not
+ * established a typed clinical extent inside them. Credit its coded or
+ * measured siblings independently. No predicate candidate is discarded. */
+function collectPredicateRanges(
+  value: CanonicalInstructionCondition, ranges: Array<{ start: number; end: number }>,
+  start: number, end: number
+): void {
+  if (!("operator" in value)) {
+    // A predicate marker and its overt syntax survive an unknown
+    // complement. Its untyped interior cannot cover clinical facts.
+    const span = value.span;
+    if (value.measurement || value.aspect || hasAdviceArgumentFacts(value) ||
+        !span || span.start < start || span.end > end) ranges.push({ start, end });
+    else {
+      if (start < span.start) ranges.push({ start, end: span.start });
+      if (span.end < end) ranges.push({ start: span.end, end });
+    }
+    return;
+  }
+  let cursor = start;
+  for (const operand of value.operands) {
+    const span = operand.span;
+    if (!span || span.start < cursor || span.end > end) {
+      ranges.push({ start, end });
+      return;
+    }
+    if (cursor < span.start) ranges.push({ start: cursor, end: span.start });
+    collectPredicateRanges(operand, ranges, span.start, span.end);
+    cursor = span.end;
+  }
+  if (cursor < end) ranges.push({ start: cursor, end });
+}
+
 export function ownedClinicalSourceRanges(
   sign: HpsgSign, includeIntrinsicHeads = true
 ): Array<{ start: number; end: number }> {
@@ -87,7 +121,15 @@ export function ownedClinicalSourceRanges(
     }
     for (const directive of valence.instructionDirectives ?? [])
       if (directive.complementSource) ranges.push(directive.complementSource);
-    if (valence.prn?.sourceRange) ranges.push(valence.prn.sourceRange);
+    const prnRange = valence.prn?.sourceRange;
+    if (prnRange) {
+      // A conditional PRN is the same selected predicate, even when
+      // its target is an administration rather than an instruction.
+      const selected = valence.instructionConditionAntecedents?.find(d =>
+        d.prnReading && d.sourceStart === prnRange.start && d.sourceEnd === prnRange.end);
+      if (selected?.predicate) collectPredicateRanges(selected.predicate, ranges, prnRange.start, prnRange.end);
+      else ranges.push(prnRange);
+    }
     for (const constraint of valence.temporal?.constraints ?? []) ranges.push(constraint.sourceRange);
     if (head.dose) {
       ranges.push(...(valence.temporal?.doseRanges ?? []));
@@ -114,7 +156,10 @@ export function ownedClinicalSourceRanges(
     for (const member of scoped ?? []) {
       addClinical(member.clinicalAdjunct);
       const predicate = member.condition.predicateDaughter ?? member.condition;
-      ranges.push({ start: predicate.sourceStart, end: predicate.sourceEnd });
+      const selected = predicate.predicate;
+      if (selected)
+        collectPredicateRanges(selected, ranges, predicate.sourceStart, predicate.sourceEnd);
+      else ranges.push({ start: predicate.sourceStart, end: predicate.sourceEnd });
     }
   };
   if (sign.synsem.cont.utterance) for (const member of sign.synsem.cont.utterance.members) collect(member.synsem);

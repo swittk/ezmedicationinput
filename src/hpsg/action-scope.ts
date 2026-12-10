@@ -1487,6 +1487,23 @@ export function selectedInstructionCondition(
     // constituent. An unattached connective beside it has no head/complement
     // owner and must first compose in the predicate or action grammar.
     const { head, valence, cont } = targetSign.synsem;
+    // A coordinate that starts with its own preposed condition is
+    // a sibling, not an additional recipient of this fronted predicate.
+    // Consecutive guards of one action still compose as nested scopes.
+    if (!head.dose && daughter.sourceEnd <= first.sourceStart &&
+        actions.length > 1 && coordinations?.length) {
+      const occurrences = selectedActionOccurrences(actions);
+      for (const edge of coordinations) {
+        if (edge.implicit) continue;
+        const left = occurrences.current(edge.left), right = occurrences.current(edge.right);
+        if (!left || !right || left.span.end > edge.sourceRange.start) continue;
+        for (const { condition } of nested) {
+          if (edge.sourceRange.end <= condition.sourceStart && condition.sourceEnd <= right.span.start &&
+              condition.frames.some(frame => occurrences.current(frame) === right) &&
+              !condition.frames.some(frame => occurrences.current(frame) === left)) return undefined;
+        }
+      }
+    }
     const owned: TextRange[] = actions.map(frame => frame.span);
     for (const scope of nested) owned.push(
       { start: scope.condition.sourceStart, end: scope.condition.sourceEnd },
