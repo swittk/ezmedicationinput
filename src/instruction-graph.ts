@@ -24,7 +24,7 @@ import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
-import { resolveSymptomDefinition } from "./symptom-terminology";
+import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
@@ -1317,6 +1317,10 @@ function translatedQuantity(
 }
 
 function argumentTextFallback(arg: AdviceArgument): string {
+  // A lone supplied condition display remains authored wording. The same
+  // fallback is used when checking whether that wording was translated.
+  if (arg.role === AdviceArgumentRole.Condition && !arg.coding && arg.codings?.length === 1 &&
+      !arg.text.trim() && !arg.normalized?.trim()) return arg.codings[0].display?.trim() ?? "";
   return (arg.role === AdviceArgumentRole.MealState ? arg.text || arg.normalized : arg.normalized || arg.text) || arg.coding?.display || "";
 }
 
@@ -2410,6 +2414,21 @@ function sameAuthoredInstructionConditionScope(
 
 /** Only the same coded finding supplies the realizer's registered finite form. */
 export function codedInstructionConditionDefinition(condition: AdviceArgument) {
+  // Only a single unlabelled finding can supply registered wording. Equivalent
+  // repetitions are harmless, but another code or display prevents selection.
+  if (!condition.text.trim() && !condition.normalized?.trim()) {
+    const coding = condition.coding ?? condition.codings?.[0];
+    if (!coding?.code || coding.display?.trim()) return undefined;
+    const system = codingSystemWithSnomedDefault(coding);
+    if (system === undefined) return undefined;
+    if (condition.codings) {
+      for (const entry of condition.codings) {
+        if (entry.display?.trim() || codingSystemWithSnomedDefault(entry) !== system || entry.code !== coding.code)
+          return undefined;
+      }
+    }
+    return findSymptomDefinitionByCoding(system, coding.code);
+  }
   const definition = condition.coding && resolveSymptomDefinition(condition.normalized ?? condition.text);
   return definition && codingEquivalent(definition.coding, condition.coding) ? definition : undefined;
 }
@@ -2500,8 +2519,9 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   // The selected finite condition form is not the nominal that an aspect
   // modifies. Recover that registered noun only for the same coded finding
   // and exact retained form; independently supplied wording stays selected.
-  const base = registeredForm !== undefined && selectedForm === registeredForm
-    ? localizedValue(definition!.i18n, locale) ?? definition!.text ?? translatedArgumentConcept(condition, locale)
+  const base = definition && (registeredForm !== undefined && selectedForm === registeredForm ||
+      selectedForm === undefined && !condition.text.trim() && !condition.normalized?.trim())
+    ? localizedValue(definition.i18n, locale) ?? definition.text ?? translatedArgumentConcept(condition, locale)
     : translatedArgumentConcept(condition, locale);
   const text = adapter.renderConditionBody(base,
     condition.aspect === "worsens" ? undefined : selectedForm ?? registeredForm, condition.aspect === "persists");

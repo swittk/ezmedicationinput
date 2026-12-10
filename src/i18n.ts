@@ -118,12 +118,18 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       const finding = condition.finding;
       const definition = !condition.wording && finding && words.conditionFindingName &&
         findSymptomDefinitionByCoding(finding.system, finding.code);
+      const findingName = definition
+        ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text)
+        : undefined;
       const name = condition.wording
         ? realizeCodedCondition(condition.wording, locale, words) ?? condition.name
-        : definition
-          ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text) ?? condition.name
-          : condition.name;
-      return condition.expected ? name : words.notPrefix + name;
+        : findingName ?? condition.name;
+      if (condition.expected) return name;
+      if (findingName !== undefined) {
+        const negative = words.negateConditionFinding?.(findingName, words);
+        if (negative !== undefined) return negative;
+      }
+      return words.notPrefix + name;
     }
     case "text":
       return condition.text;

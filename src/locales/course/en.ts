@@ -30,6 +30,14 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
 };
 export const ENGLISH_COURSE: CourseLanguage = {
   conditionFindingName: (fallback, translations, label) => translations?.en ?? label?.toLowerCase() ?? fallback,
+  negateConditionFinding(name, words) {
+    // Inheriting a different finding renderer or prefix leaves that wording
+    // with its provider. Only the stock finite predicate takes do-support.
+    if (words.conditionFindingName !== ENGLISH_COURSE.conditionFindingName ||
+        words.notPrefix !== ENGLISH_COURSE.notPrefix) return undefined;
+    const lead = "you have ";
+    return name.startsWith(lead) ? "you do not have " + name.slice(lead.length) : undefined;
+  },
   cycleDayOneDefinition: event => `Count ${event} as day 1`,
   namedCycleTiming: (cycle, days, startDay, maximum) => {
     const clauses: string[] = [];
