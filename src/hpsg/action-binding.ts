@@ -1980,7 +1980,8 @@ export function eventHeadDaughters(
   const comma = headSide === "right" && adjunct.cont.coordinationMarker?.implicit
     ? adjunct.cont.coordinationMarker.sourceRange : undefined;
   const links = adjunct.cont.instructionRelationMarkers;
-  const delimited = comma && event && !event.owner && event.timing?.schedule.activityTiming?.length &&
+  const delimited = comma && event && !event.owner && event.timing &&
+    (event.timing.schedule.activityTiming?.length || event.timing.schedule.when?.length) &&
     !adjunct.head.dose && !adjunct.head.method && !adjunct.valence.instructionActions?.length &&
     !adjunct.cont.condition && !adjunct.cont.scopeClosed &&
     links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
@@ -1989,14 +1990,23 @@ export function eventHeadDaughters(
     adjunctSign.tokens[adjunctSign.tokens.length - 2]?.sourceEnd === event.source.end &&
     adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceStart === comma.start &&
     adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceEnd === comma.end;
-  if (!actions?.length) {
-    const dose = head.head.dose;
-    if (!delimited || !dose || dose.attachmentClass === "procedure" || dose.defaulted ||
-        dose.value === undefined || !dose.unit || head.valence.temporal?.doseRanges?.[0]?.start !==
-          headSign.tokens[0]?.sourceStart) return undefined;
-    return { left: { ...adjunct, cont: { ...adjunct.cont,
-      coordinationMarker: undefined, instructionRelationMarkers: undefined } }, right: head };
+  if (delimited) {
+    const dose = head.head.dose, method = head.head.method;
+    const recipient = dose?.actionBinding?.administration ?? dose?.actionBinding?.frame;
+    const first = headSign.tokens[0]?.sourceStart;
+    // A direct quantity may stand alone. An overt method must select
+    // that same quantity; a later procedure cannot consume the boundary.
+    if (dose && dose.attachmentClass !== "procedure" && !dose.defaulted &&
+        dose.value !== undefined && dose.unit && first !== undefined &&
+        (!actions?.length ? head.valence.temporal?.doseRanges?.[0]?.start === first
+          : !!recipient && actions.length === 1 && selectedActionOrigin(recipient) === selectedActionOrigin(actions[0]) &&
+            method?.headClass === "administration" && method.sourceRange?.start === first &&
+            selectedActionOwnsMethod(actions[0], method) && actions[0].polarity !== AdvicePolarity.Negate)) {
+      return { left: { ...adjunct, cont: { ...adjunct.cont,
+        coordinationMarker: undefined, instructionRelationMarkers: undefined } }, right: head };
+    }
   }
+  if (!actions?.length) return undefined;
   const local = event && !event.owner && !event.inheritedAdministration &&
       !adjunct.head.dose && !adjunct.head.method
     ? adjacentSiteHead(actions, head, adjunct, headSign, adjunctSign, event, headSide, !!delimited) : undefined;
