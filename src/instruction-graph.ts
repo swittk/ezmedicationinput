@@ -1,8 +1,8 @@
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
-import { preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
+import { selectsCompleteSite, preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
-import { authoredWarningOccurrence, rememberDisplayedWarning } from "./instruction-occurrence";
+import { authoredWarningOccurrence } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";
 import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording, hasRegisteredAdviceCallbacks } from "./advice-locale-adapter";
 import {
@@ -992,14 +992,24 @@ export function buildInstructionGraph(
         if (time !== undefined && clock.values.indexOf(time) >= 0) selectedClockArguments.push(argument);
       }
     }
+    // A restated Method may select one whole anatomical phrase. Its
+    // coordinated targets are later projected as individual sites; none
+    // of those sites alone can witness coverage of the original argument.
+    const site = selection.coordinationValence?.site;
+    const completeRecipient = currentFrame && currentFrame === site?.actionOwner &&
+      site.attachmentClass === "administration" && currentFrame.args.length === 1 &&
+      currentFrame.force === AdviceForce.Sequence && currentFrame.polarity !== AdvicePolarity.Negate &&
+      selection.administrationSpans?.some(span => currentFrame.span.start === span.start &&
+        span.start !== primaryAdministrationSpan?.start) && (clause.administrationTargetGroup || clause.site) &&
+      selectsCompleteSite(currentFrame, site);
     const redundantCanonicalAdministration = Boolean(
       definitionCanRepresentPrimaryAdministration(definition) &&
       actions[index].modality === undefined &&
       !participatesInProcedureSequence &&
-      primaryActionCoveredByCanonicalClause(actions[index], clause,
+      (completeRecipient || primaryActionCoveredByCanonicalClause(actions[index], clause,
         selection.administrationSpans?.some(span => actions[index].span.start <= span.start &&
           span.end <= actions[index].span.end) ? actions[index] : selectedPrimaryAction,
-        actions[index], selectedClockArguments)
+        actions[index], selectedClockArguments))
     );
     if (
       (!consumesSelectedPreparation(actions[index]) ||
@@ -3496,6 +3506,25 @@ export function realizeInstructionGraph(
   return realizeInstructionGraphInternal(graph, locale, options);
 }
 
+/** Separate recipient views may carry the same authored advisory procedure.
+ * Only an independent procedure with its own Activity clock can be shared:
+ * a primary or an endpoint in an ordered or conditional program stays local. */
+function sharedAdviceOccurrence(graph: CanonicalInstructionGraph, index: number): string | undefined {
+  const action = graph.actions[index], warning = authoredWarningOccurrence(action);
+  if (warning !== undefined) return warning;
+  if (!action.authoredOccurrenceId || action.force !== AdviceForce.Sequence ||
+      graph.primaryOwnership?.administrationActionIndex === index || graph.relations?.length ||
+      !action.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
+        relationHasSemanticClass(arg.relation, "temporal"))) return undefined;
+  const definition = instructionActionDefinitionForRealization(action);
+  return definition?.procedural ? action.authoredOccurrenceId : undefined;
+}
+
+function recordDisplayedAdvice(displayed: Set<string>, graph: CanonicalInstructionGraph, index: number): void {
+  const occurrence = sharedAdviceOccurrence(graph, index);
+  if (occurrence !== undefined) displayed.add(occurrence);
+}
+
 /** The single action/condition/opaque node selection and emission owner. */
 function realizeInstructionGraphInternal(
   graph: CanonicalInstructionGraph,
@@ -3539,8 +3568,7 @@ function realizeInstructionGraphInternal(
       coveredConditions ??= new Set();
     let displayed = 0;
     for (const index of binding.actionIndices) {
-      const action = graph.actions[index];
-      const occurrence = authoredWarningOccurrence(action);
+      const occurrence = options?.displayedWarnings && sharedAdviceOccurrence(graph, index);
       if (occurrence !== undefined && options?.displayedWarnings?.has(occurrence)) displayed++;
       if (binding.stockComposite) continue;
       if (!rowByAction) rowByAction = new Map();
@@ -3611,7 +3639,7 @@ function realizeInstructionGraphInternal(
   let displayedWarningActions: Set<number> | undefined;
   for (let actionIndex = 0; actionIndex < graph.actions.length; actionIndex += 1) {
     const sourceFrame = graph.actions[actionIndex];
-    const occurrence = authoredWarningOccurrence(sourceFrame);
+    const occurrence = options?.displayedWarnings && sharedAdviceOccurrence(graph, actionIndex);
     if (occurrence !== undefined && options?.displayedWarnings?.has(occurrence)) {
       (displayedWarningActions ??= new Set()).add(actionIndex);
       coveredRanges?.push(sourceFrame.span);
@@ -4429,10 +4457,10 @@ function realizeInstructionGraphInternal(
     // authored row can realize several actions; each keeps its own source ID.
     if (options?.displayedWarnings) {
       if (node.actionIndex !== undefined)
-        rememberDisplayedWarning(options.displayedWarnings, graph.actions[node.actionIndex]);
+        recordDisplayedAdvice(options.displayedWarnings, graph, node.actionIndex);
       const row = node.rowIndex === undefined ? undefined : preview?.bindings[node.rowIndex];
       if (row?.completeRow) for (const index of row.actionIndices)
-        rememberDisplayedWarning(options.displayedWarnings, graph.actions[index]);
+        recordDisplayedAdvice(options.displayedWarnings, graph, index);
     }
     previous = node;
     if (preview && primary) {

@@ -9,7 +9,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { isMaterialQuantity, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { selectsCompleteSite, isMaterialQuantity, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A completed procedure after a separately selected recurring administration
@@ -636,6 +636,15 @@ export function scopeSelectedSite(
     const recipient = selectedActionScope(site.range, actions, dose, method, undefined, AdviceArgumentRole.Site);
     if (recipient.owner && recipient.argument?.span)
       site = Object.assign({}, site, { actionOwner: recipient.owner });
+    else if (site.attachmentClass === "administration" && method?.headClass === "administration" &&
+        actions && (site.restrictions?.length || site.coordination)) {
+      for (const frame of actions) {
+        if (selectsCompleteSite(frame, site) && selectedActionOwnsMethod(frame, method)) {
+          site = { ...site, actionOwner: frame };
+          break;
+        }
+      }
+    }
   }
   // A selected Material or an intrinsically declared Object owns this nominal.
   // A provisional raw Object does not discharge a complete lexical Site.

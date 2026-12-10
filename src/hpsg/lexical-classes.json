@@ -104,6 +104,14 @@
     }
   ],
   "siteRestrictionPredicates": {
+    "คัน": {
+      "lemma": "itching",
+      "form": "state",
+      "i18n": {
+        "en": "itchy",
+        "th": "คัน"
+      }
+    },
     "affected": {
       "lemma": "affected",
       "form": "state",

@@ -17,7 +17,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -4589,10 +4589,10 @@ function fuseSupportMembers(
 /** A second, unmeasured occurrence of the same Method can supply a
  * Manner with an optional Site. Both belong to that occurrence.
  * Independent timing, products, choices and changed recipients stay separate. */
-function localMethodManner(b: HpsgSynsem) {
+function localMethodManner(b: HpsgSynsem, scheduled = false) {
   const manners = b.valence.instructionManners, site = b.valence.site;
   if (manners?.length !== 1 || site && !site.range ||
-      b.head.dose || b.head.schedule || b.valence.prn || b.valence.temporal || b.cont.clinicalAdjunct ||
+      b.head.dose || !scheduled && (b.head.schedule || b.valence.temporal) || b.valence.prn || b.cont.clinicalAdjunct ||
       b.cont.guard || b.cont.scopedAdministrations?.length || b.cont.eventSelections?.length ||
       b.valence.instructionActions?.length !== 1 || b.valence.instructions?.length !== 1) return undefined;
   const manner = manners[0], frame = manner.frame, repeated = b.head.method;
@@ -4626,24 +4626,52 @@ function repeatedMethodManner(a: HpsgSynsem, b: HpsgSynsem) {
   return manner;
 }
 
-/** A repeated qualifying head restricts the preceding measured administration.
- * The same actual marked daughter unifies here as in ordinary adjunction, so a
- * clause boundary cannot create a second Amount-less administration. */
+/** An authored manner and its cadence may precede a restatement of the
+ * same method with just its recipient. A separate product, dose, time,
+ * guard or change of route is not a restatement. */
+function repeatedMethodRecipient(a: HpsgSynsem, b: HpsgSynsem) {
+  const site = b.valence.site, method = a.head.method, repeated = b.head.method;
+  if (!site?.range || site.attachmentClass !== "administration" || a.valence.site ||
+      !a.head.schedule || !method?.verb || method.verb !== repeated?.verb ||
+      repeated.headClass !== "administration" || repeated.doseReference || b.head.dose ||
+      b.head.schedule || b.valence.temporal || b.valence.prn || b.cont.guard || b.cont.condition ||
+      b.cont.clinicalAdjunct && (!b.cont.clinicalAdjunct.programBoundary?.implicit ||
+        b.cont.clinicalAdjunct.localRanges.length || b.cont.clinicalAdjunct.evidence.length ||
+        b.cont.clinicalAdjunct.condition || b.cont.clinicalAdjunct.withholding || b.cont.clinicalAdjunct.unresolved) ||
+      b.cont.scopedAdministrations?.length || a.cont.condition ||
+      b.cont.instructionRelations?.length ||
+      (a.head.route?.code ?? method.defaultRoute) !==
+      (b.head.route?.code ?? site.routeHint ?? repeated.defaultRoute)) return undefined;
+  const manner = localMethodManner(a, true);
+  const frame = b.valence.instructionActions?.[0];
+  if (!manner || !frame || !selectedActionOwnsMethod(frame, repeated) ||
+      frame.predicate.lemma !== manner.frame.predicate.lemma || frame.args.length !== 1 ||
+      frame.force !== AdviceForce.Sequence || frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      b.cont.eventSelections?.some(event => event.owner ? selectedActionOrigin(event.owner) === selectedActionOrigin(frame) :
+        event.representation !== "instruction" || b.valence.instructionActions?.length === 1))
+    return undefined;
+  return selectsCompleteSite(frame, site) ? frame : undefined;
+}
+
+/** A repeated qualifying head restricts the preceding administration.
+ * Select the same marked daughter and ordinary adjunct unification. */
 function fuseRepeatedQualifierMembers(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
   context: HpsgClauseContext
 ): HpsgUtteranceMember | undefined {
-  const dose = left.synsem.head.dose;
-  if (!dose || dose.defaulted || dose.attachmentClass === "procedure" ||
-      left.choice || right.choice || left.allowance || right.allowance ||
+  if (left.choice || right.choice || left.allowance || right.allowance ||
       link.kind !== "independent" && link.kind !== "coordination") return undefined;
+  const dose = left.synsem.head.dose;
+  const target = !dose && !link.condition && link.kind === "independent" && link.implicit &&
+    repeatedMethodRecipient(left.synsem, right.synsem);
+  if (!target && (!dose || dose.defaulted || dose.attachmentClass === "procedure")) return undefined;
   const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   const connector = connectiveSigns.get(link);
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       !closed(first) || !closed(second)) return undefined;
   const manner = link.implicit && repeatedMethodManner(first.synsem, second.synsem);
-  const events = manner ? second.synsem.cont.eventSelections : repeatedEventHeadAdjunct(second);
-  if (!manner && !events) return undefined;
+  const events = manner ? second.synsem.cont.eventSelections : target ? undefined : repeatedEventHeadAdjunct(second);
+  if (!manner && !events && !target) return undefined;
   // The link retains its typed polarity even when its actual connector is
   // the composed punctuation-plus-linker daughter.
   const connective = link;
@@ -4655,10 +4683,12 @@ function fuseRepeatedQualifierMembers(
   // This construction selects the actual delimiter as the adjunct marker.
   // Ordinary independent utterance daughters remain available to other heads.
   const marked = clauseMother(connector, second, second.synsem,
-    manner ? "hpsg.cx.utterance.marked-manner-site" : "hpsg.cx.utterance.marked-event-choice");
+    manner || target ? "hpsg.cx.utterance.marked-manner-site" : "hpsg.cx.utterance.marked-event-choice");
   const selected = marked && combineSigns(first, marked, context.deps,
-    manner ? "hpsg.cx.utterance.repeated-manner-site" : "hpsg.cx.utterance.repeated-event-administration");
+    manner || target ? "hpsg.cx.utterance.repeated-manner-site" : "hpsg.cx.utterance.repeated-event-administration");
   if (!selected || !closed(selected) || selected.synsem.head.dose !== dose) return undefined;
+  if (target && (!selected.synsem.head.schedule || !selected.synsem.valence.site?.actionOwner ||
+      selectedActionOrigin(selected.synsem.valence.site.actionOwner) !== selectedActionOrigin(target))) return undefined;
   if (manner && (selected.synsem.valence.site?.actionOwner !== manner.frame ||
       (selected.synsem.valence.instructionManners?.indexOf(manner) ?? -1) < 0 ||
       (selected.synsem.valence.instructions?.indexOf(manner.instruction) ?? -1) < 0)) return undefined;
@@ -4668,7 +4698,7 @@ function fuseRepeatedQualifierMembers(
     selected.synsem.cont.eventSelections?.some(event => event.source === generic.source && event.timing &&
       !event.timing.schedule.when?.length && event.owner === generic.owner);
   if (generic && !qualified && (!accompaniment || first.synsem.head.schedule?.when?.length)) {
-    const owner = dose.actionBinding && selectedActionOrigin(dose.actionBinding.frame);
+    const owner = dose?.actionBinding && selectedActionOrigin(dose.actionBinding.frame);
     // This is the existing selected generic-to-specific Event refinement,
     // not ordinary merging of another unquantified administration.
     if (!owner || !selected.synsem.cont.eventSelections?.some(event =>
@@ -5083,6 +5113,16 @@ function composeUtteranceDaughters(
         current = changedMember(current, selected.right);
         refined = true;
       }
+    }
+    if (completeSource && link?.kind === "coordination" && members.length) {
+      const previous = members[members.length - 1], site = previous.synsem.valence.site;
+      // The selected anatomical argument cannot cross a boundary which
+      // purports to introduce that argument's tail as a second regimen.
+      if (site?.actionOwner && site.range && !site.coordination && !current.synsem.head.dose &&
+          site.range.end === previous.sourceRange.end && current.synsem.valence.site?.range?.start === current.sourceRange.start &&
+          site.actionOwner.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
+            arg.span.start <= site.range!.start && arg.span.end === current.synsem.valence.site!.range!.end))
+        return undefined;
     }
     if (completeSource && link?.kind === "coordination" && members.length &&
         current.synsem.cont.eventSelections?.length && adjacent[link.from]?.kind !== "coordination") {

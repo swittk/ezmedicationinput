@@ -13,8 +13,23 @@ import { normalizeTokenLower, isInstructionQuantityNominalConnector } from "./le
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
-import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
+
+/** A relative clause extends the anatomical complement, without extending
+ * the lexical head. A provisional untyped Object is refined only when its
+ * whole span is exactly that restricted constituent. */
+export function selectsCompleteSite(frame: AdviceFrame, site: HpsgSiteFeature): boolean {
+  const arg = frame.args[0];
+  if (frame.args.length !== 1 || !site.range || !arg.span || arg.quantity ||
+      arg.span.start > site.range.start) return false;
+  const targets = site.coordination?.targets;
+  const restrictions = targets?.length ? targets[targets.length - 1].restrictions : site.restrictions;
+  const end = restrictions?.length ? restrictions[restrictions.length - 1].range?.end : site.range.end;
+  return arg.span.end === end && (arg.role === AdviceArgumentRole.Site ||
+    arg.role === AdviceArgumentRole.Object && arg.span.start === site.range.start &&
+      !arg.conceptId && !arg.coding && !arg.relation && Boolean(restrictions?.length));
+}
 
 interface BoundAction {
   origin: AdviceFrame;
