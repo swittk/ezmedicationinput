@@ -5679,7 +5679,7 @@ function nestedProcedureTiming(nested: HpsgSynsem, action: AdviceFrame): boolean
  * as an unattached administration row has failed to discharge its valence.
  * Leading Activities, timed triggers, bare nominals and gapped text are open. */
 function detachedProcedureActivity(
-  left: HpsgSign, right: HpsgSign, head: HpsgSynsem, dependent: HpsgSynsem
+  left: HpsgSign, right: HpsgSign, head: HpsgSynsem, dependent: HpsgSynsem, context: HpsgUnificationContext
 ): boolean {
   if (left.span.end !== right.span.start || !head.valence.instructionActions?.length ||
       !dependent.cont.eventSelections?.length || head.valence.opaqueInstruction ||
@@ -5687,12 +5687,41 @@ function detachedProcedureActivity(
   const end = left.tokens[left.tokens.length - 1]?.sourceEnd;
   const start = right.tokens[0]?.sourceStart;
   for (const event of dependent.cont.eventSelections) {
-    if (event.owner || event.timing || event.inheritedAdministration || event.source.start !== start ||
+    if (event.owner || event.inheritedAdministration || event.source.start !== start ||
         event.representation !== "instruction" || event.instruction?.attachment !== "administration" ||
         event.daughters.length !== 1 || event.arguments?.length !== 1) continue;
     const arg = event.arguments[0], daughter = event.daughters[0];
     if (!arg.span || arg.role !== AdviceArgumentRole.Activity || daughter.quantity ||
         arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After) continue;
+    if (event.timing) {
+      // Keep potential administrations and observable callback paths
+      // open. A preparation amount alone cannot license a medication time.
+      const dose = head.head.dose, binding = dose?.actionBinding;
+      const schedule = dependent.head.schedule;
+      if (head.head.method?.headClass === "administration" ||
+          dose && (!binding?.preparation || binding.administration) ||
+          schedule?.attachmentClass !== "procedure" || schedule.activityTiming?.length !== 1 ||
+          schedule.sourceRanges?.length !== 1 || schedule.sourceRanges[0] !== event.source ||
+          event.source.end !== right.tokens[right.tokens.length - 1].sourceEnd ||
+          event.administration || event.initialActivity || event.condition || daughter.recurring ||
+          !daughter.nominal.temporalActivity || dependent.valence.instructionActions?.length ||
+          !canPlanNativeUnification(context)) continue;
+      // The same overt sequence target already owns the argument at
+      // this boundary. A prior join cannot turn its following procedural
+      // Activity into a free administration. Keep shared scopes open.
+      for (const link of head.cont.instructionRelations ?? []) {
+        const owner = link.to.action;
+        if (link.implicit || link.kind !== AdviceRelation.Then || !owner || owner.span.end !== end ||
+            owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
+            head.valence.instructionActions.indexOf(owner) < 0 ||
+            selectedActionAttachment(owner, dose, head.head.method) !== "procedure") continue;
+        for (const prior of head.cont.eventSelections ?? []) {
+          if (prior.owner === owner && prior.source.end === end && prior.arguments?.length &&
+              prior.arguments.every(a => owner.args.indexOf(a) >= 0)) return true;
+        }
+      }
+      continue;
+    }
     const nested = daughter.nominal.actionSynsem;
     const body = nested?.valence.instructionActions;
     if (!nested || nested.head.dose || body?.length !== 1 || !nestedProcedureTiming(nested, body[0]) ||
@@ -6679,7 +6708,7 @@ export function combineSigns(
   if (!prepared) return undefined;
   if ((operation === "unify" || operation === "coordinate-actions") &&
       prepared.selectedRight.cont.eventSelections?.length &&
-      detachedProcedureActivity(left, right, prepared.selectedLeft, prepared.selectedRight)) return undefined;
+      detachedProcedureActivity(left, right, prepared.selectedLeft, prepared.selectedRight, context)) return undefined;
   // Preparation may discharge a connector. After that selection ordinary
   // unification has just one unresolved connector slot. Neither Event binding
   // nor condition refinement can change it. Keep provider callbacks in order.
