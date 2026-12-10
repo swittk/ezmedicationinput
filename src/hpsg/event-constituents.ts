@@ -1172,7 +1172,13 @@ function combineEventLeftWithClinicalRight(
           material.role === AdviceArgumentRole.Substance || material.role === AdviceArgumentRole.Container) &&
         material.span && binding.argument.span &&
         material.span.start <= binding.argument.span.start && binding.argument.span.end <= material.span.end &&
-        action.args.indexOf(material) >= 0 && action.args.indexOf(binding.argument) >= 0;
+        action.args.indexOf(binding.argument) >= 0 &&
+        (action.args.indexOf(material) >= 0 ||
+          // Event binding retains its selected nominal daughter while publishing
+          // the current Action arguments. Follow that actual constructor link.
+          right.synsem.cont.eventSelections?.some(event => event.owner === action &&
+            event.daughters.some(daughter => daughter.nominal?.argument === material) &&
+            event.arguments?.length && event.arguments.every(argument => action.args.indexOf(argument) >= 0)));
       const selectedEnd = !materialMeasure && recurrences?.some(source => source.end === range.end) ||
         clocks?.some(clock => clock.sourceRange.end === range.end);
       const completeEnd = action.span.end === range.end || action.span.end < range.end && (measured || targeted) && selectedEnd &&
