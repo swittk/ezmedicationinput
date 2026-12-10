@@ -2520,7 +2520,92 @@ describe("FULL6288888445 independently supplied R6 conditions", () => {
 
   it("B06 compares a Thai translation independently of neighboring named fields", () => {
     const a = source(5, "kg", "Dizziness", "first"), b = source(5, "kg", "Dizziness");
+    for (const input of [a, b]) {
+      const member = review628034.importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({
+        kind: "all", conditions: [
+          { kind: "measurement", name: "weight" },
+          { kind: "state", name: "dizziness", wording: { i18n: { th: "เวียนศีรษะ" } } }
+        ]
+      });
+    }
     expect(review628034.compareDosages(a, b, { mode: "structural" }).status).toBe("different");
     check(a, b, clinical, "equivalent");
+  });
+});
+
+describe("Selected amount and header translation coverage", () => {
+  const api = review628034;
+  const th = { locale: "th", realizationMode: "normalized" } as const;
+  const en = { locale: "en-GB", realizationMode: "normalized" } as const;
+
+  it("INC6289986121 I02", () => {
+    const english = "Ordered for the loading dose only";
+    const thai = "ใช้สำหรับขนาดยาเริ่มต้นเท่านั้น";
+    const loading = api.withPrimitiveTranslation(undefined, "en-GB", english);
+    const translated = api.withPrimitiveTranslation(loading, "th", thai);
+    const plain = api.withPrimitiveTranslation(undefined, "en-GB", "Ordered");
+    const standard = { system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" };
+    for (const [_display, missing, qualified] of [
+      [loading, true, true], [translated, false, true], [plain, false, false]
+    ] as const) {
+      const local = { system: "urn:clinic:amount-role", code: "ordered", _display };
+      const orders = [[standard, local], [local, standard]];
+      if (qualified) orders.push([local]);
+      for (const coding of orders) {
+        const wire: review628034.FhirR6DosageInstruction = fresh({ step: [{ component: [{
+          doseAndRate: [{ type: { coding }, rateQuantity: { value: 25, unit: "mL/h" } }]
+        }] }] });
+        const original = structuredClone(wire);
+        for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+          const before = structuredClone(input);
+          const amount = importCanonicalCourse(input).stages[0].administrations[0].amounts[0];
+          expect(amount.rate).toMatchObject({ value: 25, unit: "mL/h" });
+          expect(amount.role?.coding).toEqual(coding);
+          const englishLabel = formatSig(input, "long", en), thaiLabel = formatSig(input, "long", th);
+          expect(englishLabel).toMatch(/25\s*mL\/h/u);
+          if (qualified) expect(englishLabel).toContain(english);
+          if (qualified && !missing) expect(thaiLabel).toContain(thai);
+          expect(api.hasUntranslatedText(input, "en-GB")).toBe(false);
+          expect(api.hasUntranslatedText(input, "th")).toBe(missing);
+          expect(input).toStrictEqual(before);
+        }
+        expect(wire).toStrictEqual(original);
+      }
+    }
+  });
+
+  it("INC6289986121 I03", () => {
+    const header = "Apply a thin layer", thickness = "ทาบาง ๆ", site = "ทาบริเวณแก้มซ้าย";
+    const component = { text: header, _text: api.withPrimitiveTranslation(undefined, "th", site) };
+    for (const translated of [false, true]) {
+      const wire: review628034.FhirR6DosageInstruction = fresh({
+        renderedInstruction: header,
+        ...(translated ? { _renderedInstruction: api.withPrimitiveTranslation(undefined, "th", thickness) } : {}),
+        step: [{ component: [component] }]
+      });
+      const original = structuredClone(wire);
+      for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+        const before = structuredClone(input);
+        for (const style of ["short", "long"] as const) {
+          const text = formatSig(input, style, th);
+          expect(text.split(translated ? thickness : header)).toHaveLength(2);
+          expect(text.split(site)).toHaveLength(2);
+          if (translated) expect(text).not.toContain(header);
+        }
+        expect(api.hasUntranslatedText(input, "th")).toBe(!translated);
+        expect(input).toStrictEqual(before);
+      }
+      expect(wire).toStrictEqual(original);
+    }
+    // The same single R5 row has no separately authored header.
+    const row = fresh([component]), native = importCanonicalCourse(row);
+    const projected = api.projectCanonicalCourse(native);
+    for (const input of [row, native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input);
+      expect(formatSig(input, "long", th)).toBe(site);
+      expect(api.hasUntranslatedText(input, "th")).toBe(false);
+      expect(input).toStrictEqual(before);
+    }
   });
 });

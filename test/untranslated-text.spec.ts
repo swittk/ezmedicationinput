@@ -1903,3 +1903,60 @@ describe("FULL6288888445 supplied clinical language", () => {
     }
   });
 });
+
+it("INC6289986121 I01 distinguishes retained Thai unit rendering from a long-only override", async () => {
+  const { registerSigLocalization } = await import("../src");
+  const input: FhirR6DosageInstruction = { step: [{ component: [{
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+  }] }] };
+  const before = structuredClone(input);
+  const thai = resolveSigLocalization("th")!;
+  const options = { locale: "th", realizationMode: "normalized" as const };
+  const short = "1 เม็ด วันละครั้ง 08:00";
+  const long = "ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00.";
+  const supplied = "ใช้ยา 1 เม็ด วันละครั้ง เวลา 08:00.";
+  expect(formatSig(input, "short", options)).toBe(short);
+  expect(formatSig(input, "long", options)).toBe(long);
+  expect(hasUntranslatedText(input, "th")).toBe(false);
+
+  const calls: string[] = [];
+  try {
+    registerSigLocalization({
+      locale: "th", doseUnitLabels: thai.doseUnitLabels,
+      formatLong: context => {
+        calls.push("Thai long");
+        expect(context.defaultText).toBe(long);
+        expect(context.formatDefault("short")).toBe(short);
+        return supplied;
+      }
+    });
+    expect(formatSig(input, "short", options)).toBe(short);
+    expect(formatSig(input, "long", options)).toBe(supplied);
+    expect(hasUntranslatedText(input, "th")).toBe(false);
+    expect(formatSig(input, "short", { ...options, locale: "th-TH" })).toBe(short);
+    expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    expect(calls).toEqual(["Thai long"]);
+  } finally {
+    registerSigLocalization(thai);
+  }
+
+  const locale = "x-628998-dose";
+  const alternate = { ...options, locale };
+  const externalLong = "Prendre 1 comprimé chaque jour à 08:00.";
+  const external = {
+    locale, doseUnitLabels: { tab: { short: "cp", long: "comprimé" } },
+    formatLong: () => { calls.push("external long"); return externalLong; }
+  };
+  registerSigLocalization(external);
+  expect(formatSig(input, "short", alternate)).toBe("1 tab 1x/d 08:00");
+  expect(formatSig(input, "long", alternate)).toBe(externalLong);
+  expect(hasUntranslatedText(input, locale)).toBe(true);
+  registerSigLocalization({
+    ...external, formatShort: () => { calls.push("external short"); return "1 cp par jour à 08:00"; }
+  });
+  expect(formatSig(input, "short", alternate)).toBe("1 cp par jour à 08:00");
+  expect(hasUntranslatedText(input, locale)).toBe(false);
+  expect(calls).toEqual(["Thai long", "external long", "external short"]);
+  expect(input).toStrictEqual(before);
+});

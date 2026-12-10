@@ -4218,7 +4218,9 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
             "If SBP is over 100, hold the before-breakfast dose and call the clinic.",
             "Call the clinic if SBP is over 100."
           ]) expect(affirmativeCall(right)).toBe(true);
-          const preBreakfastHold = /\b30 minutes before breakfast unless SBP\s*>\s*100(?=[.;](?!\d)|$)/iu;
+          const preBreakfastHold = /^(?:Choose one:\s*)?Take 1 tablet(?: orally)? 30 minutes before breakfast unless SBP\s*>\s*100(?=[.;](?!\d)|$)/iu;
+          expect("Take 1 tablet 30 minutes before breakfast unless SBP > 100.").toMatch(preBreakfastHold);
+          expect("Do not take 1 tablet 30 minutes before breakfast unless SBP > 100.").not.toMatch(preBreakfastHold);
           expect("If SBP is over 100, call the clinic.").not.toMatch(preBreakfastHold);
           expect("Take 1 tablet 30 minutes before breakfast unless SBP > 1000.").not.toMatch(preBreakfastHold);
           const branches = texts.en.long.split(/\s+or\s+/iu);

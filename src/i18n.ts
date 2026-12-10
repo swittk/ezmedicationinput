@@ -232,6 +232,7 @@ interface NativeClauseRendering {
   short: typeof formatShortEnglish;
   timing: typeof ENGLISH_CLAUSE_TIMING;
   dose: NonNullable<SigLocalization["formatDose"]>;
+  doseUnitLabels?: SigLocalization["doseUnitLabels"];
   /** An amount without administration or per-target wording, for scoped limits. */
   quantity: NonNullable<SigLocalization["formatDose"]>;
   hasRouteWording: (route: RouteCode | undefined, display?: string) => boolean;
@@ -307,8 +308,9 @@ export function selectedDoseUnitLabels(locale: string): SigLocalization["doseUni
   const exact = REGISTERED_LOCALIZATIONS.get(key)?.localization;
   const parent = separator < 0 ? undefined : REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.localization;
   const owner = exact?.formatDose || exact?.formatShort ? exact : parent;
-  return owner?.formatDose || owner?.formatShort
-    ? owner.doseUnitLabels ?? parent?.doseUnitLabels : undefined;
+  if (owner?.formatDose || owner?.formatShort) return owner.doseUnitLabels ?? parent?.doseUnitLabels;
+  // A long-only override leaves the registered native short renderer in charge.
+  return registeredNativeClauseRendering(exact ?? parent)?.doseUnitLabels;
 }
 
 /** Native defaults belong to the registered language implementation, while
@@ -519,6 +521,7 @@ const THAI_NATIVE_RENDERING: NativeClauseRendering = {
   course: THAI_COURSE,
   long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING,
   dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!,
+  doseUnitLabels: THAI_DOSE_UNIT_LABELS,
   quantity: (dose, style) => typeof dose === "string" ? dose
     : style === "short" ? formatDoseThaiShort(dose) : formatDoseThaiQuantity(dose),
   hasRouteWording: (route, display) => {
