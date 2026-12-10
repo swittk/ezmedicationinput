@@ -215,14 +215,15 @@ describe("HPSG structural ownership before boundary arbitration", () => {
   ])("attaches a fronted condition to its administration without post-plan stitching: %s", text => {
     const plan = createBoundaryPlan(text);
     expect(plan.segments.map(segment => segment.text)).toEqual([text]);
-    expect(plan.claims).toContainEqual(expect.objectContaining({
-      kind: "fronted-conditional-clause",
-      producer: "lexical.conditional-attachment"
-    }));
+    const selected = plan.selectedHpsgSign?.synsem;
+    const guard = selected?.cont.clinicalAdjunct;
+    expect(guard?.localRanges[0]?.start).toBe(0);
+    expect(guard?.condition).toBeDefined();
     const parsed = parseSig(text);
     expect(parsed.items).toHaveLength(1);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBeGreaterThan(0);
-    expect(getDosageCondition(parsed.fhir)).toBeDefined();
+    expect(selected?.head.dose?.value).toBe(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value);
+    expect(getDosageCondition(parsed.fhir)).toEqual(guard?.condition);
   });
 
   it.each([
@@ -243,12 +244,14 @@ describe("HPSG structural ownership before boundary arbitration", () => {
   it("keeps a distinct semicolon order independent of the fronted guard", () => {
     const text = "Only if SBP > 100, take 2 tabs BID; take 1 tab at bedtime";
     const plan = createBoundaryPlan(text);
-    expect(plan.segments).toHaveLength(2);
-    expect(plan.relations).toContainEqual(expect.objectContaining({
-      kind: "independent"
-    }));
+    const utterance = plan.selectedHpsgSign?.synsem.cont.utterance;
+    expect(utterance?.links).toMatchObject([{ kind: "independent", from: 0, to: 1 }]);
+    expect(utterance?.members.map(member => member.synsem.head.dose?.value)).toEqual([2, 1]);
+    const guard = utterance?.members[0].synsem.cont.clinicalAdjunct?.condition;
+    expect(guard).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 100 });
+    expect(utterance?.members[1].synsem.cont.clinicalAdjunct?.condition).toBeUndefined();
     const parsed = parseSig(text);
     expect(parsed.items).toHaveLength(2);
-    expect(getDosageCondition(parsed.items[0].fhir)).toBeDefined();
+    expect(getDosageCondition(parsed.items[0].fhir)).toEqual(guard);
   });
 });

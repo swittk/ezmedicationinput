@@ -3039,8 +3039,14 @@ describe("Boolean condition constituents own their internal coordination boundar
   ])("does not reparse a typed Boolean connective as two regimens: %s", (source, kind) => {
     const plan = createBoundaryPlan(source, undefined, { trace: true });
     expect(plan.segments).toHaveLength(1);
-    expect(plan.metrics.clauseProbes).toBe(0);
-    expect(plan.claims.some(claim => claim.kind === "clinical-condition")).toBe(true);
+    expect(plan.metrics.clauseProbes).toBe(1);
+    const selected = plan.selectedHpsgSign?.synsem;
+    expect(selected?.cont.utterance).toBeUndefined();
+    expect(selected?.head.dose?.value).toBe(1);
+    expect(selected?.cont.clinicalAdjunct?.condition).toMatchObject({ kind, conditions: [
+      { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
+      { kind: "measurement", name: "hr", operation: "ge", value: 60 }
+    ] });
     const parsed = parseSig(source);
     expect(getDosageCondition(parsed.fhir)).toMatchObject({ kind, conditions: [
       { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
@@ -9372,7 +9378,10 @@ describe("fronted constituents retain their administration boundaries", () => {
     "รับประทาน 1 เม็ด วันละครั้ง; หรือหากปวดมาก รับประทาน 2 เม็ด วันละครั้ง"
   ])("keeps a fronted reason on the selected alternative daughter: %s", source => {
     const parsed = parseBatch(source), original = JSON.stringify(parsed);
-    expect(createBoundaryPlan(source).relations.filter(relation => relation.kind === "alternative")).toHaveLength(1);
+    const utterance = createBoundaryPlan(source).selectedHpsgSign?.synsem.cont.utterance;
+    expect(utterance?.links).toMatchObject([{ kind: "alternative", from: 0, to: 1 }]);
+    expect(utterance?.members.map(member => member.synsem.head.dose?.value)).toEqual([1, 2]);
+    expect(utterance?.members.map(member => Boolean(member.synsem.valence.prn?.enabled))).toEqual([false, true]);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
@@ -9382,10 +9391,26 @@ describe("fronted constituents retain their administration boundaries", () => {
       expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
       expect(() => nextDueDoses(input, { ...timing, limit: 2 })).toThrow(/alternativeChoices/u);
       expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" })).toThrow(/alternativeChoices/u);
-      for (const [branch, total] of [["branch-1", 2], ["branch-2", 4]] as const) {
+      const [standing, conditional] = members.map(member => member.choice!);
+      expect(standing.groupId).toBeTruthy();
+      expect(conditional.groupId).toBe(standing.groupId);
+      expect(standing.branchId).toBeTruthy();
+      expect(conditional.branchId).toBeTruthy();
+      expect(conditional.branchId).not.toBe(standing.branchId);
+      expect(members.map(member => member.choice?.nested)).toEqual([undefined, undefined]);
+      expect(members.map(member => [member.choice?.groupId, member.choice?.branchId]))
+        .toEqual(utterance?.members.map(member => [member.choice?.groupId, member.choice?.branchId]));
+      // An obsolete address must never select a branch or sum the alternatives.
+      for (const branch of ["branch-1", "branch-2"]) {
         const options = { ...timing, alternativeChoices: { "choice-1": branch } };
+        expect(() => nextDueDoses(input, { ...options, limit: 2 })).toThrow(/alternativeChoices/u);
+        expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toThrow(/alternativeChoices/u);
+      }
+      for (const [choice, total, kind] of [[standing, 2, "scheduled"], [conditional, 4, "maximum"]] as const) {
+        const options = { ...timing, alternativeChoices: { [choice.groupId]: choice.branchId } };
         expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual(twoDays);
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: total, unit: "tab" });
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: total, unit: "tab", quantityKind: kind });
       }
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Choose one");
       expect(course.instruction).toBe(source);
