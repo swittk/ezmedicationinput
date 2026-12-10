@@ -128,8 +128,8 @@ export interface HpsgEventSelection {
   instruction?: CanonicalAdditionalInstructionExpr;
   owner?: AdviceFrame;
   condition?: HpsgConditionFeature;
-  /** The completed phrase owns either executable timing or authored instruction meaning. */
-  representation?: "schedule" | "instruction";
+  /** An unregistered temporal noun remains open until it selects a directive. */
+  representation?: "schedule" | "instruction" | "condition";
   /** Selected administration identity shared with the closed temporal anchors. */
   administration?: { head: TextRange; refines?: TextRange };
   /** Proved regimen-governor inheritance survives later phrase composition. */
@@ -772,6 +772,8 @@ function eventInstruction(context: HpsgClauseContext, selection: HpsgEventSelect
 }
 
 function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelection): HpsgSynsem {
+  if (selection.representation === "condition")
+    return { head: {}, valence: {}, cont: { eventSyntax: { kind: "phrase", selection } } };
   const cont: HpsgSynsem["cont"] = { clauseKind: "administration",
     eventSyntax: { kind: "phrase", selection }, eventSelections: [selection] };
   const activity = selectedActivityTiming(selection);
@@ -1811,6 +1813,9 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     const l = left.synsem.cont.eventSyntax;
     if (!l) return undefined;
     const r = right.synsem.cont.eventSyntax;
+    // Only the condition construction may discharge this open valence.
+    if (l.kind === "phrase" && l.selection.representation === "condition" ||
+        r?.kind === "phrase" && r.selection.representation === "condition") return undefined;
     if (!r) {
       const rs = right.synsem;
       if (rs.valence.site?.range && !rs.head.method && !rs.head.dose && !rs.head.schedule) {
@@ -1835,7 +1840,13 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       return undefined;
     }
     if (l.kind === "head" && r.kind === "nominal") {
-      if (!l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
+      const head = l.heads[0];
+      const openCondition = l.heads.length === 1 && (head.relation === "before" || head.relation === "after") &&
+        !head.quantity && !head.recurring && !head.cadence && !head.unresolved &&
+        r.nominal.kind === "opaque" && !r.nominal.argument && !r.nominal.adjuncts?.length &&
+        !r.nominal.action && !r.nominal.actionSynsem && !r.nominal.locations?.length &&
+        !r.nominal.siteValence && !r.nominal.administrationRange;
+      if (!openCondition && !l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
       if (r.nominal.kind === "opaque" && r.nominal.adjuncts?.length &&
           activityOwnsOpaqueNominal(context, left, right, r.nominal)) return undefined;
       // A registered headed nominal (for example AFTER + the first dose)
@@ -1851,6 +1862,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
       }));
       const selected = selection(context, left.span.start, right.span.end, daughters,
         l.heads.length > 1 ? "relation-coordination" : "complement", l.coordination);
+      if (openCondition) selected.representation = "condition";
       return eventMother(context, acceptMother, left, right, l.heads.length > 1
         ? "event-coordination-phrase" : "event-complement-phrase", { kind: "phrase", selection: selected });
     }

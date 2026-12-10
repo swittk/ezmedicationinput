@@ -2146,7 +2146,8 @@ function scopeSynsem(
     event.selection.source.start === condition.sourceStart &&
     event.selection.source.end === condition.sourceEnd &&
     event.selection.daughters.length === 1 &&
-    event.selection.daughters[0].nominal.temporalActivity &&
+    (event.selection.daughters[0].nominal.temporalActivity ||
+      event.selection.representation === "condition" && condition.predicateTiming?.role === AdviceArgumentRole.Activity) &&
     event.selection.daughters[0].relation === condition.relation &&
     condition.frames.length && condition.frames.every(frame =>
       target.valence.instructionActions?.some(action =>
@@ -5999,6 +6000,10 @@ function preselectCombineDaughters(
     selectedActivityCondition(left, right, context.sourceText);
   const rightCondition = leftCondition ? undefined : selectedInstructionCondition(right, left, context.sourceText) ??
     selectedActivityCondition(right, left, context.sourceText);
+  if (!leftCondition && left.synsem.cont.eventSyntax?.kind === "phrase" &&
+        left.synsem.cont.eventSyntax.selection.representation === "condition" ||
+      !rightCondition && right.synsem.cont.eventSyntax?.kind === "phrase" &&
+        right.synsem.cont.eventSyntax.selection.representation === "condition") return undefined;
   const selectedLeftSign = leftCondition ? Object.assign({}, left, { synsem: Object.assign({}, left.synsem, {
     head: left.synsem.valence.instructionCondition?.alternative ? left.synsem.head : {},
     cont: Object.assign({}, left.synsem.cont, { condition: leftCondition, scopeClosed: undefined }) }) }) : left;

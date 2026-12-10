@@ -1270,33 +1270,41 @@ export function selectedActivityCondition(
   const syntax = eventSign.synsem.cont.eventSyntax;
   if (syntax?.kind !== "phrase" || syntax.selection.daughters.length !== 1) return undefined;
   const event = syntax.selection, daughter = event.daughters[0];
-  if (!daughter.nominal.temporalActivity || daughter.quantity ||
+  const open = event.representation === "condition";
+  if ((!daughter.nominal.temporalActivity && !open) || daughter.quantity ||
       (daughter.relation !== "before" && daughter.relation !== "after")) return undefined;
   const actions = targetSign.synsem.valence.instructionActions;
-  const source = event.timing?.arguments[0]?.span ?? daughter.nominal.argument?.span;
+  const nominal = eventSign.tokens[daughter.nominal.start - eventSign.span.start];
+  const source = open && nominal ? { start: nominal.sourceStart, end: event.source.end }
+    : event.timing?.arguments[0]?.span ?? daughter.nominal.argument?.span;
   const first = targetSign.tokens[0], last = targetSign.tokens[targetSign.tokens.length - 1];
   if (!source || !first || !last || event.source.end > first.sourceStart) return undefined;
-  const owner = actions?.find(frame => frame.args.some(argument =>
-    argument.role === AdviceArgumentRole.Activity && argument.span && sameRange(argument.span, source))) ??
-    actions?.find(frame => {
-      const directive = intrinsicActionDirective(frame);
-      // An overt directive prefix supplies this fronted-condition license.
-      // A bare following action does not steal an earlier head's Activity.
-      return frame.span.start === first.sourceStart && frame.span.end <= last.sourceEnd &&
-        directive?.explicit && directive.head.start > frame.span.start;
-    });
+  const local = open ? undefined : actions?.find(frame => frame.args.some(argument =>
+    argument.role === AdviceArgumentRole.Activity && argument.span && sameRange(argument.span, source)));
+  const owner = local ?? actions?.find(frame => {
+    const directive = intrinsicActionDirective(frame);
+    // A bare following action cannot steal an earlier head's Activity.
+    // Only the adjacent explicit prohibition licenses a still-opaque noun.
+    return frame.span.start === first.sourceStart && frame.span.end <= last.sourceEnd &&
+      directive?.explicit && directive.head.start > frame.span.start &&
+      (!open || frame.polarity === AdvicePolarity.Negate && !directive.dependent &&
+        eventSign.span.end === targetSign.span.start);
+  });
   if (!owner) return undefined;
   const scope = selectedActionScope(event.source, actions, targetSign.synsem.head.dose,
     targetSign.synsem.head.method, owner);
   if (scope.attachmentClass !== "procedure") return undefined;
-  const text = event.timing?.instruction.text ?? event.instruction?.text;
+  const text = open ? event.sourceText : event.timing?.instruction.text ?? event.instruction?.text;
   if (!text) return undefined;
+  const timing = open
+    ? { role: AdviceArgumentRole.Activity, text: event.sourceText.slice(source.start - event.source.start) }
+    : event.timing?.arguments[0] ?? daughter.nominal.argument!;
   return { relation: daughter.relation as HpsgConditionFeature["relation"], text,
     fullText: sourceText?.(event.source.start, last.sourceEnd) ?? text + " " + owner.sourceText,
     sourceStart: event.source.start, sourceEnd: event.source.end,
     targetStart: first.sourceStart, targetEnd: last.sourceEnd, frames: [owner],
     safety: isSafetyScopeTarget(owner),
-    predicateTiming: { ...(event.timing?.arguments[0] ?? daughter.nominal.argument!), relation: daughter.relation as HpsgConditionFeature["relation"], span: source }
+    predicateTiming: { ...timing, relation: daughter.relation as HpsgConditionFeature["relation"], span: source }
   };
 }
 
