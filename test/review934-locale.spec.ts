@@ -248,7 +248,7 @@ describe("review934 spatial target rendering", () => {
     for (const form of [input, course, JSON.parse(JSON.stringify(projected.fhir)),
       JSON.parse(JSON.stringify(projected.fhirNext))]) {
       expect(formatSig(form, "long", { locale: "en", realizationMode: "normalized" })).toContain("left heel");
-      expect(formatSig(form, "long", { locale: "en-GB", realizationMode: "normalized" })).toContain("left heel");
+      expect(formatSig(form, "long", { locale: "en-GB", realizationMode: "normalized" })).toContain("British heel wording");
       expect(formatSig(form, "long", { locale: "en-GB", i18n: { locale: "en-GB", inherit: "en" },
         realizationMode: "normalized" })).toContain("British heel wording");
       expect(formatSig(form, "long", { locale: "th", realizationMode: "normalized" })).toContain("ส้นเท้าซ้าย");
