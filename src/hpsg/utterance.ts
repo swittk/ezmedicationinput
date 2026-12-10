@@ -13,7 +13,7 @@ import { memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type Hpsg
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
-import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
@@ -1185,9 +1185,23 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
         target.synsem.head.schedule?.relativeAdministrationInterval) &&
         (target.synsem.head.schedule?.count === 1 && target.synsem.head.schedule.countMax === undefined ||
           unboundedPoint(target));
+      // A source-owned Clock supplies this successor's daily points. The
+      // preceding phase's cadence cannot add an unrelated frequency to them.
+      const targetSign = memberSigns.get(target)!;
+      let localClock = false;
+      for (const clock of target.synsem.valence.temporal?.clocks ?? []) {
+        if (clock.selectedScope !== "administration" ||
+            !target.synsem.head.schedule?.timeOfDay?.some(value => clock.values.indexOf(value) >= 0)) continue;
+        let first = false, last = false;
+        for (const token of targetSign.tokens) {
+          if (token.sourceStart === clock.sourceRange.start) first = true;
+          if (token.sourceEnd === clock.sourceRange.end) last = true;
+        }
+        if (first && last) { localClock = true; break; }
+      }
       // A bare successor has no temporal valence to continue. Its own selected
       // Schedule can license cadence inheritance after local adjuncts close.
-      let selected = delayedPoint || !target.synsem.head.schedule || target.synsem.valence.prn?.enabled
+      let selected = delayedPoint || localClock || !target.synsem.head.schedule || target.synsem.valence.prn?.enabled
         ? target : shareSchedule(target, donor, CADENCE, context);
       if (unboundedPoint(selected) && (selected.synsem.valence.relativeInterval ||
           selected.synsem.head.schedule?.relativeAdministrationInterval))
@@ -1525,23 +1539,29 @@ function closeCalendarTransitions(value: HpsgUtterance, context: HpsgClauseConte
 /** Only the terminal positive Wait already bound to this selected Amount
  * supplies an elapsed interval to the actual following THEN daughter. */
 function selectedRecipientDelay(
-  predecessor: HpsgUtteranceMember, connective: NonNullable<HpsgUtterance["pending"]>
+  predecessor: HpsgUtteranceMember, connective: NonNullable<HpsgUtterance["pending"]>, context: HpsgClauseContext
 ): { administration: AdviceFrame; wait: AdviceFrame; duration: AdviceArgument; minutes: number } | undefined {
   if (connective.kind !== "sequence" || connective.implicit || connective.condition) return undefined;
   const s = predecessor.synsem, binding = s.head.dose?.actionBinding, method = s.head.method;
   if (!binding || !method || method.headClass !== "administration") return undefined;
-  const origin = selectedActionOrigin(binding.administration ?? binding.frame);
-  const administration = s.valence.instructionActions?.find(action => selectedActionOrigin(action) === origin);
+  const occurrences = selectedActionOccurrences(s.valence.instructionActions ?? []);
+  const administration = inheritedTimeOwner(s);
   if (!administration || administration.polarity === AdvicePolarity.Negate ||
       !selectedActionOwnsMethod(administration, method)) return undefined;
   for (const relation of s.cont.instructionRelations ?? []) {
-    const wait = relation.to.action;
+    const wait = relation.to.action && occurrences.current(relation.to.action);
     if (relation.kind !== AdviceRelation.Then || !relation.from.action || !wait ||
-        selectedActionOrigin(relation.from.action) !== origin ||
+        occurrences.current(relation.from.action) !== administration ||
         wait.predicate.semanticClass !== "wait" || wait.polarity === AdvicePolarity.Negate ||
-        wait.span.end !== predecessor.sourceRange.end || wait.span.end > connective.sourceRange.start ||
-        !s.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(wait)))
-      continue;
+        wait.span.end > connective.sourceRange.start) continue;
+    // A later selective modifier can extend the member's source hull. The
+    // actual Wait must instead be adjacent to this selected THEN daughter.
+    let adjacent = true;
+    for (const token of context.tokens)
+      if (wait.span.end <= token.sourceStart && token.sourceStart < connective.sourceRange.start) {
+        adjacent = false; break;
+      }
+    if (!adjacent) continue;
     const durations = wait.args.filter(argument => argument.role === AdviceArgumentRole.Duration);
     if (durations.length !== 1) continue;
     const duration = durations[0], quantity = duration.quantity;
@@ -1563,7 +1583,7 @@ function closeDelayedRecipientTransitions(value: HpsgUtterance, context: HpsgCla
   let phases: Map<number, number> | undefined;
   for (const link of value.links) {
     const donor = members[link.from], target = members[link.to];
-    const delay = selectedRecipientDelay(donor, link), source = donor.synsem.head.schedule;
+    const delay = selectedRecipientDelay(donor, link, context), source = donor.synsem.head.schedule;
     const schedule = target.synsem.head.schedule, temporal = target.synsem.valence.temporal;
     if (!delay || !target.synsem.head.dose || target.synsem.head.method?.headClass !== "administration" ||
         !target.synsem.valence.site?.range || !equalStructuredValues(donor.choice, target.choice) ||
@@ -1572,29 +1592,64 @@ function closeDelayedRecipientTransitions(value: HpsgUtterance, context: HpsgCla
         temporal?.independentPhaseOrigin || temporal?.independentFrequency || target.synsem.valence.relativeInterval ||
         schedule?.administrationOffsetMinutes !== undefined || schedule?.phaseStartReference !== undefined ||
         schedule?.treatmentStartOffsetDays !== undefined) continue;
-    const origin = selectedActionOrigin(delay.administration);
-    const actualTime = donor.synsem.valence.temporal?.clocks?.some(clock =>
-      clock.selectedScope === "administration" && clock.owner && selectedActionOrigin(clock.owner) === origin) ||
-      donor.synsem.cont.eventSelections?.some(event => event.representation === "schedule" && event.timing &&
-        event.owner && selectedActionOrigin(event.owner) === origin);
+    const occurrences = selectedActionOccurrences(donor.synsem.valence.instructionActions ?? []);
+    let actualTime = false;
+    const clockValues: string[] = [];
+    for (const clock of donor.synsem.valence.temporal?.clocks ?? []) {
+      if (clock.selectedScope !== "administration" || !clock.owner ||
+          occurrences.current(clock.owner) !== delay.administration) continue;
+      actualTime = true;
+      if (!donor.allowance?.sameAdministration || !source.timeOfDay?.length) continue;
+      // Calendar partitioning retains the same Clock and Amount owner in each
+      // projection. Reunite only those selected points, never their local filter.
+      for (const member of members) {
+        if (member.phase !== donor.phase || member.choice ||
+            member.allowance?.groupId !== donor.allowance.groupId ||
+            inheritedTimeOwner(member.synsem) !== delay.administration ||
+            member.synsem.valence.temporal?.clocks?.indexOf(clock) === -1) continue;
+        for (const value of member.synsem.head.schedule?.timeOfDay ?? [])
+          if (clock.values.indexOf(value) >= 0 && clockValues.indexOf(value) < 0) clockValues.push(value);
+      }
+    }
+    for (const event of donor.synsem.cont.eventSelections ?? [])
+      if (event.representation === "schedule" && event.timing && event.owner &&
+          occurrences.current(event.owner) === delay.administration) actualTime = true;
     if (!actualTime) continue;
-    const inherited = shareSchedule(target, donor, CONTINUATION_TIME, context);
+    const timeDonor = clockValues.length ? changedMember(donor, { ...donor.synsem,
+      head: { ...donor.synsem.head, schedule: { ...source, timeOfDay: clockValues } } }) : donor;
+    const inherited = shareSchedule(target, timeDonor, CONTINUATION_TIME, context);
     if (inherited === target) continue;
+    // The paired recipient repeats at those same selected points. An explicit
+    // bound count becomes its own budget, not the predecessor's shared group.
+    const bound = donor.allowance?.sameAdministration ? donor.allowance : source;
+    let counted: HpsgScheduleConstraintDaughter | undefined;
+    if (!target.allowance && schedule?.count === undefined && schedule?.countMax === undefined)
+      for (const constraint of donor.synsem.valence.temporal?.constraints ?? []) {
+        if (constraint.selectedScope === "procedure" ||
+            constraint.owner && occurrences.current(constraint.owner) !== delay.administration ||
+            constraint.sourceRange.end > delay.wait.span.start ||
+            constraint.value.count === undefined && constraint.value.countMax === undefined ||
+            constraint.value.count !== bound.count || constraint.value.countMax !== bound.countMax) continue;
+        counted = constraint; break;
+      }
     const original = memberSigns.get(inherited)!;
     const range = delay.duration.span!;
     const interval = { kind: "relative-interval" as const, relation: AdviceRelation.After, sourceRange: range };
     const synsem: HpsgSynsem = { ...inherited.synsem,
       head: { ...inherited.synsem.head, schedule: { ...inherited.synsem.head.schedule,
+        ...(counted ? { count: counted.value.count, countMax: counted.value.countMax } : {}),
         administrationOffsetMinutes: delay.minutes,
         relativeAdministrationInterval: { value: delay.duration.quantity!.value!, unit: delay.duration.quantity!.unit as FhirPeriodUnit },
-        sourceRanges: [...(inherited.synsem.head.schedule?.sourceRanges ?? []), range] } },
+        sourceRanges: [...(inherited.synsem.head.schedule?.sourceRanges ?? []), ...(counted ? [counted.sourceRange] : []), range] } },
       valence: { ...inherited.synsem.valence, relativeInterval: interval,
         temporal: { ...inherited.synsem.valence.temporal,
+          ...(counted ? { constraints: [...(inherited.synsem.valence.temporal?.constraints ?? []), counted] } : {}),
           durations: [...(inherited.synsem.valence.temporal?.durations ?? []), interval] } } };
     const proof = { rule: "hpsg.cx.utterance.delayed-recipient",
       tokenIndices: context.tokens.filter(token =>
         delay.wait.span.start <= token.sourceStart && token.sourceEnd <= delay.wait.span.end ||
-        link.sourceRange.start <= token.sourceStart && token.sourceEnd <= link.sourceRange.end).map(token => token.index) };
+        link.sourceRange.start <= token.sourceStart && token.sourceEnd <= link.sourceRange.end ||
+        counted && counted.sourceRange.start <= token.sourceStart && token.sourceEnd <= counted.sourceRange.end).map(token => token.index) };
     if (!changed) { changed = members.slice(); members = changed; }
     changed[link.to] = changedMember(inherited, synsem, { ...original, evidence: [...original.evidence, proof] });
     phases ??= new Map(value.members.map(item => [item.phase, item.phase]));
@@ -5408,7 +5463,7 @@ function join(
     }
   }
   const recipientEllipsis = sequential && recipientFragment(latestSuccessorSign) &&
-    Boolean(selectedRecipientDelay(predecessor, connective));
+    Boolean(selectedRecipientDelay(predecessor, connective, context));
   if (eventEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
   const separate = pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
