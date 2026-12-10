@@ -5702,10 +5702,24 @@ function frontedAdministrationInstruction(sign: HpsgSign): boolean {
     Boolean(row.evidence?.some(evidence => evidence.lexicalCategory === "instruction" &&
       evidence.spans?.some(span => span.start === range.start && span.end === range.end)));
 }
+/** Shared eligibility for the fronted preparation daughter and its classifier. */
+function completeAffirmedPreparation(sign: HpsgSign): boolean {
+  const s = sign.synsem, actions = s.valence.instructionActions;
+  if (!closed(sign) || s.head.dose || s.head.method || s.valence.prn || s.cont.guard || s.cont.clinicalAdjunct ||
+      s.head.schedule && s.head.schedule.attachmentClass !== "procedure" || !actions?.length) return false;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    if ((action.predicate.semanticClass !== "prepare" && action.predicate.semanticClass !== "prepare_device") ||
+        action.polarity === AdvicePolarity.Negate ||
+        action.modality || action.force === AdviceForce.Warning || action.force === AdviceForce.Caution) return false;
+  }
+  return true;
+}
+
 function applyExtendPendingRight(
   value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext
 ): HpsgUtterance | undefined {
-  const pending = value.pending!, s = adjunct.synsem, actions = s.valence.instructionActions;
+  const pending = value.pending!, s = adjunct.synsem;
   const frontedInstruction = pending.kind === "coordination" && pending.implicit === true &&
     frontedAdministrationInstruction(adjunct) && sourceRange(adjunct).end <= pending.sourceRange.start;
   // A fronted Course or relative interval owns its actual comma before
@@ -5733,15 +5747,7 @@ function applyExtendPendingRight(
   // actual sentence delimiter marks the following administration daughter;
   // ordinary adjunct composition then retains both authored Actions.
   if (!frontedSchedule && !frontedInstruction) {
-    if (pending.kind !== "independent" || !closed(adjunct) || s.head.dose || s.head.method ||
-        s.valence.prn || s.cont.guard || s.cont.clinicalAdjunct ||
-        s.head.schedule && s.head.schedule.attachmentClass !== "procedure" || !actions?.length) return undefined;
-    for (let i = 0; i < actions.length; i++) {
-      const action = actions[i];
-      if ((action.predicate.semanticClass !== "prepare" && action.predicate.semanticClass !== "prepare_device") ||
-          action.polarity === AdvicePolarity.Negate ||
-          action.modality || action.force === AdviceForce.Warning || action.force === AdviceForce.Caution) return undefined;
-    }
+    if (pending.kind !== "independent" || !completeAffirmedPreparation(adjunct)) return undefined;
   }
   const connector = connectiveSigns.get(pending), prior = value.members[0], target = memberSigns.get(prior)!;
   if (!connector || !administration(target) || adjunct.span.end !== connector.span.start ||
@@ -6904,12 +6910,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       scheduleAdjunct(sign) && (s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
         s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
-      closed(sign) && !s.head.dose && !s.head.method && !s.valence.prn && !s.cont.guard && !s.cont.clinicalAdjunct &&
-        (!s.head.schedule || s.head.schedule.attachmentClass === "procedure") &&
-        s.valence.instructionActions?.length &&
-        s.valence.instructionActions.every(a => (a.predicate.semanticClass === "prepare" ||
-          a.predicate.semanticClass === "prepare_device") && a.polarity !== AdvicePolarity.Negate && !a.modality &&
-          a.force !== AdviceForce.Warning && a.force !== AdviceForce.Caution)
+      completeAffirmedPreparation(sign)
     );
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
