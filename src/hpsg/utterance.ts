@@ -2344,7 +2344,8 @@ function independentAdministrationManner(adjunct: HpsgSynsem): boolean {
 /** Clinical target selection keeps its binding distinct from the actual
  * independently attached warning and its selected condition/source. */
 function conditionalTargetDaughter(
-  adjunct: HpsgSynsem, targets: readonly SelectedCalendarTarget[], unresolved: boolean, incompatible = false
+  adjunct: HpsgSynsem, targets: readonly SelectedCalendarTarget[], unresolved: boolean, incompatible = false,
+  inherited = false
 ): HpsgSynsem {
   adjunct = bindConditionalTargetReferences(adjunct, targets);
   const clinical = pendingConditionalTarget(adjunct)!;
@@ -2375,6 +2376,29 @@ function conditionalTargetDaughter(
   };
   const independent = new Set<AdviceFrame>();
   for (const scope of adjunct.cont.scopedAdministrations ?? []) {
+    // A complete named medication target is part of the warning itself.
+    // Keep it beside its guarded follow-up even on the adjacent nonrecipient.
+    // Only selectFrame below can bind an executable restriction to a dose.
+    const target = clinical.conditionTarget;
+    if (target && withheld.length === 1 && !target.members && !target.dose && !target.site &&
+        !target.quantifier && !target.hasUnconsumedSource && singleClockTargetDomain(target) &&
+        scope.condition.boundWithholdingActions?.length === 1) {
+      const current = withheldOccurrences.current(scope.condition.boundWithholdingActions[0]);
+      if (current && current.args.some(arg => arg.conceptId === "medication-dose" &&
+          (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme)) &&
+          scope.condition.frames.some(frame => withheldOccurrences.current(frame) === current)) {
+        // The adjacent clause owns the complete guarded program. A distinct
+        // dose inherits only the condition, never a second copy of its
+        // follow-up. A separately scoped direction still needs its own binding.
+        if (inherited && selected.length && !unresolved && !target.durationBounded &&
+            !target.allocationUnresolved && adjunct.cont.scopedAdministrations?.length === 1 &&
+            adjunct.valence.instructionActions?.every(frame => scope.condition.frames.indexOf(frame) >= 0))
+          return { head: {}, valence: {}, cont: { clinicalAdjunct: {
+            localRanges: [], evidence: clinical.evidence
+          } } };
+        independent.add(selectedActionOrigin(current));
+      }
+    }
     for (const instruction of scope.instructions ?? []) {
       if (instruction.attachment !== "independent") continue;
       for (const frame of instruction.frames ?? []) independent.add(selectedActionOrigin(frame));
@@ -2551,11 +2575,11 @@ function linkedCalendarScope(value: HpsgUtterance, adjunct: HpsgSign): HpsgUtter
 function composeAdjunct(
   head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
-  linkedCalendar = false
+  linkedCalendar = false, inherited = false
 ): HpsgSign | undefined {
   const conditional = pendingConditionalTarget(adjunct.synsem);
   let targetDaughter = conditional
-    ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible) : adjunct.synsem;
+    ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible, inherited) : adjunct.synsem;
   const actions = targetDaughter.valence.instructionActions;
   const previous = head.synsem.valence.patientInstruction;
   let composingProgramBoundary = linkedCalendar;
@@ -6750,7 +6774,8 @@ function extendMemberDaughters(
       ? inheritCalendarAdjunct(source, adjunct, selectedTargets!, context)
       : targets && (index !== edge || at !== edgeDaughter) && !selectedTargets?.length &&
           !independentAdministrationManner(adjunct.synsem) ? undefined
-      : composeAdjunct(source, adjunct, context, headSide, selectedTargets, unresolved, incompatible);
+      : composeAdjunct(source, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
+          false, index !== edge || at !== edgeDaughter);
     daughters[at] = composed ? changedMember(daughter, composed.synsem, composed) : daughter;
   }
   return daughters;
@@ -6991,7 +7016,8 @@ function extend(
     const selected = index === edge && completedCourseEdge ? completedCourseEdge
       : anatomical && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
-      : composeAdjunct(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible, !!continuation);
+      : composeAdjunct(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
+          !!continuation, index !== edge);
     if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
     // A completed negative directive may reclassify the former command as
     // a procedure. That member must still satisfy its original administration
