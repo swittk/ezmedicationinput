@@ -154,7 +154,7 @@ function clockFragment(sign: HpsgSign): boolean {
     !s.valence.instructionActions?.length && Boolean(s.head.schedule?.timeOfDay?.length) && closed(sign);
 }
 /** This is an open coordination body, not a closed administration. Its
- * provisional lexical head is outside the actual Amount/Clock daughter and
+ * provisional lexical head is outside the Amount and its own Time and
  * must be discharged by a selected calendar-day predicate on the left. */
 function pendingCalendarAmount(sign: HpsgSign): boolean {
   const s = sign.synsem, dose = s.head.dose, binding = dose?.actionBinding;
@@ -169,19 +169,28 @@ function pendingCalendarAmount(sign: HpsgSign): boolean {
       argument.quantity?.value !== dose.value || argument.quantity.unit !== dose.unit ||
       binding.frame.args.indexOf(argument) < 0 ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
+  // A complete remaining-day complement can close this Amount without
+  // an authored second Clock. Its sole lexical row is the reference itself.
+  const row = s.valence.instructions?.length === 1 ? s.valence.instructions[0] : undefined;
+  const proof = row?.evidence?.length === 1 ? row.evidence[0] : undefined;
+  const span = proof?.spans?.length === 1 ? proof.spans[0] : undefined;
+  const reference = s.head.schedule?.timingReference === "previous-weekday-complement" &&
+    !row?.frames?.length && proof?.scheduleFields?.length === 1 && proof.scheduleFields[0] === "timingReference" &&
+    span && span.start >= range.end && span.end === actual.end;
   for (const key of Object.keys(s.head))
     if (s.head[key as keyof typeof s.head] !== undefined && key !== "dose" && key !== "schedule") return false;
   for (const key of Object.keys(s.valence))
-    if (s.valence[key as keyof typeof s.valence] !== undefined && key !== "temporal" && key !== "instructionAmounts") return false;
+    if (s.valence[key as keyof typeof s.valence] !== undefined && key !== "temporal" && key !== "instructionAmounts" &&
+        !(reference && key === "instructions")) return false;
   for (const key of Object.keys(s.cont))
     if (s.cont[key as keyof typeof s.cont] !== undefined && key !== "clauseKind") return false;
   const temporal = s.valence.temporal, ranges = temporal?.doseRanges, clocks = temporal?.clocks;
   return Boolean(ranges?.length === 1 && ranges[0].start === range.start && ranges[0].end === range.end &&
     (!s.valence.instructionAmounts || s.valence.instructionAmounts.every(value => value.dose === dose && !value.method)) &&
-    clocks?.length && clocks.every(clock => !clock.owner && clock.selectedScope === "administration" &&
+    (reference && !clocks?.length || clocks?.length && clocks.every(clock => !clock.owner && clock.selectedScope === "administration" &&
       range.end <= clock.sourceRange.start && clock.sourceRange.end <= actual.end &&
       clock.arguments?.length && clock.arguments.every(value => value.role === AdviceArgumentRole.Time &&
-        value.span && clock.sourceRange.start <= value.span.start && value.span.end <= clock.sourceRange.end)));
+        value.span && clock.sourceRange.start <= value.span.start && value.span.end <= clock.sourceRange.end))));
 }
 
 function cadenceFragment(sign: HpsgSign): boolean {
@@ -799,7 +808,7 @@ function closeActivityDayAmountHead(
 ): HpsgUtteranceMember | undefined {
   const source = antecedent.synsem, next = target.synsem;
   const amount = next.head.dose, method = source.head.method, binding = source.head.dose?.actionBinding;
-  const ranges = next.valence.temporal?.doseRanges, clocks = next.valence.temporal?.clocks;
+  const ranges = next.valence.temporal?.doseRanges, clocks = next.valence.temporal?.clocks ?? [];
   if (!amount || amount.actionBinding || amount.defaulted || !amount.unit ||
       typeof amount.value !== "number" || amount.range || amount.comparator || amount.clinicalQuantity ||
       amount.divisionCount !== undefined || amount.attachmentClass === "procedure" ||
@@ -808,7 +817,8 @@ function closeActivityDayAmountHead(
       source.valence.prn || source.cont.guard || source.cont.condition ||
       source.valence.site || next.valence.site || next.valence.prn || next.cont.guard || next.cont.condition ||
       next.valence.instructionActions?.length || next.valence.instructionDirectives?.length ||
-      !ranges || ranges.length !== 1 || !clocks?.length) return undefined;
+      !ranges || ranges.length !== 1 || !clocks.length &&
+        next.head.schedule?.timingReference !== "previous-weekday-complement") return undefined;
   const range = ranges[0];
   if (range.start !== target.sourceRange.start || range.end > target.sourceRange.end ||
       clocks.some(clock => clock.owner || clock.selectedScope !== "administration" ||
@@ -843,6 +853,49 @@ function closeActivityDayAmountHead(
     "hpsg.cx.utterance.activity-day-amount-head-ellipsis");
   return selected && closed(selected) ? changedMember(target, synsem, selected) : undefined;
 }
+/** Only a complete partition of this same administration can share a
+ * single authored Clock. The recipient selects its own Amount and calendar.
+ * A conflicting or missing antecedent Clock leaves the recipient unclocked. */
+function sharePartitionClock(
+  target: HpsgUtteranceMember, domain: readonly HpsgUtteranceMember[], context: HpsgClauseContext,
+  activityDomain = false
+): HpsgUtteranceMember {
+  const next = target.synsem, dose = next.head.dose, schedule = next.head.schedule;
+  const method = next.head.method, ranges = next.valence.temporal?.doseRanges;
+  if (!dose?.unit || dose.actionBinding && !activityDomain || dose.defaulted || typeof dose.value !== "number" ||
+      dose.comparator || dose.range || dose.clinicalQuantity || dose.attachmentClass === "procedure" ||
+      !method || method.headClass !== "administration" || !ranges || ranges.length !== 1 ||
+      ranges[0].start < target.sourceRange.start || ranges[0].end > target.sourceRange.end ||
+      !activityDomain && (next.valence.instructionActions?.length || next.cont.clinicalAdjunct ||
+        !schedule?.dayOfWeek?.length) || next.valence.temporal?.clocks?.length ||
+      next.valence.prn || next.cont.condition || next.cont.guard ||
+      !schedule || hasScheduleKeys(schedule, CONTINUATION_TIME) || schedule.timingReference ||
+      hasScheduleKeys(schedule, COURSE) || hasScheduleKeys(schedule, CADENCE) || schedule.count !== undefined) return target;
+  const days = new Set(schedule.dayOfWeek);
+  let selected: string | undefined;
+  for (const prior of domain) {
+    const source = prior.synsem, calendar = source.head.schedule;
+    const clocks = source.valence.temporal?.clocks;
+    if (source.head.method !== method || source.head.route !== next.head.route || source.valence.site !== next.valence.site ||
+        source.head.dose?.unit !== dose.unit || source.valence.prn || source.cont.guard ||
+        source.cont.condition || !calendar || !activityDomain && (source.cont.clinicalAdjunct || !calendar.dayOfWeek?.length) ||
+        calendar.when?.length || calendar.timeOfDay?.length !== 1 || calendar.timingReference ||
+        calendar.clockWindow || calendar.eventWindow || calendar.eventAlternatives?.length || calendar.activityTiming?.length ||
+        hasScheduleKeys(calendar, COURSE) || hasScheduleKeys(calendar, CADENCE) || calendar.count !== undefined ||
+        clocks?.length !== 1 || clocks[0].values.length !== 1 || clocks[0].selectedScope !== "administration" ||
+        clocks[0].sourceRange.start < prior.sourceRange.start || clocks[0].sourceRange.end > prior.sourceRange.end ||
+        clocks[0].values[0] !== calendar.timeOfDay[0] || selected && selected !== calendar.timeOfDay[0]) return target;
+    selected = calendar.timeOfDay[0];
+    for (const day of calendar.dayOfWeek ?? []) {
+      if (days.has(day)) return target;
+      days.add(day);
+    }
+  }
+  if (!selected || !activityDomain && days.size !== Object.keys(FhirDayOfWeek).length) return target;
+  const inherited = shareSchedule(target, domain[0], ["timeOfDay"], context);
+  return inherited.synsem.valence.temporal?.clocks?.some(clock => clock.values[0] === selected) ? inherited : target;
+}
+
 /** A remaining-day nominal refers to the preceding selected calendar component.
  * Independent punctuation can separate the reference from its antecedent; an
  * explicit sequence or choice does not supply an unambiguous calendar domain. */
@@ -855,10 +908,13 @@ function closeWeekdayComplementReferences(
   for (let index = 1; index < members.length; index++) {
     let target = members[index];
     const schedule = target.synsem.head.schedule;
-    if (schedule?.timingReference !== "previous-weekday-complement" ||
-        schedule.dayOfWeek?.length || schedule.attachmentClass === "procedure" || target.choice) continue;
+    if (!schedule || schedule.attachmentClass === "procedure" || target.choice) continue;
+    const namedDays = schedule.dayOfWeek?.length;
+    if (namedDays ? schedule.timingReference || !completeSource || target.synsem.head.dose?.actionBinding ||
+        schedule.timeOfDay?.length : schedule.timingReference !== "previous-weekday-complement") continue;
     const incoming = value.links.find(link => link.to === index);
     if (!incoming || incoming.kind !== "coordination" && incoming.kind !== "independent") continue;
+    if (namedDays && (incoming.kind !== "coordination" || incoming.phaseBoundary)) continue;
     const antecedent = members[incoming.from];
     const activityDomain = Boolean(antecedent.synsem.cont.clinicalAdjunct?.calendarDayCondition &&
       !antecedent.synsem.head.schedule?.dayOfWeek?.length);
@@ -888,7 +944,16 @@ function closeWeekdayComplementReferences(
       cursor = previous.from;
     }
     if (!domain.length) continue;
+    if (namedDays) {
+      const shared = sharePartitionClock(target, domain, context);
+      if (shared !== target) {
+        if (!changed) { changed = members.slice(); members = changed; }
+        changed[index] = shared;
+      }
+      continue;
+    }
     if (activityDomain) {
+      const inheritedHead = target.synsem.head.method === antecedent.synsem.head.method;
       if (target.synsem.head.dose && !target.synsem.head.dose.actionBinding) {
         const selected = closeActivityDayAmountHead(target, antecedent, context);
         if (!selected) continue;
@@ -926,9 +991,10 @@ function closeWeekdayComplementReferences(
           rule: "hpsg.cx.utterance.activity-day-complement", kind: "condition", ranges
         }] };
       if (!changed) { changed = members.slice(); members = changed; }
-      changed[index] = changedMember(target, { ...target.synsem,
+      const resolved = changedMember(target, { ...target.synsem,
         head: { ...target.synsem.head, schedule: selected },
         cont: { ...target.synsem.cont, clinicalAdjunct: clinical } }, sign);
+      changed[index] = inheritedHead ? sharePartitionClock(resolved, domain, context, true) : resolved;
       continue;
     }
     const dayOfWeek = Object.keys(FhirDayOfWeek)
@@ -950,7 +1016,8 @@ function closeWeekdayComplementReferences(
       scheduleFields: ["dayOfWeek"]
     }] };
     if (!changed) { changed = members.slice(); members = changed; }
-    changed[index] = changedMember(target, { ...target.synsem, head: { ...target.synsem.head, schedule: selected } }, sign);
+    const resolved = changedMember(target, { ...target.synsem, head: { ...target.synsem.head, schedule: selected } }, sign);
+    changed[index] = completeSource ? sharePartitionClock(resolved, domain, context) : resolved;
   }
   return changed ? Object.assign({}, value, { members: changed }) : value;
 }
@@ -1919,7 +1986,7 @@ function closeGovernedAmountHead(
       head.args.some(value => value !== donor.argument && !(value.role === AdviceArgumentRole.Time && value.span &&
         previous?.some(clock => clock.arguments?.some(argument => argument.role === value.role && argument.span &&
           argument.span.start === value.span!.start && argument.span.end === value.span!.end))))) return undefined;
-  const clocks = next.valence.temporal!.clocks!, argument = provisional.argument;
+  const clocks = next.valence.temporal!.clocks ?? [], argument = provisional.argument;
   const args = clocks.reduce((values, clock) => values.concat(clock.arguments!), [] as AdviceArgument[]);
   args.push(argument);
   const span = { start: head.span.start, end: Math.max(argument.span!.end, ...clocks.map(clock => clock.sourceRange.end)) };
