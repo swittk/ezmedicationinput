@@ -15,7 +15,7 @@ import type {
   CanonicalSafety,
   RegimenPosition,
 } from "./course";
-import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
+import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 export { courseNeedsAuthoredHeader } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
@@ -1010,23 +1010,27 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
   const authored = role as typeof role & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
   const whole = localizedValue(authored.i18n, locale) ?? getPrimitiveTranslation(authored._text, locale);
   if (whole !== undefined) return whole;
-  const coding = role.coding?.find(item => item.display?.trim() || item.code) as FhirCoding | undefined;
   const text = role.text?.trim();
-  if (!text || text === coding?.display?.trim())
-    return localizedValue(coding?.i18n, locale) ?? getPrimitiveTranslation(coding?._display, locale);
+  for (const item of role.coding ?? []) {
+    const coding = item as FhirCoding;
+    if (text && text !== coding.display?.trim()) continue;
+    const selected = localizedValue(coding.i18n, locale) ?? getPrimitiveTranslation(coding._display, locale);
+    if (selected !== undefined) return selected;
+  }
   return undefined;
 }
 
 /** Independent role wording qualifies the selected coded amount itself. */
-function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding, selected?: string): string | undefined {
+export function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding, selected?: string): string | undefined {
   const text = selected === undefined ? role?.text?.trim() || coding.display?.trim() : selected.trim();
   return text && text.toLowerCase() !== coding.code ? text : undefined;
 }
 
 /** Amount roles qualify their own dose/rate; neither array position nor a
  * preferred role selects a prescription from multiple authored amounts. */
-function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage, locale?: string, roleAlreadyCovered = false): string {
-  const ordinary = kind === "dose" ? words.doseLabel : kind === "rate" ? words.rateLabel : words.rateRangeLabel;
+function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage,
+  locale?: string, roleAlreadyCovered = false, expression = false): string {
+  const ordinary = expression ? "" : kind === "dose" ? words.doseLabel : kind === "rate" ? words.rateLabel : words.rateRangeLabel;
   const role = amount.role;
   if (!role) return ordinary;
   let source = role.text?.trim() || undefined;
@@ -1038,7 +1042,7 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
         translated ?? source ?? coding.display ?? standardRole);
     source ??= coding.display?.trim() || coding.code;
   }
-  const text = source ? translated ?? source : undefined;
+  const text = translated ?? source;
   return text ? words.amountRoleLabel(kind, undefined, text) : ordinary;
 }
 
@@ -1800,10 +1804,10 @@ export function formatCanonicalCourse(
             const rateRange = amount.rateRange && rateRangePreview(amount.rateRange, environment.locale);
             if (rateRange) expressions.push(amountLabel(amount, "rateRange", words, environment.locale, roleAlreadyCovered) + rateRange);
             if (amount.expression)
-              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "dose", words, environment.locale, roleAlreadyCovered) : "") +
+              expressions.push(amountLabel(amount, "dose", words, environment.locale, roleAlreadyCovered, true) +
                 unevaluatedExpressionText(amount.expression, "dose", words, environment.locale));
             if (amount.rateExpression)
-              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) : "") +
+              expressions.push(amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered, true) +
                 unevaluatedExpressionText(amount.rateExpression, "rate", words, environment.locale));
           }
           if (component.carrierVolume) {

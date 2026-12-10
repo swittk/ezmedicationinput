@@ -4,7 +4,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, suppliedAmountRoleWording } from "./canonical/format-course";
+import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, suppliedAmountRoleWording, independentAmountRoleText } from "./canonical/format-course";
 import { registeredMethodManner, selectedCycleDayOneWording } from "./format";
 import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -305,8 +305,9 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
   const reference = boundary.contextReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
   const contextSuppliesLabel = boundary.contextCode?.text?.trim() ||
     boundary.contextCode?.coding?.some(coding => coding.display?.trim() || coding.code?.trim());
-  if (!contextSuppliesLabel && untranslatedWording({ text: reference?.display, _text: reference?._display }, locale))
-    return true;
+  if (!contextSuppliesLabel && reference && (reference.display?.trim()
+    ? untranslatedWording({ text: reference.display, _text: reference._display }, locale)
+    : missingCompanionWording(reference._display, locale))) return true;
   return Boolean(boundary.description?.trim() && boundary.description !== boundary.contextCode?.text &&
     !suppliedTranslation(locale, boundary.provenance?._text as FhirR6PrimitiveElement | undefined));
 }
@@ -332,21 +333,17 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
 function untranslatedSafety(safety: CanonicalSafety | undefined, raw: unknown, locale: string): boolean {
   if (!safety) return false;
   const companion = raw as { _ifExceeded?: FhirR6PrimitiveElement } | undefined;
-  return Boolean(safety.ifExceeded?.trim() && !suppliedTranslation(locale, companion?._ifExceeded)) ||
-    untranslatedLimits(safety.limits, locale);
+  const missing = safety.ifExceeded?.trim() ? !suppliedTranslation(locale, companion?._ifExceeded)
+    : Boolean(missingCompanionWording(companion?._ifExceeded, locale));
+  return missing || untranslatedLimits(safety.limits, locale);
 }
 
 function untranslatedAmountRole(role: Wording | undefined, locale: string): boolean {
   if (suppliedAmountRoleWording(role, locale) !== undefined) return false;
-  let source = role?.text?.trim() || undefined;
   for (const coding of role?.coding ?? []) {
-    const standardRole = standardAmountRoleCode(coding);
-    if (standardRole) {
-      const selected = source ?? coding.display?.trim() ?? standardRole;
-      if (selected.toLowerCase() === standardRole) return false;
-      break;
-    }
-    source ??= coding.display?.trim() || coding.code;
+    if (!standardAmountRoleCode(coding)) continue;
+    if (!independentAmountRoleText(role, coding)) return false;
+    return untranslatedWording(role, locale, "concept", undefined, undefined, coding);
   }
   return untranslatedWording(role, locale);
 }
@@ -396,13 +393,14 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       untranslatedSafety(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, locale) || untranslatedLimits(a.limits, locale)) return true;
 
   const reference = a.siteReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
-  if (reference?.display) {
+  if (reference?.display || reference?._display) {
     const siteCode = selectPreferredSiteCoding(a.target);
     const targetSuppliesWording = a.target?.text !== undefined ||
       Boolean(siteCode?.code && (getBodySiteText(siteCode) ?? siteCode.display) !== undefined) ||
       Boolean(a.target?.coding?.some(coding => coding.display));
-    if (!targetSuppliesWording && untranslatedWording({ text: reference.display, _text: reference._display },
-        locale, "site", undefined, sourceLocale)) return true;
+    if (!targetSuppliesWording && (reference.display?.trim()
+      ? untranslatedWording({ text: reference.display, _text: reference._display }, locale, "site", undefined, sourceLocale)
+      : missingCompanionWording(reference._display, locale))) return true;
   }
 
   const sourceOnly = sourceOnlyAdministrationText(a);
@@ -410,9 +408,10 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       a.provenance?.data._text as FhirR6PrimitiveElement | undefined, undefined, sourceLocale)) return true;
 
   const patient = a.patientInstruction;
-  const patientTranslated = suppliedTranslation(locale,
-    a.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined,
-    syntax?.patientInstructionI18n, sourceLocale);
+  const patientElement = a.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined;
+  if (!patient?.trim() && patientElement && missingCompanionWording(patientElement, locale) &&
+      !localizedValue(syntax?.patientInstructionI18n, locale)) return true;
+  const patientTranslated = suppliedTranslation(locale, patientElement, syntax?.patientInstructionI18n, sourceLocale);
   const patientCovers = (text: string) => Boolean(patientTranslated && patient?.includes(text));
   if (patient?.trim() && !patientTranslated && !graphRepresents(graph, patient)) return true;
 

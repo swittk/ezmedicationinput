@@ -1,4 +1,5 @@
 import {
+  DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic,
   COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
   DOSAGE_CONDITION_R5_URL, DOSAGE_DETAILS_R5_URL, DOSAGE_EXCLUDED_DATES_R5_URL,
   PARALLEL_COMPONENT_PHASE_ORIGIN_URL, getDosageCondition, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL,
@@ -344,6 +345,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
   return equivalent(left, right, (a, b) => {
     switch (a.kind) {
       case "measurement": return b.kind === a.kind && a.name === b.name && a.operation === b.operation &&
+        (state?.policy.unknownContent !== "exact" || a.text === b.text) &&
         // The named predicate owns its scale when both use the same authored unit
         // (including an omitted unit). No dose-unit or strength inference is needed.
         (a.unit === b.unit ? a.value === b.value :
@@ -811,12 +813,13 @@ function opaqueDifference(left: unknown, right: unknown, path: string, state: Co
 
 /** Retained clinical extensions stay at their owning field; no wire projection or JSON copy is needed. */
 function retainedMetadataDifference(left: unknown, right: unknown, path: string, state: ComparisonState,
-  fields?: ReadonlySet<string>, children?: ReadonlySet<string>): DosageDifference | undefined {
+  fields?: ReadonlySet<string>, children?: ReadonlySet<string>, conditionSource = false): DosageDifference | undefined {
   if (left === undefined && right === undefined) return undefined;
   if (Array.isArray(left) || Array.isArray(right)) {
     const a = Array.isArray(left) ? left : [], b = Array.isArray(right) ? right : [];
     for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      const difference = retainedMetadataDifference(a[i], b[i], comparisonPath(state, path, undefined, i), state);
+      const difference = retainedMetadataDifference(a[i], b[i], comparisonPath(state, path, undefined, i), state,
+        undefined, undefined, conditionSource);
       if (difference) return difference;
     }
     return undefined;
@@ -829,14 +832,25 @@ function retainedMetadataDifference(left: unknown, right: unknown, path: string,
     if (key === "id") return state.policy.generatedIds === "preserve" && a[key] !== b[key]
       ? differenceAt(state, slot, a[key], b[key]) : undefined;
     if (key === "extension" || key === "modifierExtension") {
-      const unknown = (value: unknown) => (Array.isArray(value) ? value as FhirR6Extension[] : [])
-        .filter(entry => !clinicalExtensions.has(entry.url));
+      const unknown = (value: unknown) => {
+        let selectedLogic = false;
+        const retained: FhirR6Extension[] = [];
+        for (const entry of Array.isArray(value) ? value as FhirR6Extension[] : []) {
+          if (conditionSource && key === "extension" && entry.url === DOSAGE_CONDITION_R6_LOGIC_URL) {
+            const selected = !selectedLogic; selectedLogic = true;
+            if (selected && isModeledR6ConditionLogic(entry)) continue;
+          }
+          if (!clinicalExtensions.has(entry.url)) retained.push(entry);
+        }
+        return retained;
+      };
       return opaqueDifference(unknown(a[key]), unknown(b[key]), slot, state);
     }
     if (fields && !fields.has(key) && key.charAt(0) !== "_")
       return opaqueDifference(a[key], b[key], slot, state);
     if (a[key] && typeof a[key] === "object" || b[key] && typeof b[key] === "object")
-      return retainedMetadataDifference(a[key], b[key], slot, state);
+      return retainedMetadataDifference(a[key], b[key], slot, state, undefined, undefined,
+        fields === ADMINISTRATION_WIRE_FIELDS && key === "condition");
     return undefined;
   };
   for (const key of Object.keys(a)) { const difference = compare(key); if (difference) return difference; }

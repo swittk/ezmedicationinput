@@ -16,6 +16,7 @@ import {
   CanonicalInstructionRelation,
   CanonicalSourceSpan,
   FhirCoding,
+  FhirR6Coding,
   FhirExtension,
   FhirR6Extension
 } from "./types";
@@ -548,7 +549,7 @@ function hasFieldMetadata(field: FhirExtension, valueKey: string): boolean {
   return false;
 }
 
-function hasCodingMetadata(coding: FhirCoding | undefined): boolean {
+export function hasCodingMetadata(coding: FhirCoding | FhirR6Coding | undefined): boolean {
   if (!coding) return false;
   for (const key in coding) {
     switch (key) {
