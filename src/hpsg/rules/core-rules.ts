@@ -1742,6 +1742,8 @@ function matchDoseRangeOrWordForm(
     const scaled = millionDoseNumberAt(context.tokens, start + 1, context.limit, fraction);
     const numericEnd = scaled ? scaled.numericIndex + 1 : start + 2;
     const unit = unitAfter(context, numericEnd);
+    if (!unit && quantityTokenAvailable(context, numericEnd) &&
+        DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(context.tokens[numericEnd]))) return [];
     const numberTokens = scaled ? context.tokens.slice(start, numericEnd) : [token, denominatorToken];
     return [
       lexicalSign({
@@ -1833,6 +1835,11 @@ function matchDoseRangeOrWordForm(
   }
   if (wordFraction !== undefined) {
     const unit = unitAfter(context, start + 1);
+    // An article or partitive opens the nominal complement of the
+    // fraction. The bare fraction cannot stand for a medication while
+    // that complement is unresolved. A registered unit still closes it.
+    if (!unit && denominatorToken && quantityTokenAvailable(context, start + 1) &&
+        DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(denominatorToken))) return [];
     return [
       lexicalSign({
         type: "dose-sign",

@@ -6,7 +6,7 @@ import { selectDirectEventAnchors, selectEventDaughters } from "../action-scope"
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { hasOpenInstructionDirective, scopeOpaqueDirectiveInstruction } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
-import { quantityTokenAvailable } from "../quantity-lexicon";
+import { quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter } from "../quantity-lexicon";
 import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter } from "./condition-rules";
@@ -60,6 +60,7 @@ import {
   ACTION_SEQUENCE_MARKERS,
   ACTIVITY_DAY_ADJUNCTS,
   DOSE_NUMBER_WORDS,
+  DOSE_FRACTION_WORDS,
   EVENT_ARTICLE_TOKENS,
   EVENT_PREPOSITIONS,
   FREE_TEXT_DIRECTIVE_STARTS,
@@ -2242,6 +2243,18 @@ function registeredAdviceMethodSigns(
   return signs;
 }
 
+/** A fractional partitive selects an overt nominal. Only the
+ * coordinated unresolved reading needs the opaque adjunct license.
+ * Registered medication measures and times have their own daughters. */
+function unresolvedFractionNoun(context: HpsgClauseContext, start: number): number | undefined {
+  const number = plainClinicalNumberAt(context, start);
+  if (!number || !number.fractional && !DOSE_FRACTION_WORDS.has(normalizeTokenLower(context.tokens[start]))) return;
+  const noun = doseUnitIndexAfter(context, number.numericIndex + 1);
+  if (noun !== undefined && noun > number.numericIndex + 1 &&
+      !mapIntervalUnit(normalizeTokenLower(context.tokens[noun])) &&
+      !medicationAmountAt(context, start) && hasPrecedingMedicationAmount(context, start - 1)) return noun;
+}
+
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.instruction", (context, start) => {
     const first = context.tokens[start];
@@ -2265,6 +2278,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       consumed.push(separator);
       cursor += 1;
+    }
+    if (!consumed.length && coordinationConnectorKind(normalizeTokenLower(first)) === "conjunction" &&
+        unresolvedFractionNoun(context, cursor + 1) !== undefined) {
+      consumed.push(first);
+      cursor++;
     }
     const opaqueDirective = opaqueNegativeDirective(context, cursor, consumed);
     if (opaqueDirective) return [opaqueDirective];
@@ -2939,6 +2957,22 @@ function matchLicensedInstructionBody(
     }
     if (!bodyTokens.length) {
       return [];
+    }
+    // A local indication or clock qualifying the unresolved conjunct
+    // cannot supply a second administration time or make the preceding
+    // dose conditional. Retain the complete selected qualification.
+    if (unresolvedSeparatedBody && cursor < context.limit && bodyStart > 0 &&
+        coordinationConnectorKind(normalizeTokenLower(context.tokens[bodyStart - 1])) === "conjunction" &&
+        unresolvedFractionNoun(context, bodyStart) !== undefined) {
+      const adjuncts = isExplicitPrnClauseLead(context.tokens, cursor, context.state.consumed)
+        ? prnAt(context, cursor) : CLOCK_COMPLEMENT_RULE.match(context, cursor);
+      const readings: HpsgSign[] = [];
+      for (const sign of adjuncts) {
+        if (sign.span.start === cursor && (sign.synsem.valence.prn?.enabled ||
+            sign.synsem.valence.temporal?.clocks?.length))
+          readings.push(opaqueSourceInstruction(context, bodyTokens.concat(sign.tokens), consumed));
+      }
+      if (readings.length) return readings;
     }
     const range = rangeFromTokens(bodyTokens);
     const text = range
