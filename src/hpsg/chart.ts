@@ -1097,7 +1097,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // Only adjacent native best-root charts can exclude disconnected
   // exterior boundaries. Staged, provider and gap charts remain eager.
   if (resolve && projectRootRanks) for (const rule of adjacentRules) {
-    const accepts = rule.outside?.(context, signs);
+    const accepts = rule.outside?.(context, byStart);
     if (accepts) (outside ??= new Map()).set(rule, accepts);
   }
 

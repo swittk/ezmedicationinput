@@ -971,7 +971,7 @@ export interface HpsgPhraseRule<TContext> {
   daughterKeys?: readonly HpsgPhraseDaughterKeys[];
   /** Necessary outside constraints on this rule for a closed root.
    * Partial parses still see the complete set of actual operands. */
-  outside?(context: TContext, lexical: readonly HpsgSign[]):
+  outside?(context: TContext, byStart: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]):
     ((left: HpsgSign, right: HpsgSign) => boolean) | undefined;
   /** Exact valence daughters nominated by the selected lexical owner. */
   selectedDaughters?(context: TContext, owner: HpsgSign): readonly { start: number; end: number }[];

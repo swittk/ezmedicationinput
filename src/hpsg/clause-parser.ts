@@ -1369,48 +1369,56 @@ function leftDependentProcedure(context: HpsgClauseContext, left: HpsgSign): boo
  * that already carries an independent overt head cannot supply that
  * argument after the two heads have met. Use token indices only for
  * graph positions. Argument extents are authored source offsets. */
-function requiredArgumentEnds(lexical: readonly HpsgSign[]): number[] {
+function requiredArgumentEnds(
+  byStart: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[], limit: number
+): number[] {
+  // A lexical rule can offer a later head before its preceding daughter.
+  // Visit positions in source order, including all live closure results.
   const ends: number[] = [0];
-  for (let i = 0; i < lexical.length; i++) {
-    const sign = lexical[i], start = sign.span.start, end = sign.span.end;
-    let required = ends[start];
-    if (required === undefined) continue;
-    const heads = selectedDirectiveClosure(sign).heads;
-    if (heads.length) {
-      for (let j = 0; j < heads.length; j++) {
-        const { frame } = heads[j];
-        for (let k = 0; k < frame.args.length; k++) {
-          const range = frame.args[k].span;
-          if (range && range.end > required) required = range.end;
+  for (let start = 0; start < limit; start++) {
+    const previous = ends[start], entries = byStart[start];
+    if (previous === undefined || !entries) continue;
+    for (const { sign } of entries) {
+      if (!sign) continue;
+      let required = previous;
+      for (const { frame } of selectedDirectiveClosure(sign).heads) {
+        for (const { span } of frame.args) {
+          if (span && span.end > required) required = span.end;
         }
       }
+      const end = sign.span.end;
+      if (ends[end] === undefined || required < ends[end]) ends[end] = required;
     }
-    if (ends[end] === undefined || required < ends[end]) ends[end] = required;
   }
   return ends;
 }
 
 function independentHeadBeyond(sign: HpsgSign, required: number): boolean {
-  const heads = selectedDirectiveClosure(sign).heads;
+  const { heads, closed } = selectedDirectiveClosure(sign);
+  if (!closed) return false;
   for (let i = 0; i < heads.length; i++) if (heads[i].head.start >= required) return true;
   return false;
 }
 
 const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.unify-adjacent",
-  outside(context, lexical) {
+  outside(context, byStart) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
         !nativeDependencyOptions(context)) return;
-    const ends = requiredArgumentEnds(lexical);
+    const ends = requiredArgumentEnds(byStart, context.limit);
     // Every closed analysis in a contiguous chart has a lexical
     // path on both exterior sides of each daughter. The forward pass
     // has already marked reachable starts, including zero valence.
     if (ends[context.limit] === undefined) return;
     const suffix = new Uint8Array(context.limit + 1);
     suffix[context.limit] = 1;
-    for (let i = lexical.length - 1; i >= 0; i--) {
-      const span = lexical[i].span;
-      if (suffix[span.end]) suffix[span.start] = 1;
+    for (let start = context.limit - 1; start >= 0; start--) {
+      const entries = byStart[start];
+      if (!entries) continue;
+      for (const { sign } of entries) if (sign && suffix[sign.span.end]) {
+        suffix[start] = 1;
+        break;
+      }
     }
     for (let i = 1; i < context.limit; i++) {
       if (ends[i] !== undefined && suffix[i] && ends[i] <= context.tokens[i].sourceStart) continue;
