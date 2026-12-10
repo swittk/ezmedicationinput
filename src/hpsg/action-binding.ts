@@ -1791,20 +1791,19 @@ export function opaqueInstructionDaughters(
   const ownsOpaqueNominal = (action: AdviceFrame) =>
     action.predicate.semanticClass === "withhold-administration" ||
     action.force === AdviceForce.Warning && action.predicate.semanticClass === "avoidance";
+  const affirmativeSequence = (action: AdviceFrame) => action.force === AdviceForce.Sequence &&
+    action.polarity !== AdvicePolarity.Negate && !action.modality;
+  const nominalOwner = (action: AdviceFrame) => ownsOpaqueNominal(action) || affirmativeSequence(action);
   const leftPreparation = left.synsem.head.dose?.actionBinding;
   const rightPreparation = right.synsem.head.dose?.actionBinding;
-  if ((left.synsem.valence.instructionActions?.some(ownsOpaqueNominal) ||
-       right.synsem.valence.instructionActions?.some(ownsOpaqueNominal) ||
-       leftPreparation?.preparation || rightPreparation?.preparation) &&
-      (left.synsem.valence.instructionDirectives?.length || right.synsem.valence.instructionDirectives?.length) &&
-      (left.synsem.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
+  if ((ls.valence.instructionDirectives?.length || rs.valence.instructionDirectives?.length) &&
+      (ls.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
         row.attachment === "administration" && row.evidence?.length === 1) ||
-       right.synsem.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
-        row.attachment === "administration" && row.evidence?.length === 1))) {
-    // A selected withholding/avoidance head or an actually bound preparation
-    // discharges its own complete nominal. Association order may have joined
-    // other qualifiers; only the current directive and argument references,
-    // never a candidate union or a frame envelope, establish that ownership.
+       rs.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
+        row.attachment === "administration" && row.evidence?.length === 1)) &&
+      (leftPreparation?.preparation || rightPreparation?.preparation ||
+       ls.valence.instructionActions?.some(nominalOwner) || rs.valence.instructionActions?.some(nominalOwner))) {
+    // Only the current directive and selected arguments establish ownership.
     const directives = [...(left.synsem.valence.instructionDirectives ?? []),
       ...(right.synsem.valence.instructionDirectives ?? [])];
     const actions = [...(left.synsem.valence.instructionActions ?? []),
@@ -1824,6 +1823,15 @@ export function opaqueInstructionDaughters(
           // the nominal; a candidate or same-origin sibling is not authority.
           const action = occurrences.current(directive.frame);
           if (!action || directive.head.end > source.start) continue;
+          // The entire direct nominal may also be offered as an opaque
+          // instruction. Discharge only that identical source occurrence.
+          if (affirmativeSequence(action) && row.text === source.text) {
+            for (const argument of action.args) {
+              if (!argument.relation && argument.span?.start === source.start && argument.span.end === source.end &&
+                  argument.text === source.text && (argument.role === AdviceArgumentRole.Object ||
+                    argument.role === AdviceArgumentRole.Theme || argument.role === AdviceArgumentRole.Container)) return false;
+            }
+          }
           const isPreparationOwner = (binding: HpsgDoseFeature["actionBinding"]): boolean =>
             Boolean(binding?.preparation && binding.argument &&
               occurrences.current(binding.frame) === action && action.args.indexOf(binding.argument) >= 0);
