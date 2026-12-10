@@ -5377,9 +5377,11 @@ function join(
   const eventEllipsis = !successor.synsem.head.dose && !successor.synsem.head.method;
   const sequential = connective.kind === "sequence";
   const latestSuccessorSign = memberSigns.get(successor)!;
-  // An actual sequence marker licenses a new cadence for the preceding Amount.
-  // The selected head and target are inherited below; the new cadence stays local.
-  const cadenceEllipsis = sequential && Boolean(predecessor.synsem.head.dose) && cadenceFragment(latestSuccessorSign);
+  // A sequence can continue either a measured dose or a complete undosed
+  // administration. Inherit its selected head/target without inventing Amount;
+  // the successor's authored cadence and Course remain local to the new phase.
+  const cadenceEllipsis = sequential && cadenceFragment(latestSuccessorSign) &&
+    Boolean(predecessor.synsem.head.dose || administration(memberSigns.get(predecessor)!));
   let alternativeEvent = false;
   if (connective.kind === "alternative" && eventFragment(latestSuccessorSign)) {
     const evSels = successor.synsem.cont.eventSelections;
