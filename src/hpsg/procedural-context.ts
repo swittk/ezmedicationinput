@@ -97,7 +97,8 @@ export function localProcedureDurationSpan(
   const siteHead = (definition.argumentParser === "site-relation" ||
     definition.argumentParser === undefined && definition.semanticClass === "cleanse") &&
     frame.args.some(argument => argument.role === AdviceArgumentRole.Site);
-  if (!quantifiedHead && !siteHead) return undefined;
+  const durationHead = definition.argumentParser === "duration-activity";
+  if (!quantifiedHead && !siteHead && !durationHead) return undefined;
   return frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.span;
 }
 
@@ -187,7 +188,7 @@ export function prepareInstructionCandidates(context: HpsgClauseContext): Action
   if (state.registered) return state.selection;
   for (const action of state.selection.actions) {
     const localDuration = action.definition?.procedural && localProcedureDurationSpan(action.frame, action.definition)
-      ? action.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity)
+      ? action.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)
       : undefined;
     registerActionLexicalValence(action.frame, action.dose, localDuration);
   }

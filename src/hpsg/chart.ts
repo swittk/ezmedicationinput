@@ -1,6 +1,6 @@
 import { compareAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { constraintForest } from "./constraint-forest";
-import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { AdviceArgumentRole } from "../types";
 import type { HpsgEventComplement } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
@@ -76,9 +76,13 @@ export function ownedClinicalSourceRanges(
     for (const action of valence.instructionActions ?? []) {
       const headRange = includeIntrinsicHeads ? intrinsicActionDirective(action)?.head : undefined;
       if (headRange) ranges.push(headRange);
+      // A licensed local Duration belongs to this selected head. A runtime
+      // or course candidate still waits for its independent duration scope.
+      // Like the private head license, this cannot prove a SYNSEM-only bound.
       for (const argument of action.args) {
-        if (argument.role === AdviceArgumentRole.Site && argument.span)
-          ranges.push(argument.span);
+        if (argument.span && (argument.role === AdviceArgumentRole.Site ||
+            includeIntrinsicHeads && argument.role === AdviceArgumentRole.Duration &&
+            argument === selectedActionLocalDuration(action))) ranges.push(argument.span);
       }
     }
     for (const directive of valence.instructionDirectives ?? [])
