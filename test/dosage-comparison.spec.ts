@@ -471,8 +471,17 @@ describe("FULL621331 independent dosage agreement", () => {
     expectResult(persists, worsens, "different");
     expect(combineMultilingualDosages({ en: persists, th: worsens }).ok).toBe(false);
     const sameAspect = asInput(conditional("persists"), form);
-    // R6 retains its condition extension as unmodeled content under the default policy.
-    expectResult(persists, sameAspect, form === "r6" ? "indeterminate" : "equivalent");
+    // Known predicates compare by their selected meaning. Unmodeled companions still require review.
+    expectResult(persists, sameAspect, "equivalent");
+    if (form === "r6") {
+      const uncertain = fresh(sameAspect) as import("../src").FhirR6DosageInstruction;
+      const condition = uncertain.step![0].component![0].condition![0];
+      const logic = condition.extension!.find(item => item.url === "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic")!;
+      logic.extension!.push({ url: "urn:clinic:condition-note", valueString: "check at rest" });
+      expectResult(uncertain, fresh(uncertain), "indeterminate");
+      expect(compareDosages(persists, uncertain, { policy: { unknownContent: "exact" } }).status)
+        .toBe("different");
+    }
     expect(compareDosages(persists, sameAspect, { policy: { unknownContent: "exact" } }).status)
       .toBe("equivalent");
   });
