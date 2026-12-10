@@ -32,6 +32,7 @@ import {
 import { objectEntries, objectFromEntries } from "./utils/object";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { getPrimitiveTranslation } from "./fhir-translations";
+import { localizedValue } from "./localization";
 import type { FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
 type RouteSnomedEntry = [
@@ -80,6 +81,20 @@ export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6C
 }
 
 
+function routeCodingTranslation(coding: FhirCoding | FhirR6Coding | undefined, locale: string): string | undefined {
+  return getPrimitiveTranslation(coding?._display, locale) ?? localizedValue(coding?.i18n, locale);
+}
+
+/** Select the same supplied Coding label for realization and translation audit. */
+export function routeCodingForDisplay(
+  codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, locale?: string
+): FhirCoding | FhirR6Coding | undefined {
+  if (locale !== undefined) for (const coding of codings ?? []) {
+    if (routeCodingTranslation(coding, locale) !== undefined) return coding;
+  }
+  return codings?.find(item => item.display) ?? codings?.find(item => item._display);
+}
+
 /** Resolve whole-concept wording separately from the selected coded-route label. */
 export function routeDisplayForFormat(
   route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
@@ -89,10 +104,10 @@ export function routeDisplayForFormat(
   if (!route) return undefined;
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
   if (translated !== undefined) return translated;
-  const coding = route.coding?.find(item => item.display) ?? route.coding?.find(item => item._display);
+  const coding = routeCodingForDisplay(route.coding, locale);
   if (code) {
     if (route.text !== undefined) return route.text;
-    const codingDisplay = getPrimitiveTranslation(coding?._display, locale);
+    const codingDisplay = routeCodingTranslation(coding, locale);
     if (codingDisplay !== undefined) return { codingDisplay };
     // Only a complete stock label is covered by the coded route's native wording.
     // Keep any supplied qualifier on its display carrier without changing the code.
@@ -105,7 +120,7 @@ export function routeDisplayForFormat(
       ? { codingDisplay: label } : undefined;
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
-    : getPrimitiveTranslation(coding?._display, locale) ?? route.text ?? coding?.display;
+    : routeCodingTranslation(coding, locale) ?? route.text ?? coding?.display;
   return text;
 }
 

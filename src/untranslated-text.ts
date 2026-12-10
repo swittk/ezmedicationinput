@@ -12,9 +12,9 @@ import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { findAdditionalInstructionDefinitionByCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
-import { getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
+import { FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage, getPrimitiveTranslation, getTranslationParts } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeCodingForDisplay, routeDisplayForFormat, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
@@ -49,6 +49,16 @@ function suppliedTranslation(locale: string, element?: FhirR6PrimitiveElement,
     Boolean(getPrimitiveTranslation(element, locale)?.trim() || localizedValue(i18n, locale));
 }
 
+function missingCompanionWording(element: FhirR6PrimitiveElement | undefined, locale: string): string | undefined {
+  if (!element?.extension?.length || getPrimitiveTranslation(element, locale)) return undefined;
+  for (const extension of element.extension) {
+    if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
+    const parts = getTranslationParts(extension);
+    if (parts.locale && parts.content) return parts.content;
+  }
+  return undefined;
+}
+
 function registeredTranslation(locale: string, i18n?: Record<string, string>): boolean {
   // The terminology's default labels are English; arbitrary authored text has no default language.
   return baseLanguageTag(locale) === "en" || localizedValue(i18n, locale) !== undefined;
@@ -59,7 +69,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   if (!value) return false;
   const text = value.text?.trim();
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) return false;
-  const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value) : undefined) ??
+  const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value) :
+    kind === "route" ? routeCodingForDisplay(value.coding, locale) : undefined) ??
     value.coding?.[0]) as FhirCoding | undefined;
   const system = codingSystemWithSnomedDefault(coding);
   let definition: { i18n?: Record<string, string> } | undefined;
@@ -81,6 +92,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     complete = Boolean(definition);
   } else if (kind === "route") {
     const label = text ?? coding?.display?.trim();
+    if (!label && missingCompanionWording(coding?._display, locale) &&
+        !localizedValue(coding?.i18n, locale)) return true;
     const key = label?.trim().replace(/\s+/gu, " ").toLowerCase();
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
     const codedRoute = routeCodeFromCodings(value.coding);
@@ -485,16 +498,18 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
  * Generated narratives covered by selected directions are not translation obligations.
  * The supplied dosage is never changed and the SIG is never parsed again.
  */
-export function hasUntranslatedText(dosage: MultilingualDosageInput, locale: string): boolean {
+export function hasUntranslatedText(dosage: MultilingualDosageInput | CanonicalCourse, locale: string): boolean {
   const target = normalizeLocaleTag(locale) ?? "";
   const course: CanonicalCourse = importCanonicalCourse(dosage);
   // Reuse the formatter's ownership test: a header can still supply independent
   // directions beside a timing-only member, or be the entire native course.
-  const untranslatedHeader = Boolean(course.instruction?.trim() && courseNeedsAuthoredHeader(course, course.instruction) &&
-    !suppliedTranslation(target, course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined));
-  // Independent imported headers are rendered beside structured directions,
-  // including the single-administration path. A dose does not cover that text.
-  if (untranslatedHeader) return true;
+  const companion = course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined;
+  if (course.instruction?.trim()) {
+    if (courseNeedsAuthoredHeader(course, course.instruction) && !suppliedTranslation(target, companion)) return true;
+  } else {
+    const missing = missingCompanionWording(companion, target);
+    if (missing && courseNeedsAuthoredHeader(course, missing)) return true;
+  }
   if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
   let batchSourceCompatible: boolean | undefined;
