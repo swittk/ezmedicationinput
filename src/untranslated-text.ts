@@ -5,7 +5,7 @@ import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, suppliedAmountRoleWording, independentAmountRoleText } from "./canonical/format-course";
-import { registeredMethodManner, selectedCycleDayOneWording } from "./format";
+import { registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
 import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
@@ -91,6 +91,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
       registeredMethodManner({ text, coding });
     complete = Boolean(definition);
   } else if (kind === "route") {
+    if (!text && missingCompanionWording(value._text, locale)) return true;
     const label = text ?? coding?.display?.trim();
     if (!label && missingCompanionWording(coding?._display, locale) &&
         !localizedValue(coding?.i18n, locale)) return true;
@@ -170,8 +171,9 @@ function untranslatedUnit(unit: string | undefined, locale: string,
 
 function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
   const text = (measure?.unit ?? measure?.code)?.trim();
-  if (!text || suppliedTranslation(locale,
-      (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit)) return false;
+  const companion = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
+  if (!text) return Boolean(missingCompanionWording(companion, locale));
+  if (suppliedTranslation(locale, companion)) return false;
   // Carrier and rate units are emitted verbatim. An available translation or a matching
   // physical code cannot cover different wording that remains in the output.
   const labels = resolveSigLocalization(locale)?.doseUnitLabels;
@@ -301,7 +303,10 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
 
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
-  if (untranslatedWording(boundary.contextCode, locale, "concept", undefined, undefined, boundaryContextCoding(boundary))) return true;
+  const context = boundary.contextCode, coding = boundaryContextCoding(boundary);
+  const registered = context?.text && instructionConceptDefinitionForWording(context.text.trim(), coding);
+  if (!(registered && registeredTranslation(locale, registered.i18n)) &&
+      untranslatedWording(context, locale, "concept", undefined, undefined, coding)) return true;
   const reference = boundary.contextReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
   const contextSuppliesLabel = boundary.contextCode?.text?.trim() ||
     boundary.contextCode?.coding?.some(coding => coding.display?.trim() || coding.code?.trim());
@@ -476,8 +481,12 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
         locale, "activity", activity.i18n, sourceLocale)) return true;
   }
   if (a.cycleDays) {
-    const wording = selectedCycleDayOneWording(a.cycleDays, locale, resolveCourseLanguage(locale));
+    const words = resolveCourseLanguage(locale);
+    const wording = selectedCycleDayOneWording(a.cycleDays, locale, words);
     if (untranslatedWording({ text: wording.retainedText }, locale, "concept", undefined, sourceLocale)) return true;
+    if (words.namedCycleTiming &&
+        untranslatedWording({ text: retainedNamedCycleText(a.cycleDays) }, locale, "concept", undefined, sourceLocale))
+      return true;
   }
   for (const amount of a.amounts ?? [])
     if (untranslatedAmountRole(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||

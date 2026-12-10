@@ -3,6 +3,8 @@ import { WORD_FREQUENCIES } from "./maps";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 
 import type { CourseLanguage } from "./localization";
+import { ENGLISH_COURSE } from "./locales/course/en";
+import { THAI_COURSE } from "./locales/course/th";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 
 import { ParserState } from "./parser-state";
@@ -760,6 +762,42 @@ export function formatSharedAdministration(
     body, count === undefined ? undefined : words.administrations(count));
 }
 
+function cycleDayLabels(days: readonly number[]): string {
+  let labels = "";
+  for (let index = 0; index < days.length;) {
+    const first = days[index++];
+    let last = first;
+    while (index < days.length && days[index] === last + 1) last = days[index++];
+    labels += (labels ? ", " : "") + first + (last === first ? "" : "-" + last);
+  }
+  return labels;
+}
+
+/** A rendered timing can cover an identical stock label without covering
+ * independent wording after it. Use only current facts and never derive
+ * days, eligibility or any other condition from the retained wording. */
+export function retainedNamedCycleText(
+  cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>,
+  named = cycle.cycleConcept?.code
+    ? getMedicationInstructionConcept(cycle.cycleConcept.code, cycle.cycleConcept.system) : undefined,
+  days = cycleDayLabels(cycle.days)
+): string | undefined {
+  const source = cycle.sourceText.trim();
+  if (!named || !source) return undefined;
+  const normalized = source.replace(/[–—]/gu, "-");
+  for (const locale of ["en", "th"]) {
+    const words = locale === "th" ? THAI_COURSE : ENGLISH_COURSE;
+    const label = localizedValue(named.i18n, locale) ?? named.display;
+    const timing = words.namedCycleTiming?.(label, days, cycle.startDay, cycle.maxTreatmentDays);
+    if (!timing || !normalized.startsWith(timing)) continue;
+    const rest = source.slice(timing.length);
+    if (!/^[\s,;:.。]/u.test(rest)) continue;
+    const extra = rest.replace(/^[\s,;:.。]+|[.。]$/gu, "").trim();
+    if (extra && extra !== cycle.dayOneSourceText?.trim()) return extra;
+  }
+  return undefined;
+}
+
 export function selectedCycleDayOneWording(
   cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>, locale: string, words: CourseLanguage
 ): { text?: string; sourceText?: string; retainedText?: string } {
@@ -833,17 +871,12 @@ export function formatNativeCanonicalClause(
         sharedCountAlreadyDisplayed, administrationTimingNote, displayedWarnings);
       let qualifier = "";
       if (namedTiming || !sourceQualifier) {
-        let days = "";
-        for (let index = 0; index < cycle.days.length;) {
-          const first = cycle.days[index++];
-          let last = first;
-          while (index < cycle.days.length && cycle.days[index] === last + 1)
-            last = cycle.days[index++];
-          days += (days ? ", " : "") + first + (last === first ? "" : "-" + last);
-        }
+        const days = cycleDayLabels(cycle.days);
         if (namedTiming && named) {
           const label = localizedValue(named.i18n, localization?.locale ?? "en") ?? named.display;
           qualifier = namedTiming(label, days, cycle.startDay, cycle.maxTreatmentDays);
+          const extra = qualifier && retainedNamedCycleText(cycle, named, days);
+          if (extra) qualifier += "; " + extra;
           if (qualifier && (cycle.periodDays !== undefined || cycle.cycles !== undefined || cycle.anchor))
             qualifier += "; " + words.unresolvedCycleTiming("", cycle.periodDays, cycle.cycles, cycle.anchor);
         }

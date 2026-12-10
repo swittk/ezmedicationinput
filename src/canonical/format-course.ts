@@ -384,19 +384,21 @@ function boundaryEventText(
   }
   // A translation of the whole boundary is independent of any live
   // displacement. Only an event label may fill the event argument.
-  const whole = boundary.anchor === "coded-event"
+  const whole = boundary.anchor === "coded-event" || boundary.anchor === "resource-reference"
     ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
     : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
     const code = coding.code?.trim();
     if (code) { context = code; break; }
   }
+  const referenceLabel = !context && boundary.contextReference
+    ? getPrimitiveTranslation((boundary.contextReference as { _display?: FhirR6PrimitiveElement })._display, locale)
+    : undefined;
   const event = boundary.anchor === "treatment-start" ? cycleStart ?? words.treatmentStart
     : boundary.anchor === "treatment-day-start" ? words.treatmentDayStart
     : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
     : boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase
-    : context ??
-    getPrimitiveTranslation((boundary.contextReference as { _display?: FhirR6PrimitiveElement } | undefined)?._display, locale) ??
+    : context ?? referenceLabel ??
     boundary.contextReference?.display ?? boundary.contextReference?.reference ??
     boundary.contextReference?.identifier?.value ?? boundary.contextDefinition ?? boundary.contextPath;
   const quantity = boundary.displacement;
@@ -416,6 +418,7 @@ function boundaryEventText(
     if (position) return whole + " (" + position + ")";
     // With no position to carry the event, retain a separately selected
     // translation of that event beside the whole boundary wording.
+    if (referenceLabel) return referenceLabel === whole ? whole : referenceLabel + " (" + whole + ")";
     const selected = localizedValue(boundary.contextCode?.i18n, locale) ??
       getPrimitiveTranslation(selectedCoding?._display, locale) ?? localizedValue(selectedCoding?.i18n, locale);
     return selected && context && context !== whole ? context + " (" + whole + ")" : whole;
@@ -663,8 +666,14 @@ function renderCourseChoices<T>(
   }
   return joinMembers(hasSharedGroups ? groupMembers(output) : output);
 }
-type PreviewChoiceGroups = Map<string, { branches: Set<string>; stages: Set<number>;
-  sharedGroup?: string; mixedSharedGroups?: boolean }>;
+type PreviewChoiceDomain = {
+  branches: Set<string>;
+  nested?: Map<string, Map<string, PreviewChoiceDomain>>;
+};
+type PreviewChoiceGroups = Map<string, PreviewChoiceDomain & {
+  stages: Set<number>; sharedGroup?: string; mixedSharedGroups?: boolean;
+  parent?: string; mixedParents?: boolean;
+}>;
 /** Branch labels are stable across stage headings. The choice is made once
  * for the course, while each stage retains its own timing and dose wording. */
 type PreviewSharedGroup = {
@@ -712,14 +721,32 @@ function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewShar
           }
         }
       }
+      let parent: string | undefined, siblings: Map<string, PreviewChoiceDomain> | undefined;
       for (let selected = choice; selected; selected = selected.nested) {
         let group = groups.get(selected.groupId);
         if (!group) groups.set(selected.groupId, group = {
-          branches: new Set(), stages: new Set(), sharedGroup: shared?.groupId
+          branches: new Set(), stages: new Set(), sharedGroup: shared?.groupId, parent
         });
-        else if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
+        else {
+          if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
+          if (group.parent !== parent) group.mixedParents = true;
+        }
         group.branches.add(selected.branchId);
         group.stages.add(index);
+        // Keep global labels, but index eligible descendants by the actual
+        // parent path. Only nested choices need additional branch sets.
+        let domain: PreviewChoiceDomain = group;
+        if (siblings) {
+          domain = siblings.get(selected.groupId) ?? { branches: new Set<string>() };
+          siblings.set(selected.groupId, domain);
+          domain.branches.add(selected.branchId);
+        }
+        if (selected.nested) {
+          const nested: NonNullable<PreviewChoiceDomain["nested"]> = domain.nested ??= new Map();
+          siblings = nested.get(selected.branchId);
+          if (!siblings) nested.set(selected.branchId, siblings = new Map());
+          parent = selected.groupId;
+        }
       }
     }
   }
@@ -734,10 +761,9 @@ function previewStageCanDisappear(
   type Choice = CanonicalAdministration["choice"];
   // A branch covers a stage only if its nested choices also cover it.
   // Visit the authored choice tree; do not enumerate selection combinations.
-  const covers = (choices: readonly Choice[]): boolean => {
+  const covers = (choices: readonly Choice[], eligible?: Map<string, PreviewChoiceDomain>): boolean => {
     const present = new Map<string, Map<string, Choice[]>>();
-    for (let choice of choices) {
-      while (choice && choice.groupId === selectedGroup) choice = choice.nested;
+    for (const choice of choices) {
       if (!choice) return true;
       let branches = present.get(choice.groupId);
       if (!branches) present.set(choice.groupId, branches = new Map());
@@ -746,10 +772,16 @@ function previewStageCanDisappear(
       nested.push(choice.nested);
     }
     for (const [group, branches] of present) {
-      if (branches.size !== groups.get(group)!.branches.size) continue;
+      const all = groups.get(group)!;
+      // A group reachable under independent parents may gain branches
+      // outside this path. Fall back to its global union in that case.
+      const domain = all.mixedParents ? undefined : eligible ? eligible.get(group)
+        : all.parent === undefined ? all : undefined;
+      const required = group === selectedGroup ? 1 : (domain ?? all).branches.size;
+      if (branches.size !== required) continue;
       let complete = true;
-      for (const nested of branches.values()) {
-        if (!covers(nested)) { complete = false; break; }
+      for (const [branch, nested] of branches) {
+        if (!covers(nested, domain?.nested?.get(branch))) { complete = false; break; }
       }
       if (complete) return true;
     }
@@ -1087,15 +1119,18 @@ function formatCanonicalBaseNative(
 ): string {
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
-  const headerOwnsDirections = authored?.headerRendered && authored.text === a.text;
-  const authoredDirectionsOnly = !headerOwnsDirections && a.text?.trim() && sourceOnlyAdministrationText(source) &&
-    !administrationOwnsSourceDirections(source, source.syntax?.instructionGraph, a.text);
-  if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
   const env = environment ?? courseEnvironment(options),
     words = env.words;
-  const authoredText = authoredDirectionsOnly
-    ? getPrimitiveTranslation(a.provenance?.data._text as FhirR6PrimitiveElement | undefined, env.locale) ?? a.text!
-    : undefined;
+  const component = getPrimitiveTranslation(a.provenance?.data._text as FhirR6PrimitiveElement | undefined, env.locale);
+  const selectedText = component ?? a.text;
+  // A translated header covers its own base when no separate component label
+  // was supplied. Independent labels must agree in the requested locale.
+  const headerOwnsDirections = authored?.headerRendered && (component === undefined
+    ? authored.text === a.text : (authored.displayText ?? authored.text) === component);
+  const authoredDirectionsOnly = !headerOwnsDirections && selectedText?.trim() && sourceOnlyAdministrationText(source) &&
+    !administrationOwnsSourceDirections(source, source.syntax?.instructionGraph, a.text);
+  if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
+  const authoredText = authoredDirectionsOnly ? selectedText : undefined;
   if (authoredDirectionsOnly && !a.limits?.length && !a.safety?.ifExceeded &&
       !a.additionalInstructions?.length && !a.patientInstruction) return authoredText!;
   // This one compiled view carries native and imported source-agreement proof.
@@ -1137,12 +1172,12 @@ function formatCanonicalBaseNative(
   // the administration and must not acquire that guard. Do not parse the text.
   const hasPrimaryQualifiers = a.predicate || a.excludedDates?.length || a.excludedWeekdays?.length;
   const authoredQualifiers = !headerOwnsDirections && !deferredDirections?.current &&
-    hasPrimaryQualifiers && a.text?.trim() && !administrationHasAmountFacts(a) &&
+    hasPrimaryQualifiers && selectedText?.trim() && !administrationHasAmountFacts(a) &&
     !canonicalClauseHasAdministrationSemantics(clause) && !clause.instructionGraph?.actions.length;
   const sourceOwnsPrimary = !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text);
   const graphOwnsDirections = clause.instructionGraph?.coverage?.complete &&
     clause.instructionGraph.sourceText === a.text;
-  const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && a.text?.trim() &&
+  const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
     (sourceOwnsPrimary || source.provenance?.sourceTextVerified === false &&
       source.provenance.sourceTextAgreed !== true && !graphOwnsDirections);
   if ((authoredQualifiers || partialAuthoredDirections) && authored && authored.text === a.text) authored.rendered = true;
@@ -1152,7 +1187,7 @@ function formatCanonicalBaseNative(
     }) })
     : clause;
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
-    ? a.text : undefined;
+    ? selectedText : undefined;
   const ranges: string[] = [];
   const primaryAmount = primaryAdministrationAmount(a);
   const labelled = Boolean(a.amounts?.length && !primaryAmount);
@@ -1236,7 +1271,7 @@ function formatCanonicalBaseNative(
     style === "long" ? authoredPrimary : undefined, primaryDirections, sharedCountAlreadyDisplayed,
     administrationTimingNote, displayedWarnings);
   if (authoredQualifiers) {
-    let directions = composeNativePrimaryDirections("", a.text!, a.predicate, words, undefined, clause, env.locale);
+    let directions = composeNativePrimaryDirections("", selectedText!, a.predicate, words, undefined, clause, env.locale);
     // The elapsed delay qualifies this administration, before independent
     // advice is joined. Its wording remains owned by the native locale.
     if (authoredDelay !== undefined && Number.isFinite(authoredDelay))
@@ -1264,7 +1299,7 @@ function formatCanonicalBaseNative(
   // Partial method, route, timing or guard facts cannot replace source-only
   // dose directions. A typed amount or graph retains its established owner;
   // do not infer missing semantics by comparing localized renderings.
-  const directions = primaryDirections?.text ?? (partialAuthoredDirections && !authoredPrimary ? a.text : undefined);
+  const directions = primaryDirections?.text ?? (partialAuthoredDirections && !authoredPrimary ? selectedText : undefined);
   if (directions && rendered.trim().replace(/[.!?]+$/u, "") !== directions.trim().replace(/[.!?]+$/u, "")) {
     if (deferredDirections) deferredDirections.text = directions;
     else rendered = words.withAuthoredDirections(rendered.replace(/\.\s*$/u, ""), directions);
@@ -1762,9 +1797,10 @@ export function formatCanonicalCourse(
             // Native R6 Quantity comparators are absent from R5 SimpleQuantity.
             // Keep their actual amount visible in source-less R6 suggestions,
             // without introducing invalid R5 dose/rate choices.
-            if (amount.rate && (amount.rate.value !== undefined || amount.rate.unit || amount.rate.code)) {
+            const rateUnit = measureUnitTranslation(amount.rate, environment.locale);
+            if (amount.rate && (amount.rate.value !== undefined || rateUnit || amount.rate.unit || amount.rate.code)) {
               const rate = amount.rate;
-              const unit = measureUnitTranslation(rate, environment.locale) ?? rate.unit ?? rate.code;
+              const unit = rateUnit ?? rate.unit ?? rate.code;
               expressions.push(
                 amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) +
                   (rate.value === undefined
