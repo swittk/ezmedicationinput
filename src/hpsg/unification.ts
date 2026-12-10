@@ -6393,6 +6393,33 @@ interface FinalizedCombinedSynsem {
   score: number;
 }
 
+/** A conditional modal with just its Time is advice. Its Time does
+ * not independently supply a medication regimen. Check at closure only,
+ * since an overt or inherited Amount may still license this reading. */
+export function unfilledModalAdministration({ head, valence, cont }: HpsgSynsem): boolean {
+  const source = valence.prn?.sourceRange, actions = valence.instructionActions;
+  if (!source || !head.method || head.dose || head.method.doseReference || valence.site ||
+      valence.temporal?.independentCadence || actions?.length !== 1 ||
+      cont.eventSelections?.length !== 1) return false;
+  const owner = actions[0], event = cont.eventSelections[0];
+  if (!owner.modality || owner.force !== AdviceForce.Instruction || owner.polarity === AdvicePolarity.Negate ||
+      owner.predicate.semanticClass !== "administration" || !selectedActionOwnsMethod(owner, head.method) ||
+      owner.args.length !== 1 || owner.args[0].role !== AdviceArgumentRole.Time ||
+      event.owner !== owner || event.representation !== "schedule") return false;
+  for (const condition of valence.instructionConditionAntecedents ?? []) {
+    // An explicit need predicate with its own indication remains PRN.
+    // Here the indication is the entire conditional predicate itself.
+    const reading = condition.prnReading, reason = reading?.lookupRequest?.range;
+    const predicate = condition.predicate;
+    if (reading?.conditional && reason && predicate && "span" in predicate &&
+        predicate.span?.start === reason.start && predicate.span.end === reason.end &&
+        condition.sourceStart === source.start && condition.sourceEnd === source.end &&
+        condition.frames.length === 1 && selectedActionOrigin(condition.frames[0]) === selectedActionOrigin(owner))
+      return true;
+  }
+  return false;
+}
+
 function finalizeCombinedSynsem(
   left: HpsgSign,
   right: HpsgSign,
@@ -6502,24 +6529,47 @@ function finalizeCombinedSynsem(
   const retained = synsem.valence.instructionActions;
   if (retained?.length === 1 && !synsem.head.method && synsem.head.dose &&
       !synsem.head.dose.actionBinding && !synsem.head.dose.defaulted &&
-      synsem.head.dose.attachmentClass !== "procedure" && synsem.cont.eventSelections?.length) {
-    // A modal administration with its own Time and a following anonymous
-    // Amount needs the Method-bearing reading. Closing the condition before
-    // the Amount must not make that same Amount an independent prescription.
-    const owner = retained[0], ranges = synsem.valence.temporal?.doseRanges;
+      synsem.head.dose.attachmentClass !== "procedure" &&
+      (synsem.cont.eventSelections?.length || synsem.cont.scopedAdministrations?.length === 1)) {
+    const owner = retained[0], temporal = synsem.valence.temporal, ranges = temporal?.doseRanges;
     if (owner.modality && owner.force === AdviceForce.Instruction &&
         owner.polarity !== AdvicePolarity.Negate && owner.predicate.semanticClass === "administration" &&
-        owner.args.length === 1 && owner.args[0].role === AdviceArgumentRole.Time &&
-        ranges?.length === 1 && owner.span.end <= ranges[0].start &&
-        synsem.cont.eventSelections.some(event => event.representation === "instruction" &&
-          event.owner === owner && event.timing && event.arguments && event.arguments.indexOf(owner.args[0]) >= 0)) {
-      const cadence = synsem.head.schedule ?? synsem.cont.scopedAdministrations?.find(scope =>
-        scope.condition.frames.indexOf(owner) >= 0)?.head.schedule;
-      const between = (token: HpsgSign["tokens"][number]) =>
-        owner.span.end <= token.sourceStart && token.sourceEnd <= ranges[0].start &&
-        !cadence?.sourceRanges?.some(range =>
-          range.start <= token.sourceStart && token.sourceEnd <= range.end);
-      if (!left.tokens.some(between) && !right.tokens.some(between)) return undefined;
+        ranges?.length === 1) {
+      // Closing a symptom condition over just the modal verb cannot
+      // strand its only measured Amount as an anonymous prescription.
+      // Require actual coverage by these daughters in either word order.
+      const scopes = synsem.cont.scopedAdministrations;
+      if (scopes?.length === 1 && temporal?.independentCadence &&
+          !synsem.cont.coordinationMarker && !synsem.cont.instructionRelations?.length &&
+          owner.args.every(arg => arg.role === AdviceArgumentRole.Time)) {
+        const { head, condition } = scopes[0], predicate = condition.predicateDaughter;
+        if (!head.dose && !head.method && !condition.safety && condition.frames.length === 1 &&
+            selectedActionOrigin(condition.frames[0]) === selectedActionOrigin(owner) &&
+            (predicate?.clinicalCondition?.kind === "text" || predicate?.clinicalCondition?.kind === "state") &&
+            !predicate.clinicalGuard && !predicate.restrictive) {
+          const covered = (token: HpsgSign["tokens"][number]) => {
+            const within = (range: TextRange) => range.start <= token.sourceStart && token.sourceEnd <= range.end;
+            return condition.sourceStart <= token.sourceStart && token.sourceEnd <= condition.sourceEnd ||
+              within(owner.span) || within(ranges[0]) || head.schedule?.sourceRanges?.some(within) ||
+              synsem.head.schedule?.sourceRanges?.some(within);
+          };
+          if (left.tokens.every(covered) && right.tokens.every(covered)) return undefined;
+        }
+      }
+      // An explicitly selected Time can close before the Amount even
+      // without a condition. Only the cadence may intervene.
+      if (owner.args.length === 1 && owner.args[0].role === AdviceArgumentRole.Time &&
+          owner.span.end <= ranges[0].start &&
+          synsem.cont.eventSelections?.some(event => event.representation === "instruction" &&
+            event.owner === owner && event.timing && event.arguments && event.arguments.indexOf(owner.args[0]) >= 0)) {
+        const cadence = synsem.head.schedule ?? synsem.cont.scopedAdministrations?.find(scope =>
+          scope.condition.frames.indexOf(owner) >= 0)?.head.schedule;
+        const between = (token: HpsgSign["tokens"][number]) =>
+          owner.span.end <= token.sourceStart && token.sourceEnd <= ranges[0].start &&
+          !cadence?.sourceRanges?.some(range =>
+            range.start <= token.sourceStart && token.sourceEnd <= range.end);
+        if (!left.tokens.some(between) && !right.tokens.some(between)) return undefined;
+      }
     }
   }
   // A resolved withholding Action cannot donate a local suffix to an
@@ -6583,6 +6633,8 @@ function finalizeCombinedSynsem(
     ? nativeConsumedTokenCount(left.consumedTokenIndices, right.consumedTokenIndices,
       prepared.actionAdjunctTokens) : undefined;
   const consumedCount = typeof consumed === "number" ? consumed : consumed?.size;
+  if (completeSourceLimit !== undefined && consumedCount === completeSourceLimit &&
+      synsem.valence.prn && unfilledModalAdministration(synsem)) return undefined;
   const completed = completeSourceLimit !== undefined && consumedCount === completeSourceLimit &&
       synsem.head.schedule?.relativeAdministrationInterval
     ? closeRelativeAdministrationPoint(synsem) : synsem;
