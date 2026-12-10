@@ -3043,3 +3043,44 @@ describe("FULL6280349120 timing relations and registered wording", () => {
     });
   });
 });
+
+describe("FULL6280349120 qualifier and clock follow-up", () => {
+  it("I09 keeps a single bedtime position together without conflating independent morning and evening doses", () => {
+    for (const kind of ["bedtime", "morning", "independent"] as const) {
+      const bedtime = kind === "bedtime", independent = kind === "independent";
+      const clock = bedtime ? "22:00:00" : independent ? "18:00:00" : "08:00:00";
+      const position = bedtime ? Q628Event["Before Sleep"] : Q628Event.Morning;
+      const repeat = {
+        frequency: independent ? 2 : 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: [clock],
+        ...(independent ? {} : { when: [position] })
+      };
+      const row = {
+        ...(bedtime ? { method: { text: "Take" } } : {}),
+        timing: { repeat }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        additionalInstruction: [{ coding: [{
+          system: "http://snomed.info/sct", code: bedtime ? "21029003" : "73775008",
+          display: bedtime ? "At bedtime" : "Morning"
+        }] }]
+      };
+      for (const input of [importCanonicalCourse(fresh([row])), fresh([row]), fresh({ step: [{ component: [row] }] })]) {
+        const before = structuredClone(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: repeat.frequency, clocks: [clock] });
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        if (bedtime) {
+          expect(en).toBe("Take 1 tablet once daily at bedtime at 10:00 pm.");
+          expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง ก่อนนอน เวลา 22:00.");
+        } else if (independent) {
+          expect(en).toBe("Use 1 tablet twice daily in the morning and at 6:00 pm.");
+          expect(th).toBe("ใช้ครั้งละ 1 เม็ด วันละ 2 ครั้ง ตอนเช้า และ เวลา 18:00.");
+        } else {
+          expect(en).toBe("Use 1 tablet once daily in the morning at 8:00 am.");
+          expect(th).toBe("ใช้ครั้งละ 1 เม็ด วันละครั้ง ตอนเช้า เวลา 08:00.");
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+});

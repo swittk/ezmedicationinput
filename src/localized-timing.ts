@@ -207,14 +207,16 @@ export function appendLocalizedClockAndQualifiers(
   timingText: string | undefined, clock: string | undefined, schedule: CanonicalScheduleExpr
 ): void {
   // One supplied clock can be only one part of a multi-dose day. Join
-  // only an unshifted, matching daypart of the sole daily position.
+  // only an unshifted qualifier for the sole daily position.
   if (clock && schedule.timeOfDay?.length === 1 && !timingText && !events.length && qualifiers?.size === 1 &&
       schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
       schedule.frequencyMax === undefined && inferExplicitDailyFrequency(schedule) === 1) {
     const [instruction, phrase] = qualifiers.entries().next().value!;
     const position = temporalInstructionPosition(instruction);
     const range = position && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(position);
-    if (range && clockHourInRange(Number(schedule.timeOfDay[0].split(":")[0]), range)) {
+    // An event without a daypart range needs an explicit matching timing anchor.
+    if (range ? clockHourInRange(Number(schedule.timeOfDay[0].split(":")[0]), range)
+      : position && schedule.when?.length === 1 && schedule.when[0] === position) {
       events.push(phrase + " " + clock);
       return;
     }
