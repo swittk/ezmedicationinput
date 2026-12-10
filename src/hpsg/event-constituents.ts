@@ -105,7 +105,7 @@ export interface HpsgEventSelection {
   start: number;
   end: number;
   source: TextRange;
-  /** The selected Activity begins an instruction, before any following head. */
+  /** The selected Activity or Event time begins an instruction, before its head. */
   initialActivity?: true;
   /** Authored text of this actual Event daughter, independent of diagnostic evidence. */
   sourceText: string;
@@ -908,7 +908,8 @@ function selection(context: HpsgClauseContext, start: number, end: number,
       ...daughter, nominal: { ...daughter.nominal, action }
     };
   }
-  const initialActivity = selected.length === 1 && selected[0].nominal.kind === "activity" &&
+  const initialActivity = selected.length === 1 &&
+    (selected[0].nominal.kind === "activity" || selected[0].nominal.event) &&
     (selected[0].relation === "before" || selected[0].relation === "after") &&
     (!start || /^[;.!?]$/u.test(context.tokens[start - 1].original)) &&
     end < context.limit && normalizeTokenLower(context.tokens[end]) === ",";

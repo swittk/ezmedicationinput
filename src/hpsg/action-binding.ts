@@ -2135,7 +2135,7 @@ export function eventHeadDaughters(
   const local = event && !event.owner && !event.inheritedAdministration &&
       !adjunct.head.dose && !adjunct.head.method
     ? adjacentSiteHead(actions, head, adjunct, headSign, adjunctSign, event, headSide, !!delimited) : undefined;
-  // An initial Activity followed by its own delimiter may modify a
+  // An initial Activity or Event time with its own delimiter may modify a
   // complete advice head. A cleansing procedure selects it via its Site.
   const args = event?.timing?.arguments ?? event?.arguments;
   const advice = marked && event.initialActivity && actions.length === 1 &&
@@ -2144,7 +2144,8 @@ export function eventHeadDaughters(
     actions[0].span.end === headSign.tokens[headSign.tokens.length - 1]?.sourceEnd &&
     !head.head.dose && !head.head.method && !head.head.schedule && !event.inheritedAdministration &&
     event.daughters.length === 1 && !event.daughters[0].quantity && !event.daughters[0].nominal.action &&
-    args?.length === 1 && args[0].role === AdviceArgumentRole.Activity &&
+    args?.length === 1 && (args[0].role === AdviceArgumentRole.Activity ||
+      args[0].role === AdviceArgumentRole.Time && event.daughters[0].nominal.event && !args[0].quantity) &&
     (args[0].relation === AdviceRelation.Before || args[0].relation === AdviceRelation.After);
   const localActivity = advice ? actions[0] : local && local.predicate.semanticClass === "cleanse" &&
     args?.length && args.every(arg => arg.role === AdviceArgumentRole.Activity &&

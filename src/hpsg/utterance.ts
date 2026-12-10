@@ -690,7 +690,10 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
       anchors[0].sourceRange.start === right.tokens[0].sourceStart &&
       anchors[0].sourceRange.end === right.tokens[right.tokens.length - 1].sourceEnd &&
       right.synsem.head.schedule?.when?.some(event => event === anchors[0].event) ||
-    Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right) ||
+    // A fronted temporal dependent awaits its own head. The preceding
+    // independent delimiter cannot close it as a backward schedule.
+    Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right) &&
+      !right.synsem.cont.eventSelections!.some(event => event.initialActivity) ||
     connective.kind === "coordination" &&
       (cap || right.synsem.head.schedule!.duration !== undefined ||
         cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length)));
