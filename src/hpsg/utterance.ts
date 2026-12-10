@@ -8,7 +8,7 @@ import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
-import { bilateralBodySiteTargets, bodySiteSelectionIncludes, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
+import { bilateralBodySiteTargets, bodySiteSelectionIncludes, disjointBodySiteSelections, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { normalizeBodySiteKey } from "../maps";
 import { memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
@@ -985,7 +985,7 @@ function makeMother(
     value = closeOrderedAdministrationPoints(value, context);
     value = closeIncompatibleEventTargets(value);
     value = closeUnresolvedClockTargets(value);
-    value = closeIncompatibleQuantifiedTargets(value);
+    value = closeIncompatibleNominalTargets(value);
     if (consumedCount === context.limit) value = closeRelativePointDaughters(value);
   }
   const selected = temporalChoiceSynsem(value, left, right, context) ??
@@ -3188,8 +3188,6 @@ function closeUnresolvedClockTargets(value: HpsgUtterance): HpsgUtterance {
   return members ? { ...value, members } : value;
 }
 
-/** Exact individual Amounts are distinct; an equal Amount needs an actual
- * selected Clock conflict. Headless Amount/Clock daughters retain that proof. */
 /** Compare only complete scalar daughters using the declared unit authority.
  * Authored values and units remain on their original Amount/target carriers. */
 function sameScalarTargetDose(
@@ -3202,11 +3200,65 @@ function sameScalarTargetDose(
   return value === null ? undefined : sameConvertedQuantityValue(value, dose.value, target, dose);
 }
 
-function incompatibleQuantifiedTarget(target: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
+/** A withholding nominal names a recipient. The dose may be a lexical
+ * Amount, an Object/Theme quantity, or one of the selected coordinated
+ * slots in that nominal. The latter have a common source Action but need
+ * not repeat every quantity in the Action's independent Amount valence. */
+function completeNominalTarget(
+  selected: SelectedCalendarTarget, target: SelectedCalendarTarget, frames: readonly AdviceFrame[]
+): boolean {
+  if (selected.members || selected.quantifier || selected.hasUnconsumedSource ||
+      selected.durationBounded || selected.allocationUnresolved || selected.condition ||
+      selected.excludedDates?.length || selected.excludedWeekdays?.length ||
+      selected.offset !== undefined || selected.offsetMin !== undefined || selected.offsetMax !== undefined ||
+      selected.when?.length && !singleClockTargetDomain(selected) || !selected.sourceActionRanges?.length) return false;
+  const dose = selected.dose;
+  if (dose?.range || dose?.comparator || dose?.defaulted) return false;
+  if (selected.site) {
+    if (target.members || !selected.site.coding?.code || selected.timeOfDay?.length ||
+        selected.clockRanges?.length || selected.when?.length) return false;
+  } else if (dose?.value === undefined || !dose.unit) return false;
+  return selected.sourceActionRanges.every(range => frames.some(frame =>
+    frame.span.start === range.start && frame.span.end === range.end && frame.args.some(argument => {
+      const nominal = argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme;
+      if (selected.site) return nominal || argument.role === AdviceArgumentRole.Site;
+      if (nominal && target.members && target.clockRanges?.length &&
+          selected.sourceActionRanges === target.sourceActionRanges) return true;
+      return Boolean(argument.quantity && (argument.role === AdviceArgumentRole.Amount ||
+        nominal && (argument.conceptId === "medication-dose" || argument.conceptId === "product")) &&
+        argument.quantity.value === dose!.value && argument.quantity.unit === dose!.unit &&
+        !argument.quantity.range && !argument.quantity.comparator);
+    })));
+}
+
+/** A shared nominal retains a summary of its individual daypart qualifiers.
+ * Only the paired selectors can test a recipient, never their cross product. */
+function completeTargetDayparts(target: SelectedCalendarTarget): boolean {
+  if (!target.members || !target.clockRanges?.length && !target.when?.length) return true;
+  const ranges: { startHour: number; endHour: number }[] = [];
+  const events: EventTiming[] = [];
+  for (const member of target.members) {
+    if (member.sourceActionRanges !== target.sourceActionRanges || !singleClockTargetDomain(member)) return false;
+    ranges.push(...member.clockRanges!);
+    if (member.when) events.push(...member.when);
+  }
+  return equalStructuredValues(ranges, target.clockRanges) && equalStructuredValues(events, target.when ?? []);
+}
+
+function incompatibleNominalTarget(target: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
   const { dose, schedule } = member.synsem.head, source = memberSigns.get(member)!;
-  if (!dose || dose.attachmentClass === "procedure" || dose.defaulted || dose.range || dose.comparator ||
+  if (!dose || dose.attachmentClass === "procedure" || dose.defaulted || dose.range ||
       dose.clinicalQuantity || dose.divisionCount !== undefined || member.choice || member.daughters?.length ||
-      member.allowance || !closed(source) || !doseSource(source) || !target.dose) return false;
+      member.allowance || !closed(source) || !doseSource(source)) return false;
+  if (target.site) {
+    const site = member.synsem.valence.site;
+    return Boolean(site && !site.coordination && hasSiteCode(site) && !dose.comparator &&
+      (dose.allocation === "per-target" || doseUnitUsesTargetScope(dose.unit, dose.allocation)) &&
+      disjointBodySiteSelections(target.site, site));
+  }
+  if (!target.dose || dose.comparator) return false;
+  // Unknown comparison is not a contradiction. A future strength could
+  // reconcile mass and volume, and an approximation supplies no tolerance.
   const sameDose = sameScalarTargetDose(target.dose, dose);
   if (sameDose === undefined) return false;
   if (!sameDose) return true;
@@ -3223,33 +3275,23 @@ function incompatibleQuantifiedTarget(target: SelectedCalendarTarget, member: Hp
       schedule.sourceRanges?.some(range => range.start === daughter.sourceRange.start && range.end === daughter.sourceRange.end)));
 }
 
-/** A complete domain can close an inapplicable quantitative reference without
+/** A complete domain can close an inapplicable nominal reference without
  * allocating a share, discarding its warning, or changing an already bound guard. */
-function closeIncompatibleQuantifiedTargets(value: HpsgUtterance): HpsgUtterance {
+function closeIncompatibleNominalTargets(value: HpsgUtterance): HpsgUtterance {
   if (value.pending) return value;
   let members: HpsgUtteranceMember[] | undefined;
   for (const scope of value.adjuncts ?? []) {
     const clinical = pendingConditionalTarget(scope.synsem), target = clinical?.conditionTarget;
     if (!clinical || !target || scope.alternativeGroup || scope.boundaryPending ||
-        target.site || target.quantifier || target.hasUnconsumedSource || target.durationBounded ||
+        target.quantifier || target.hasUnconsumedSource || target.durationBounded ||
         target.allocationUnresolved || target.condition || target.excludedDates?.length ||
         target.excludedWeekdays?.length || target.offset !== undefined ||
         target.offsetMin !== undefined || target.offsetMax !== undefined ||
-        target.members && (target.dose || target.timeOfDay?.length || target.clockRanges?.length || target.when?.length))
+        target.members && (target.dose || target.site || target.timeOfDay?.length || !completeTargetDayparts(target)))
       continue;
     const targets = target.members ?? [target];
-    if (!targets.length || !targets.every(selected => selected.dose?.value !== undefined && selected.dose.unit &&
-        !selected.dose.range && !selected.dose.comparator && !selected.dose.defaulted &&
-        !selected.members && !selected.site && !selected.quantifier && !selected.hasUnconsumedSource &&
-        !selected.durationBounded && !selected.allocationUnresolved && !selected.condition &&
-        !selected.excludedDates?.length && !selected.excludedWeekdays?.length &&
-        selected.offset === undefined && selected.offsetMin === undefined && selected.offsetMax === undefined &&
-        (!selected.when?.length || singleClockTargetDomain(selected)) &&
-        selected.sourceActionRanges?.length && selected.sourceActionRanges.every(range =>
-          clinical.withholding!.frames.some(frame => frame.span.start === range.start && frame.span.end === range.end &&
-            frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity &&
-              argument.quantity.value === selected.dose!.value && argument.quantity.unit === selected.dose!.unit &&
-              !argument.quantity.range && !argument.quantity.comparator))))) continue;
+    if (!targets.length || !targets.every(selected =>
+        completeNominalTarget(selected, target, clinical.withholding!.frames))) continue;
     let complete = true;
     for (const selected of targets) {
       let bound = false;
@@ -3263,7 +3305,7 @@ function closeIncompatibleQuantifiedTargets(value: HpsgUtterance): HpsgUtterance
       }
       if (!complete) break;
       if (!bound) for (let index = scope.from; index <= scope.to; index++)
-        if (!incompatibleQuantifiedTarget(selected, value.members[index])) { complete = false; break; }
+        if (!incompatibleNominalTarget(selected, value.members[index])) { complete = false; break; }
       if (!complete) break;
     }
     if (!complete) continue;

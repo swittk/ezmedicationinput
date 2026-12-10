@@ -208,6 +208,16 @@ export function bodySiteSelectionIncludes(target: CanonicalSiteExpr, member: Can
     (member.administrationTargetCount === undefined || member.administrationTargetCount === 1);
 }
 
+/** Only opposite sides of one registered administration region prove
+ * disjoint recipients. Refined selectors (including ear and ear canal)
+ * use the same identity as containment. Counts cannot prove exclusion. */
+export function disjointBodySiteSelections(target: CanonicalSiteExpr, member: CanonicalSiteExpr): boolean {
+  const left = bodySiteSelectionIdentity(target), right = bodySiteSelectionIdentity(member);
+  if (!left || !right || bodySiteSelectionBase(left.siteCode) !== bodySiteSelectionBase(right.siteCode)) return false;
+  return left.lateralityCode === SNOMED_CT_LEFT_QUALIFIER_CODE && right.lateralityCode === SNOMED_CT_RIGHT_QUALIFIER_CODE ||
+    right.lateralityCode === SNOMED_CT_LEFT_QUALIFIER_CODE && left.lateralityCode === SNOMED_CT_RIGHT_QUALIFIER_CODE;
+}
+
 const UNILATERAL_SITE_CODES = new Map<string, string>();
 for (const code of Object.keys(BODY_SITE_REFINEMENTS)) {
   const definition = BODY_SITE_REFINEMENTS[code];

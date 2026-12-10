@@ -318,7 +318,11 @@ function applyClinicalAdjunct(
   // Projection preserves that decision even when its administration is elliptical.
   if (adjunct.conditionTarget) {
     clinical.conditionTarget = adjunct.conditionTarget;
-    if (adjunct.conditionTarget.allocationUnresolved) {
+    // A complete domain can rule out every recipient while retaining the
+    // unresolved reference and its condition. That still needs a warning.
+    // An active withholding antecedent may instead scope a separate fallback.
+    if (adjunct.conditionTarget.allocationUnresolved ||
+        adjunct.conditionTarget.condition && !adjunct.withholding) {
       const warning = "Unresolved medication-condition target: confirm which administration the instruction refers to.";
       if (state.warnings.indexOf(warning) === -1) state.warnings.push(warning);
     }
