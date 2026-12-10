@@ -379,35 +379,68 @@ export function extendLocalDuration(
 export function selectedActionOccurrences(actions: readonly AdviceFrame[]): SelectedActionOccurrenceIndex {
   let index = selectedActionIndexes.get(actions);
   if (index) return index;
-  const exact = new Map<AdviceFrame, number[]>(), predecessors = new Map<AdviceFrame, number[]>();
-  const origins = new Map<AdviceFrame, AdviceFrame[]>();
-  const add = (map: Map<AdviceFrame, number[]>, frame: AdviceFrame, position: number) => {
-    const positions = map.get(frame);
-    if (positions) positions.push(position); else map.set(frame, [position]);
+
+  // The published contract only distinguishes a unique position, repeated
+  // references to one current frame, and ambiguous current frames.
+  // Never allocate a position array for any of those outcomes.
+  type Slot = number | AdviceFrame | null;
+  let exact: Map<AdviceFrame, Slot> | undefined;
+  let predecessors: Map<AdviceFrame, Slot> | undefined;
+  let origins: Map<AdviceFrame, AdviceFrame[]> | undefined;
+  const add = (map: Map<AdviceFrame, Slot>, key: AdviceFrame, at: number, current: AdviceFrame) => {
+    const prior = map.get(key);
+    if (prior === undefined) map.set(key, at);
+    else if (prior !== null) map.set(key, (typeof prior === "number" ? actions[prior] : prior) === current ? current : null);
   };
-  for (let position = 0; position < actions.length; position++) {
-    const frame = actions[position], origin = selectedActionOrigin(frame);
-    add(exact, frame, position);
-    const fiber = origins.get(origin);
-    if (fiber) fiber.push(frame); else origins.set(origin, [frame]);
-    for (let previous = bindings.get(frame)?.predecessor; previous;
-        previous = bindings.get(previous)?.predecessor) add(predecessors, previous, position);
-  }
-  const positions = (frame: AdviceFrame) => exact.get(frame) ?? predecessors.get(frame);
+  const slot = (frame: AdviceFrame): Slot | undefined => {
+    if (actions.length === 1) {
+      const action = actions[0];
+      for (let parent: AdviceFrame | undefined = action; parent; parent = bindings.get(parent)?.predecessor)
+        if (parent === frame) return 0;
+      return undefined;
+    }
+    if (!exact) {
+      exact = new Map();
+      for (let i = 0; i < actions.length; i++) add(exact, actions[i], i, actions[i]);
+    }
+    const own = exact.get(frame);
+    if (own !== undefined) return own;
+    if (!predecessors) {
+      predecessors = new Map();
+      for (let i = 0; i < actions.length; i++) {
+        const action = actions[i];
+        for (let parent = bindings.get(action)?.predecessor; parent; parent = bindings.get(parent)?.predecessor)
+          add(predecessors, parent, i, action);
+      }
+    }
+    return predecessors.get(frame);
+  };
   index = {
-    origins,
-    get(frame) { const values = positions(frame); return values?.length === 1 ? values[0] : undefined; },
-    has(frame) { return this.get(frame) !== undefined; },
+    get origins() {
+      if (!origins) {
+        origins = new Map();
+        for (let i = 0; i < actions.length; i++) {
+          const frame = actions[i], origin = selectedActionOrigin(frame);
+          const bucket = origins.get(origin);
+          if (bucket) bucket.push(frame); else origins.set(origin, [frame]);
+        }
+      }
+      return origins;
+    },
+    get(frame) {
+      const value = slot(frame);
+      return typeof value === "number" ? value : undefined;
+    },
+    has(frame) { return typeof slot(frame) === "number"; },
     current(frame) {
-      const values = positions(frame);
-      if (!values?.length) return undefined;
-      const current = actions[values[0]];
-      return values.every(position => actions[position] === current) ? current : undefined;
+      const value = slot(frame);
+      return typeof value === "number" ? actions[value] : value ?? undefined;
     }
   };
   selectedActionIndexes.set(actions, index);
   return index;
 }
+
 
 /** Read the one existing weekday Time owned by this selected occurrence.
  * Constraint owners resolve through the caller's immutable occurrence index;
