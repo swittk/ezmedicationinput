@@ -5630,7 +5630,12 @@ function governedNominalOwnsHead(
         !actionAtDirectiveBoundary(parts, headStart) &&
         relationHasSemanticClass(relation, "accompaniment") &&
         (nominal.role === AdviceArgumentRole.Substance ||
-         nominal.role === AdviceArgumentRole.Material)) return true;
+         nominal.role === AdviceArgumentRole.Material)) {
+      // The measurement must belong to the preceding nominal prefix, not
+      // to a following independent administration contained by this probe.
+      const quantity = parseQuantityArgument(parts, start, headStart, input, 0, options);
+      if (quantity?.quantity && quantity.span) return true;
+    }
     if (!definition.argumentParser || definition.argumentParser === "default") {
       // A direct Object followed by its accompaniment keeps the complete
       // governed nominal. The bare internal head must have a nominal tail;
