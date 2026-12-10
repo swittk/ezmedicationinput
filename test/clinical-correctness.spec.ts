@@ -2686,15 +2686,49 @@ describe("universal weekday exclusion remains a structured contradiction", () =>
 
 
 describe("disjunctive administration methods are alternatives, not overwritten choices", () => {
+  function expectNativeMethodAlternatives(
+    source: string, plan: ReturnType<typeof createBoundaryPlan>, parsed: ReturnType<typeof parseSig>
+  ) {
+    // The source view carries the selected chart mother; it does not propose
+    // an independent boundary relation or select a branch for execution.
+    const utterance = plan.selectedHpsgSign?.synsem.cont.utterance;
+    expect(utterance?.kind).toBe("alternative");
+    expect(utterance?.links).toHaveLength(1);
+    expect(utterance?.links[0]).toMatchObject({ kind: "alternative", from: 0, to: 1 });
+    const link = utterance!.links[0];
+    expect(source.slice(link.sourceRange.start, link.sourceRange.end).toLowerCase()).toBe("or");
+    expect(utterance?.members.map(member => ({
+      phase: member.phase, method: member.synsem.head.method?.verb,
+      dose: member.synsem.head.dose?.value, unit: member.synsem.head.dose?.unit
+    }))).toEqual([
+      { phase: 0, method: "inhale", dose: 2, unit: "puff" },
+      { phase: 0, method: "nebulize", dose: 2.5, unit: "mg" }
+    ]);
+    for (const member of utterance!.members) {
+      const binding = member.synsem.head.dose?.actionBinding;
+      expect(binding).toBeDefined();
+      expect(member.synsem.valence.instructionActions).toContain(binding!.frame);
+      expect(binding!.frame.args).toContain(binding!.argument);
+    }
+    const choices = expectSelectedAlternativePair(parsed.items.map(item => item.fhir));
+    expect(utterance?.members.map(member => member.choice)).toEqual(choices.map(choice => ({
+      groupId: choice.groupId, branchId: choice.branchId
+    })));
+    const strictR5 = toFhirR5Dosages(parsed.fhirNext);
+    expect(strictR5.map(getDosageAlternativeChoice)).toEqual(choices);
+    expect(strictR5.map(dosage => dosage.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([2, 2.5]);
+    const reopened = toDosageDetails(strictR5);
+    expect(reopened.step).toHaveLength(1);
+    expect(reopened.step[0].component.map(getDosageAlternativeChoice)).toEqual(choices);
+  }
+
   it.each([
     "Inhale 2 puffs or nebulize 2.5 mg",
     "Inhale two puffs or nebulize 2.5 mg"
   ])("preserves both independent dosed administration methods: %s", source => {
     const plan = createBoundaryPlan(source);
-    expect(plan.relations).toContainEqual(expect.objectContaining({
-      kind: "alternative", connectorKind: "disjunction"
-    }));
     const parsed = parseSig(source);
+    expectNativeMethodAlternatives(source, plan, parsed);
     expect(parsed.items).toHaveLength(2);
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value))
       .toEqual([2, 2.5]);
@@ -2706,9 +2740,7 @@ describe("disjunctive administration methods are alternatives, not overwritten c
     const source = "Either inhale two puffs OR nebulize 2.5 mg, not both";
     const parsed = parseSig(source);
     const plan = createBoundaryPlan(source);
-    expect(plan.relations).toContainEqual(expect.objectContaining({
-      kind: "alternative", connectorKind: "disjunction"
-    }));
+    expectNativeMethodAlternatives(source, plan, parsed);
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value))
       .toEqual([2, 2.5]);
     expect(parsed.items[0]?.fhir.method?.text?.toLowerCase()).toContain("inhale");
