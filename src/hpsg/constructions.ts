@@ -1230,10 +1230,10 @@ type InstructionConditionSelection = Omit<HpsgInstructionPredicateSelection, "co
 function withInstructionConditionAspect(
   leaf: InstructionConditionLeaf, aspect: NonNullable<InstructionConditionLeaf["aspect"]>
 ): InstructionConditionLeaf {
-  // Separate standard-coded aspects, not equivalent codes for the whole finding.
-  const coding = aspect === "persists"
-    ? {system:"http://snomed.info/sct", code:"130965009", display:"Persistence (finding)"}
-    : {system:"http://snomed.info/sct", code:"230993007", display:"Worsening (qualifier value)"};
+  // Symptom continuation is an aspect of this finding. A separate finding
+  // about the patient's persistence does not qualify the symptom.
+  if (aspect !== "worsens") return { ...leaf, aspect };
+  const coding = {system:"http://snomed.info/sct", code:"230993007", display:"Worsening (qualifier value)"};
   return {...leaf, aspect, components:[...(leaf.components ?? []),
     {role:"qualifier", text: coding.display, coding}]};
 }
