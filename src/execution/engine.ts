@@ -3478,6 +3478,17 @@ function firstExplicitOpening(
   return start;
 }
 
+/** A dated member can supply its own opening only if it does not depend
+ * on a predecessor or a distinct calendar qualification. Keep a negative
+ * offset in the floor; the event reader owns any positive delay. */
+function independentAppointmentOpening(member: CanonicalAdministration, zone: string): Date | null {
+  const events = member.schedule?.explicitEvents;
+  if (!events?.length || member.calendarPredicate || member.phaseStart ||
+      member.phaseOrigin || member.phasePredecessors?.length || member.onsetReference) return null;
+  const displacement = (getAdministrationOffsetMinutes(member) ?? 0) * 60000;
+  return firstExplicitOpening(events, zone, Math.min(0, displacement), false);
+}
+
 /** A dated replacement owns its calendar opening and selected clock/weekday.
  * Resolve these with the ordinary scheduling owner in the requested zone;
  * a clinical guard governs actual use after this structural opening. */
@@ -3846,16 +3857,7 @@ function treatmentStepWindow(
         administrations.some(member => member.endExclusive && !member.completionEnd)) {
       let opening: Date | null = null;
       for (const successor of nextStage.administrations) {
-        const events = successor.schedule?.explicitEvents;
-        if (!events?.length || successor.calendarPredicate || successor.phaseStart ||
-            successor.phaseOrigin || successor.phasePredecessors?.length || successor.onsetReference) {
-          opening = null;
-          break;
-        }
-        // The execution wrapper applies delays to the nominal origin. An
-        // advance must already admit the earlier actual event at the floor.
-        const displacement = (getAdministrationOffsetMinutes(successor) ?? 0) * 60000;
-        const first = firstExplicitOpening(events, timeZone, Math.min(0, displacement), false);
+        const first = independentAppointmentOpening(successor, timeZone);
         if (!first) { opening = null; break; }
         opening = earlierDate(opening, first);
       }
@@ -4029,7 +4031,7 @@ function* treatmentStepWindows(
   stopBeforeStage = course.stages.length,
   resume?: { index: number; previousEnd: Date },
   detail?: DetailedExecution,
-  capturePreludeCompletions = false
+  capturePreludeCompletions = false, includeIndependentAppointments = false
 ): Generator<PlannedTreatmentStep, void, AcceptedStageCompletion | undefined> {
   const initial: AcceptedStageCompletion | undefined = resume ? { end: resume.previousEnd }
     : (options as PhaseCountOptions | undefined)?.initialStageCompletion;
@@ -4067,6 +4069,31 @@ function* treatmentStepWindows(
         if (repetition + 1 < repetitions)
           throw new MedicationQuantityCalculationError("step-repeat-unresolved",
             "The repeated treatment step has no resolved completion or duration. Retain the step and supply its boundary before execution.");
+        // A clip cannot open the next stage. For due enumeration only, a
+        // member with its own precise appointment can still be resolved
+        // beyond all earlier fences. It cannot start a sibling or later phase.
+        const next = course.stages[nextStageIndex];
+        if (includeIndependentAppointments && nextStageIndex < stopBeforeStage && next &&
+            !next.start && !next.end && !next.countUnresolved && (next.count ?? 1) === 1 &&
+            next.administrations.length > 1 && !window.completionPending && !window.dependencies?.pending &&
+            window.administrations.some(member => member.endExclusive && !member.completionEnd)) {
+          let fence: Date | undefined;
+          for (const prior of window.administrations) {
+            if (!prior.endExclusive) return;
+            if (!fence || prior.endExclusive > fence) fence = prior.endExclusive;
+          }
+          for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
+            const member = next.administrations[sourceIndex];
+            const opening = independentAppointmentOpening(member, timeZone);
+            if (!opening || !fence || opening < fence) continue;
+            const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, opening,
+              timeZone, sourceClock, window.capClock, options, undefined, undefined, deferFiniteCompletion,
+              capContext, undefined, cycleEnd, undefined, detail);
+            dated.sourceIndex = sourceIndex;
+            yield { index: nextStageIndex, stage: next, repetition: 0, nextStageIndex: nextStageIndex + 1,
+              window: { start: opening, administrations: [dated] } };
+          }
+        }
         return;
       }
       previousEnd = window.end;
@@ -4420,7 +4447,8 @@ function scheduleTreatmentRelativeCourse(
   const doses: Occurrence[] = [];
   let sharedCounts: Map<string, SharedCycleCountAllowance> | undefined;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
-  const planner = treatmentStepWindows(course, anchor, timeZone, sourceClock, options, Boolean(collect), capContext, eventCycleEnd, undefined, undefined, !collect && !rollingUsage ? detail : undefined);
+  const planner = treatmentStepWindows(course, anchor, timeZone, sourceClock, options, Boolean(collect),
+    capContext, eventCycleEnd, undefined, undefined, !collect && !rollingUsage ? detail : undefined, false, !collect);
   const consume = (planned = planner.next()): void => {
     while (!planned.done) {
       const { index, stage, window } = planned.value;
