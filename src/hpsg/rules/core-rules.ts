@@ -360,13 +360,21 @@ export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
     const marker = context.tokens[markerIndex];
     const positive = marker && POSITIVE_DIRECTIVE_MARKERS.has(normalizeTokenLower(marker));
     if (!positive && !subject) return [];
-    const targetIndex = positive ? markerIndex + 1 : markerIndex;
+    const next = context.tokens[positive ? markerIndex + 1 : markerIndex];
+    if (!next || context.state.consumed.has(next.index)) return [];
+    const action = selectedActionValenceAt(context, first.sourceStart, next.sourceEnd);
+    const directive = action && intrinsicActionDirective(action.frame);
+    if (!action || action.frame.span.start !== first.sourceStart || !directive) return [];
+    // A subject can select a registered modal that is not a standalone
+    // directive marker. Only its actual affirmative head licenses the extra
+    // prefix token. Keep the same Action for its Method and Amount daughters.
+    const modal = subject && !positive && directive.explicit && action.frame.modality &&
+      action.frame.polarity !== AdvicePolarity.Negate &&
+      context.tokens[markerIndex + 1]?.sourceStart === directive.head.start;
+    const targetIndex = positive || modal ? markerIndex + 1 : markerIndex;
     const available = tokensAvailable(context, start, targetIndex - start);
     const target = context.tokens[targetIndex];
-    if (!available || !target || context.state.consumed.has(target.index)) return [];
-    const action = selectedActionValenceAt(context, first.sourceStart, target.sourceEnd);
-    const directive = action && intrinsicActionDirective(action.frame);
-    if (!action || action.frame.span.start !== first.sourceStart || !directive ||
+    if (!available || !target || context.state.consumed.has(target.index) ||
         directive.head.start !== target.sourceStart || action.definition?.procedural ||
         !action.definition?.administrationMethod?.code ||
         !positive && directive.activityForm === "nonfinite") return [];
