@@ -2181,6 +2181,22 @@ function independentlyTargetedCadence(sign: HpsgSign): boolean {
   }
   return true;
 }
+/** A later measured recipient owns its trailing Event when the immediately
+ * preceding recipient already has a locally authored cadence. Distinct coded
+ * targets and Amount ranges are required: an inherited or shared dose cannot
+ * close the common Event domain. */
+function separateRecipientEvent(prior: HpsgUtteranceMember, current: HpsgUtteranceMember): boolean {
+  const a = prior.synsem, b = current.synsem;
+  const first = a.valence.site, second = b.valence.site;
+  if (!a.head.dose || !b.head.dose || a.head.dose.defaulted || b.head.dose.defaulted ||
+      !first?.coding?.code || !second?.coding?.code || first.coordination || second.coordination ||
+      first.coding.system === second.coding.system && first.coding.code === second.coding.code ||
+      prior.choice || current.choice || prior.phase !== current.phase ||
+      !first.range || !second.range || first.range.end > second.range.start) return false;
+  const from = doseSource(memberSigns.get(prior)!), to = doseSource(memberSigns.get(current)!);
+  return !!from && !!to && from.end <= to.start && first.range.end <= prior.sourceRange.end &&
+    current.sourceRange.start <= second.range.start && recurringAmount(a, from, to.start);
+}
 /** The Amount and its local recurrence are both daughters of this member.
  * A cadence inherited from the preceding member cannot supply this proof. */
 function recurringAmount(synsem: HpsgSynsem, amount: TextRange, end: number): boolean {
@@ -3908,11 +3924,68 @@ function unqualifiedProcedureRecipient(synsem: HpsgSynsem, recipient: AdviceFram
   return true;
 }
 
+/** Each preparatory step must retain its own local recipient. An ordered
+ * list may be divided across the two daughters; the measured mother proves
+ * the crossing edge after unification. */
+function localPreparation(action: AdviceFrame): boolean {
+  if (action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate ||
+      action.modality || action.predicate.semanticClass === "administration" ||
+      selectedActionAttachment(action, undefined, undefined) !== "procedure") return false;
+  for (const argument of action.args) {
+    if (argument.quantity || !argument.span ||
+        argument.role !== AdviceArgumentRole.Site && argument.role !== AdviceArgumentRole.Object) return false;
+  }
+  return action.args.length > 0;
+}
+function selectedPreparationList(
+  local: ProcedureOccurrences, actions: readonly AdviceFrame[], primary: ProcedureOccurrences, owner: AdviceFrame
+): AdviceFrame | undefined {
+  const target = primary.frames.has(owner) ? owner : selectedActionOccurrences(primary.actions).current(owner);
+  if (!target || !actions.length) return undefined;
+  const recipient = primary.actions.indexOf(target);
+  if (recipient < 0 || actions.length + recipient < 2) return undefined;
+  function ordered(index: ProcedureOccurrences, steps: readonly AdviceFrame[], end: number): boolean {
+    for (let i = 0; i < end; i++) if (!localPreparation(steps[i])) return false;
+    const count = Math.min(steps.length - 1, end);
+    if (!count) return true;
+    const positions = new Map<AdviceFrame, number>();
+    for (let i = 0; i < count; i++) positions.set(steps[i], i);
+    if (positions.size !== count) return false;
+    function link(from: AdviceFrame | undefined, to: AdviceFrame | undefined, range: TextRange): void {
+      if (!from || !to) return;
+      const i = positions.get(from);
+      if (i !== undefined && steps[i + 1] === to && from.span.end <= range.start && range.end <= to.span.start)
+        positions.delete(from);
+    }
+    for (const edge of index.then) link(edge.from.action, edge.to.action, edge.sourceRange);
+    for (const edges of index.conjunctions.values())
+      for (const edge of edges) link(edge.left, edge.right, edge.sourceRange);
+    return positions.size === 0;
+  }
+  return ordered(local, actions, actions.length) && ordered(primary, primary.actions, recipient)
+    ? primary.actions[0] : undefined;
+}
+
+/** A listed preparation is not another recipient of a trailing medication
+ * clock or course. Reuse the same action and endpoint proof before either
+ * route for schedule sharing can enlarge the local daughter's extent. */
+function preparationBeforeDose(prior: HpsgUtteranceMember, next: HpsgUtteranceMember): boolean {
+  const a = prior.synsem, b = next.synsem, dose = b.head.dose, binding = dose?.actionBinding;
+  if (!dose || !binding || dose.defaulted || dose.attachmentClass === "procedure" || !b.head.method ||
+      !a.head.method?.procedureHead || a.head.method.doseReference || a.head.dose || a.head.schedule ||
+      !a.valence.site?.actionOwner || prior.choice || next.choice || prior.allowance || next.allowance) return false;
+  const owner = binding.administration ?? binding.frame, actions = a.valence.instructionActions;
+  if (!actions?.length || owner.polarity === AdvicePolarity.Negate ||
+      !selectedActionOwnsMethod(owner, b.head.method) || !selectedActionOwnsMethod(actions[0], a.head.method) ||
+      !unqualifiedProcedureRecipient(a, actions[0]) || !unqualifiedProcedureRecipient(b, owner)) return false;
+  return !!selectedPreparationList(procedureOccurrences(a), actions, procedureOccurrences(b), owner);
+}
+
 /** A numeric recipient keeps its actual Amount; procedure sharing is licensed
  * by selected local valence, not by temporal order or a donor's present fields. */
 function selectedMeasuredProcedure(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  leftIndex: ProcedureOccurrences, rightIndex: ProcedureOccurrences, context: HpsgClauseContext
+  leftIndex: ProcedureOccurrences, rightIndex: ProcedureOccurrences, context: HpsgClauseContext, completeSource: boolean
 ): ProcedureComposition | undefined {
   const fronted = !left.synsem.head.dose && Boolean(right.synsem.head.dose);
   const primary = fronted ? right : left, procedure = fronted ? left : right;
@@ -3922,8 +3995,9 @@ function selectedMeasuredProcedure(
   const sequence = link.kind === "sequence" && !link.implicit;
   const comma = fronted && link.kind === "coordination" && link.implicit && connector?.tokens.length === 1 &&
     connector.tokens[0].kind === LexKind.Separator && connector.tokens[0].original === ",";
+  const independent = fronted && link.kind === "independent" && link.implicit && !link.condition;
   const unheaded = !binding && !a.head.method;
-  if ((!sequence && (link.kind !== "coordination" || link.implicit && !comma || left.phase !== right.phase)) ||
+  if ((!sequence && !independent && (link.kind !== "coordination" || link.implicit && !comma || left.phase !== right.phase)) ||
       left.choice || right.choice || left.allowance || right.allowance || !dose || dose.defaulted ||
       dose.attachmentClass === "procedure" || (!binding || !a.head.method) && !unheaded ||
       !method?.procedureHead || method.doseReference || b.head.dose || !site?.actionOwner) return undefined;
@@ -3942,9 +4016,14 @@ function selectedMeasuredProcedure(
   }
   const localActions: AdviceFrame[] = [];
   for (const frame of localIndex.actions) if (frame === action || !primaryIndex.frames.has(frame)) localActions.push(frame);
-  if (localActions.length > 1 && (memberSigns.get(procedure)?.construction?.kind !== "procedure-sequence" ||
-      localActions[0] !== action)) return undefined;
-  if (!selectedProcedureChain(localIndex, localActions, action)) return undefined;
+  const preparationList = completeSource && fronted && (comma || sequence || independent) && owner && localActions[0] === action
+    ? selectedPreparationList(localIndex, localActions, primaryIndex, owner) : undefined;
+  if (!preparationList) {
+    if (independent) return undefined;
+    if (localActions.length > 1 && (memberSigns.get(procedure)?.construction?.kind !== "procedure-sequence" ||
+        localActions[0] !== action)) return undefined;
+    if (!selectedProcedureChain(localIndex, localActions, action)) return undefined;
+  }
   const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!closed(first) || !closed(second)) return undefined;
   const localCourse = !fronted && sequence && (b.head.schedule || b.valence.temporal)
@@ -3958,18 +4037,20 @@ function selectedMeasuredProcedure(
   return { first: fronted ? scoped : left, second: fronted ? right : scoped, markLeft: fronted || undefined,
     alternatives: [{ recipient: primary, amount: { value: dose, exact: true }, arguments: required,
       course: localCourse ? { value: b.head.schedule!, recipient: a.head.schedule } : undefined,
-      endpoint: sequence || comma ? { from: fronted ? sequenceEndpoint : undefined,
-        to: fronted ? primaryProcedures[0] : sequenceEndpoint, sourceRange: link.sourceRange,
-        contained: true, implicit: comma } : undefined }] };
+      endpoint: sequence || comma || independent ? { from: fronted ? sequenceEndpoint : undefined,
+        to: fronted ? preparationList ?? primaryProcedures[0] : sequenceEndpoint, sourceRange: link.sourceRange,
+        contained: true, implicit: comma || independent } : undefined }] };
 }
 /** One native daughter operation owns boundary, acceptance, materialization
  * and publication. Different local scope readings remain distinct; equivalent
  * treatment/application proofs no longer repeat that operation. */
 function composeProcedureMembers(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  context: HpsgClauseContext, indexes: Map<HpsgSynsem, ProcedureOccurrences>
+  context: HpsgClauseContext, indexes: Map<HpsgSynsem, ProcedureOccurrences>, completeSource: boolean
 ): HpsgUtteranceMember | undefined {
-  if (link.kind !== "sequence" && link.kind !== "coordination" ||
+  const independent = completeSource && link.kind === "independent" && link.implicit && !link.condition && right.synsem.head.dose &&
+    left.synsem.valence.site?.actionOwner && left.synsem.head.method?.procedureHead;
+  if (!independent && link.kind !== "sequence" && link.kind !== "coordination" ||
       !equalStructuredValues(left.choice, right.choice)) return undefined;
   const a = left.synsem, b = right.synsem;
   // Necessary valence projections avoid indexing ordinary medication pairs.
@@ -3983,12 +4064,12 @@ function composeProcedureMembers(
   let leftIndex = indexes.get(a), rightIndex = indexes.get(b);
   if (!leftIndex) { leftIndex = procedureOccurrences(a); indexes.set(a, leftIndex); }
   if (!rightIndex) { rightIndex = procedureOccurrences(b); indexes.set(b, rightIndex); }
-  const native = selectedProcedureRecipient(left, right, link, leftIndex, rightIndex);
+  const native = independent ? undefined : selectedProcedureRecipient(left, right, link, leftIndex, rightIndex);
   // The second reading changes local argument scope, rather than retrying
   // another label for the same unification. Its valence branches are disjoint.
   for (let scope = 0; scope < 2; scope++) {
     const composition = scope === 0 ? native : a.head.dose || b.head.dose
-      ? selectedMeasuredProcedure(left, right, link, leftIndex, rightIndex, context)
+      ? selectedMeasuredProcedure(left, right, link, leftIndex, rightIndex, context, completeSource)
       : selectedUndosedProcedure(left, right, link, leftIndex, rightIndex);
     if (!composition) continue;
     const selectedFirst = memberSigns.get(composition.first)!, selectedSecond = memberSigns.get(composition.second)!;
@@ -4712,7 +4793,7 @@ function composeUtteranceDaughters(
       if (selected !== current) { current = selected; refined = true; }
     }
     const fused = members.length && link
-      ? composeProcedureMembers(members[members.length - 1], current, link, context, procedureIndexes) ??
+      ? composeProcedureMembers(members[members.length - 1], current, link, context, procedureIndexes, completeSource) ??
         (completeSource ? fuseSupplementalHydrationAdvice(members[members.length - 1], current, link, context) : undefined) ??
         (completeSource ? fuseMedicationReferenceAdvice(members[members.length - 1], current, link, context) : undefined) ??
         fuseSupportMembers(members[members.length - 1], current, link, context) ??
@@ -6403,6 +6484,8 @@ function join(
     const courseProof = { rule: "hpsg.cx.coordination.trailing-shared-course-duration", tokenIndices };
     for (let index = 0; index < leftMembers.length; index++) {
       if (leftMembers[index].phase !== predecessor.phase) continue;
+      if (index === leftMembers.length - 1 && !donorIndex && connective.kind === "coordination" &&
+          connective.implicit && donor.synsem.head.schedule && preparationBeforeDose(leftMembers[index], donor)) continue;
       leftMembers[index] = shareSchedule(leftMembers[index], donor, COURSE, context, courseProof);
     }
     // The selected calendar predicate already closes the preceding day domain;
@@ -6979,8 +7062,10 @@ function extend(
     isRepeatedAdministrationAction(frameActionDefinition(repeat, context.options));
   const localProgram = headSide === "left" && calendarProgramContinuation(adjacent, adjunct);
   const continuation = headSide === "left" && anatomical ? linkedCalendarScope(value, adjunct) : undefined;
+  const distinctEvent = event?.timing && edge > 0 && !anatomical && !targets &&
+    separateRecipientEvent(value.members[edge - 1], value.members[edge]);
   const distribute = !!continuation || patternHead || patternRoute || Boolean(mealRelation) || course ||
-    !localEvent && !localProgram && sharedAdjunct(adjunct, value, phase);
+    !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase);
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
   const deferredSchedule = headSide === "left" && distribute && scheduleAdjunct(adjunct) &&
@@ -7087,6 +7172,9 @@ function extend(
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
     if (index !== edge && accompanimentAmount && accompanimentAmount.end <= event!.source.start &&
         selectedDoseAccompaniment(members[index].synsem, accompanimentAmount)) return undefined;
+    if (index + 1 === edge && headSide === "left" && boundSchedule && members[edge].synsem.head.dose &&
+        value.links.some(link => link.from === index && link.to === edge && link.kind === "coordination" && link.implicit) &&
+        preparationBeforeDose(members[index], members[edge])) continue;
     if (index !== edge && boundOwnersSelected) {
       const actions = members[index].synsem.valence.instructionActions;
       let ownsBounds = true;
