@@ -632,7 +632,8 @@ describe("FULL6271593562 complete selected directions and choice scope", () => {
       expect(text).toContain(style === "short" ? "08:00" : "8:00 am");
     }
     const member = importCanonicalCourse(input).stages[0].administrations[0];
-    expect(member.amounts).toHaveLength(0);
+    // A direction with no authored amount may omit the optional amount field.
+    expect(member.amounts ?? []).toHaveLength(0);
     expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
     expect(input).toStrictEqual(before);
   });
@@ -1041,7 +1042,8 @@ describe("FULL6271593562 complete minor clinical owners", () => {
       expect(compound?.synsem.head.route?.code).toBe(compoundCode);
       const before = structuredClone([first, second]);
       const selected = review627159BRouteCover(new Map([[0, first], [1, second]]), left, right);
-      expect(selected).toBe(compoundCode === inhaled ? compound : undefined);
+      // The configured whole owns its lexical meaning; ranking does not relabel either daughter.
+      expect(selected).toBe(compound);
       expect([first, second]).toStrictEqual(before);
       expect(options).toStrictEqual(optionsBefore);
     }

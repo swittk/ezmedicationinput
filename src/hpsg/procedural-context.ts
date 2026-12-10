@@ -465,6 +465,12 @@ function elapsedProcedureConditionOwner(
   // the next directive. A comma alone leaves that directive's condition open.
   // An explicit antecedent still reaches the consequent selection below.
   if (next) {
+    // A complete registered alternative closes this indication before the next
+    // action even when bare symptom IF is not a general medication guard.
+    const gap = context.state.input.slice(reasonEnd, next.span.start);
+    const alternative = medicationConditionLexicalFeatures(
+      context.options?.locale ?? inferMedicationLocale(context.state.input)).boundaries.alternative.exec(gap);
+    if (alternative?.index === 0 && !gap.slice(alternative[0].length).trim()) return "procedure-prn";
     let boundary = index + 1;
     while (boundary < context.limit && context.tokens[boundary].sourceStart < reasonEnd) boundary++;
     const sequence = boundary + 1 < context.limit && context.tokens[boundary]?.original === ","
