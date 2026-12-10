@@ -609,6 +609,14 @@ function* iterateCoordinatedSegmentStates(
   const utterance = boundaryPlan.selectedHpsgSign!.synsem.cont.utterance!;
   const members = utterance.members, sources = sequenceEvidenceOwners(utterance);
   const authored = members.map((member, index) => member.authored === false ? -1 : index).filter(index => index >= 0);
+  // An instruction graph retains the complete utterance for source spans.
+  // Distinct selected Amounts belong to separate authored administrations.
+  // Fused timing daughters still contribute only one member here.
+  const firstMeasured = authored.find(index => members[index].synsem.head.dose);
+  const independentAmounts = firstMeasured !== undefined && authored.some(index => {
+    const dose = members[index].synsem.head.dose;
+    return dose && dose !== members[firstMeasured].synsem.head.dose;
+  });
   const consumed = new Set(boundaryPlan.selectedHpsgSign!.consumedTokenIndices);
   let owner = 0;
   for (const token of whole.tokens) {
@@ -627,6 +635,8 @@ function* iterateCoordinatedSegmentStates(
     if (sources) projectSequenceEvidence(selected[index], state.primaryClause, sources);
     const member = members[index];
     const selectedSite = member.synsem.valence.site, selectedDose = member.synsem.head.dose;
+    if (independentAmounts && selectedDose && state.primaryClause.instructionGraph)
+      state.primaryClause.instructionGraph.sourceProjectionVerified = false;
     // A shared condition can extend one member's source envelope across
     // a sibling. Its complete text cannot be replayed as the first dose alone.
     const following = members[index + 1];
