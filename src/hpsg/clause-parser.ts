@@ -1290,7 +1290,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         if (!sign) continue;
         if (sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker &&
             sign.synsem.cont.instructionRelationMarkers?.length) relation = true;
+        // An open condition requires an adjacent directive on its
+        // right. It cannot extend the Site on its left.
         else if (sign.type !== "event-head-sign" &&
+            !(sign.synsem.cont.eventSyntax?.kind === "phrase" &&
+              sign.synsem.cont.eventSyntax.selection.representation === "condition") &&
             !(sign.type === "instruction-sign" && sign.synsem.valence.patientInstruction)) {
           open = true;
           break;
