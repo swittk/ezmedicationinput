@@ -40,6 +40,31 @@ export function selectedRelativePhaseInterval(synsem: HpsgSynsem): {
   return daughter?.phaseOrigin ? { interval, daughter } : undefined;
 }
 
+/** Only day and week intervals can supply a fixed civil-day index. */
+export function relativeDayOffset(schedule: HpsgScheduleFeature | undefined): number | undefined {
+  const measure = schedule?.relativeAdministrationInterval;
+  if (!schedule || !measure ||
+      measure.unit !== FhirPeriodUnit.Day && measure.unit !== FhirPeriodUnit.Week ||
+      schedule.treatmentStartOffsetDays !== undefined || schedule.phaseStartReference !== undefined) return undefined;
+  return elapsedDurationInUnit(measure.value, measure.unit, FhirPeriodUnit.Day);
+}
+
+/** Discharge one selected interval as a civil day index. Both the adjustment
+ * head and the explicitly recurring successor retain their own Course and
+ * allowance. The interval locates the phase once, never each administration. */
+export function bindCivilDayOnset(source: HpsgSynsem, duration: HpsgDurationComplement): HpsgSynsem | undefined {
+  const schedule = source.head.schedule, temporal = source.valence.temporal;
+  const days = relativeDayOffset(schedule);
+  if (days === undefined || !temporal?.durations) return undefined;
+  const selected = { ...schedule, treatmentStartOffsetDays: days, phaseStartReference: "treatment-day-start" as const };
+  delete selected.administrationOffsetMinutes;
+  delete selected.relativeAdministrationInterval;
+  return { ...source, head: { ...source.head, schedule: selected },
+    valence: { ...source.valence, relativeInterval: undefined, temporal: { ...temporal,
+      durations: temporal.durations.filter(value => value !== duration),
+      independentPhaseOrigin: true, dayOnset: { sourceRange: duration.sourceRange } } } };
+}
+
 /** Bind the already selected temporal daughter to its local or inherited head.
  * Quantities stay on the selected schedule; lexical text and provenance rule
  * names play no part in this construction.

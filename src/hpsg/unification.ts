@@ -13,12 +13,12 @@ import { completeSelectedAdministrationNominal, selectedActionAttachment, select
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
-import { bindAdministrationDuration, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
+import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, elapsedDurationInUnit } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -4301,9 +4301,7 @@ function frontedAdjustmentOriginSynsem(left: HpsgSign, right: HpsgSign): HpsgSyn
       source.head.method || source.head.dose || source.valence.instructionActions?.length ||
       source.valence.instructions?.length || source.valence.prn ||
       interval.relation !== AdviceRelation.After && interval.relation !== AdviceRelation.In ||
-      measure.unit !== FhirPeriodUnit.Day && measure.unit !== FhirPeriodUnit.Week ||
       schedule.count !== undefined || schedule.countMax !== undefined ||
-      schedule.treatmentStartOffsetDays !== undefined || schedule.phaseStartReference !== undefined ||
       interval.sourceRange.start !== left.tokens[0]?.sourceStart ||
       interval.sourceRange.end > right.tokens[0]?.sourceStart) return undefined;
   const marker = source.cont.coordinationMarker, delimiter = marker?.sourceRange;
@@ -4313,17 +4311,10 @@ function frontedAdjustmentOriginSynsem(left: HpsgSign, right: HpsgSign): HpsgSyn
   const duration = temporal?.durations?.find(value => value.kind === "relative-interval" &&
     value.sourceRange.start === interval.sourceRange.start && value.sourceRange.end === interval.sourceRange.end);
   if (!duration) return undefined;
-  const days = elapsedDurationInUnit(measure.value, measure.unit, FhirPeriodUnit.Day);
-  if (days === undefined) return undefined;
-  const selected = { ...schedule, treatmentStartOffsetDays: days, phaseStartReference: "treatment-day-start" as const };
-  delete selected.administrationOffsetMinutes;
-  delete selected.relativeAdministrationInterval;
-  return { ...source, head: { ...source.head, schedule: selected },
-    valence: { ...source.valence, relativeInterval: undefined, temporal: { ...temporal,
-      durations: temporal!.durations!.filter(value => value !== duration),
-      independentPhaseOrigin: true, dayOnset: { sourceRange: interval.sourceRange } } },
-    cont: delimiter ? { ...source.cont, coordinationMarker: undefined,
-      instructionRelationMarkers: removeClosedTemporalDelimiter(source.cont.instructionRelationMarkers, delimiter) } : source.cont };
+  const selected = bindCivilDayOnset(source, duration);
+  if (!selected || !delimiter) return selected;
+  return { ...selected, cont: { ...source.cont, coordinationMarker: undefined,
+    instructionRelationMarkers: removeClosedTemporalDelimiter(source.cont.instructionRelationMarkers, delimiter) } };
 }
 
 function scheduleRefinementSynsems(

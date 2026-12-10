@@ -22,7 +22,7 @@ import { selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, s
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
-import { bindAdministrationDuration, closeRelativeAdministrationPoint, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedRelativePhaseInterval } from "./duration-valence";
+import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -2038,6 +2038,15 @@ function independentlyTargetedCadence(sign: HpsgSign): boolean {
   }
   return true;
 }
+/** The Amount and its local recurrence are both daughters of this member.
+ * A cadence inherited from the preceding member cannot supply this proof. */
+function recurringAmount(synsem: HpsgSynsem, amount: TextRange, end: number): boolean {
+  const temporal = synsem.valence.temporal;
+  if (!temporal?.independentCadence || !temporal.independentFrequency || !temporal.recurrenceRanges) return false;
+  for (const range of temporal.recurrenceRanges)
+    if (amount.end <= range.start && range.end <= end) return true;
+  return false;
+}
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
@@ -2051,6 +2060,15 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
     // Equal target codes still require the ordinary independent-time license.
     if (firstTarget.system === secondTarget.system && firstTarget.code === secondTarget.code) return false;
   }
+  // Do not split an open civil AFTER from the recurring Amount it fronts.
+  // The first administration already has its own cadence. A bound offset
+  // inside its Action, or an elapsed single point, has no such open edge.
+  const open = first.synsem.valence.relativeInterval;
+  if (open?.relation === AdviceRelation.After && from.end <= open.sourceRange.start &&
+      open.sourceRange.end === sourceRange(first).end &&
+      relativeDayOffset(first.synsem.head.schedule) !== undefined &&
+      recurringAmount(first.synsem, from, open.sourceRange.start) &&
+      recurringAmount(second.synsem, to, sourceRange(second).end)) return false;
   // Unmarked Amount succession cannot move a preposed condition across the
   // preceding complete administration. An actual connector selects that
   // guarded clause through the ordinary pending-link construction instead.
@@ -5387,17 +5405,31 @@ function applyJoinRegimenAdjustment(
 function frontedCivilPhaseInterval(
   prior: HpsgUtteranceMember, next: HpsgUtteranceMember,
   connective: NonNullable<HpsgUtterance["pending"]>
-): ReturnType<typeof selectedRelativePhaseInterval> {
-  if (connective.kind === "alternative" || connective.condition || prior.choice || next.choice ||
+): HpsgUtteranceMember | undefined {
+  const schedule = next.synsem.head.schedule;
+  if (!schedule?.relativeAdministrationInterval || connective.kind === "alternative" ||
+      connective.condition || prior.choice || next.choice ||
       !prior.synsem.head.dose || prior.synsem.head.dose.attachmentClass === "procedure" ||
       !next.synsem.head.dose || next.synsem.head.dose.attachmentClass === "procedure") return undefined;
-  const selected = selectedRelativePhaseInterval(next.synsem), amount = doseSource(memberSigns.get(next)!);
-  if (!selected || !amount || selected.daughter.relation !== AdviceRelation.After ||
-      selected.daughter.sourceRange.start !== next.sourceRange.start ||
-      selected.daughter.sourceRange.end > amount.start ||
-      prior.sourceRange.end > connective.sourceRange.start ||
-      connective.sourceRange.end > selected.daughter.sourceRange.start) return undefined;
-  return selected;
+  const amount = doseSource(memberSigns.get(next)!);
+  if (!amount || prior.sourceRange.end > connective.sourceRange.start ||
+      connective.sourceRange.end > next.sourceRange.start) return undefined;
+  const selected = selectedRelativePhaseInterval(next.synsem);
+  if (selected) {
+    if (selected.daughter.relation !== AdviceRelation.After ||
+        selected.daughter.sourceRange.start !== next.sourceRange.start ||
+        selected.daughter.sourceRange.end > amount.start) return undefined;
+    return bindCivilPhaseInterval(next, selected, "treatment-start");
+  }
+  if (connective.kind === "coordination" && !connective.implicit ||
+      !recurringAmount(next.synsem, amount, next.sourceRange.end)) return undefined;
+  // An explicit Method can already have discharged the open relativeInterval
+  // valence. Its actual temporal daughter still identifies the selected extent.
+  const interval = next.synsem.valence.temporal?.durations?.find(value => value.kind === "relative-interval" &&
+    value.relation === AdviceRelation.After && value.sourceRange.start === next.sourceRange.start &&
+    value.sourceRange.end <= amount.start);
+  const onset = interval && bindCivilDayOnset(next.synsem, interval);
+  return onset ? changedMember(next, onset) : undefined;
 }
 
 /** A shared phase header follows the selected same-phase coordination only.
@@ -5608,7 +5640,7 @@ function join(
     }
   }
   let predecessor = a.members[a.members.length - 1];
-  let successor = civilPhase ? bindCivilPhaseInterval(b.members[0], civilPhase, "treatment-start") : b.members[0];
+  let successor = civilPhase ?? b.members[0];
   const connector = connectiveSigns.get(connective);
   if (connector && nextDayFragment(memberSigns.get(successor)!)) {
     if (condition || connective.implicit || b.members.length !== 1 || b.links.length ||
@@ -5694,8 +5726,9 @@ function join(
     const selected = index === 0 ? successor : b.members[index];
     rightMembers[index] = changedMember(selected, selected.synsem, undefined, selected.phase + phaseOffset);
   }
-  const sharedCivilPhase = civilPhase ?? (!separate && connective.kind === "coordination" && !condition
-    ? selectedRelativePhaseInterval(predecessor.synsem) : undefined);
+  const sharedCivilPhase = civilPhase ? selectedRelativePhaseInterval(civilPhase.synsem)
+    : !separate && connective.kind === "coordination" && !condition
+      ? selectedRelativePhaseInterval(predecessor.synsem) : undefined;
   if (sharedCivilPhase) {
     const origin = civilPhase ? "treatment-start" : sharedCivilPhase.daughter.phaseOrigin!;
     for (let index = 0; index < rightMembers.length; index++) {
