@@ -220,8 +220,14 @@ function pendingCalendarAmount(sign: HpsgSign): boolean {
 
 function cadenceFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
-  return !s.cont.utterance && !s.head.method && !s.head.dose && !s.valence.site &&
-    hasScheduleKeys(s.head.schedule, CADENCE) && closed(sign);
+  if (s.cont.utterance || s.head.method || s.head.dose || s.valence.site ||
+      !hasScheduleKeys(s.head.schedule, CADENCE) || !closed(sign)) return false;
+  // A procedure heading the recurrence is already a complete successor.
+  // A later instruction can still follow a genuinely headless cadence.
+  const cadence = s.valence.temporal?.recurrenceRanges?.[0];
+  return !cadence || !s.valence.instructionDirectives?.some(directive =>
+    directive.head.end <= cadence.start &&
+    selectedActionAttachment(directive.frame, s.head.dose, s.head.method) === "procedure");
 }
 /** An authored PRN can select an omitted Amount through its actual Then link.
  * The ordinary adjunct reading remains available outside that sequence. */

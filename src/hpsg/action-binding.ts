@@ -2474,9 +2474,11 @@ export function selectedDurationAcceptsDose(
         isClockTimeArgument(argument))
       return sources.some(source => source.start === argument.span!.start && source.end < argument.span!.end);
     if (!argument.quantity) return false;
-    // The selected measured material owns its numeric daughter. It cannot
-    // also fill an unbound medication Amount from that same occurrence.
-    if ((argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
+    // A measured material or the preparation's own licensed Theme owns
+    // its numeric daughter. It cannot also fill an unbound Amount.
+    if ((argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance ||
+         argument.role === AdviceArgumentRole.Theme &&
+           actionLexicalValences.get(selectedActionOrigin(action))?.dose?.actionBinding?.argument === argument) &&
         argument.quantity.value === dose.value && argument.quantity.unit === dose.unit &&
         argument.quantity.comparator === dose.comparator &&
         argument.quantity.range?.low === dose.range?.low && argument.quantity.range?.high === dose.range?.high)
