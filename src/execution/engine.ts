@@ -11783,10 +11783,12 @@ function explicitAdministrationCompletion(
   // opportunities determine its completion; a final finite tail has no fence.
   let ownedCount = due.length;
   if (ownedEnd) while (ownedCount && new Date(due[ownedCount - 1]) >= ownedEnd) ownedCount--;
-  if (eventStatus.possible && (count === undefined || ownedCount < count - Math.floor(priorCount ?? 0))) return undefined;
-  // Remaining starts are at or after the query. Records are strictly earlier.
-  // A count alone cannot supply the missing completion instant.
-  const last = ownedCount ? new Date(due[ownedCount - 1]) : recorded?.last;
+  const consumed = Math.floor(priorCount ?? 0);
+  if (eventStatus.possible && (count === undefined || ownedCount < count - consumed)) return undefined;
+  // Later admitted starts follow all history. Without one, the recorded
+  // maximum proves completion only if the timestamps cover the consumed count.
+  const last = ownedCount ? new Date(due[ownedCount - 1])
+    : recorded && recorded.count >= consumed ? recorded.last : undefined;
   if (!last) return undefined;
   const completion = completionAfterAcceptedAdministration(dosage, last, zone, purpose);
   // With no clock expansion each source event contributes at most one start.

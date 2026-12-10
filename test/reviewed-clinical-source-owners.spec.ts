@@ -2398,4 +2398,56 @@ describe("PR16 6286757495 selected timing and amount roles", () => {
       expect(wire).toStrictEqual(original);
     }
   });
+
+  describe("PR16 6287868408 guard scope and coded amount wording", () => {
+    it("B01 keeps a conjunctive message deadline separate from the timed dizziness guard", () => {
+      checkRow("Contact the clinic if you feel dizzy and leave a message before breakfast.", text => {
+        expect(text.match(/contact the clinic/giu)).toHaveLength(1);
+        expect(text.match(/leave a message before breakfast/giu)).toHaveLength(1);
+        expect(text.match(/if you feel dizzy before breakfast/giu)).toHaveLength(1);
+        expect(text.match(/before breakfast/giu)).toHaveLength(2);
+      });
+      checkRow("Contact the clinic if you feel dizzy before breakfast and leave a message.", text => {
+        expect(text.match(/if you feel dizzy before breakfast/giu)).toHaveLength(1);
+        expect(text.match(/dizzy/giu)).toHaveLength(1);
+        expect(text.match(/before breakfast/giu)).toHaveLength(1);
+        expect(text.match(/leave a message/giu)).toHaveLength(1);
+      });
+    });
+
+    it("I02 audits the ordered Coding display qualification on the two-tablet loading dose", () => {
+      const english = "Ordered for the loading dose only";
+      const thai = "ใช้สำหรับขนาดยาเริ่มต้นเท่านั้น";
+      const loading = api.withPrimitiveTranslation(undefined, "en", english);
+      const both = api.withPrimitiveTranslation(loading, "th", thai);
+      const stock = api.withPrimitiveTranslation(undefined, "en", "Ordered");
+      for (const display of [undefined, "Ordered"]) {
+        for (const [_display, missing, qualified] of [
+          [loading, true, true], [both, false, true], [stock, false, false], [undefined, false, false]
+        ] as const) {
+          const coding = { system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered",
+            ...(display ? { display } : {}), ...(_display ? { _display } : {}) };
+          const wire: incremental628675.FhirR6DosageInstruction = { step: [{ component: [{
+            doseAndRate: [{ type: { coding: [coding] }, doseQuantity: { value: 2, unit: "tab" } }]
+          }] }] };
+          const original = structuredClone(wire);
+          for (const input of [fresh(wire), api.importCanonicalCourse(wire), fresh(api.toFhirR5Dosages(wire))]) {
+            const before = structuredClone(input);
+            const amount = api.importCanonicalCourse(input).stages[0].administrations[0].amounts[0];
+            expect(amount.quantity).toMatchObject({ value: 2, unit: "tab" });
+            expect(amount.role?.coding).toEqual([coding]);
+            if (qualified) {
+              expect(api.formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(english);
+              if (!missing)
+                expect(api.formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
+            }
+            expect(api.hasUntranslatedText(input, "en")).toBe(false);
+            expect(api.hasUntranslatedText(input, "th")).toBe(missing);
+            expect(input).toStrictEqual(before);
+          }
+          expect(wire).toStrictEqual(original);
+        }
+      }
+    });
+  });
 });

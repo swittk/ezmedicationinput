@@ -5184,25 +5184,28 @@ describe("PR16 6286757495 observation keys and accepted administration history",
   });
 
   it("O02 and O03 complete recorded infusions without turning an exhausted count into a timestamp", () => {
-    for (const days of [1, 2]) {
+    for (const [days, countMax, next] of [
+      [1, 1, "2027-01-03T09:00:00+00:00"],
+      [2, 2, "2027-01-05T09:00:00+00:00"],
+      [1, 2, "2027-01-04T09:00:00+00:00"]
+    ] as const) {
       const stamps = days === 1 ? ["2027-01-02T08:00:00Z", "2027-01-02T20:00:00Z"]
         : ["2027-01-02T14:00:00Z", "2027-01-03T14:00:00Z"];
       const course: CanonicalCourse = { kind: "course", stages: [
         { administrations: [{ kind: "administration", sourceMember: 0,
           amounts: [{ quantity: { value: 250, unit: "mL" } }],
           schedule: { explicitEvents: stamps, recurrence: { courseLength: clip(days),
-            occurrenceDuration: 12, occurrenceDurationUnit: hour, countMax: days } } }] },
+            occurrenceDuration: 12, occurrenceDurationUnit: hour, countMax } } }] },
         { start: { anchor: "previous-phase-next-day" }, administrations: [{
           kind: "administration", sourceMember: 1, amounts: [{ quantity: { value: 500, unit: "mL" } }],
           schedule: { recurrence: { ...daily, clocks: ["09:00:00"], count: 1 } }
         }] }
       ] };
       const from = days === 1 ? "2027-01-02T21:00:00Z" : "2027-01-04T01:00:00Z";
-      const next = days === 1 ? "2027-01-03T09:00:00+00:00" : "2027-01-05T09:00:00+00:00";
       for (const input of views(course)) {
         const before = structuredClone(input);
-        for (const priorCount of [undefined, days]) {
-          const query = { ...utc, from, priorDoseTimes: stamps.slice(0, days).reverse(), priorCount };
+        for (const priorCount of [undefined, countMax]) {
+          const query = { ...utc, from, priorDoseTimes: stamps.slice(0, countMax).reverse(), priorCount };
           const saved = structuredClone(query);
           expect(nextDueDoses(input, query)).toStrictEqual([next]);
           expect(nextDueDosesDetailed(input, query).map(dose => [dose.time, dose.administration.amounts?.[0].quantity?.value]))
@@ -5211,10 +5214,18 @@ describe("PR16 6286757495 observation keys and accepted administration history",
             .toMatchObject({ totalUnits: 500, unit: "mL" });
           expect(query).toStrictEqual(saved);
         }
-        const undated = { ...utc, from, priorCount: days };
-        expect(nextDueDoses(input, undated)).toStrictEqual([]);
-        expect(() => calculateTotalUnits({ dosage: input, ...undated, durationValue: 48, durationUnit: hour }))
-          .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+        // I01. Both infusions were given, but only the first start was recorded.
+        const undated = { ...utc, from, priorCount: countMax };
+        const unknownEnd = [undated, ...(days === 1 && countMax === 2
+          ? [{ ...undated, priorDoseTimes: [stamps[0]] }] : [])];
+        for (const query of unknownEnd) {
+          const saved = structuredClone(query);
+          expect(nextDueDoses(input, query)).toStrictEqual([]);
+          expect(nextDueDosesDetailed(input, query)).toStrictEqual([]);
+          expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 48, durationUnit: hour }))
+            .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+          expect(query).toStrictEqual(saved);
+        }
         expect(input).toStrictEqual(before);
       }
     }

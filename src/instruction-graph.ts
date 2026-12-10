@@ -3671,13 +3671,16 @@ function retainedGuardBody(
 
 /** A translated action may have a different length or its own Time. Anchor
  * coverage at a unique, complete guard in the selected row. */
-function directGuardTail(wording: string, guard: string, separator: string): string | undefined {
+function directGuardTail(wording: string, guard: string, separator: string) {
   const start = wording.indexOf(guard);
   const end = start + guard.length;
   if (start <= 0 || start !== wording.lastIndexOf(guard) ||
       separator && (!/\s/u.test(wording[start - 1]) ||
         end < wording.length && !/[\s,;.!?]/u.test(wording[end]))) return undefined;
-  return wording.slice(start);
+  // A connector immediately after the matched guard starts a new scope.
+  // Its deadline cannot qualify this condition or receive its bare Time.
+  const coordinated = end < wording.length && leadingStructuralConnectorLength(wording.slice(end)) > 0;
+  return { text: coordinated ? guard : wording.slice(start), coordinated };
 }
 
 /** A replayed action and a complete direct row both retain their own wording.
@@ -4842,7 +4845,7 @@ function realizeInstructionGraphInternal(
           if (terminal && relation.conditionTiming && !measured) {
             const separator = localeRealizationProfile(locale).tokenSeparator;
             const retained = relation.text && trimSemanticText(relation.text);
-            let guard = retained && directGuardTail(directNode.text, retained, separator);
+            let guard = retained ? directGuardTail(directNode.text, retained, separator) : undefined;
             if (!guard) {
               const condition = relation.condition;
               const label = condition && !("operator" in condition) && localizedValue(condition.i18n, locale)?.trim();
@@ -4851,7 +4854,10 @@ function realizeInstructionGraphInternal(
             }
             // Even a final source span may be followed by a new instruction
             // in the translation. Only the guard's clause can supply its Time.
-            body = guard || body;
+            if (guard) {
+              body = guard.text;
+              if (guard.coordinated) terminal = false;
+            }
             if (body) {
               const stop = medicationGuardClauseBoundary(body);
               if (stop < body.length) {

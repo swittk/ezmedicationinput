@@ -406,7 +406,8 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
     if (!standardAmountRoleCode(coding)) continue;
     // The stock role covers its own label, not a companion-only qualification.
     if (!independentAmountRoleText(role, coding))
-      return Boolean(missingCompanionWording(role?._text, locale, coding));
+      return Boolean(missingCompanionWording(role?._text, locale, coding) ||
+        missingCompanionWording((coding as FhirCoding)._display, locale, coding));
     return untranslatedWording(role, locale, "concept", undefined, undefined, coding);
   }
   return untranslatedWording(role, locale);
