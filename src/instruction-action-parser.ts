@@ -1176,7 +1176,7 @@ export function coordinatedTypedArgumentFromParts(
     const text = trimSemanticText(sourceFor(parts, member.start, member.end, input));
     const canonical = parts.slice(member.start, member.end).map(key).join(" ");
     const argument = internalArgument(canonical, text, options) ?? codingFromSite(text, options) ??
-      resolveAdviceNominalArgument(canonical, text);
+      resolveAdviceNominalArgument(canonical, text) ?? modifiedMaterial(parts, member.start, member.end, input, options);
     if (!argument) return undefined;
     daughters.push({ argument, connector: member.connector });
   }
@@ -2915,6 +2915,31 @@ function configuredConceptIndex(parts: Lexeme[], start: number, end: number,
   }
   return -1;
 }
+/** Resolve the two selected words as a modifier and its Substance. A
+ * supplied whole nominal or a wider unresolved description always wins. */
+function modifiedMaterial(
+  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
+): AdviceArgument | undefined {
+  if (end !== start + 2) return undefined;
+  const text = sourceFor(parts, start, end, input), locale = inferMedicationLocale(text);
+  const order = getInstructionActionLocaleAdapter(locale).materialQualifier;
+  if (!order) return undefined;
+  const before = order.position === "before";
+  const word = parts[before ? start : end - 1], head = parts[before ? end - 1 : start];
+  const modifier = resolveMedicationInstructionAction(word.original, options) ??
+    resolveMedicationInstructionAction(key(word), options);
+  if (!modifier?.materialModifier) return undefined;
+  const nominal = internalArgument(key(head), head.original, options) ??
+    resolveAdviceNominalArgument(key(head), head.original);
+  if (nominal?.role !== AdviceArgumentRole.Substance) return undefined;
+  const labels = { en: modifier.display, ...modifier.i18n };
+  const i18n = composeLocalizedRecords([nominal.i18n, labels], ([noun, adjective], target) =>
+    getInstructionActionLocaleAdapter(target).materialQualifier?.compose(noun, adjective));
+  if (!i18n) return undefined;
+  i18n[locale] = text;
+  return { ...nominal, text, normalized: i18n.en ?? text, i18n };
+}
+
 function quantifiedEntityArgument(
   parts: Lexeme[],
   start: number,
@@ -2930,17 +2955,21 @@ function quantifiedEntityArgument(
   if (end <= start) return undefined;
   const quantity = selectedQuantity ?? parseQuantityArgument(parts, start, end, input, offset, options);
   let entity: AdviceArgument | undefined;
+  let materialStart = start, materialEnd = end;
   if (quantity?.span) {
     const quantityStart = partIndexForAbsoluteSourceStart(parts, quantity.span.start, offset);
     const quantityEnd = partIndexAfterAbsoluteSourceEnd(parts, quantity.span.end, offset);
     if (quantityStart !== undefined && quantityStart > start) {
       const prefix = quantityStart === start + 1 ? key(parts[start]) : undefined;
       const determinerOnly = prefix !== undefined && INSTRUCTION_NOMINAL_ARTICLES.has(prefix);
-      if (!determinerOnly) entity = argumentFromParts(parts, start, quantityStart, input, role, options);
+      if (!determinerOnly) {
+        materialEnd = quantityStart;
+        entity = argumentFromParts(parts, start, quantityStart, input, role, options);
+      }
     }
     if (!entity && quantityEnd !== undefined && quantityEnd < end) {
-      const nominalStart = instructionQuantityNominalStart(parts, quantityEnd, end);
-      entity = argumentFromParts(parts, nominalStart, end, input, role, options);
+      materialStart = instructionQuantityNominalStart(parts, quantityEnd, end);
+      entity = argumentFromParts(parts, materialStart, end, input, role, options);
     }
     // The application owns its Amount. An independent anatomical or
     // registered temporal daughter keeps its own role and exact source.
@@ -2957,6 +2986,9 @@ function quantifiedEntityArgument(
     entity = selectedNominal ?? argumentFromParts(parts, start, end, input, role, options);
   }
   const text = trimSemanticText(sourceFor(parts, start, end, input));
+  if ((role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Material) &&
+      materialEnd === materialStart + 2 && !entity?.conceptId && !entity?.coding && !entity?.components?.length)
+    entity = modifiedMaterial(parts, materialStart, materialEnd, input, options) ?? entity;
   if (!entity && !quantity) return undefined;
   const sourceEntityText = entity?.text;
   const result: AdviceArgument = entity ? { ...entity } : {
@@ -6051,12 +6083,24 @@ export function instructionActionLexicalCandidates(
       // A governed nominal keeps its extent; independent heads remain in the chart.
       const competingHead = nextHead && nextHead.actionStart > actionStart && !governedAbility &&
         !quantifiedActivityOwnsHead && governedList?.role !== AdviceArgumentRole.Substance;
-      const modifier = competingHead && !nextHead.prefix && nextHead.match.definition.materialModifier &&
-        definition.argumentParser === "mix-substance" && index > argumentStart &&
-        actionArgumentRelation(key(parts[index - 1])) === AdviceRelation.In && nextHead.argumentStart < end
-        ? parts[nextHead.argumentStart] : undefined;
-      const materialModifier = modifier && (internalArgument(key(modifier), modifier.original, options) ??
-        resolveAdviceNominalArgument(key(modifier), modifier.original))?.role === AdviceArgumentRole.Substance;
+      let materialModifier = false;
+      if (competingHead && !nextHead.prefix && nextHead.match.definition.materialModifier &&
+          definition.argumentParser === "mix-substance" && mediumStart !== undefined) {
+        const order = getInstructionActionLocaleAdapter(inferMedicationLocale(parts[index].original)).materialQualifier;
+        const after = order?.position === "after";
+        const first = after ? index - 1 : index;
+        const last = after ? nextHead.argumentStart : nextHead.argumentStart + 1;
+        if (order && first >= mediumStart && last <= end && (!after || parts[first].sourceEnd === parts[index].sourceStart)) {
+          if (first === mediumStart) {
+            const noun = parts[after ? first : nextHead.argumentStart];
+            materialModifier = (internalArgument(key(noun), noun.original, options) ??
+              resolveAdviceNominalArgument(key(noun), noun.original))?.role === AdviceArgumentRole.Substance;
+          } else if (coordinationConnectorKind(key(parts[first - 1])) === "disjunction") {
+            materialModifier = coordinatedTypedArgumentFromParts(parts, mediumStart, last, sourceText, options)
+              ?.role === AdviceArgumentRole.Substance;
+          }
+        }
+      }
       const nominalHead = materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
         options, argumentStart, nextHead.prefix ? undefined : sourceText, end);
       if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
@@ -6109,11 +6153,11 @@ export function instructionActionLexicalCandidates(
       // Release a complete offset only after the prepared dose has its
       // own medium. A vehicle quantity and an Activity with a further
       // object are not complete medication timing windows.
-      if (measured?.unit && definition.argumentParser === "mix-substance" &&
-          prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality) {
+      if (definition.argumentParser === "mix-substance") {
         if (argumentRelation === AdviceRelation.In || argumentRelation === AdviceRelation.With) {
           mediumStart = index + 1;
-        } else if (mediumStart !== undefined && index > mediumStart &&
+        } else if (measured?.unit && prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality &&
+            mediumStart !== undefined && index > mediumStart &&
             preparedOffsetAt(parts, mediumStart, index, end, sourceText, options)) {
           end = index;
           break;

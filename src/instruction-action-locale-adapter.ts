@@ -133,6 +133,11 @@ export interface InstructionActionLocaleAdapter {
   fallbackConceptDisplay?(display: string): string;
   removeAmountLinker?(text: string): string;
   hasContrastiveNominal?(text: string): boolean;
+  /** Order and realize a registered material modifier in a nominal. */
+  materialQualifier?: {
+    position: "before" | "after";
+    compose(head: string, modifier: string): string;
+  };
   composeAttributiveSite?(head: string, qualifiers: readonly string[], source: string): string;
   /** Realize registered nominal modifiers outside a translated anatomical head. */
   bodySiteNominalModifiers?(head: string, modifiers: readonly string[]): string;
@@ -1456,6 +1461,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "en",
   removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
   hasContrastiveNominal: text => /\b(?:new|replacement|another|fresh)\b/i.test(text),
+  materialQualifier: { position: "before", compose: (head, modifier) => lowerInitial(modifier) + " " + head },
   composeAttributiveSite: (_head, _qualifiers, source) => source,
   bodySiteObject: renderBodySiteObject,
   bodySiteDisplay: featureDisplayText,
@@ -1668,6 +1674,7 @@ export function applyBodySiteNominalModifiersThai(
 const TH_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "th",
   bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
+  materialQualifier: { position: "after", compose: (head, modifier) => head + modifier },
   composeAttributiveSite: (head, qualifiers) => `${head}ที่${qualifiers.join("และ")}`,
   bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation, symptomTranslation }) {
     const predicate = restriction.predicate;
