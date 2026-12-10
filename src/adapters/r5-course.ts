@@ -57,7 +57,7 @@ import type { CanonicalStage } from "../canonical/course";
 import { administrationFromR5, stageFromFields, amountFromWire, administrationFromR6, boundaryFromR6, safetyFromWire, doseLimitFromWire, measureFromWire, removeLiftedPartialMaximumMirrors } from "./canonical-course";
 import { hashStructuredValue } from "../stable-structure";
 import { COURSE_CYCLE_COUNT_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount, getCourseTrackCycles } from "../dosage-course";
-import { FHIR_TRANSLATION_EXTENSION_URL } from "../fhir-translations";
+import { FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveTranslations } from "../fhir-translations";
 import { R6_DRAFT_STEPS_SOURCE_URL, retainedDraftStepIndices } from "./canonical-course";
 import { quantityFromR5, quantityForR5, getQuantityComparator } from "../fhir-quantity-operator";
 import { DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RECONCILIATION_WARNING_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, compactCourseMarker, decodeR5RetainedFields, encodeR5RetainedFields, matchingProjectionFingerprint, matchesOffsetCadence, matchesDosageProjectionFingerprint, dosageTextFingerprint, getFreshDoseSource, getDosageSourceProjectionFingerprint, isRenderedInstructionMarker, hasUnrecognizedEditMetadata, localReconciliationSource, retainedCourseStepSource, executablePhaseMetadata, equivalentProjection, r6StepMetadata, reconcileR5SafetySnapshot, retainedDoseRateMatches, decodeCourseDetails, sourceWithoutNestedHistory, retainField, liveDosageProjection, getDosageAlternativeChoice, getDosageExcludedDates, type DosageAlternativeChoice } from "../dosage-course";
@@ -2557,7 +2557,7 @@ export function courseFromR5(
   const currentInstruction = replacementInstruction ?? preservedInstruction;
   const unchangedBaseline = instructionStillMatches && savedInstruction !== undefined && replacementInstruction === undefined;
   const membersCovered = unchangedBaseline && snapshot.sourceAgreement !== false;
-  const headerCovered = membersCovered || unchangedBaseline && snapshot.sourceTextAgreed === true;
+  let headerCovered = membersCovered || unchangedBaseline && snapshot.sourceTextAgreed === true;
   const instructionSource =
     instructionMarker && (!instructionStillMatches ||
       replacementInstruction !== undefined && replacementInstruction !== savedInstruction ||
@@ -2704,8 +2704,14 @@ export function courseFromR5(
   if (currentInstruction !== undefined) header.renderedInstruction = currentInstruction;
   else {
     delete header.renderedInstruction;
-    if (effectiveDosages.length === 1 && effectiveDosages[0].text)
-      header.renderedInstruction = effectiveDosages[0].text;
+    if (effectiveDosages.length === 1 && effectiveDosages[0].text) {
+      const row = effectiveDosages[0];
+      header.renderedInstruction = row.text;
+      // The header repeats the single member. Its translations also
+      // cover this copy on re-export.
+      if (!header._renderedInstruction && row._text && getPrimitiveTranslations(row._text))
+        headerCovered = true;
+    }
   }
   // Whole-course and parser source proofs have already been selected above.
   // A fresh unmarked member's wording remains authored source beside its facts.
