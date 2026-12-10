@@ -126,10 +126,48 @@ describe("original BV counseling and external-cream terminology", () => {
       const before = JSON.stringify(input);
       const course = importCanonicalCourse(input);
       expect(course.stages[0].administrations).toHaveLength(2);
+      expect(course.stages).toHaveLength(1);
+      for (const member of course.stages[0].administrations) {
+        expect(member.amounts?.length ?? 0).toBe(0);
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      }
       const projection = projectCanonicalCourse(course);
-      expect(parseInstructionGraphExtension(projection.fhirNext.step[0].component[0].extension)?.sourceText).toBe(cream);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("to the vaginal opening");
+      const graph = parseInstructionGraphExtension(projection.fhirNext.step[0].component[0].extension);
+      expect(graph?.sourceText).toBe(cream);
+      expect(graph?.actions.map(action => [action.predicate.lemma, action.polarity]))
+        .toEqual([["apply", AdvicePolarity.Negate], ["wash", undefined]]);
+      expect(graph?.actions[1].args.map(arg => arg.relation))
+        .toEqual([undefined, AdviceRelation.Before, AdviceRelation.After]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("to the vaginal opening");
+      expect(en).toContain("external genitalia where itchy");
+      expect(en.match(/apply a thin layer/gi)).toHaveLength(2);
+      expect(en.match(/do not apply into the vagina/gi)).toHaveLength(1);
+      expect(en.match(/wash the hand before use and after use/gi)).toHaveLength(1);
+      expect(en).not.toMatch(/[ก-๙]/u);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th.match(/ล้างมือ/g)).toHaveLength(1);
+      expect(th.match(/ห้ามทาเข้าไปในช่องคลอด/g)).toHaveLength(1);
       expect(JSON.stringify(input)).toBe(before);
     }
+  });
+
+  it("retains both recipients across a subsequent prohibition", () => {
+    const parsed = parseSig("Apply a thin layer twice daily for 7 days. Apply to the arm and leg. Do not swallow.");
+    for (const input of views(parsed)) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations.map(member => member.schedule?.recurrence?.frequency)).toEqual([2, 2]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.match(/do not swallow/gi)).toHaveLength(1);
+    }
+  });
+
+  it("keeps an independently scheduled recipient separate and retains standalone affected area", () => {
+    const prefix = "Apply a thin layer twice daily for 7 days. ";
+    const separate = parseSig(prefix + "Apply to the left arm once daily");
+    expect(separate.meta.canonical.clauses.map(c => c.schedule?.frequency)).toEqual([2, 1]);
+    expect(separate.meta.canonical.clauses[0].site).toBeUndefined();
+    expect(parseSig("ทาที่มีอาการ").meta.canonical.clauses[0].site?.text).toBe("affected area");
   });
 });
