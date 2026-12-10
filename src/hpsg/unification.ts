@@ -12,7 +12,7 @@ import { completeDirectiveArguments, selectedAdviceCodingFrames, actionDirective
 import { measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { completeSelectedAdministrationNominal, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -1712,15 +1712,28 @@ function mergeScopeLists<T>(
 
 function scopedInstruction(
   condition: HpsgConditionFeature,
-  target: HpsgSynsem
+  target: HpsgSynsem,
+  actions: readonly AdviceFrame[] = target.valence.instructionActions ?? condition.frames
 ): HpsgInstructionFeature[] | undefined {
   // Scope owns exact selected Action occurrences and their closed opaque
   // coordinate daughters. An unrelated unframed row remains independent.
-  const occurrences = selectedActionOccurrences(target.valence.instructionActions ?? condition.frames);
+  const occurrences = selectedActionOccurrences(actions);
   const ownedFrames = new Set<AdviceFrame>();
   for (const frame of condition.frames) {
     const current = occurrences.current(frame);
     if (current) ownedFrames.add(current);
+  }
+  // The conditioned Action already expresses its own bound arguments. Its
+  // local Event view stays in that scope; publishing it again as another
+  // instruction would detach those arguments from their selected guard.
+  let localRows: Set<HpsgInstructionFeature> | undefined;
+  for (const event of target.cont.eventSelections ?? []) {
+    const row = selectedLocalEventInstruction(event);
+    if (!row || row.coding || row.i18n || !event.owner) continue;
+    const owner = occurrences.current(event.owner);
+    if (owner && ownedFrames.has(owner) &&
+        event.arguments?.every(argument => owner.args.indexOf(argument) >= 0))
+      (localRows ??= new Set()).add(row);
   }
   const opaqueRows = new Set<HpsgInstructionFeature>();
   let independentOpaque = false;
@@ -1739,6 +1752,7 @@ function scopedInstruction(
   let hasOwnedInstruction = false;
   let evidence: HpsgInstructionFeature["evidence"];
   const targetInstructions = (target.valence.instructions ?? []).filter(instruction => {
+    if (localRows?.has(instruction)) return false;
     const owned = opaqueRows.has(instruction) || instruction.frames?.length &&
       instruction.frames.every(frame => {
         const current = occurrences.current(frame);
@@ -1751,7 +1765,10 @@ function scopedInstruction(
     }
     return !owned;
   });
-  if (!condition.safety && !hasOwnedInstruction) return target.valence.instructions;
+  if (!condition.safety && !hasOwnedInstruction) {
+    if (!localRows) return target.valence.instructions;
+    return targetInstructions.length ? targetInstructions : undefined;
+  }
   return mergeInstructions(
     [{ text: condition.fullText, frames: condition.frames, evidence }],
     targetInstructions
@@ -2194,7 +2211,7 @@ function scopeSynsem(
       instructionSupports: supports.supports,
       instructionManners: target.valence.instructionManners,
       relativeInterval: target.valence.relativeInterval,
-      instructions: mergeInstructions(outside?.valence.instructions, scopedInstruction(condition, target)),
+      instructions: mergeInstructions(outside?.valence.instructions, scopedInstruction(condition, target, instructionActions)),
       patientInstruction: mergePatientInstruction(outside?.valence.patientInstruction,
         condition.safety ? target.valence.patientInstruction : { text: condition.fullText })
     },
@@ -4340,6 +4357,23 @@ function fixedClockEventAdjunctSynsem(
         if (!evidence.scheduleFields?.length ||
             !evidence.scheduleFields.every(field => fields.indexOf(field) >= 0)) continue;
         for (const index of evidence.tokenIndices) allowed.add(index);
+      }
+    }
+    // A selected temporal complement includes its governing Method when
+    // that head supplies no separate Amount. Unrelated heads cannot bridge
+    // a gap between an administration's Clock and its qualifier.
+    const method = mealSynsem.head.method;
+    if (clockSign.synsem.head.dose && !mealSynsem.head.dose &&
+        method?.headClass === "administration" && method.sourceRange) {
+      const frame = mealSynsem.valence.instructionActions;
+      for (const event of mealSynsem.cont.eventSelections ?? []) {
+        if (!event.owner || !frame || frame.indexOf(event.owner) < 0 ||
+            !selectedActionOwnsMethod(event.owner, method) || event.representation !== "schedule" ||
+            event.source.start < mealStart || event.source.end > mealEnd) continue;
+        for (const token of mealSign.tokens) {
+          if (method.sourceRange.start <= token.sourceStart && token.sourceEnd <= method.sourceRange.end)
+            allowed.add(token.index);
+        }
       }
     }
     const onsetRange = mealSynsem !== mealSign.synsem

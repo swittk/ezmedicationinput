@@ -1,7 +1,7 @@
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
-import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
+import { guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
@@ -1651,6 +1651,24 @@ export function selectedProcedurePrnDaughtersCompatible(
   sourceText?: (start: number, end: number) => string
 ): boolean {
   for (const antecedent of mother.valence.instructionConditionAntecedents ?? []) {
+    // The predicate and its adjacent explicit imperative form a conditional
+    // instruction. Closing the symptom backward as PRN would leave its actual
+    // consequent unguarded. Check the selected head, even when the prefix was
+    // contributed by the other daughter. A delimiter is a separate boundary.
+    if (antecedent.prnReading?.conditional && antecedent.targetEnd <= antecedent.sourceStart &&
+        mother.valence.prn?.sourceRange?.start === antecedent.sourceStart) {
+      for (const directive of mother.valence.instructionDirectives ?? []) {
+        if (directive.head.start <= antecedent.sourceEnd ||
+            directive.frame.polarity === AdvicePolarity.Negate) continue;
+        const tokens = left.tokens.concat(right.tokens);
+        const head = tokens.findIndex(token => token.sourceStart === directive.head.start);
+        if (head < 1) continue;
+        const consequent = guardConsequentPrefixAt(tokens, head, antecedent.sourceEnd);
+        if (consequent.explicitConsequent && consequent.prefix &&
+            consequent.start === head - consequent.prefix.parts.length &&
+            tokens[consequent.start - 1]?.sourceEnd === antecedent.sourceEnd) return false;
+      }
+    }
     const marker = antecedent.consequentMarker;
     if (!marker || antecedent.clinicalGuard || antecedent.sourceEnd > antecedent.targetStart ||
         !antecedent.frames.some(frame => frame.predicate.semanticClass === "expel" &&

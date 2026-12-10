@@ -730,6 +730,25 @@ const actionDirectivePrefixes = source.actionDirectivePrefixes.map((prefix) => (
   complement: prefix.complement as "activity" | "contact-clause" | undefined
 }));
 export const ACTION_DIRECTIVE_PREFIXES = actionDirectivePrefixes.filter(prefix => !prefix.requiresCoordination);
+/** The same registered directive subject/prefix owns the consequent boundary
+ * for intrinsic condition daughters and the compatibility guard reader. */
+export function guardConsequentPrefixAt(tokens: readonly LexToken[], head: number, minimumSource: number) {
+  let start = head;
+  let prefix: typeof ACTION_DIRECTIVE_PREFIXES[number] | undefined;
+  for (const candidate of ACTION_DIRECTIVE_PREFIXES) {
+    const first = head - candidate.parts.length;
+    if (first >= 0 && tokens[first].sourceStart >= minimumSource &&
+        candidate.parts.every((part, offset) => normalizeTokenLower(tokens[first + offset]) === part)) {
+      start = first; prefix = candidate; break;
+    }
+  }
+  if (start > 0 && tokens[start - 1].sourceStart >= minimumSource &&
+      ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[start - 1]))) start--;
+  if (start > 0 && tokens[start - 1].sourceStart >= minimumSource &&
+      ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[start - 1]))) start--;
+  return { start, prefix, explicitConsequent: Boolean(prefix && !prefix.polarity && !prefix.modality && !prefix.force) };
+}
+
 /** Additional negative prefixes are licensed only after an existing coordination connector. */
 export const ACTION_COORDINATED_DIRECTIVE_PREFIXES = actionDirectivePrefixes;
 export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES

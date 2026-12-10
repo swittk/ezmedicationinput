@@ -1176,6 +1176,17 @@ export function publishSelectedAdministrationAction(
   return publishSelectedActionOccurrences(first, method, selected);
 }
 
+/** The local view of an Event retains only that complement's arguments.
+ * Its selected owner, rather than the local view, participates in scope. */
+export function selectedLocalEventInstruction(event: HpsgEventSelection): CanonicalAdditionalInstructionExpr | undefined {
+  const row = event.instruction, local = row?.frames?.length === 1 ? row.frames[0] : undefined;
+  return row && local && row.attachment === "administration" && event.owner && local !== event.owner &&
+    selectedActionOrigin(local) === selectedActionOrigin(event.owner) && event.arguments?.length &&
+    local.args.length === event.arguments.length &&
+    local.args.every((argument, position) => argument === event.arguments![position]) &&
+    local.span.start === event.source.start && local.span.end === event.source.end ? row : undefined;
+}
+
 /** Publish one completed reading, once. Every replacement follows an actual
  * selected constructor predecessor; local Event views keep their own arguments.
  * Maps here preserve reentrancy within this invocation, not across constructors. */
@@ -1207,12 +1218,8 @@ export function publishSelectedActionOccurrences(
   const primary = dose(first.head.dose);
   const localRows = new Set<CanonicalAdditionalInstructionExpr>();
   for (const event of first.cont.eventSelections ?? []) {
-    const row = event.instruction, local = row?.frames?.length === 1 ? row.frames[0] : undefined;
-    if (row && local && row.attachment === "administration" && event.owner && local !== event.owner &&
-        selectedActionOrigin(local) === selectedActionOrigin(event.owner) && event.arguments?.length &&
-        local.args.length === event.arguments.length &&
-        local.args.every((argument, position) => argument === event.arguments![position]) &&
-        local.span.start === event.source.start && local.span.end === event.source.end) localRows.add(row);
+    const row = selectedLocalEventInstruction(event);
+    if (row) localRows.add(row);
   }
   const rowChanges = new Map<CanonicalAdditionalInstructionExpr, CanonicalAdditionalInstructionExpr>();
   const row = (value: CanonicalAdditionalInstructionExpr): CanonicalAdditionalInstructionExpr => {

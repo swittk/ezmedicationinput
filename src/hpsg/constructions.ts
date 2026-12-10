@@ -18,7 +18,7 @@ import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, 
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { guardConsequentPrefixAt, ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
@@ -1624,25 +1624,6 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
   return marker;
 }
 
-/** The same registered directive subject/prefix owns the consequent boundary
- * for intrinsic condition daughters and the compatibility guard reader. */
-function guardConsequentPrefixAt(tokens: Token[], head: number, minimumSource: number) {
-  let start = head;
-  let prefix: typeof ACTION_DIRECTIVE_PREFIXES[number] | undefined;
-  for (const candidate of ACTION_DIRECTIVE_PREFIXES) {
-    const first = head - candidate.parts.length;
-    if (first >= 0 && tokens[first].sourceStart >= minimumSource &&
-        candidate.parts.every((part, offset) => normalizeTokenLower(tokens[first + offset]) === part)) {
-      start = first; prefix = candidate; break;
-    }
-  }
-  if (start > 0 && tokens[start - 1].sourceStart >= minimumSource &&
-      ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[start - 1]))) start--;
-  if (start > 0 && tokens[start - 1].sourceStart >= minimumSource &&
-      ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[start - 1]))) start--;
-  return { start, prefix };
-}
-
 /** Intrinsic predicate alternatives are shared by lookahead and the same main chart. */
 export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start: number): HpsgSign[] {
   const cache = context.clinicalCache.conditionLookahead ??= new Map();
@@ -1715,7 +1696,6 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       const consequent = guardConsequentPrefixAt(context.tokens, cursor, markerEnd);
       let boundary = consequent.start;
       const directive = consequent.prefix;
-      const explicitConsequent = Boolean(directive && !directive.polarity && !directive.modality && !directive.force);
       // A declared nonfinite Activity belongs to this predicate unless an
       // actual directive prefix licenses it as a consequent head.
       if (directive || actionActivityForm(context.tokens, cursor,
@@ -1735,7 +1715,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
         // predicate and independent Action daughters; do not turn that Action
         // into an unknown Boolean state. Subject/modal and nonfinite readings
         // retain their existing predicate authority.
-        if (explicitConsequent || punctuated && coordinated && consequent.start === cursor) break;
+        if (consequent.explicitConsequent || punctuated && coordinated && consequent.start === cursor) break;
       }
     }
     if (cursor === context.limit - 1) ends.add(token.sourceEnd);

@@ -479,25 +479,45 @@ function punctuationDelimitsSelectedLinker(
 /** A complete measured Event choice can repeat an administration head without
  * introducing another Amount. Its actual Event daughters own every argument;
  * the ordinary daughter unifier still checks the preceding Method and Dose. */
-function repeatedEventHeadAdjunct(sign: HpsgSign): boolean {
+function repeatedEventHeadAdjunct(sign: HpsgSign): HpsgSynsem["cont"]["eventSelections"] {
   const s = sign.synsem, method = s.head.method, actions = s.valence.instructionActions;
-  const events = s.cont.eventSelections;
-  if (!events?.length) return false;
+  let events = s.cont.eventSelections;
+  if (!events?.length || !actions?.length ||
+      method?.headClass !== "administration" || !method.sourceRange || s.head.dose ||
+      s.valence.site || s.valence.prn || s.valence.instructionCondition || s.cont.condition || s.cont.guard ||
+      s.cont.clinicalAdjunct) return undefined;
+  const frame = selectedMethodAction(actions, method);
+  if (!frame || frame.polarity === AdvicePolarity.Negate || frame.modality ||
+      frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution) return undefined;
+  // An already closed instruction can attach before or after its neighbour
+  // fills the Amount's temporal slot. Exclude only its own current heads and
+  // instruction Events from that proof. The entire daughter still unifies.
+  const scopes = s.cont.scopedAdministrations;
+  if (scopes?.length) {
+    const scoped = new Set<AdviceFrame>();
+    for (const scope of scopes) {
+      if (scope.head.dose || !scope.condition.frames.length) return undefined;
+      for (const target of scope.condition.frames) {
+        if (target === frame || actions.indexOf(target) < 0) return undefined;
+        scoped.add(target);
+      }
+    }
+    for (const action of actions) if (action !== frame && !scoped.has(action)) return undefined;
+    const local: HpsgEventSelection[] = [];
+    for (const event of events) {
+      if (!event.owner || !scoped.has(event.owner)) local.push(event);
+      else if (event.representation !== "instruction") return undefined;
+    }
+    events = local;
+  } else if (actions.length !== 1) return undefined;
+  const origin = selectedActionOrigin(frame);
   const measuredChoice = events.some(event => event.coordination === "disjunction" &&
     event.daughters.some(daughter => daughter.quantity));
   const genericMeal = events?.length === 1 && events[0].kind === "complement" &&
     events[0].representation === "schedule" && !events[0].coordination &&
     !events[0].alternativeDaughters && events[0].daughters.length === 1 &&
     events[0].daughters[0].nominal.event?.timing === EventTiming.Meal;
-  if (!measuredChoice && !genericMeal ||
-      method?.headClass !== "administration" || !method.sourceRange || s.head.dose ||
-      s.valence.site || s.valence.prn || s.valence.instructionCondition || s.cont.condition || s.cont.guard ||
-      s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length || actions?.length !== 1)
-    return false;
-  const frame = actions[0], origin = selectedActionOrigin(frame);
-  if (frame.polarity === AdvicePolarity.Negate || frame.modality ||
-      frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
-      !selectedActionOwnsMethod(frame, method)) return false;
+  if (!measuredChoice && !genericMeal) return undefined;
   return (genericMeal || events.some(event => event.daughters.some(daughter =>
       daughter.relation === AdviceRelation.Before || daughter.relation === AdviceRelation.After))) &&
     events.every(event => event.owner && selectedActionOrigin(event.owner) === origin &&
@@ -506,7 +526,7 @@ function repeatedEventHeadAdjunct(sign: HpsgSign): boolean {
         daughter.relation === AdviceRelation.With)) &&
     frame.args.every(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
       events.some(event => event.source.start <= argument.span!.start && argument.span!.end <= event.source.end) ||
-      events.some(event => event.arguments && event.arguments.indexOf(argument) >= 0));
+      events.some(event => event.arguments && event.arguments.indexOf(argument) >= 0)) ? events : undefined;
 }
 
 /** The two implicit delimiter views must come from the same daughter.
@@ -4468,14 +4488,13 @@ function fuseRepeatedQualifierMembers(
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       !closed(first) || !closed(second)) return undefined;
   const manner = link.implicit && repeatedMannerSite(first.synsem, second.synsem);
-  if (!manner && !repeatedEventHeadAdjunct(second)) return undefined;
+  const events = manner ? second.synsem.cont.eventSelections : repeatedEventHeadAdjunct(second);
+  if (!manner && !events) return undefined;
   // The link retains its typed polarity even when its actual connector is
   // the composed punctuation-plus-linker daughter.
   const connective = link;
-  const generic = second.synsem.cont.eventSelections?.length === 1 &&
-    second.synsem.cont.eventSelections[0].daughters.length === 1 &&
-    second.synsem.cont.eventSelections[0].daughters[0].nominal.event?.timing === EventTiming.Meal
-    ? second.synsem.cont.eventSelections[0] : undefined;
+  const generic = events?.length === 1 && events[0].daughters.length === 1 &&
+    events[0].daughters[0].nominal.event?.timing === EventTiming.Meal ? events[0] : undefined;
   const accompaniment = generic?.daughters[0].relation === AdviceRelation.With;
   if (!connective || connective.kind !== "independent" && connective.kind !== "coordination" ||
       !connective.implicit && !(accompaniment && connective.kind === "coordination")) return undefined;
@@ -4489,7 +4508,12 @@ function fuseRepeatedQualifierMembers(
   if (manner && (selected.synsem.valence.site?.actionOwner !== manner.frame ||
       (selected.synsem.valence.instructionManners?.indexOf(manner) ?? -1) < 0 ||
       (selected.synsem.valence.instructions?.indexOf(manner.instruction) ?? -1) < 0)) return undefined;
-  if (generic && (!accompaniment || first.synsem.head.schedule?.when?.length)) {
+  // A Time daughter already discharged as a Clock qualifier has no
+  // independent occurrence. Keep the actual selected Event and recipient.
+  const qualified = generic?.timing?.schedule.when?.length && first.synsem.head.schedule?.timeOfDay?.length &&
+    selected.synsem.cont.eventSelections?.some(event => event.source === generic.source && event.timing &&
+      !event.timing.schedule.when?.length && event.owner === generic.owner);
+  if (generic && !qualified && (!accompaniment || first.synsem.head.schedule?.when?.length)) {
     const owner = dose.actionBinding && selectedActionOrigin(dose.actionBinding.frame);
     // This is the existing selected generic-to-specific Event refinement,
     // not ordinary merging of another unquantified administration.
