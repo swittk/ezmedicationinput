@@ -74,7 +74,15 @@ function checkCondition(fixture: typeof packet.conditions[number]) {
     expect(text.toLowerCase()).toContain("contact the clinic");
     if (fixture.id === "measurement-hook")
       expect(text).toMatch(/\bif\s+SBP\s*<\s*(?<![\d.])90(?!\d|\.\d)\s*mmHg\b/iu);
-    else expect(text.toLowerCase()).toContain(fixture.expected);
+    else if (fixture.id === "measurement-missing-hook") {
+      expect(graph.relations![0]).toMatchObject({
+        toActionIndex: 0, condition: {
+          text: "Low blood pressure",
+          measurement: { name: "sbp", operation: "lt", value: 90, unit: "mmHg", text: "SBP below 90 mmHg" }
+        }
+      });
+      expect(text).toBe("Use 1 tablet once daily at 8:00 am. Contact the clinic if Low blood pressure (SBP < 90 mmHg).");
+    } else expect(text.toLowerCase()).toContain(fixture.expected);
     expect(a.nextDueDoses(value, packet.conditionQuery))
       .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
     expect(a.calculateTotalUnits({ dosage: value, ...packet.conditionQuery,

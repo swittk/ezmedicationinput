@@ -796,17 +796,24 @@ describe("selected rendering and translation obligations", () => {
       }] };
     registerInstructionActionLocaleAdapter({ ...original, locale, renderConditionMeasurement: undefined });
     try {
-      expect(realizeInstructionGraph(graph, locale)).toContain(text);
+      expect(realizeInstructionGraph(graph, locale)).toBe("Contact clinic if SBP > 140 mmHg");
+      expect(graph.relations[0].condition.measurement.text).toBe(text);
       const row: FhirDosage = { ...tablet(), extension: [buildInstructionGraphExtension(graph)!] };
       const native = importCanonicalCourse(row), wire = projectCanonicalCourse(native);
       for (const input of [native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
         const saved = JSON.stringify(input);
-        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase())
-          .toContain(text.toLowerCase());
+        const savedGraph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+        expect(savedGraph.relations).toMatchObject([{
+          kind: AdviceRelation.If, toActionIndex: 0,
+          condition: { measurement: { name: "sbp", operation: "gt", value: 140, unit: "mmHg", text } }
+        }]);
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+          .toBe("Take 1 tablet orally twice daily. Contact clinic if SBP > 140 mmHg.");
         for (const standard of ["en", "th"]) {
           const formatted = formatSig(input, "long", { locale: standard, realizationMode: "normalized" });
-          expect(formatted).toContain("140");
-          expect(formatted).toContain("mmHg");
+          expect(formatted).toContain("SBP > 140 mmHg");
+          expect(formatted.match(/140/gu)).toHaveLength(1);
+          expect(hasUntranslatedText(input, standard)).toBe(false);
         }
         expect(JSON.stringify(input)).toBe(saved);
       }
