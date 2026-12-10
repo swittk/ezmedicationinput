@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { bindAuthoredInstructionOccurrences } from "../src/instruction-occurrence";
-import { parseMedicationGuard } from "../src/hpsg/constructions";
+import { intrinsicConditionCandidatesAt, otherwiseConditionMarkerAt, parseMedicationGuard } from "../src/hpsg/constructions";
 import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evaluateMedicationCondition,
   importCanonicalCourse, calculateTotalUnits } from "../src/index";
 import * as structuredValues from "../src/stable-structure";
@@ -20,7 +20,7 @@ import {
   unifyFeatureStructures,
   validateFeatureStructure
 } from "../src/hpsg/type-system";
-import { combineSignFeatureStructures, signFeatureStructure } from "../src/hpsg/feature-structure";
+import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "../src/hpsg/feature-structure";
 import { selectHpsgConstruction } from "../src/hpsg/constructions";
 import { lexicalSign } from "../src/hpsg/signature";
 import { combineSigns } from "../src/hpsg/unification";
@@ -447,6 +447,53 @@ describe("formal HPSG typed feature structures", () => {
     expect(mother?.features.LEFT_DTR).toBe(head);
     expect(mother?.features.RIGHT_DTR).toBe(complement);
     expect(mother ? validateFeatureStructure(mother, HPSG_TYPE_SYSTEM) : []).toEqual([]);
+  });
+
+  it("preserves each condition relation when the marker changes at the same position", () => {
+    for (const [lead, relation] of [
+      ["if nauseated", "if"], ["unless nauseated", "unless"], ["When nauseated or dizzy", "when"]
+    ]) {
+      const prefix = "Take 1 tablet daily; ";
+      const context = clinicalRuleContext(prefix + lead + ", do not take unlisted adjunct or eat for 30 minutes");
+      const index = context.tokens.findIndex(token => token.sourceStart === prefix.length);
+      const readings = intrinsicConditionCandidatesAt(context, index)
+        .filter(sign => sign.synsem.valence.instructionCondition?.sourceEnd === prefix.length + lead.length);
+      expect(readings.length).toBeGreaterThan(0);
+      for (const sign of readings) {
+        expect(sign.synsem.valence.instructionCondition?.relation).toBe(relation);
+        const path = "features.VALENCE.features.INSTRUCTION_CONDITION.features.RELATION.value";
+        // The composed guard has a new graph. Check the actual lexical
+        // SYNSEM as well, before a mother can supply its own graph.
+        expect(sign.fs.features.SYNSEM).toHaveProperty(path, relation);
+        const lexical = signFeatureStructure("conditional-sign", sign.synsem);
+        expect(lexical.features.SYNSEM).toHaveProperty(path, relation);
+        expect(lexical.features.SYNSEM).toBe(sign.fs.features.SYNSEM);
+      }
+    }
+  });
+
+  it("keeps each otherwise marker's formal condition at its own source occurrence", () => {
+    const markers = [
+      "Take 1 tablet BID only if BP above 160, otherwise hold",
+      "Only if SBP > 100, take 2 tabs as directed, otherwise hold"
+    ].map(input => {
+      const context = clinicalRuleContext(input);
+      const start = input.indexOf("otherwise");
+      const index = context.tokens.findIndex(token => token.sourceStart === start);
+      const marker = otherwiseConditionMarkerAt(context, index)!;
+      expect(marker.synsem.valence.instructionCondition).toMatchObject({
+        sourceStart: start, sourceEnd: start + "otherwise".length, alternative: true
+      });
+      expect(marker.fs.features.SYNSEM).toBe(synsemFeatureStructure(marker.synsem));
+      expect(marker.fs).toBe(signFeatureStructure(marker.type, marker.synsem));
+      expect(marker.fs).toMatchObject({ features: { SYNSEM: { features: { VALENCE: { features: {
+        INSTRUCTION_CONDITION: { features: {
+          SOURCE_START: { value: start }, SOURCE_END: { value: start + "otherwise".length }
+        } }
+      } } } } } });
+      return marker;
+    });
+    expect(markers[0].fs).not.toBe(markers[1].fs);
   });
 
   it("materializes existing medication SYNSEM as an appropriate typed sign", () => {
