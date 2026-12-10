@@ -32,6 +32,7 @@ import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph
 import { getBodySiteText } from "../body-site-lookup";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
+import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
 import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
@@ -350,13 +351,32 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         if (a.unit === b.unit ? a.value !== b.value :
             !sameMeasure({ value: a.value, unit: a.unit }, { value: b.value, unit: b.unit }, state, path)) return false;
         if (a.text === b.text || !state || state.policy.unknownContent === "ignore") return true;
-        // The selected text may be the only record of posture or other context.
-        return state.policy.unknownContent !== "exact" && uncertain(state, path, a, b, "uncompared-modifier");
+        if (state.policy.unknownContent === "exact") return false;
+        // A bare cutoff can legitimately change with the unit. Preserve any
+        // independent wording, including the posture of the observation.
+        const qualified = (condition: typeof a) => {
+          const label = realizeMedicationMeasurement(condition);
+          return retainedMedicationMeasurementWording(condition.text, label, label);
+        };
+        return !qualified(a) && !qualified(b) || uncertain(state, path, a, b, "uncompared-modifier");
       }
       case "state": {
         if (b.kind !== a.kind || b.expected !== a.expected || a.wording?.aspect !== b.wording?.aspect) return false;
         if (state?.policy.unknownContent === "exact" &&
             (a.text !== b.text || !equalStructuredValues(a.wording, b.wording))) return false;
+        if (!!a.finding !== !!b.finding) {
+          // A selected wording may already contain the complete finding.
+          // Without two independent findings, retain the observation key.
+          if (a.name !== b.name) return false;
+          const finding = (a.finding ?? b.finding)!;
+          const wording = a.finding ? b.wording : a.wording;
+          const coding = wording?.coding;
+          if (!coding?.code || codedIdentity(finding) !== codedIdentity(coding)) return false;
+          return state?.policy.unknownContent !== "exact" ||
+            Object.keys(finding).every(key => equalStructuredValues(
+              finding[key as keyof typeof finding], coding[key as keyof typeof coding]));
+        }
+        if (state?.policy.unknownContent === "exact" && !equalStructuredValues(a.finding, b.finding)) return false;
         return a.finding || b.finding
           ? equivalent(a.finding, b.finding, (first, second) => codedIdentity(first) === codedIdentity(second))
           : a.name === b.name;
