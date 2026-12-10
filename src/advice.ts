@@ -1296,6 +1296,41 @@ export function composedAdviceCodingDefinition(
     !adviceMatcherHasPositiveLexicalEvidence(rule.matcher) ? rule.definition : undefined;
 }
 
+/** A native warning can have a registered alternative realization without
+ * changing its selected predicate or modality. Only the complete, unqualified
+ * operand of the matched singleton rule is eligible. This is not a frame
+ * equivalence for independently provided rows, or for coding reassignment. */
+export function selectedWarningWording(
+  frame: AdviceFrame, coding: Pick<FhirCoding, "system" | "code" | "_system">
+): "avoidance" | { effect: string } | undefined {
+  if (frame.force !== AdviceForce.Warning || frame.relation || frame.sourceRelationCoding ||
+      frame.predicate.semanticComponents?.length || frame.args.length !== 1) return undefined;
+  const system = codingSystemWithSnomedDefault(coding);
+  const rule = coding.code && system !== undefined && findRuleByCoding(system, coding.code);
+  if (!rule || rule.frames.length !== 1) return undefined;
+  const template = rule.frames[0];
+  if (template.force !== AdviceForce.Warning || template.polarity === AdvicePolarity.Negate ||
+      template.relation || template.args.length !== 1) return undefined;
+  const actual = frame.args[0], expected = template.args[0];
+  const literal = normalizeAdditionalInstructionKey(actual.text);
+  if (!expected.conceptId || actual.conceptId !== expected.conceptId ||
+      actual.text !== expected.text && actual.text !== expected.i18n?.th &&
+        literal !== expected.normalized && findExactConcept(literal)?.conceptId !== expected.conceptId ||
+      !preservesAdviceArgumentFacts(actual, expected) ||
+      !matchesAdviceMatcher([frame], "", rule.matcher)) return undefined;
+  // The registered prohibition and avoidance use the same Substance.
+  if (frame.polarity === AdvicePolarity.Negate && !frame.modality && !template.modality &&
+      frame.predicate.semanticClass === "ingest" && template.predicate.semanticClass === "avoidance" &&
+      actual.role === AdviceArgumentRole.Substance) return "avoidance";
+  // Only the Thai possibility label is shared. The English modal is authored.
+  if (frame.polarity !== AdvicePolarity.Negate && frame.modality && template.modality &&
+      WARNING_MODALITIES.has(frame.modality) && WARNING_MODALITIES.has(template.modality) &&
+      frame.predicate.semanticClass === "effect" && frame.predicate.lemma === template.predicate.lemma &&
+      template.predicate.semanticClass === "effect" && actual.role === AdviceArgumentRole.Object)
+    return { effect: expected.text };
+  return undefined;
+}
+
 /** Retain the selected occurrences whose complete qualifiers are represented by
  * the coding template. One unrepresented member does not invalidate its siblings;
  * source locations and registered lexical enrichment are not additional meaning.
@@ -2738,7 +2773,7 @@ function joinAdviceArgumentTexts(args: AdviceArgument[], locale = "en"): string 
 }
 
 function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en",
-  typed?: { text: string; argumentText: (argument: AdviceArgument) => string }): string | undefined {
+  typed?: { text?: string; argumentText: (argument: AdviceArgument) => string }): string | undefined {
   const adapter = getAdviceLocaleAdapter(locale);
   const argText = typed ? adapter.joinArguments(frame.args.map(typed.argumentText).filter(Boolean))
     : joinAdviceArgumentTexts(frame.args, locale);
@@ -2779,7 +2814,7 @@ function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en",
 }
 
 export function realizeAdviceFramesText(frames: readonly AdviceFrame[], locale = "en",
-  typed?: { text: string; argumentText: (argument: AdviceArgument) => string }): string | undefined {
+  typed?: { text?: string; argumentText: (argument: AdviceArgument) => string }): string | undefined {
   if (frames.length !== 1) return undefined;
   const realized = realizeSingleAdviceFrame(frames[0], locale, typed);
   return realized ? getAdviceLocaleAdapter(locale).finalize(realized) : undefined;

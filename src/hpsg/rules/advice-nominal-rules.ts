@@ -1,7 +1,7 @@
 import { preserveSelectedActionOrigin } from "../action-binding";
 import { selectedActionValenceAt } from "../procedural-context";
 import { realizeSelectedInstructionAction } from "../../instruction-graph";
-import { selectAdditionalInstructionFromFrames, resolveAdviceEllipticalEffectAt,
+import { selectAdditionalInstructionFromFrames, selectedWarningWording, realizeAdviceFramesText, resolveAdviceEllipticalEffectAt,
   resolveAdviceStyleAt, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, isAdviceNegativeNominalLead,
   resolveCompoundAdviceNominalAt } from "../../advice";
 import { argumentFromConceptDefinition, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -108,6 +108,15 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const row: CanonicalAdditionalInstructionExpr = {
       ...selectAdditionalInstructionFromFrames(frame.sourceText, [selectedFrame]),
       attachment: independent ? "independent" : "administration" };
+    // An elliptical effect selects the registered nominal wording, but its
+    // modality belongs to the actual modal head, not the coding template.
+    if (effect && row.coding?.code) {
+      const wording = selectedWarningWording(frame, row.coding);
+      if (wording && wording !== "avoidance") {
+        row.text = realizeAdviceFramesText([frame], "en", { argumentText: () => wording.effect }) ?? row.text;
+        if (row.coding.i18n?.th) row.i18n = { th: row.coding.i18n.th, ...row.i18n };
+      }
+    }
     if (owner?.attachmentClass === "administration" && selectedArgument?.role === AdviceArgumentRole.Manner)
       row.evidence = [{ rule: "hpsg.cx.advice-nominal", lexicalCategory: "instruction",
         spans: [{ ...frame.span, text: frame.sourceText }] }];

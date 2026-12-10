@@ -17,7 +17,7 @@ import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../ev
 import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { adviceTemplateRepresentedActions, selectAdditionalInstructionFromFrames, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
+import { adviceTemplateRepresentedActions, selectedWarningWording, selectAdditionalInstructionFromFrames, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -961,6 +961,11 @@ function matchProceduralActionAt(
           instruction.frames.length === directiveFrames.length &&
           adviceTemplateRepresentedActions(instruction.frames, instruction.coding).length !== instruction.frames.length;
         if (wholeDirectiveWording) {
+          const registered = directiveFrames.length === 1 && instruction.coding?.code
+            ? selectedWarningWording(frame, instruction.coding) : undefined;
+          if (registered === "avoidance") continue;
+          if (registered && instruction.coding?.i18n?.th)
+            instruction.i18n = { th: instruction.coding.i18n.th, ...instruction.i18n };
           const initial = instruction.text?.charAt(0) ?? text.charAt(0);
           const sourceI18n = frame.modality && directiveFrames.length === 1 &&
             frame.polaritySource !== "shared" && sourceTextCoversFrameMeaning(frame)
