@@ -2842,6 +2842,39 @@ function coordinatedEventClockPositions(
   return positions.length > 1 ? positions : undefined;
 }
 
+/** A restricted adjustment separates an independent Clock from one Event
+ * option. The authored cadence counts the Clock positions plus any ONE
+ * selected alternative. Prove that equation before projecting either side. */
+function splitAdjustmentCadence(source: HpsgSynsem, event: HpsgEventSelection): boolean {
+  const schedule = source.head.schedule, binding = source.head.dose?.actionBinding;
+  const clocks = schedule?.timeOfDay, options = schedule?.eventAlternatives;
+  if (!binding || !event.owner || event.owner !== (binding.administration ?? binding.frame) ||
+      (source.valence.instructionActions?.indexOf(event.owner) ?? -1) < 0 ||
+      !schedule || !clocks?.length || !options?.length || !schedule.frequency ||
+      schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
+      schedule.frequencyMax !== undefined || schedule.periodMax !== undefined || schedule.frequencyWithinDay ||
+      schedule.when?.length || schedule.activityTiming?.length || schedule.clockWindow || schedule.eventWindow)
+    return false;
+  const actual = source.valence.temporal?.clocks;
+  if (!actual) return false;
+  for (let index = 0; index < clocks.length; index++) {
+    const value = clocks[index];
+    if (clocks.indexOf(value) !== index || !actual.some(clock => clock.selectedScope === "administration" &&
+        (!clock.owner || clock.owner === event.owner) && clock.values.indexOf(value) >= 0)) return false;
+  }
+  for (const option of options) {
+    const events = option.when;
+    if (!events?.length || option.count !== undefined || events.length + clocks.length !== schedule.frequency)
+      return false;
+    for (let index = 0; index < events.length; index++) {
+      const value = events[index];
+      if (events.indexOf(value) !== index || !closedMealEvent(value) ||
+          !event.timing?.anchors?.some(anchor => anchor.event === value)) return false;
+    }
+  }
+  return true;
+}
+
 /** Partition selected Time daughters; the existing helper retains their allowance. */
 function refineEventCalendarMembers(
   value: HpsgUtterance, context: HpsgClauseContext, targets?: readonly SelectedCalendarTarget[], adjustment?: HpsgUtteranceMember
@@ -2884,8 +2917,14 @@ function refineEventCalendarMembers(
     if (projections || split || splitClocks || mixedPositions) {
       changed = true;
       const groupId = event ? "event-choice-" + event.source.start + "-" + event.source.end : undefined;
+      const partition = adjustment && projections && event && splitAdjustmentCadence(item.synsem, event);
       for (const projection of projections ?? [{ schedule: schedule!, alternativeIndex: undefined }]) {
         const current = { ...schedule, ...projection.schedule };
+        if (partition) {
+          current.frequency = projection.alternativeIndex === undefined ? current.timeOfDay!.length : current.when!.length;
+          // A whole-regimen timing code cannot label a single projected share.
+          current.timingCode = undefined;
+        }
         const choice = projection.alternativeIndex === undefined ? item.choice
           : { groupId: groupId!, branchId: "branch-" + (projection.alternativeIndex + 1) };
         const parent = changedMember(item, { ...item.synsem, head: { ...item.synsem.head,
