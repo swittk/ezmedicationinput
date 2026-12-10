@@ -2451,6 +2451,13 @@ function expectTabletClocks(text: string, locale: string, connector: "and" | "or
   }
 }
 
+function expectDailySwish(text: string, locale: string) {
+  const rinse = (locale === "en" ? text.match(/\bswish\b[^.;]*/iu) : text.match(/กลั้วปาก(?:(?!จากนั้น|แล้ว|บ้วนทิ้ง|[.;]).)*/u))?.[0].trim();
+  expect(rinse).toMatch(locale === "en"
+    ? /^swish\s+5\s*mL\s+for\s+30\s+seconds(?: via swish and spit, oromucosal)?\s+once daily$/iu
+    : /^กลั้วปาก\s*(?:ครั้งละ\s*)?5\s*มิลลิลิตร\s*นาน\s*30\s*วินาที(?: swish and spit, oromucosal)?\s*วันละ\s*(?:1\s*)?ครั้ง$/u);
+}
+
 describe("FULL623865 root scheduling boundaries and full output", () => {
   for (const fixture of root623865Fixtures) it.each(forms)(fixture.id + " in %s", form => {
     const parsed = fixture.kind === "source" ? parseSig(fixture.source!) : undefined;
@@ -2533,6 +2540,7 @@ describe("FULL623865 root scheduling boundaries and full output", () => {
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expectTabletClocks(text, locale, fixture.id.startsWith("B18 and ") ? "and" : "or");
+        if (fixture.id.startsWith("B18 or ")) expectDailySwish(text, locale);
         expect(text).toMatch(locale === "en"
           ? /\bswish\s+(?<![\d.])5\s*mL\b(?:(?![.;]|\btak(?:e|ing)\b|\bspit\b).)*?\bfor\s+(?<![\d.])30\s+seconds\b/iu
           : /กลั้วปาก\s*(?:ครั้งละ\s*)?(?<![\d.])5\s*มิลลิลิตร(?:(?![.;]|รับประทาน|บ้วนทิ้ง).)*?นาน\s*(?<![\d.])30\s*วินาที/u);
@@ -2709,6 +2717,7 @@ describe("FULL621954 complete clinical preview oracles", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         const connector = source.includes("8 am and 8 pm") ? "and" : source.includes("8 am or 8 pm") ? "or" : "single";
         expectTabletClocks(text, locale, connector);
+        if (connector === "or") expectDailySwish(text, locale);
         expect(text).toMatch(locale === "en"
           ? /\bthen spit out(?: immediately)?\.?$/iu
           : /(?:จากนั้น|แล้ว)บ้วนทิ้ง(?:ทันที)?\.?$/u);

@@ -81,6 +81,9 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     complete = Boolean(method || manner && isStockAdditionalInstructionWording(text ?? coding?.display, manner));
   } else if (kind === "route") {
     const label = text ?? coding?.display?.trim();
+    // An untranslated display companion may qualify even a known route.
+    if (!label && missingCompanionWording(coding?._display, locale) &&
+        !localizedValue(coding?.i18n, locale)) return true;
     const key = label?.trim().replace(/\s+/gu, " ").toLowerCase();
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
     const codedRoute = routeCodeFromCodings(value.coding);
@@ -566,11 +569,13 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput | CanonicalC
   const course: CanonicalCourse = importCanonicalCourse(dosage);
   // Reuse the formatter's ownership test: a header can still supply independent
   // directions beside a timing-only member, or be the entire native course.
-  const untranslatedHeader = Boolean(course.instruction?.trim() && previewNeedsAuthoredHeader(course, course.instruction) &&
-    !suppliedTranslation(target, course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined));
-  // The shared header owner excludes parser/member replay; every remaining
-  // independent header is rendered beside the structured directions.
-  if (untranslatedHeader) return true;
+  const companion = course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined;
+  if (course.instruction?.trim()) {
+    if (previewNeedsAuthoredHeader(course, course.instruction) && !suppliedTranslation(target, companion)) return true;
+  } else {
+    const missing = missingCompanionWording(companion, target);
+    if (missing && previewNeedsAuthoredHeader(course, missing, undefined, missing)) return true;
+  }
   if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
   let batchSourceCompatible: boolean | undefined;

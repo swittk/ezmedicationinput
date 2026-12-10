@@ -1213,6 +1213,13 @@ describe("FULL625273 measured reference cadence punctuation", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toMatch(locale === "en" ? /30\s+seconds/iu : /30\s*วินาที/u);
         expect(text).toMatch(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
+        if (locale === "en") {
+          expect(text).not.toMatch(/\bbefore\b/iu);
+          expect(text).toMatch(/\bafter\s+(?:taking|take)\b|\b(?:taking|take)\b[^;!?]*[;,]?\s*then\s+swish\b/iu);
+        } else {
+          expect(text).not.toContain("ก่อน");
+          expect(text).toMatch(/หลัง(?:จาก)?\s*รับประทาน|รับประทาน[^;!?]*[;,]?\s*(?:จากนั้น|แล้ว)\s*กลั้วปาก/u);
+        }
         const reference = text.match(locale === "en"
           ? /\b(?:taking|take)\b(?:(?!\bswish\b|\bspit\b|[;!?]).)*/iu
           : /รับประทาน(?:(?!กลั้วปาก|บ้วนทิ้ง|จากนั้น).)*/u)?.[0];

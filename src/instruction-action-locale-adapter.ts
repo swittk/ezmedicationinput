@@ -2,7 +2,8 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+  ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA,
+  normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { pushTextToken } from "./lexer/lex";
@@ -620,10 +621,14 @@ function suppliedTimeAnchor(
     // source remains in clockLabel; only its relation lead is inspected here.
     if (clockTokens[qualifierStart]?.lower === "(" &&
         clockTokens[clockContext.limit]?.lower === ")") qualifierStart++;
-    const qualifier = resolveActionRelationSurface(normalizeTokenLower(clockTokens[qualifierStart]));
-    if (!quantity || qualifierStart + 1 >= clockContext.limit ||
-        !relationHasSemanticClass(qualifier, "locative") && !relationHasSemanticClass(qualifier, "accompaniment"))
-      return undefined;
+    if (!quantity || qualifierStart + 1 >= clockContext.limit) return undefined;
+    const qualifierLead = normalizeTokenLower(clockTokens[qualifierStart]);
+    const qualifier = resolveActionRelationSurface(qualifierLead);
+    // A distributive weekday qualifies the clock without supplying its displacement.
+    const weekday = qualifierStart + 2 === clockContext.limit && EVERY_INTERVAL_TOKENS_DATA.has(qualifierLead) &&
+      WEEKDAY_ARGUMENTS.has(normalizeTokenLower(clockTokens[qualifierStart + 1]));
+    if (!weekday && !relationHasSemanticClass(qualifier, "locative") &&
+        !relationHasSemanticClass(qualifier, "accompaniment")) return undefined;
     // A registered displacement operator can follow the complete qualified
     // clock. An ordinary relation inside the qualifier can instead govern
     // its own duration, as in “on the day before 24 hours of observation”.

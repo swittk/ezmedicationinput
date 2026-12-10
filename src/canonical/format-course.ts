@@ -386,11 +386,12 @@ function boundaryEventText(
     const display = coding.display?.trim();
     if (display) { context = display; break; }
   }
-  // Keep the selected whole boundary ahead of a bare event identifier.
-  // A live displacement still goes through the scalar or range owner below.
-  if (!context && boundary.anchor === "coded-event")
-    context = getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale);
-  if (!context) for (const coding of boundary.contextCode?.coding ?? []) {
+  // A translation of the whole boundary is independent of any live
+  // displacement. Only an event label may fill the event argument.
+  const whole = !context && boundary.anchor === "coded-event"
+    ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
+    : undefined;
+  if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
     const code = coding.code?.trim();
     if (code) { context = code; break; }
   }
@@ -403,17 +404,20 @@ function boundaryEventText(
     boundary.contextReference?.display ?? boundary.contextReference?.reference ??
     boundary.contextReference?.identifier?.value ?? boundary.contextDefinition ?? boundary.contextPath;
   const quantity = boundary.displacement;
+  let position: string | undefined;
   if (quantity) {
     // A unit alone is not a displacement point; retain the authored boundary.
     if (quantity.value === undefined) return boundaryDescriptionText(boundary, locale) ?? event;
-    const before = quantity.value < 0;
-    if (before) return qualifiedRelativeTimePoint(quantity, words, event);
-    const offset = formatCourseTimeQuantity(quantity, words);
-    if (offset) return words.relativeEvent(offset, event, before);
+    if (quantity.value < 0) position = qualifiedRelativeTimePoint(quantity, words, event);
+    else {
+      const offset = formatCourseTimeQuantity(quantity, words);
+      if (offset) position = words.relativeEvent(offset, event, false);
+    }
   }
-  const range = boundary.displacementRange;
-  if (range) return relativeBoundaryRangeText(range, words, event) ?? event;
-  return event;
+  if (position === undefined && boundary.displacementRange)
+    position = relativeBoundaryRangeText(boundary.displacementRange, words, event);
+  if (whole) return position ? whole + " (" + position + ")" : whole;
+  return position ?? event;
 }
 
 /** Realize an offset against its typed origin; shared by scalar and range windows. */
@@ -1643,25 +1647,27 @@ export function formatCanonicalCourse(
     // The same authored membership path that places a component in a branch
     // also qualifies any nested course-wide prompt. Index only displayed labels;
     // do not enumerate combinations or turn an inner choice into a new plan.
-    const parentPaths = new Map<string, Set<string>>();
+    const parentPaths = new Map<string, Map<string, Set<string>>>();
     for (const stage of oneOrCourse.stages) for (const member of stage.administrations) {
       let parents: string[] | undefined;
       for (let selected = member.choice; selected; selected = selected.nested) {
         const label = labels.get(selected.groupId)?.get(selected.branchId);
         if (label === undefined) continue;
         let paths = parentPaths.get(selected.groupId);
-        if (!paths) parentPaths.set(selected.groupId, paths = new Set());
-        paths.add(parents?.join(words.allSeparator) ?? "");
-        (parents ??= []).push("(" + label + ")");
+        if (!paths) parentPaths.set(selected.groupId, paths = new Map());
+        const path = parents?.join(words.allSeparator) ?? "";
+        let available = paths.get(path);
+        if (!available) paths.set(path, available = new Set());
+        const entry = "(" + label + ")";
+        available.add(entry);
+        (parents ??= []).push(entry);
       }
     }
-    for (const [groupId, branches] of labels) {
-      const paths = parentPaths.get(groupId);
-      const conditional = paths && !paths.has("")
-        ? [...paths].map(path => paths.size > 1 ? "(" + path + ")" : path).join(words.anySeparator)
-        : undefined;
-      const prompt = words.choicePrefix + [...branches.values()].map(label => "(" + label + ")").join(words.anySeparator);
-      stages.push(prompt + (conditional ? " " + words.onlyIf + " " + conditional : "") + ".");
+    for (const paths of parentPaths.values()) {
+      for (const [path, available] of paths) {
+        const prompt = words.choicePrefix + [...available].join(words.anySeparator);
+        stages.push(prompt + (path ? " " + words.onlyIf + " " + path : "") + ".");
+      }
     }
   }
   let sharedLabels: Map<string | number, string> | undefined;

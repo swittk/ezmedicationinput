@@ -105,6 +105,9 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
       contextDayGuard: singleConditionMatch(features.contextDayGuard),
       contextDayNominal: singleConditionMatch(features.contextDayNominal),
       measurement: singleConditionMatch(features.measurement),
+      leadingMeasurement: features.leadingMeasurement === STOCK_MEDICATION_CONDITIONS.leadingMeasurement &&
+        features.measurement !== STOCK_MEDICATION_CONDITIONS.measurement
+        ? undefined : features.leadingMeasurement && singleConditionMatch(features.leadingMeasurement),
       headlessMeasurement: singleConditionMatch(features.headlessMeasurement),
       measurementChange: singleConditionMatch(features.measurementChange),
       observationWindow: singleConditionMatch(features.observationWindow),
@@ -243,7 +246,11 @@ const NUMERIC_IF_GUARD = new RegExp(
 const CONTEXT_DAY_IF_GUARD = new RegExp(conditionLexicon.contextDayGuard, "iu");
 const CONTEXT_DAY_NOMINAL = new RegExp(conditionLexicon.contextDayNominal, "iu");
 const MEASUREMENT_UNIT = conditionLexicon.measurementUnit;
-const MEASUREMENT = new RegExp(`^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
+const MEASUREMENT_HEAD = `^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})`;
+const MEASUREMENT = new RegExp(`${MEASUREMENT_HEAD}\\s*(${MEASUREMENT_UNIT})?$`, "iu");
+// The optional unit is greedy and must end at a complete token. The condition
+// owner checks the selected tuple without testing each shorter source prefix.
+const LEADING_MEASUREMENT = new RegExp(`${MEASUREMENT_HEAD}(?:\\s*(${MEASUREMENT_UNIT}))?(?=\\s|$)`, "iu");
 const HEADLESS_MEASUREMENT = new RegExp(`^(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
 // A change observation and its lookback duration are one conditional
 // constituent, not an administration amount followed by a treatment course.
@@ -328,6 +335,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     contextDayGuard: CONTEXT_DAY_IF_GUARD,
     contextDayNominal: CONTEXT_DAY_NOMINAL,
     measurement: MEASUREMENT,
+    leadingMeasurement: LEADING_MEASUREMENT,
     headlessMeasurement: HEADLESS_MEASUREMENT,
     measurementChange: MEASUREMENT_CHANGE,
     observationWindow: OBSERVATION_WINDOW,

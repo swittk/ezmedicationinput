@@ -26,6 +26,15 @@ function wireViews(row: FhirDosage) {
   return [importCanonicalCourse(fresh([row])), fresh([row]), fresh(toDosageDetails([fresh(row)]))];
 }
 
+function expectPositiveWeekdays(en: string, th: string, style: "short" | "long") {
+  const [days] = en.split(/\bexcept\b/iu), [thaiDays] = th.split("ยกเว้น");
+  for (const day of style === "short" ? ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) expect(days).toContain(day);
+  for (const day of ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์"]) expect(thaiDays).toContain(day);
+  expect(days).not.toMatch(/\b(?:sat(?:urday)?|sun(?:day)?)s?\b/iu);
+  expect(thaiDays).not.toMatch(/เสาร์|อาทิตย์/u);
+}
+
 describe("FULL621331 registered Time, locative Container and weekday positions", () => {
   it.each([
     ["the evening meal", "อาหารเย็น", false],
@@ -130,9 +139,7 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
       for (const style of ["short", "long"] as const) {
         const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
-        for (const day of style === "short" ? ["Mon", "Tue", "Wed", "Thu", "Fri"]
-          : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) expect(en).toContain(day);
-        for (const day of ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์"]) expect(th).toContain(day);
+        expectPositiveWeekdays(en, th, style);
         expect(en).toContain("except"); expect(th).toContain("ยกเว้น");
         expect(en).toContain("except Saturday and Sunday");
         expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u);
@@ -185,9 +192,7 @@ describe("FULL622901 weekly clock observation", () => {
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
         expect(en).toMatch(style === "short" ? /08:00/u : /8:00 am/u);
         expect(th).toContain("08:00");
-        for (const day of style === "short" ? ["Mon", "Tue", "Wed", "Thu", "Fri"]
-          : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) expect(en).toContain(day);
-        for (const day of ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์"]) expect(th).toContain(day);
+        expectPositiveWeekdays(en, th, style);
         expect(en).toContain("except Saturday and Sunday");
         expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u);
       }
@@ -318,7 +323,9 @@ describe("FULL623425 selected timing ownership", () => {
     for (const input of q623425ParsedViews(parsed)) {
       const before = structuredClone(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
-      expect(members.every(member => member.amounts[0].quantity?.value === 1)).toBe(true);
+      expect(members).toHaveLength(event === "bedtime" ? 1 : 2);
+      for (const member of members)
+        expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       if (event === "bedtime") {
         expect(en).toMatch(/before or after bedtime/iu);

@@ -220,6 +220,8 @@ export interface CourseLanguage {
   /** The same provider's registered wording before its source-name fallback. */
   lookupMeasurementName?(name: string): string | undefined;
   conditionFindingName?(fallback: string, translations?: Readonly<Record<string, string>>, label?: string): string;
+  /** Optional finite negation of the provider's own selected finding label. */
+  negateConditionFinding?(name: string, words: CourseLanguage): string | undefined;
   joinList(items: readonly string[]): string;
   /** Registered verbatim labels for coverage checks; no renderer probe is needed. */
   readonly timeUnitLabels?: Readonly<Record<string, string | readonly string[]>>;

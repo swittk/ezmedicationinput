@@ -1027,7 +1027,8 @@ describe("FULL621209 selected target and option contracts", () => {
     const { parsed, inputs } = views(source), savedParse = JSON.stringify(parsed);
     expect(parsed.items).toHaveLength(2);
     for (const [index, item] of parsed.items.entries()) {
-      for (const text of [item.shortText, item.longText, item.fhir.text!]) {
+      for (const [style, text] of [["short", item.shortText], ["long", item.longText], ["FHIR", item.fhir.text!]] as const) {
+        expect(text).toMatch(style === "short" ? /(?<![\d.,/])\b1\s*tab(?:let)?\b/iu : /(?<![\d.,/])\b1\s+tablet\b/iu);
         expect(text).not.toMatch(/\bor\b/);
         expect(text).toMatch(/mon/i);
         expect(text).toMatch(/\bexcept Mondays?\b/i);
@@ -1606,6 +1607,7 @@ describe("FULL6277018727 complete daily choice positions", () => {
             durationValue: 14, durationUnit: "d" })).toMatchObject({
               totalUnits: hold && dizzy && index === 0 ? 35 : fixture.total, unit: "tab"
             });
+          expect(q626717.nextDueDoses(input, { ...selected, from: "2027-01-15T00:00:00Z" })).toStrictEqual([]);
           expect(selected).toStrictEqual(before);
         }
       }

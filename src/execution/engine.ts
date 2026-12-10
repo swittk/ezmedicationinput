@@ -11639,7 +11639,10 @@ function explicitAdministrationCompletion(
   const eventStatus: ExplicitEventStatus = { possible: false, end: ownedEnd };
   const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from: eligibleFrom, orderedAt: start,
     candidateOnly: true, explicitEventStatus: eventStatus,
-    priorCount: undefined, priorDoseTimes: undefined, limit: 10000 } as PhaseCountOptions);
+    // Local admission uses the same recorded history as enumeration.
+    // A chronological collector applies that history at final acceptance.
+    priorCount: undefined, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
+    limit: 10000 } as PhaseCountOptions);
   const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
   // The sorted probe can include later absolute events. Only this cycle's
   // opportunities determine its completion; a final finite tail has no fence.

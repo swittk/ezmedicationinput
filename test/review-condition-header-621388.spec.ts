@@ -175,7 +175,10 @@ describe("FULL621511 shared typed medication guard qualifiers", () => {
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: left || right ? 2 : 0, unit: "tab" });
       }
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("rash");
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (aspects[0] === "persists") expect(english).toMatch(/\brash(?: persists)? or itching persists\b/iu);
+      else if (aspects[0] === "worsens") expect(english).toMatch(/\brash(?: worsens)? or itching worsens\b/iu);
+      else expect(english).toContain(body);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
       if (aspects[0]) {
         expect(predicate.conditions[0]).toMatchObject({ kind: "state", text: "rash" });

@@ -355,6 +355,9 @@ function sameSelectedStateWording(
   a: Extract<MedicationCondition, { kind: "state" }>, b: typeof a,
   state: ComparisonState | undefined, path: string
 ): boolean {
+  // A modeled condition may store the same finding separately or in the
+  // selected wording. Compare that wording itself, not duplicate storage.
+  if (state?.policy.unknownContent === "exact") return equalStructuredValues(a.wording, b.wording);
   if (state?.policy.unknownContent !== "indeterminate") return true;
   const left = a.wording?.text ?? a.name, right = b.wording?.text ?? b.name;
   if (left === right || left === a.name && right === b.name) return true;

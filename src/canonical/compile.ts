@@ -3,7 +3,7 @@ import { resolveMedicationInstructionActionForMethod, selectMedicationInstructio
  * course. No FHIR serialization or reconstruction occurs in this module.
  * Source grammar is interpreted once; numerical execution consumes only
  * these normalized facts and preserves syntax as read-only evidence. */
-import type { CanonicalSigClause, CanonicalCalendarEventExpr, CanonicalPrnReasonExpr, FhirR6PrimitiveElement, ParseOptions } from "../types";
+import type { CanonicalSigClause, CanonicalCalendarEventExpr, CanonicalPrnReasonExpr, FhirR6Coding, FhirR6PrimitiveElement, ParseOptions } from "../types";
 import type {
   CanonicalAdministration,
   CanonicalAmount,
@@ -850,7 +850,15 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     result.site=!changedCode&&base?.site?Object.assign({},base.site):{};
     result.site.text=text;
     result.site.administrationTargetCount=a.targetCount;
-    if(targetCode?.code)result.site.coding=Object.assign({},targetCode,{code:targetCode.code});
+    if (targetCode?.code) {
+      // The unchanged selected coding already has its display translations
+      // decoded in the source clause. Carry them with its live companion.
+      const selected = result.site.coding;
+      const coding: FhirR6Coding & { code: string } = Object.assign({}, targetCode, { code: targetCode.code });
+      if (coding._display && selected?.i18n && selected.display === targetCode.display)
+        coding.i18n = selected.i18n;
+      result.site.coding = coding;
+    }
   }else if(siteReferenceText)result.site={
     text:siteReferenceText,
     administrationTargetCount:a.targetCount

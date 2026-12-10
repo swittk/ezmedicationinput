@@ -606,7 +606,8 @@ function compactFractionRangeParts(
 
 /** Read the registered clock suffix without consuming its adjacent surfaces. */
 function clockWithFollowingSuffix(
-  token: LexToken | undefined, surfaces: readonly SurfaceToken[], start: number, input: string, locale: string
+  token: LexToken | undefined, operandStart: number,
+  surfaces: readonly SurfaceToken[], start: number, input: string, locale: string
 ): ReturnType<typeof parseClockToken> {
   if (!token || !isSurfaceText(surfaces[start])) return undefined;
   const following: LexToken[] = [];
@@ -624,9 +625,10 @@ function clockWithFollowingSuffix(
   }
   let clock = parseClockAt([token, ...following], 0);
   if (!clock || clock.tokens.length === 1) {
-    // Adjacent suffix parts share the provider's source-aware lexical pass.
-    // The selected numeric operand keeps its existing canonical representation.
-    const localized = applyLocaleLexicon([token, ...following], input, locale);
+    // Only the bounded operand is local. The suffix surfaces already
+    // refer to the complete source supplied to the registered provider.
+    const head = slashOperandSourceOffset(token, operandStart);
+    const localized = applyLocaleLexicon([head, ...following], input, locale);
     clock = parseClockAt(localized, 0);
   }
   return clock && clock.tokens.length > 1 ? clock : undefined;
@@ -664,8 +666,12 @@ function localizedSlashDose(
   return amount?.unit && amount.end === tokens.length ? tokens : undefined;
 }
 
+function slashOperandSourceOffset(token: LexToken, start: number): LexToken {
+  return { ...token, sourceStart: token.sourceStart + start, sourceEnd: token.sourceEnd + start };
+}
+
 function slashOperandSourceOffsets(tokens: LexToken[], start: number): LexToken[] {
-  return tokens.map(token => ({ ...token, sourceStart: token.sourceStart + start, sourceEnd: token.sourceEnd + start }));
+  return tokens.map(token => slashOperandSourceOffset(token, start));
 }
 
 /** Use the ordinary lexical amount owner to distinguish a detached range
@@ -939,7 +945,7 @@ function tryNumericSlashToken(
       const clockToken = isDose ? undefined : rawClock ? token : localized?.[0];
       let clock = rawClock ?? parseClockToken(clockToken);
       if (!isDose && !clock)
-        clock = clockWithFollowingSuffix(clockToken, surfaces, index + 2, input, locale);
+        clock = clockWithFollowingSuffix(clockToken, token.sourceStart, surfaces, index + 2, input, locale);
       if (!isDose && !clock) return undefined;
       if (clock) explicitClockCount++;
       else onlyExplicitClocks = false;
@@ -1026,7 +1032,7 @@ function tryNumericSlashToken(
           clock = precedingClock;
           adjacentMeridiem = leadingMeridiem = true;
         } else if (operand === parts.length - 1) {
-          const followingClock = clockWithFollowingSuffix(clockToken, surfaces, index + 1, input, locale);
+          const followingClock = clockWithFollowingSuffix(clockToken, token.sourceStart, surfaces, index + 1, input, locale);
           if (followingClock) {
             clock = followingClock;
             adjacentMeridiem = true;

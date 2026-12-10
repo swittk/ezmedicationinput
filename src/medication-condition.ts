@@ -70,6 +70,8 @@ export interface MedicationConditionLexicalFeatures {
   contextDayGuard: RegExp;
   contextDayNominal: RegExp;
   measurement: RegExp;
+  /** Complete comparison at the start of qualified wording, without its trailing qualifier. */
+  leadingMeasurement?: RegExp;
   headlessMeasurement: RegExp;
   measurementChange: RegExp;
   observationWindow: RegExp;

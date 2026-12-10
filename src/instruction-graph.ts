@@ -3178,21 +3178,32 @@ export function measurementConditionWordingCovered(
     // A complete source may retain a trailing qualifier. Its leading comparison
     // still has to denote the selected measurement; a qualitative label cannot.
     const sourceLexicon = medicationConditionLexicalFeatures(inferMedicationLocale(measurementSource));
-    let end = measurementSource.length;
-    while (end > 0) {
-      const prefix = measurementSource.slice(0, end);
-      const complete = sourceLexicon.measurement.exec(prefix);
-      if (complete?.index === 0 && complete[0].length === prefix.length) {
-        const expression = medicationConditionAtomLexeme(prefix, sourceLexicon).expression;
-        if (expression?.kind === "predicate" && expression.value.kind === "measurement") {
-          if (sameMeasurement(expression.value)) return true;
-          // Do not discard a mismatching unit or value by trying a shorter reading.
-          break;
-        }
+    const leading = sourceLexicon.leadingMeasurement;
+    if (leading) {
+      const match = leading.exec(measurementSource);
+      if (match?.index === 0) {
+        const expression = medicationConditionAtomLexeme(match[0], sourceLexicon).expression;
+        if (expression?.kind === "predicate" && expression.value.kind === "measurement" &&
+            sameMeasurement(expression.value)) return true;
       }
-      const tail = /\s+\S+$/u.exec(prefix);
-      if (!tail) break;
-      end = tail.index;
+    } else {
+      // Older providers may declare only a whole-phrase expression. Preserve
+      // its own token boundaries without rewriting provider regular expressions.
+      let end = measurementSource.length;
+      while (end > 0) {
+        const prefix = measurementSource.slice(0, end);
+        const complete = sourceLexicon.measurement.exec(prefix);
+        if (complete?.index === 0 && complete[0].length === prefix.length) {
+          const expression = medicationConditionAtomLexeme(prefix, sourceLexicon).expression;
+          if (expression?.kind === "predicate" && expression.value.kind === "measurement") {
+            if (sameMeasurement(expression.value)) return true;
+            break;
+          }
+        }
+        const tail = /\s+\S+$/u.exec(prefix);
+        if (!tail) break;
+        end = tail.index;
+      }
     }
   }
   const lexicon = medicationConditionLexicalFeatures(locale);
@@ -3236,11 +3247,16 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   // The selected finite condition form is not the nominal that an aspect
   // modifies. Recover that registered noun only for the same coded finding
   // and exact retained form; independently supplied wording stays selected.
+  // A single supplied Coding display is wording, not permission to replace
+  // the caller's label with a registry interpretation of that code.
+  const suppliedDisplay = selectedForm === undefined && !condition.coding && !condition.text.trim() &&
+    !condition.normalized?.trim() && condition.codings?.length === 1
+    ? condition.codings[0].display?.trim() : undefined;
   const base = registeredForm !== undefined && selectedForm === registeredForm
     ? localizedValue(definition!.i18n, locale) ?? definition!.text ?? translatedArgumentConcept(condition, locale)
     : !selectedForm && condition.coding && !definition
       ? condition.text.trim() || translatedArgumentConcept(condition, locale)
-      : translatedArgumentConcept(condition, locale) ||
+      : suppliedDisplay || translatedArgumentConcept(condition, locale) ||
         (selectedForm === undefined ? localizedValue(definition?.i18n, locale) ?? definition?.text ?? "" : "");
   const text = adapter.renderConditionBody(base,
     condition.aspect === "worsens" ? undefined : selectedForm ?? registeredForm, condition.aspect === "persists");
@@ -3574,6 +3590,43 @@ function inlineInstructionConditions(
   return conditions.length ? conditions : undefined;
 }
 
+/** A replayed action and a complete direct row both retain their own wording.
+ * Only a final guard can accept a bare Time after it. A leading guard must
+ * keep its timing separate from the intervening action. A null result means
+ * that required wording was unavailable rather than already covered. */
+function coveredConditionSupplement(
+  relation: CanonicalInstructionRelation, target: AdviceFrame,
+  sourceLocale: string, targetLocale: string, wordingLocale: string,
+  wording: string, terminal: boolean, body: string | undefined
+): string | null | undefined {
+  const timing = relation.conditionTiming;
+  const needsTiming = timing && !conditionWordingCoversTime(wording, timing, wordingLocale) ? timing : undefined;
+  if (needsTiming && !terminal) {
+    let guard = instructionGraphCondition(
+      { ...relation, conditionTiming: undefined }, target, sourceLocale, targetLocale)?.text;
+    if (!guard) return null;
+    if (!conditionWordingCoversTime(guard, needsTiming, targetLocale)) {
+      const time = realizeConditionTiming(needsTiming, targetLocale);
+      if (!time) return null;
+      guard = joinLocalizedTokens(targetLocale, [guard, time]);
+    }
+    return "(" + guard + ")";
+  }
+
+  const condition = relation.condition;
+  let measured: string | undefined;
+  if (condition && instructionConditionHasMeasurement(condition)) {
+    if ("operator" in condition) measured = realizeCodedCondition(condition, targetLocale);
+    else if (!body || !measurementConditionWordingCovered(condition, wordingLocale, body))
+      measured = getInstructionActionLocaleAdapter(targetLocale).renderConditionMeasurement?.(
+        condition.measurement!, condition.normalized, false)?.trim();
+  }
+  const comparison = measured && measured !== body ? "(" + measured + ")" : undefined;
+  const time = needsTiming ? realizeConditionTiming(needsTiming, targetLocale) : undefined;
+  if (needsTiming && !time && !comparison) return null;
+  return comparison && time ? joinLocalizedTokens(targetLocale, [comparison, time]) : comparison ?? time;
+}
+
 /** Resolve the same typed external relation for complete graph or scoped
  * instruction realization. Unknown condition wording stays source-preserved. */
 function instructionGraphCondition(
@@ -3598,25 +3651,13 @@ function instructionGraphCondition(
         arg.role === AdviceArgumentRole.Free && arg.text.trim() === body));
     }
     if (sourceCovered) {
-      const condition = relation.condition, timing = relation.conditionTiming;
-      const hasMeasurement = condition && instructionConditionHasMeasurement(condition);
-      if (!hasMeasurement && !timing) return undefined;
-      const body = hasMeasurement ? conditionRelationBody(relation.text ?? "", relation.kind) : undefined;
-      let measured: string | undefined;
-      if (condition && hasMeasurement) {
-        if ("operator" in condition) measured = realizeCodedCondition(condition, targetLocale);
-        else if (!body || !measurementConditionWordingCovered(condition, sourceLocale, body))
-          measured = getInstructionActionLocaleAdapter(targetLocale).renderConditionMeasurement?.(
-            condition.measurement!, condition.normalized, false)?.trim();
-      }
-      // Replayed condition text covers neither an independent comparison nor a
-      // separate timing daughter unless that same wording actually expresses it.
-      const separateTiming = timing && !conditionWordingCoversTime(
-        replayedText ?? target.sourceText ?? relation.text ?? "", timing, sourceLocale)
-        ? realizeConditionTiming(timing, targetLocale) : undefined;
-      const comparison = measured && measured !== body ? "(" + measured + ")" : undefined;
-      const text = comparison && separateTiming
-        ? joinLocalizedTokens(targetLocale, [comparison, separateTiming]) : comparison ?? separateTiming;
+      const measured = relation.condition && instructionConditionHasMeasurement(relation.condition);
+      if (!measured && !relation.conditionTiming) return undefined;
+      const terminal = Boolean(relation.span && relation.span.end === target.span.end &&
+        relation.span.start > target.span.start);
+      const text = coveredConditionSupplement(relation, target, sourceLocale, targetLocale, sourceLocale,
+        replayedText ?? target.sourceText ?? relation.text ?? "", terminal,
+        measured ? conditionRelationBody(relation.text ?? "", relation.kind) : undefined);
       return text ? {
         text,
         position: "post",
@@ -4662,30 +4703,34 @@ function realizeInstructionGraphInternal(
         !inRequestedPosition(relation.span.start, relation.span.end, relation.toActionIndex)) continue;
     const directBinding = rowByAction?.[relation.toActionIndex]?.find(binding => directRowCoversRelation!(binding, relation));
     if (directBinding) {
-      const timing = relation.conditionTiming;
-      // A complete direct row owns its condition wording, but a separately
-      // supplied Time still belongs to this action. Keep the row intact.
-      const directNode = timing && directBinding.actionIndices.length === 1
+      const measured = relation.condition && instructionConditionHasMeasurement(relation.condition);
+      // A covered source span alone proves neither a live comparison nor a
+      // separately supplied time. A multi-action row cannot assign either
+      // to a single daughter, so keep the targeted relation path below.
+      const directNode = (measured || relation.conditionTiming) && directBinding.actionIndices.length === 1
         ? nodes.find(node => node.rowIndex === directBinding.rowIndex && node.actionIndex === relation.toActionIndex)
         : undefined;
-      if (!timing || directNode) {
-        if (timing && directNode && !conditionWordingCoversTime(directNode.text, timing, locale)) {
-          // Only a terminal condition can take a bare trailing Time. Keep a
-          // whole selected row intact and restate a nonterminal guard beside
-          // it, qualifying that guard rather than the intervening action.
-          const terminal = relation.span!.end === directNode.end && relation.span!.start > target.span.start;
-          const guard = terminal ? undefined : instructionGraphCondition(
-            { ...relation, conditionTiming: undefined }, target, sourceLocale, locale)?.text;
-          if (!terminal && !guard) continue;
-          let text = guard;
-          if (!text || !conditionWordingCoversTime(text, timing, locale)) {
-            const timingText = realizeConditionTiming(timing, locale);
-            if (!timingText) continue;
-            text = text ? joinLocalizedTokens(locale, [text, timingText]) : timingText;
+      if (!measured && !relation.conditionTiming || directNode) {
+        if (directNode) {
+          const span = relation.span!;
+          let body: string | undefined;
+          if (measured) {
+            // The selected condition can be longer than its source. Locate
+            // it by the intact outer wording, not by stale character offsets
+            // or an unrelated number elsewhere in the same row.
+            const before = graph.sourceText.slice(directNode.start, span.start);
+            const after = graph.sourceText.slice(span.end, directNode.end).replace(/[.!?]*\s*$/u, "");
+            if (directNode.text.startsWith(before) && directNode.text.endsWith(after))
+              body = conditionRelationBody(directNode.text.slice(before.length, directNode.text.length - after.length),
+                relation.kind);
           }
-          nodes.push({
+          const terminal = span.end === directNode.end && span.start > target.span.start;
+          const text = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
+            directNode.text, terminal, body);
+          if (text === null) continue;
+          if (text) nodes.push({
             start: directNode.end, end: directNode.end,
-            text: terminal ? text : "(" + text + ")", understood: false,
+            text, understood: false,
             conditionTargetActionIndex: relation.toActionIndex, conditionRelation: relation
           });
         }
@@ -4693,8 +4738,6 @@ function realizeInstructionGraphInternal(
         coveredConditions?.add(relation);
         continue;
       }
-      // A row spanning several actions cannot assign its wording to one
-      // condition's Time. Retain that member's existing typed relation below.
     }
     const mayReplayCondition = target.sourceText && (!relation.span ||
       target.span.start <= relation.span.start && relation.span.end <= target.span.end);

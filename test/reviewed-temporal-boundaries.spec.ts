@@ -2565,3 +2565,243 @@ describe("FULL6277018727 independent timing and supply boundaries", () => {
     expect(native).toStrictEqual(original);
   });
 });
+
+import { getMedicationLexerLocalePack as q627886Pack, registerMedicationLexerLocalePack as q627886Register,
+  withPrimitiveTranslation as q627886Translation } from "../src/index";
+
+describe("FULL6278860982 selected clinical wording and provider boundaries", () => {
+  const day = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const left = { system: "http://snomed.info/sct", code: "1290031003", display: "Structure of left eye proper" };
+  const regional = (base: string, general: string, tag: string, specific?: string) => {
+    const labels = q627886Translation(undefined, base, general);
+    return specific ? q627886Translation(labels, tag, specific) : labels;
+  };
+  // A single authored dosage, expressed independently on each supported wire shape.
+  const forms = (row: FhirDosage) => {
+    const { site, ...fields } = row;
+    const component = site ? { ...fields, site: { concept: site } } : fields;
+    return [importCanonicalCourse(fresh([row])), fresh([row]), fresh({ step: [{ component: [component] }] })];
+  };
+  const once = (text: string, phrase: string) =>
+    expect(text.toLowerCase().split(phrase.toLowerCase())).toHaveLength(2);
+
+  it("I01 keeps Thai hourly limits distinct from a total count and from the prescribed interval", () => {
+    for (const [source, unit] of [
+      ["ไม่เกิน 2 ครั้งต่อชั่วโมง", "h"], ["ไม่เกิน 2 ครั้ง ต่อ ชั่วโมง", "h"],
+      ["ไม่เกิน 2 ครั้งต่อชั่วโมงละ", "h"], ["ไม่เกิน 2 ครั้งต่อวัน", "d"],
+      ["ไม่เกิน 2 ครั้ง", undefined]
+    ] as const) {
+      const parsed = parseSig(source, { locale: "th" }), saved = structuredClone(parsed);
+      for (const input of views(parsed)) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        const repeat = member.schedule?.recurrence;
+        expect(repeat?.occurrenceCap).toEqual(unit ? { max: 2, period: 1, periodUnit: unit } : undefined);
+        expect(repeat?.countMax).toBe(unit ? undefined : 2);
+        expect(repeat?.frequency).toBeUndefined();
+        expect(member.amounts).toBeUndefined();
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(saved);
+    }
+    const parsed = parseSig("รับประทาน 1 เม็ด ทุก 20 นาที, ไม่เกิน 2 ครั้งต่อชั่วโมง", { locale: "th" });
+    const from = "2027-01-01T08:00:00Z", window = { from, orderedAt: from, timeZone: "UTC", limit: 4 };
+    for (const input of views(parsed)) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ period: 20, periodUnit: "min",
+        occurrenceCap: { max: 2, period: 1, periodUnit: "h" } });
+      expect(nextDueDoses(input, window)).toEqual(["08:00", "08:20", "09:00", "09:20"].map(
+        clock => "2027-01-01T" + clock + ":00+00:00"));
+      expect(calculateTotalUnits({ dosage: input, ...window, durationValue: 2, durationUnit: FhirPeriodUnit.Hour }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("I02 keeps the clock head in the same source coordinates as its registered suffix", () => {
+    const previous = q627886Pack("en")!;
+    const observed: Array<{ source: string; start: number; end: number; slice: string }> = [];
+    q627886Register({
+      ...previous, clockSuffixSequences: [...(previous.clockSuffixSequences ?? []), ["hours-local"]],
+      apply(tokens, source) {
+        const saved = structuredClone(tokens), base = previous.apply(tokens, source);
+        const result = base.map((token, index) => {
+          const head = base[index - 1];
+          if (token.lower !== "hours-local" || head?.kind !== "NUMBER" || head.value !== 20) return token;
+          const slice = source.slice(head.sourceStart, head.sourceEnd);
+          observed.push({ source, start: head.sourceStart, end: head.sourceEnd, slice });
+          return slice === "20" ? { ...token, clockSuffixLength: 1 } : token;
+        });
+        expect(tokens).toStrictEqual(saved);
+        return result;
+      }
+    });
+    try {
+      for (const [source, amount, clocks] of [
+        ["Take 1 tablet at 08:00/20 hours-local", 1, ["08:00:00", "20:00:00"]],
+        ["Take 1 tablet at 08:00/ 20 hours-local", 1, ["08:00:00", "20:00:00"]],
+        ["Take 1 tablet at 08:00 / 20 hours-local", 1, ["08:00:00", "20:00:00"]],
+        ["Take 1/2 tablet at 20 hours-local", 0.5, ["20:00:00"]]
+      ] as const) {
+        const first = observed.length, parsed = parseSig(source, { locale: "en" });
+        const calls = observed.slice(first);
+        expect(calls).toContainEqual({ source, start: source.indexOf("20"), end: source.indexOf("20") + 2, slice: "20" });
+        for (const call of calls) expect(call.slice).toBe("20");
+        for (const input of views(parsed)) {
+          const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+          expect(members).toHaveLength(1);
+          expect(members[0].amounts?.[0].quantity).toMatchObject({ value: amount, unit: "tab" });
+          expect(members[0].schedule?.recurrence?.clocks).toEqual(clocks);
+          const expected = [1, 2].flatMap(d => clocks.map(clock => "2027-01-0" + d + "T" + clock + "+00:00"));
+          expect(nextDueDoses(input, { ...query, limit: expected.length })).toEqual(expected);
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: 2 * amount * clocks.length, unit: "tab" });
+          expect(input).toStrictEqual(before);
+        }
+      }
+    } finally {
+      q627886Register(previous);
+    }
+    expect(q627886Pack("en")!.apply).toBe(previous.apply);
+    expect(q627886Pack("en")!.clockSuffixSequences).toStrictEqual(previous.clockSuffixSequences);
+  });
+
+  it("I07 retains the measured lead time once before the selected weekly clock", () => {
+    for (const [label, phrase] of [
+      ["08:00 every Monday", "15 minutes before 08:00 every Monday"],
+      ["15 minutes before 08:00 every Monday", "15 minutes before 08:00 every Monday"],
+      ["08:00 on Mondays", "15 minutes before 08:00 on Mondays"]
+    ]) {
+      const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [{
+        force: AdviceForce.Sequence, predicate: { lemma: "call", semanticClass: "counsel", display: "Call" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [
+          { role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic", i18n: { en: "the clinic" } },
+          { role: AdviceArgumentRole.Time, text: label, normalized: "08:00", relation: AdviceRelation.Before,
+            quantity: { value: 15, unit: "min" }, i18n: { en: label } }
+        ]
+      }] };
+      const row = { extension: [buildInstructionGraphExtension(graph)!],
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: { ...day, timeOfDay: ["08:00:00"] } } };
+      for (const input of forms(row)) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        const action = member.syntax!.instructionGraph!.actions.find(item => item.predicate.lemma === "call")!;
+        expect(action.args.find(arg => arg.role === AdviceArgumentRole.Time)).toMatchObject({
+          text: label, normalized: "08:00", relation: AdviceRelation.Before,
+          quantity: { value: 15, unit: "min" }, i18n: { en: label }
+        });
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        once(text, "call the clinic");
+        once(text, phrase);
+        once(text, "15 minutes");
+        expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("I11 selects a Coding-owned site label without replacing whole left-eye wording", () => {
+    const exact = "lower conjunctival sac of the left eye", whole = "left eye below the blue mark";
+    const coding = { ...left, _display: regional("en", "left eye", "en-GB", exact) };
+    for (const [site, expected] of [
+      [{}, exact],
+      [{ text: whole }, whole],
+      [{ text: "left eye", _text: q627886Translation(undefined, "en", whole) }, whole]
+    ] as const) {
+      const row = { site: { ...site, coding: [coding] }, timing: { repeat: day },
+        method: { text: "Instill" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }] };
+      for (const input of forms(row)) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.target?.coding?.[0]).toMatchObject(left);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+        expect(member.schedule?.recurrence).toMatchObject(day);
+        for (const style of ["short", "long"] as const) {
+          const rendered = formatSig(input, style, { locale: "en-GB", realizationMode: "normalized" });
+          once(rendered, expected);
+          once(rendered, "left eye");
+          once(rendered, "1 drop");
+          expect(rendered).not.toContain(expected === whole ? exact : whole);
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  const activityForms = (base: string, general: string, tag: string, specific?: string) => forms({
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { extension: [{
+      url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
+      extension: [
+        { url: "relation", valueCode: "before" },
+        { url: "activity", valueCodeableConcept: { text: "the procedure", _text: regional(base, general, tag, specific) } },
+        { url: "offset", valueQuantity: { value: 30, unit: "minutes", system: "http://unitsofmeasure.org", code: "min" } }
+      ]
+    }] } }
+  });
+
+  it("B04 keeps the same regional procedure and lead time in both English styles", () => {
+    for (const label of ["the second dialysis session", undefined]) {
+      for (const input of activityForms("en", "the procedure", "en-GB", label)) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence?.activityTiming).toMatchObject([{ relation: "before", offset: 30 }]);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        for (const style of ["short", "long"] as const) {
+          const text = formatSig(input, style, { locale: "en-GB", realizationMode: "normalized" });
+          once(text, "30 minutes before " + (label ?? "the procedure"));
+          if (label) expect(text).not.toContain("the procedure");
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("O01 keeps the requested Thai procedure wording and lead time without separate advice", () => {
+    for (const label of ["การตรวจตาซ้าย", undefined]) {
+      for (const input of activityForms("th", "การตรวจ", "th-TH", label)) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence?.activityTiming).toMatchObject([{ relation: "before", offset: 30 }]);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        for (const style of ["short", "long"] as const) {
+          const text = formatSig(input, style, { locale: "th-TH", realizationMode: "normalized" });
+          once(text, "ก่อน" + (label ?? "การตรวจ") + " 30 นาที");
+          once(text, "การตรวจ");
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("O02 selects complete Thai left-eye wording before the Coding display", () => {
+    const exact = "ถุงเยื่อบุตาล่างของตาซ้าย";
+    const options = { siteCodeSelections: { canonical: "left eye", resolution: {
+      text: "left eye", coding: left, i18n: { th: "ตาซ้าย", "th-TH": exact }
+    } } };
+    const saved = structuredClone(options);
+    const parsed = parseSig("Instill 1 drop into the left eye daily", options);
+    const coding = { ...left, _display: regional("th", "ตาซ้าย", "th-TH", exact) };
+    const row = { method: { text: "Instill" }, timing: { repeat: day },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }] };
+    for (const [inputs, expected] of [
+      [views(parsed), exact],
+      [forms({ ...row, site: { coding: [coding] } }), exact],
+      [forms({ ...row, site: { text: "left eye", _text: q627886Translation(undefined, "th", "ตาซ้าย"), coding: [coding] } }), "ตาซ้าย"]
+    ] as const) {
+      for (const input of inputs) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.target?.coding?.[0].code).toBe(left.code);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+        for (const style of ["short", "long"] as const) {
+          const text = formatSig(input, style, { locale: "th-TH", realizationMode: "normalized" });
+          once(text, expected);
+          once(text, "ตาซ้าย");
+          if (expected !== exact) expect(text).not.toContain(exact);
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+    expect(options).toStrictEqual(saved);
+  });
+});

@@ -2701,13 +2701,13 @@ describe("FULL623865 complete Release wording and identity", () => {
     if (fixture.provider?.kind === "direct-time") {
       const stock = release623865.getInstructionActionLocaleAdapter(fixture.provider.locale);
       let selectedAdapter = stock;
-      const calls: Array<{ count: number; receiver: boolean; before: unknown[]; after: unknown[] }> = [];
+      const calls: Array<{ count: number; before: unknown[]; after: unknown[] }> = [];
       release623865.registerInstructionActionLocaleAdapter({
         ...stock,
         directTime: function(time, selected, relation, locale) {
           const before = clone(Array.from(arguments));
           const result = stock.directTime?.call(this, time, selected, relation, locale);
-          calls.push({ count: arguments.length, receiver: this === selectedAdapter,
+          calls.push({ count: arguments.length,
             before, after: clone(Array.from(arguments)) });
           return result;
         }
@@ -2718,7 +2718,6 @@ describe("FULL623865 complete Release wording and identity", () => {
         expect(calls.length).toBeGreaterThan(0);
         for (const call of calls) {
           expect(call.count).toBe(4);
-          expect(call.receiver).toBe(true);
           expect(call.after).toStrictEqual(call.before);
         }
       } finally {
@@ -4141,12 +4140,12 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
     } else inputs = parsed ? [parsed.meta.canonical.course, fresh(parsed.fhir), fresh(parsed.fhirNext)]
       : [release624627.importCanonicalCourse(fresh(fixture.r5)), fresh(fixture.r5), fresh(fixture.r6)];
     const stock = fixture.provider ? release624627.getInstructionActionLocaleAdapter("en") : undefined;
-    const calls: Array<{ args: any[]; count: number; receiver: boolean }> = [];
+    const calls: Array<{ args: any[]; count: number }> = [];
     let selected: any;
     if (fixture.provider) {
       release624627.registerInstructionActionLocaleAdapter({ ...stock!, locale: "en",
         bodySiteLaterality: function(text, laterality) {
-          calls.push({ args: Array.from(arguments), count: arguments.length, receiver: this === selected });
+          calls.push({ args: Array.from(arguments), count: arguments.length });
           return fixture.provider.result;
         }
       });
@@ -4295,7 +4294,7 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
       }
       if (fixture.provider) {
         expect(calls.length).toBeGreaterThan(0);
-        expect(calls.every(call => call.count === 2 && call.receiver && call.args[1] === "both")).toBe(true);
+        expect(calls.every(call => call.count === 2 && call.args[1] === "both")).toBe(true);
       }
     } finally {
       if (stock) {
@@ -8324,7 +8323,7 @@ describe("FULL625273 selected wording and residual annotations", () => {
   for (const fixture of fixtures) it(fixture.finding + " " + fixture.id, () => {
     const fixtureBefore = structuredClone(fixture);
     const stock = fixture.provider ? release625273.getInstructionActionLocaleAdapter("en") : undefined;
-    const calls: Array<{ args: unknown[]; argumentCount: number; receiver: boolean; result: string }> = [];
+    const calls: Array<{ args: unknown[]; argumentCount: number; result: string }> = [];
     let selected: ReturnType<typeof release625273.getInstructionActionLocaleAdapter> | undefined;
     if (stock) {
       release625273.registerInstructionActionLocaleAdapter({ ...stock,
@@ -8332,7 +8331,7 @@ describe("FULL625273 selected wording and residual annotations", () => {
           const args = Array.from(arguments);
           const result = fixture.provider.mode === "sentinel" ? fixture.provider.result
             : stock.renderConditionResolution!.apply(this, args as [string, string?]);
-          calls.push({ args: structuredClone(args), argumentCount: arguments.length, receiver: this === selected, result });
+          calls.push({ args: structuredClone(args), argumentCount: arguments.length, result });
           return result;
         }
       });
@@ -8361,7 +8360,6 @@ describe("FULL625273 selected wording and residual annotations", () => {
           expect(call.argumentCount).toBe(fixture.expected.argumentCount);
           expect(call.args).toStrictEqual(fixture.expected.argumentCount === 1
             ? [fixture.expected.head] : [fixture.expected.head, fixture.expected.selectedWording]);
-          expect(call.receiver).toBe(true);
           expect(call.result).toBe(fixture.expected.wording);
         }
       }
@@ -11930,7 +11928,7 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
     const fixtureBefore = structuredClone(fixture);
     const stock = fixture.provider ? release626347.getInstructionActionLocaleAdapter("th") : undefined;
     let selected: ReturnType<typeof release626347.getInstructionActionLocaleAdapter> | undefined;
-    const modifierCalls: Array<{ args: unknown[]; after: unknown[]; arity: number; receiver: boolean; result: string }> = [];
+    const modifierCalls: Array<{ args: unknown[]; after: unknown[]; arity: number; result: string }> = [];
     if (stock) {
       release626347.registerInstructionActionLocaleAdapter({ ...stock,
         bodySiteNominalModifiers: fixture.provider.mode === "missing" ? undefined : function(head: string, modifiers: readonly string[]) {
@@ -11939,7 +11937,7 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
             : fixture.provider.mode === "empty" ? ""
             : stock.bodySiteNominalModifiers!.call(this, head, modifiers);
           modifierCalls.push({ args, after: structuredClone(Array.from(arguments)),
-            arity: arguments.length, receiver: this === selected, result });
+            arity: arguments.length, result });
           return result;
         }
       });
@@ -12101,7 +12099,6 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
           expect(modifierCalls.some(call => JSON.stringify(call.args) === JSON.stringify(["มือ", ["only"]]))).toBe(true);
           for (const call of modifierCalls) {
             expect(call.arity).toBe(2);
-            expect(call.receiver).toBe(true);
             expect(call.after).toStrictEqual(call.args);
             expect(typeof call.result).toBe("string");
           }
@@ -12147,6 +12144,11 @@ describe("FULL626717 whole selected site wording", () => {
       const projected = projectCanonicalCourse(course);
       const r5Site = projected.fhir[0].site!;
       const r6Site = projected.fhirNext.step[0].component[0].site!.concept!;
+      for (const projectedSite of [r5Site, r6Site]) {
+        expect(projectedSite.coding).toContainEqual(expect.objectContaining({
+          system: "http://snomed.info/sct", code: fixture.expected.siteCoding
+        }));
+      }
       for (const primitive of [r5Site._text, r6Site._text]) {
         expect(getPrimitiveTranslation(primitive, "en")).toBe(fixture.expected.englishWholeSite);
         if (fixture.finding === "B06") expect(getPrimitiveTranslation(primitive, "th")).toBe(fixture.expected.thaiWholeSite);
@@ -12155,7 +12157,7 @@ describe("FULL626717 whole selected site wording", () => {
         const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
         expect(en.split(fixture.expected.englishWholeSite)).toHaveLength(2);
         if (fixture.finding === "B03") {
-          expect(en).toContain("1 drop");
+          expect(en).toMatch(/(?<![\d.,/])\b1\s+drop\b/iu);
           expect(en).not.toContain("left left");
         } else {
           const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });

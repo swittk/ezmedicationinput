@@ -414,9 +414,9 @@ describe("selected accompaniment and directive scope", () => {
           predicate: expect.objectContaining({ lemma: "take" }), polarity: "negate"
         })]));
         expect(actions.some(frame => frame.predicate.lemma === "withhold-administration")).toBe(false);
-        expect(formatSig(input, "long", { locale: "en" })).toMatch(/do not take/i);
-        if (source === "Do not take by mouth")
-          expect(formatSig(input, "long", { locale: "en" })).toContain("Do not take by mouth");
+        const english = formatSig(input, "long", { locale: "en" });
+        expect(english).toMatch(/\bdo not take\b[^.;]*\b(?:by mouth|orally)\b/iu);
+        if (source === "Do not take by mouth") expect(english).toContain("Do not take by mouth");
         expect(formatSig(input, "long", { locale: "th" })).toMatch(/(?:ห้าม|งด)รับประทาน/);
         expect(member.syntax!.instructionGraph!.sourceText).toBe(source);
         expect(JSON.stringify(input)).toBe(before);

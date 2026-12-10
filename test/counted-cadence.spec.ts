@@ -164,8 +164,8 @@ describe("counted cadence composition", () => {
     for (const input of views(parsed)) {
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(2);
-      expect(members.map(member => [member.target?.coding?.[0]?.code, member.amounts?.[0].quantity?.value]))
-        .toEqual([["1290032005", 1], ["1290031003", 2]]);
+      expect(members.map(member => [member.target?.coding?.[0]?.code, member.amounts?.[0]?.quantity]))
+        .toMatchObject([["1290032005", { value: 1, unit: "drop" }], ["1290031003", { value: 2, unit: "drop" }]]);
       expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 4, periodUnit: "h" });
       expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
       expect(members[1].schedule?.recurrence).toMatchObject({
@@ -915,6 +915,12 @@ describe("FULL6267172150 complete numeric course ownership", () => {
             "2027-01-01T12:00:00+00:00", "2027-01-01T18:00:00+00:00",
             "2027-01-02T00:00:00+00:00", "2027-01-02T06:00:00+00:00"
           ]);
+        } else {
+          const week = ["01", "02", "03", "04", "05", "06", "07"].flatMap(day =>
+            ["00", "06", "12", "18"].map(hour => "2027-01-" + day + "T" + hour + ":00:00+00:00"));
+          expect(nextDueDoses(input, { ...options, limit: 29 })).toStrictEqual(week);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 8, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: 140, unit: "mL" });
         }
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: sourceIndex === 2 ? 40 : 30, unit: "mL" });

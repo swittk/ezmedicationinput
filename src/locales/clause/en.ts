@@ -867,8 +867,16 @@ function formatSite(
   words: CourseLanguage = ENGLISH_COURSE, locale = "en", explicitPair = false,
   wordingLocale = locale
 ): RenderedBodySite | undefined {
-  const translated = localizedValue(clause.site?.i18n, wordingLocale);
   const authored = clause.site?.text?.trim();
+  let translated = localizedValue(clause.site?.i18n, wordingLocale);
+  const coding = clause.site?.coding;
+  if (!translated && coding?.i18n) {
+    const display = localizedValue(coding.i18n, wordingLocale);
+    // A missing Site.text may import as the stock nominal for the code.
+    // Keep independent whole-site wording and avoid rendering a composed site again.
+    if (display && (!authored || authored === coding.display?.trim() ||
+        authored === getBodySiteText(coding, { postcoordination: false }))) translated = display;
+  }
   let text = (translated ?? authored)?.trim();
   if (translated && authored && translated !== authored) {
     const sourceSite = resolveBodySitePhrase(authored, undefined, { allowTerminalModifierInheritance: true });
@@ -1438,7 +1446,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const timingParts: LongAdministrationTimingParts = {
       frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
       clockWindow: describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING),
-      activities: formatActivityTimingEnglish(schedule, locale), calendarEvents: calendarEventPart,
+      activities: formatActivityTimingEnglish(schedule, wordingLocale), calendarEvents: calendarEventPart,
       dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
       count: countPart, administrationDuration: administrationDurationPart,
       duration: durationPart, occurrenceCap: occurrenceCapPart,

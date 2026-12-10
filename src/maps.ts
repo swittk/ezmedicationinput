@@ -32,6 +32,7 @@ import {
 import { objectEntries, objectFromEntries } from "./utils/object";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { getPrimitiveTranslation } from "./fhir-translations";
+import { localizedValue } from "./localization";
 import type { FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
 type RouteSnomedEntry = [
@@ -80,12 +81,16 @@ export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6C
 }
 
 
+function routeCodingTranslation(coding: FhirCoding | FhirR6Coding | undefined, locale: string): string | undefined {
+  return getPrimitiveTranslation(coding?._display, locale) ?? localizedValue(coding?.i18n, locale);
+}
+
 /** Select the same supplied Coding label for realization and translation audit. */
 export function routeCodingForDisplay(
   codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, locale?: string
 ): FhirCoding | FhirR6Coding | undefined {
   if (locale !== undefined) for (const coding of codings ?? []) {
-    if (getPrimitiveTranslation(coding._display, locale) !== undefined) return coding;
+    if (routeCodingTranslation(coding, locale) !== undefined) return coding;
   }
   return codings?.find(item => item.display) ?? codings?.find(item => item._display);
 }
@@ -102,7 +107,7 @@ export function routeDisplayForFormat(
   const coding = routeCodingForDisplay(route.coding, locale);
   if (code) {
     if (route.text !== undefined) return route.text;
-    const codingDisplay = getPrimitiveTranslation(coding?._display, locale);
+    const codingDisplay = routeCodingTranslation(coding, locale);
     if (codingDisplay !== undefined) {
       const registered = DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(codingDisplay)];
       return registered?.code === code && registered.text === ROUTE_TEXT[code] ? undefined : { codingDisplay };
@@ -115,7 +120,7 @@ export function routeDisplayForFormat(
       : display === undefined ? undefined : { codingDisplay: display };
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
-    : getPrimitiveTranslation(coding?._display, locale) ?? route.text ?? coding?.display;
+    : routeCodingTranslation(coding, locale) ?? route.text ?? coding?.display;
   return text;
 }
 

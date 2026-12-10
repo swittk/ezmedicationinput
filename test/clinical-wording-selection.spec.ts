@@ -840,6 +840,9 @@ describe("FULL6274849664 Release selected role safety boundary and locale", () =
         for (const part of fixture.expected.contains) expect(text).toContain(part);
         for (const part of fixture.expected.absent ?? []) expect(text).not.toContain(part);
         for (const part of fixture.expected.once ?? []) expect(text.split(part).length - 1).toBe(1);
+        if (fixture.id === "B07-later-translation-source-order" || fixture.id === "B07-later-translation-reversed") {
+          expect(text).toMatch(/(?:หลังการถอดสายสวน\s*(?<![\d.])2\s*ชั่วโมง|(?<![\d.])2\s*ชั่วโมง\s*หลังการถอดสายสวน)/u);
+        }
         if (fixture.id === "I02-multiple-labelled-amounts-control") {
           const doses = text.split(";").filter(part => part.includes("เม็ด")).map(part => part.trim());
           expect(doses).toHaveLength(2);

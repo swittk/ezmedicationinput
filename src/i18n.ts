@@ -134,7 +134,12 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       // Keep the complete source once when it already contains that nominal.
       if (retainedFinding && findingName && !name.toLowerCase().includes(findingName.toLowerCase()))
         name = words.withAuthoredDirections(findingName, name);
-      return condition.expected ? name : words.notPrefix + name;
+      if (condition.expected) return name;
+      if (!wording && findingName !== undefined) {
+        const negative = words.negateConditionFinding?.(findingName, words);
+        if (negative !== undefined) return negative;
+      }
+      return words.notPrefix + name;
     }
     case "text":
       return condition.text;
@@ -1448,10 +1453,10 @@ function formatEventOffsetQuantityThai(minutes: number, maximum?: number): strin
   return `${stripTrailingZero(minutes)} นาที`;
 }
 
-function formatActivityTimingThai(schedule: CanonicalScheduleExpr | undefined): string[] {
+function formatActivityTimingThai(schedule: CanonicalScheduleExpr | undefined, wordingLocale: string): string[] {
   const result: string[] = [];
   for (const timing of schedule?.activityTiming ?? []) {
-    const activity = localizedInstructionConceptText(timing.activity, "th");
+    const activity = localizedInstructionConceptText(timing.activity, wordingLocale);
     const relation = timing.relation === "before" ? "ก่อน" : "หลัง";
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
       result.push(`${relation}${activity} ${formatEventOffsetQuantityThai(timing.offsetMin, timing.offsetMax)}`);
@@ -1643,7 +1648,7 @@ function applyRegisteredBodySiteNominalModifiersThai(
 
 function formatSiteThai(
   clause: CanonicalSigClause, grammar: ThaiRouteGrammar, words: CourseLanguage,
-  perTarget: string | undefined, wording?: ThaiRenderedSiteMeaning, explicitPair = false
+  perTarget: string | undefined, wordingLocale: string, wording?: ThaiRenderedSiteMeaning, explicitPair = false
 ): string | undefined {
   const text = clause.site?.text?.trim() || clause.site?.coding?.display?.trim();
   const lower = text?.toLowerCase();
@@ -1681,7 +1686,8 @@ function formatSiteThai(
   // the spatial relation itself, rather than an independent primary nominal.
   const renderedMeaning: ThaiRenderedSiteMeaning | undefined = wording ??
     (count !== undefined && count > 1 && clause.site?.spatialRelation ? {} : undefined);
-  const authoredTranslation = clause.site?.i18n?.th ?? clause.site?.coding?.i18n?.th;
+  const authoredTranslation = localizedValue(clause.site?.i18n, wordingLocale) ??
+    localizedValue(clause.site?.coding?.i18n, wordingLocale);
   const selectedLaterality = text ? splitBodySiteLaterality(resolvedSite?.canonical ?? normalizeBodySiteKey(text)) : undefined;
   const baseTranslation = selectedLaterality
     ? THAI_SITE_DEFINITION_TRANSLATIONS[selectedLaterality.baseText] ?? THAI_SITE_TRANSLATIONS[selectedLaterality.baseText]
@@ -2224,7 +2230,9 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   } else if (clause.route?.text) {
     parts.push(clause.route.text);
   }
-  const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), words, perTargetSiteThai(clause)) : undefined;
+  const site = clause.site
+    ? formatSiteThai(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), words, perTargetSiteThai(clause), requestedLocale)
+    : undefined;
   if (site) parts.push(site);
   const timing = describeFrequencyThai(schedule, words);
   const previewCode = schedule.timingCode && timingPreviewCadenceCode(schedule.timingCode, schedule);
@@ -2251,7 +2259,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (events.length) {
     parts.push(events.join(" "));
   }
-  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingThai(schedule));
+  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingThai(schedule, requestedLocale));
   const eventWindow = describeEventWindowThai(schedule, words);
   if (eventWindow) parts.push(eventWindow);
   if (schedule.timeOfDay?.length) {
@@ -2413,7 +2421,7 @@ function formatLongThai(
   const explicitPair = Boolean(explicitDosePart) && distributedPerTarget && usesExplicitPairedSiteWording(options);
   const siteWording: ThaiRenderedSiteMeaning | undefined =
     explicitPair || clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;
-  const sitePart = formatSiteThai(clause, grammar, words, perTargetSite, siteWording, explicitPair);
+  const sitePart = formatSiteThai(clause, grammar, words, perTargetSite, conditionLocale, siteWording, explicitPair);
   const usesGenericMedicationObject = shouldUseGenericMedicationObjectThai(
     clause,
     baseVerb,
@@ -2488,7 +2496,7 @@ function formatLongThai(
   const timingParts = {
     frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
     clockWindow: describeClockWindow(schedule, THAI_CLAUSE_TIMING),
-    activities: formatActivityTimingThai(schedule), calendarEvents: calendarEventPart,
+    activities: formatActivityTimingThai(schedule, conditionLocale), calendarEvents: calendarEventPart,
     dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
     count: countPart, administrationDuration: administrationDurationPart,
     duration: durationPart, occurrenceCap: occurrenceCapPart,

@@ -674,9 +674,15 @@ describe("located PRN wording", () => {
         expect(direct.stages[0].administrations[0].syntax?.prn?.reason?.coding?.code).toBe(code);
         expect(hasUntranslatedText(input, "en-US")).toBe(false);
         expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+        // The parser batch supports import and audit; its native course is the formatter input.
+        const preview = "items" in input ? input.meta.canonical.course! : input;
+        const en = formatSig(preview, "long", { locale: "en" });
+        const th = formatSig(preview, "long", { locale: "th" });
+        expect(en).toMatch(new RegExp("\\bas needed for (?:" + enSite + " pain|pain (?:at|in) (?:the )?" + enSite + ")\\b", "iu"));
+        expect(th).toMatch(new RegExp("ใช้เมื่อปวด(?:ที่)?" + thai.slice("ปวด".length), "u"));
         if (english === "eye pain") {
-          expect(formatSig(input, "long", { locale: "en" })).not.toMatch(/\b(?:left|right|both|bilateral)\b/iu);
-          expect(formatSig(input, "long", { locale: "th" })).not.toMatch(/ซ้าย|ขวา|ทั้งสอง|สองข้าง/u);
+          expect(en).not.toMatch(/\b(?:left|right|both|bilateral)\b/iu);
+          expect(th).not.toMatch(/ซ้าย|ขวา|ทั้งสอง|สองข้าง/u);
         }
       }
       expect(formatSig(parsed.fhir, "long", { locale: "en" })).toContain(enSite);
