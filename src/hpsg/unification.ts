@@ -4086,9 +4086,28 @@ function selectedActionEventDaughters(
       }
       selectedLeft = localize(selectedLeft); selectedRight = localize(selectedRight);
       const adjunct = side === "left" ? selectedLeft : selectedRight;
-      // This is the exact selected inner constituent, not a reconstructed dose.
+      // The Event nominal retains local Time while it is a reference.
+      // On promotion, its actual Schedule supplies those same recurrences.
+      // Discharge only the arguments added by this nominal construction,
+      // never an intrinsic Time, Clock or another Action's recurrence.
+      let administration = inner;
+      const ranges = inner.valence.temporal?.recurrenceRanges, scheduled = inner.head.schedule?.sourceRanges;
+      if (innerAction && ranges?.length && scheduled?.length &&
+          inner.valence.instructionActions?.length === 1 && inner.valence.instructionActions[0] === innerAction) {
+        const prior = selectedActionPredecessor(innerAction);
+        let local: AdviceArgument[] | undefined;
+        if (prior) for (const argument of innerAction.args) {
+          const span = argument.span;
+          if (argument.role !== AdviceArgumentRole.Time || !span || argument.relation ||
+              prior.args.indexOf(argument) >= 0 || ranges.indexOf(span) < 0) continue;
+          if (scheduled.some(range => range.start === span.start && range.end === span.end))
+            (local ??= []).push(argument);
+        }
+        if (local) administration = publishSelectedActionOccurrences(inner, inner.head.method,
+          [selectActionArguments(innerAction, local)]);
+      }
       const merged = unifySynsem({ ...adjunct, cont: { ...adjunct.cont,
-        eventSelections: adjunct.cont.eventSelections?.filter(value => value !== event) } }, inner, context);
+        eventSelections: adjunct.cont.eventSelections?.filter(value => value !== event) } }, administration, context);
       if (!merged) return null;
       const bound = { ...merged, cont: { ...merged.cont,
         eventSelections: [...merged.cont.eventSelections ?? [], event] } };
