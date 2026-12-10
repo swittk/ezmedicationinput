@@ -2425,29 +2425,44 @@ function opaqueDirectiveCourseTail(
   return false;
 }
 
-/** A registered coordinator and complete bare head can remain members of
- * an unresolved negative directive. They do not acquire affirmative force. */
-function opaqueDirectiveListTail(context: HpsgClauseContext, start: number): Token[] | undefined {
-  for (const marker of OPAQUE_COORDINATION_RULE.match(context, start)) {
-    if (!marker.synsem.cont.coordinationMarker) continue;
-    const token = context.tokens[marker.span.end];
-    if (!token) continue;
-    for (const frame of getProceduralFrames(context)) {
-      if (frame.span.start !== token.sourceStart || frame.modality ||
-          frame.polarity === AdvicePolarity.Negate) continue;
-      const directive = intrinsicActionDirective(frame);
-      if (!directive || directive.explicit || directive.dependent ||
-          directive.head.start !== frame.span.start) continue;
-      const headTokens = frameTokens(context, frame).filter(value => value.sourceEnd <= directive.head.end);
-      if (!headTokens.length || headTokens[0].index !== marker.span.end ||
-          headTokens[headTokens.length - 1].sourceEnd !== directive.head.end ||
-          headTokens.some(value => context.state.consumed.has(value.index))) continue;
-      if (frame.args.length ? !opaqueDirectiveCourseTail(context, frame, headTokens) :
-          directive.head.end !== frame.span.end) continue;
-      return marker.tokens.concat(headTokens);
-    }
+/** A complete bare head can remain inside an unresolved prohibition.
+ * Filled and explicitly directed Actions retain their own boundaries. */
+function opaqueDirectiveMember(context: HpsgClauseContext, start: number): Token[] | undefined {
+  const token = context.tokens[start];
+  if (!token || start >= context.limit) return undefined;
+  for (const frame of getProceduralFrames(context)) {
+    if (frame.span.start !== token.sourceStart || frame.modality ||
+        frame.polarity === AdvicePolarity.Negate) continue;
+    const directive = intrinsicActionDirective(frame);
+    if (!directive || directive.explicit || directive.dependent ||
+        directive.head.start !== frame.span.start) continue;
+    const headTokens = frameTokens(context, frame).filter(value => value.sourceEnd <= directive.head.end);
+    if (!headTokens.length || headTokens[0].index !== start ||
+        headTokens[headTokens.length - 1].sourceEnd !== directive.head.end ||
+        headTokens.some(value => context.state.consumed.has(value.index))) continue;
+    if (frame.args.length ? !opaqueDirectiveCourseTail(context, frame, headTokens) :
+        directive.head.end !== frame.span.end) continue;
+    return headTokens;
   }
-  return undefined;
+}
+
+/** An overt final coordinator licenses the preceding adjacent bare heads
+ * of an unresolved negative list. No juxtaposition alone extends its scope. */
+function opaqueDirectiveListTail(context: HpsgClauseContext, start: number, allowAdjacent = false): Token[] | undefined {
+  const adjacent: Token[] = [];
+  while (start < context.limit) {
+    for (const marker of OPAQUE_COORDINATION_RULE.match(context, start)) {
+      const link = marker.synsem.cont.coordinationMarker;
+      if (!link || adjacent.length && link.implicit) continue;
+      const member = opaqueDirectiveMember(context, marker.span.end);
+      if (member) return adjacent.concat(marker.tokens, member);
+    }
+    if (!allowAdjacent) break;
+    const member = opaqueDirectiveMember(context, start);
+    if (!member) break;
+    adjacent.push(...member);
+    start = member[member.length - 1].index + 1;
+  }
 }
 
 /** A negative-only linker is neither an Object of the preceding prohibition
@@ -2494,7 +2509,7 @@ function opaqueNegativeDirective(
     const unknown = start + prefix.parts.length, token = context.tokens[unknown];
     if (!opaqueNominalWord(context, unknown) || actionMatchAt(context.tokens, unknown, context.options) ||
         resolveMedicationInstructionConcept(normalizeTokenLower(token), context.options)) continue;
-    let end = unknown + 1, tail = opaqueDirectiveListTail(context, end);
+    let end = unknown + 1, tail = opaqueDirectiveListTail(context, end, true);
     if (!tail) continue;
     const tokens = head.slice();
     do {
