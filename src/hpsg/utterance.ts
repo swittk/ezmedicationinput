@@ -3130,12 +3130,24 @@ function anatomicalCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTar
   const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
   if (!target) return undefined;
   const targets = target.members ?? [target];
-  return targets.length && targets.every(target => target.site && !target.hasUnconsumedSource &&
+  return targets.length && targets.every(target => completeAnatomicalTarget(target) &&
+    (target.excludedWeekdays?.length || target.excludedDates?.length)) ? targets : undefined;
+}
+function completeAnatomicalTarget(target: SelectedCalendarTarget): boolean {
+  return !!target.site && !target.hasUnconsumedSource &&
     !target.durationBounded && !target.allocationUnresolved && !target.members &&
     !(target.dose && (target.dose.range || target.dose.comparator || target.dose.defaulted || !target.dose.unit)) &&
     !target.when?.length && !target.timeOfDay?.length && !target.clockRanges?.length &&
     target.offset === undefined && target.offsetMin === undefined && target.offsetMax === undefined &&
-    !target.condition && (target.excludedWeekdays?.length || target.excludedDates?.length)) ? targets : undefined;
+    !target.condition;
+}
+/** A marked withholding condition can select a paired Site across implicit
+ * punctuation. The Site counts anatomical recipients, not Clock positions. */
+function pairedConditionalSite(sign: HpsgSign): SelectedCalendarTarget | undefined {
+  if (sign.type !== "utterance-adjunct-phrase") return undefined;
+  const target = pendingConditionalTarget(sign.synsem)?.conditionTarget;
+  return target?.site?.administrationTargetCount === 2 && !target.quantifier &&
+    completeAnatomicalTarget(target) ? target : undefined;
 }
 function anatomicalCalendarTargetMatches(target: SelectedCalendarTarget, recipient: HpsgSynsem): boolean {
   const site = recipient.valence.site, dose = recipient.head.dose;
@@ -5484,6 +5496,7 @@ function extendSelectedScope(
     return false;
   }) ? selectors : undefined;
   const shareManner = conditional && independentAdministrationManner(adjunct.synsem);
+  const pairedSite = from < scope.from && target ? pairedConditionalSite(adjunct) : undefined;
   for (let index = from; index <= to; index++) {
     if (scope.from <= index && index <= scope.to) continue;
     const original = memberSigns.get(members[index])!;
@@ -5499,7 +5512,11 @@ function extendSelectedScope(
     if (anatomical && !targets!.length) continue;
     if (conditional && !shareManner && !conditional.some(item =>
         eventCalendarTargetMatches(item, members[index], paired, adjunct.synsem))) continue;
+    // Late left siblings need the selected target daughter as well as the
+    // predicate. An empty target list would retain advice without its guard.
+    if (pairedSite && !eventCalendarTargetMatches(pairedSite, members[index], false, adjunct.synsem)) continue;
     const selected = targets ? inheritCalendarAdjunct(original, adjunct, targets, context)
+      : pairedSite ? composeAdjunct(original, adjunct, context, "left", [pairedSite], false, false, false, true)
       : composeAdjunct(original, adjunct, context);
     if (!selected || !closed(selected)) return undefined;
     const synsem = selected.synsem.cont.clinicalAdjunct
@@ -7326,15 +7343,21 @@ function join(
       const original = b.adjuncts[i];
       const scope = movedScope(original, original.from + offset, original.to + offset);
       let start = scope.from;
+      const pairedSite = !original.alternativeGroup && !original.boundaryPending && original.from === 0 &&
+        pairedConditionalSite(utteranceAdjunctSigns.get(original)!);
       if (!original.alternativeGroup && !frontedConditionScope(original, b.members[original.from]) &&
-          connective.kind !== "independent" && (!original.boundaryPending || !separate) && original.from === 0) {
+          (connective.kind !== "independent" || pairedSite && connective.implicit) &&
+          (!original.boundaryPending || !separate) && original.from === 0) {
         if (original.boundaryPending) {
           start = -1;
           for (let j = 0; j < a.members.length; j++) if (a.members[j].phase === predecessor.phase) { start = j; break; }
         } else {
           start = 0;
         }
-        for (let j = 0; j < a.links.length; j++) if (a.links[j].kind === "independent" && a.links[j].to > start) start = a.links[j].to;
+        for (let j = 0; j < a.links.length; j++) {
+          const edge = a.links[j];
+          if (edge.kind === "independent" && !(pairedSite && edge.implicit) && edge.to > start) start = edge.to;
+        }
       }
       const selected = extendSelectedScope(members, scope, start, scope.to, context);
       if (!selected) return undefined;
@@ -7864,13 +7887,14 @@ function extend(
     domainEnd = continuation.to;
   } else if (entirePhrase) {
     // A postposed anatomical group selects its matching administrations even
-    // across independent punctuation. A sequence still closes this domain.
+    // across implicit punctuation. Calendar exclusions remain phase local.
+    const pairedSite = headSide === "left" && target && pairedConditionalSite(adjunct);
     const siteGroup = headSide === "left" && anatomical &&
       (anatomical.length > 1 || anatomical[0].site!.administrationTargetCount === 2);
     const phaseLocal = siteGroup || phaseLocalScheduleAdjunct(adjunct);
     for (let i = 0; i < value.links.length; i++) {
       const link = value.links[i];
-      if (siteGroup && link.kind === "independent" && link.implicit) continue;
+      if ((siteGroup || pairedSite) && link.kind === "independent" && link.implicit) continue;
       if (!(phaseLocal && link.kind === "sequence" && link.phaseBoundary) &&
           (conditionalPair ? link.kind !== "sequence" || !link.phaseBoundary : link.kind !== "independent")) continue;
       if (headSide === "left") domainStart = link.to;
