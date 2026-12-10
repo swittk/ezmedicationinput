@@ -4831,8 +4831,18 @@ function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): b
   const actions = synsem.valence.instructionActions;
   if (actions) for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
-    if (action.polarity === AdvicePolarity.Negate ||
-        action.predicate.semanticClass === "withhold-administration") return true;
+    if (action.predicate.semanticClass === "withhold-administration") return true;
+    if (action.polarity !== AdvicePolarity.Negate) continue;
+    // A negated effect describes an outcome, not a prohibition whose
+    // recipient could be supplied by the next clause. Its explicit head and
+    // effect Object must already close together before the delimiter.
+    if (action.predicate.semanticClass !== "effect" || action.force !== AdviceForce.Warning ||
+        daughter.span.end !== marker.span.start || !action.args.some(arg =>
+          arg.role === AdviceArgumentRole.Object && !arg.relation && arg.span)) return true;
+    const closure = selectedDirectiveClosure(daughter);
+    if (!closure.closed || !closure.heads.some(head => head.explicit && !head.dependent &&
+        !head.complementRelation && !head.unresolvedCoordinationTail &&
+        selectedActionOccurrences(actions).current(head.frame) === action)) return true;
   }
   return false;
 }
