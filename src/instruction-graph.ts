@@ -3105,6 +3105,18 @@ function completeInstructionAdviceWordingBinding(
   const completeFrames = instructionHasCompleteFrameEvidence(instruction);
   let range = completeFrames && actionIndices.length === 1 ? graph.actions[actionIndices[0]].span
     : instructionSourceRange(graph, instruction.text, source);
+  // A repeated fragment can still be located inside its selected
+  // Action. An independently translated label has its own extent.
+  if (!range && actionIndices.length === 1 && instruction.frames?.length === 1 && !instruction.coding?.code) {
+    const action = graph.actions[actionIndices[0]], selected = instruction.frames[0];
+    const label = localizedValue(instruction.i18n, locale);
+    if ((!label || label === instruction.text) && selected.authoredOccurrenceId !== undefined &&
+        selected.authoredOccurrenceId === action.authoredOccurrenceId && selectedAdviceFrameMatchesGraph(selected, action)) {
+      const { start, end } = action.span;
+      const local = instructionSourceRange(graph, instruction.text, source.slice(start, end));
+      if (local) range = { start: start + local.start, end: start + local.end };
+    }
+  }
   if (range && actionIndices.length && !actionIndices.some(index =>
       range!.start < graph.actions[index].span.end && graph.actions[index].span.start < range!.end)) range = undefined;
   if (!instruction.frames?.length && !instruction.coding?.code && range) {
@@ -3967,6 +3979,20 @@ function realizeInstructionGraphInternal(
     // Generated stock labels remain exported but do not freeze a registered
     // wording provider or repeat an external relation owned by this graph.
     // A different authored translation keeps its priority.
+    // An imported fragment may repeat its source label or carry the
+    // translation of the whole selected Action. Neither is a separate
+    // wording choice. Use the Action extent in both cases, keeping
+    // distinct authored translations and provider callbacks intact.
+    if (explicitWording && graphOwnsWording && binding?.completeRow && binding.range &&
+        binding.actionIndices.length === 1 && !binding.instruction.coding?.code &&
+        binding.instruction.frames?.length === 1 &&
+        binding.range.start >= sourceFrame.span.start && binding.range.end <= sourceFrame.span.end &&
+        (binding.range.start !== sourceFrame.span.start || binding.range.end !== sourceFrame.span.end) &&
+        !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks() &&
+        selectedAdviceFrameMatchesGraph(binding.instruction.frames[0], sourceFrame) &&
+        (targetLanguage === sourceLanguage && explicitWording === binding.instruction.text ||
+          explicitWording === realizeSelectedInstructionAction(frame, locale, graph, false)))
+      explicitWording = undefined;
     if (explicitWording && (registeredAdviceWording ||
         graphOwnsWording && binding?.completeRow && !binding.instruction.coding?.code && uncoveredExternalRelation) &&
         binding?.instruction.frames?.length === 1 &&
