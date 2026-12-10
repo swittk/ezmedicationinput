@@ -1489,9 +1489,11 @@ describe("round46 source-owned continuation timing", () => {
     expect(parsed.meta.canonical.course?.instruction).toBe(source);
     expect(parsed.meta.canonical.clauses).toHaveLength(2);
     expect(parsed.meta.canonical.clauses.map(clause => clause.schedule?.count)).toEqual([1, 1]);
-    expect(parsed.meta.canonical.clauses.map(clause => clause.dose)).toEqual([
-      { value: 1, unit: "tab" }, { value: 1, unit: "tab" }
-    ]);
+    const doses = parsed.meta.canonical.clauses.map(clause => clause.dose);
+    const dose = { value: 1, unit: "tab", evidence: [{ lexicalCategory: "dose",
+      rule: "hpsg.lex.dose.numeric", spans: [{ start: 5, end: 13, text: "1 tablet" }] }] };
+    expect(doses).toEqual([dose, dose]);
+    expect(doses[0]?.evidence).not.toBe(doses[1]?.evidence);
     expect(parsed.meta.canonical.clauses[0].schedule?.treatmentStartOffsetDays).toBeUndefined();
     expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({ when: ["MORN"], phaseStartReference: "previous-phase-next-day" });
     const query = { orderedAt: "2026-11-21T00:00:00Z", from: "2026-11-21T00:00:00Z", timeZone: "UTC",

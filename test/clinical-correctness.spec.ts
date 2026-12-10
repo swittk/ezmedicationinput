@@ -1298,8 +1298,14 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       expectSourceBacked(source, parsed);
       expect(parsed.items).toHaveLength(2);
       expect(parsed.fhirNext.step).toHaveLength(2);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.dose))
-        .toEqual([{ value: 1, unit: "drop" }, { value: 1, unit: "drop" }]);
+      const doses = parsed.items.map(item => item.meta.canonical.clauses[0]?.dose);
+      const text = source.indexOf("1 drop") >= 0 ? "1 drop" : "1 หยด";
+      const start = source.indexOf(text);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const dose = { value: 1, unit: "drop", evidence: [{ lexicalCategory: "dose",
+        rule: "hpsg.lex.dose.numeric", spans: [{ start, end: start + text.length, text }] }] };
+      expect(doses).toEqual([dose, dose]);
+      expect(doses[0]?.evidence).not.toBe(doses[1]?.evidence);
       expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.site?.text))
         .toEqual(["right eye", "right eye"]);
       expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.route?.text))
