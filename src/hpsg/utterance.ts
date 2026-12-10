@@ -1228,12 +1228,17 @@ function inheritSelectedTime(
     clocks.push(clock);
     for (const argument of clock.arguments ?? []) addArgument(argument);
   }
+  // The selected instruction Event is another realization of the same open
+  // Time slot. Discharge only its own argument and row, and only after an
+  // actual antecedent Event or Clock has been selected for this recipient.
+  const referenceEvent = (events.length || clocks.length) && !referenceRanges.length
+    ? previousTimeEvent(target) : undefined;
   let frame = owner;
-  if (owner && (arguments_.length || referenceRanges.length && (events.length || clocks.length))) {
+  if (owner && (arguments_.length || referenceEvent || referenceRanges.length && (events.length || clocks.length))) {
     const args: AdviceArgument[] = [];
     let referenceRelation = false, changed = false;
     for (const argument of owner.args) {
-      let resolvedReference = false;
+      let resolvedReference = argument === referenceEvent?.arguments?.[0];
       // This generic Object was selected wholly inside the actual lexical
       // PreviousTime daughter. Coded/quantified/custom clinical arguments stay.
       if (argument.role === AdviceArgumentRole.Object && argument.span && !argument.quantity &&
@@ -1257,7 +1262,8 @@ function inheritSelectedTime(
       ...(referenceRelation && !retainsRelation ? { relation: undefined } : {}) });
   }
   const administration = frame ? { head: selectedActionOrigin(frame).span } : undefined;
-  let selectedEvents: HpsgEventSelection[] | undefined;
+  let selectedEvents = referenceEvent
+    ? target.cont.eventSelections!.filter(event => event !== referenceEvent) : undefined;
   for (const event of events) {
     if (!selectedEvents) selectedEvents = (target.cont.eventSelections ?? []).slice();
     const projection = inheritedTimeSchedule(event.timing!.schedule, keys);
@@ -1293,12 +1299,12 @@ function inheritSelectedTime(
   // Discharge only that same source occurrence when the selected antecedent
   // supplies its Time. Independent advice and other proofs remain local.
   const rows = target.valence.instructions;
-  if (referenceRanges.length && rows?.length) {
+  if ((referenceRanges.length || referenceEvent) && rows?.length) {
     let kept: typeof rows | undefined;
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i], proof = row.evidence?.length === 1 ? row.evidence[0] : undefined;
       const span = proof?.spans?.length === 1 ? proof.spans[0] : undefined;
-      let resolved = false;
+      let resolved = row === referenceEvent?.instruction;
       if (span && proof?.scheduleFields?.length === 1 && proof.scheduleFields[0] === "timingReference" &&
           !row.frames?.length && !row.unresolvedMaximum && row.attachment !== "independent") {
         for (const range of referenceRanges) if (span.start === range.start && span.end === range.end) {
@@ -1701,17 +1707,21 @@ function partitionedTimeAntecedent(
 /** A registered Time anaphor can itself be the selected nominal of an
  * administration Event. Consult that exact occurrence just as for a
  * directly selected schedule reference. Independent wording stays local. */
-function selectsPreviousTime(target: HpsgSynsem): boolean {
-  if (target.head.schedule?.timingReference) return target.head.schedule.timingReference === "previous";
+function previousTimeEvent(target: HpsgSynsem): HpsgEventSelection | undefined {
   for (const event of target.cont.eventSelections ?? []) {
     if (event.representation !== "instruction" || !event.owner || event.arguments?.length !== 1 ||
         event.instruction?.attachment !== "administration") continue;
     const argument = event.arguments[0];
     if (argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On &&
         argument.conceptId && TIMING_ANAPHORA_PHRASES.some(parts => parts.length === 1 && parts[0] === argument.conceptId) &&
-        event.owner.args.indexOf(argument) >= 0 && event.owner === inheritedTimeOwner(target)) return true;
+        event.owner.args.indexOf(argument) >= 0 && event.owner === inheritedTimeOwner(target)) return event;
   }
-  return false;
+  return undefined;
+}
+
+function selectsPreviousTime(target: HpsgSynsem): boolean {
+  const reference = target.head.schedule?.timingReference;
+  return reference ? reference === "previous" : !!previousTimeEvent(target);
 }
 
 /** Weekday selectors fill the weekly cadence, not the time on each
@@ -1809,8 +1819,28 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
         if (!sameImplicitDailyCount && !sameCadence) continue;
       }
       if (whole && (!reference || hasScheduleKeys(schedule, CADENCE))) continue;
-      const selected = shareSchedule(target, whole ?? donor, whole ? [...CADENCE, ...CONTINUATION_TIME] : CONTINUATION_TIME, context);
+      // A bare PreviousTime selects the clock on its agreed weekdays. The
+      // members can enumerate a set in different orders. Retain the actual
+      // first enumeration and its evidence, without copying the Course.
+      let weekdays: HpsgUtteranceMember | undefined;
+      if (reference && common && !hasAnchors(schedule) && !hasScheduleKeys(schedule, CADENCE) &&
+          !temporal?.independentCadence && !temporal?.singleDayOnset && !schedule?.repeatCycle &&
+          !schedule?.cycleDayConstraint) {
+        const antecedents = phases.get(donor.phase)!;
+        if (antecedents.some(i => members[i].synsem.head.schedule?.dayOfWeek?.length)) {
+          const first = members[antecedents[0]], days = first.synsem.head.schedule?.dayOfWeek;
+          if (!days?.length || antecedents.some(i => {
+            const prior = members[i].synsem.head.schedule, positions = prior?.dayOfWeek;
+            return !prior || !positions || positions.length !== days.length || prior.weekdayOrdinal !== undefined ||
+              prior.dayOfMonth?.length || prior.calendarEvents?.length || prior.repeatCycle || prior.cycleDayConstraint ||
+              positions.some((day, j) => positions.indexOf(day) !== j || days.indexOf(day) < 0);
+          })) continue;
+          weekdays = first;
+        }
+      }
+      let selected = shareSchedule(target, whole ?? donor, whole ? [...CADENCE, ...CONTINUATION_TIME] : CONTINUATION_TIME, context);
       if (selected === target) continue;
+      if (weekdays) selected = shareSchedule(selected, weekdays, ["dayOfWeek"], context);
       if (whole) (partitioned ??= new Set()).add(selected);
       if (!changed) { changed = members.slice(); members = changed; }
       changed[index] = selected;
