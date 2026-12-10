@@ -244,3 +244,49 @@ describe("standalone routes share the selected lexical owner", () => {
     }
   });
 });
+
+describe("explicit routes and preparation complements", () => {
+  it.each(["water", "100 mL of water"])("keeps IN with its material, %s", material => {
+    const source = "Dissolve 1 tablet in " + material + ", then drink";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const [member] = members;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: RouteCode["Oral route"] }));
+      const actions = member.syntax!.instructionGraph!.actions;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["dissolve", "drink"]);
+      const water = actions[0].args.find(arg => arg.conceptId === "water")!;
+      expect(water.text).toBe(material);
+      expect(source.slice(water.span!.start, water.span!.end)).toBe(material);
+    }
+  });
+
+  it("keeps an unconsumed preparation free of an inferred route", () => {
+    const parsed = parseSig("Dissolve 1 tablet in water twice daily");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.route).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions[0].args.some(arg => arg.conceptId === "water")).toBe(true);
+    }
+  });
+
+  it("keeps a multiword registered route and reason separate from the measured preparation", () => {
+    const source = "Dissolve 1 tablet via clinic route PRN pain";
+    const options = { routeMap: { "clinic route": RouteCode["Sublingual route"] } };
+    const parsed = parseSig(source, options);
+    expect(parseInstructionActionProgram(source, 0, options).frames[0].sourceText).toBe("Dissolve 1 tablet");
+    expect(parsed.meta.canonical.clauses[0].evidence.filter(item => item.rule === "hpsg.lex.route")
+      .flatMap(entry => entry.spans.map(span => span.text))).toEqual(["via clinic route"]);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.asNeeded).toBe(true);
+      expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: "37839007" }));
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.match(/sublingually/giu)).toHaveLength(1);
+      expect(en.match(/pain/giu)).toHaveLength(1);
+    }
+  });
+});
