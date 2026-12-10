@@ -246,9 +246,12 @@ describe("50-case human realization semantic round trip", () => {
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {
         const before = JSON.stringify(input);
         const course = importCanonicalCourse(input);
-        const warnings = course.stages.flatMap(stage => stage.administrations)
-          .flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
-          .filter(action => action.force === AdviceForce.Warning);
+        const warnings: AdviceFrame[] = [];
+        for (const stage of course.stages) for (const member of stage.administrations) {
+          for (const action of member.syntax?.instructionGraph?.actions ?? []) {
+            if (action.force === AdviceForce.Warning) warnings.push(action);
+          }
+        }
         expect(warnings).toHaveLength(1);
         expect(warnings[0]).toMatchObject({
           predicate: { lemma: "avoid" },
