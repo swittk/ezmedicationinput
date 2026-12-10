@@ -2537,21 +2537,24 @@ function independentlyTargetedCadence(sign: HpsgSign): boolean {
   }
   return true;
 }
-/** A later measured recipient owns its trailing Event when the immediately
- * preceding recipient already has a locally authored cadence. Distinct coded
- * targets and Amount ranges are required: an inherited or shared dose cannot
- * close the common Event domain. */
-function separateRecipientEvent(prior: HpsgUtteranceMember, current: HpsgUtteranceMember): boolean {
+/** A distinct anatomical recipient or a measured Event after a new
+ * overt Amount can close the common Event domain. A borrowed Amount or
+ * cadence does not distinguish two independently timed administrations. */
+function separateRecipientEvent(
+  prior: HpsgUtteranceMember, current: HpsgUtteranceMember, event: HpsgEventSelection
+): boolean {
   const a = prior.synsem, b = current.synsem;
-  const first = a.valence.site, second = b.valence.site;
   if (!a.head.dose || !b.head.dose || a.head.dose.defaulted || b.head.dose.defaulted ||
-      !first?.coding?.code || !second?.coding?.code || first.coordination || second.coordination ||
-      first.coding.system === second.coding.system && first.coding.code === second.coding.code ||
-      prior.choice || current.choice || prior.phase !== current.phase ||
-      !first.range || !second.range || first.range.end > second.range.start) return false;
+      prior.choice || current.choice || prior.phase !== current.phase) return false;
   const from = doseSource(memberSigns.get(prior)!), to = doseSource(memberSigns.get(current)!);
-  return !!from && !!to && from.end <= to.start && first.range.end <= prior.sourceRange.end &&
-    current.sourceRange.start <= second.range.start && recurringAmount(a, from, to.start);
+  if (!from || !to || from.end > to.start || !recurringAmount(a, from, to.start)) return false;
+  if (event.representation === "schedule" && event.daughters.length === 1 &&
+      event.daughters[0].quantity && to.end <= event.source.start) return true;
+  const first = a.valence.site, second = b.valence.site;
+  return !!first?.coding?.code && !!second?.coding?.code && !first.coordination && !second.coordination &&
+    (first.coding.system !== second.coding.system || first.coding.code !== second.coding.code) &&
+    !!first.range && !!second.range && first.range.end <= second.range.start &&
+    first.range.end <= prior.sourceRange.end && current.sourceRange.start <= second.range.start;
 }
 /** The Amount and its local recurrence are both daughters of this member.
  * A cadence inherited from the preceding member cannot supply this proof. */
@@ -8020,7 +8023,7 @@ function extend(
   const localProgram = headSide === "left" && calendarProgramContinuation(adjacent, adjunct);
   const continuation = headSide === "left" && anatomical ? linkedCalendarScope(value, adjunct) : undefined;
   const distinctEvent = event?.timing && edge > 0 && !anatomical && !targets &&
-    separateRecipientEvent(value.members[edge - 1], value.members[edge]);
+    separateRecipientEvent(value.members[edge - 1], value.members[edge], event);
   const distribute = !!continuation || patternHead || patternRoute || Boolean(mealRelation) || course ||
     !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase);
   // The pending conjunct retains its actual Clock while the shared head and

@@ -961,6 +961,22 @@ function closesSelectedTemporalCoordination(
   if (!range || !alternative && marker.coordination !== "conjunction" ||
       left.cont.coordinationMarker && right.cont.coordinationMarker) return false;
   if (alternative && (!a?.clocks?.length || !b?.clocks?.length || events?.length)) return false;
+  // A cadence and a measured Event offset can modify the same actual
+  // administration. A second Amount, independent Action, or Event
+  // with a procedural owner remains a separate conjunct.
+  if (!marker.implicit && eventSelections?.length === 1 &&
+      eventSelections[0].daughters.length === 1 && eventSelections[0].daughters[0].quantity &&
+      a?.independentCadence && a.recurrenceRanges?.length === 1 &&
+      a.recurrenceRanges[0].end <= range.start && !a.clocks?.length && !a.eventAnchors?.length &&
+      !right.head.dose && !right.head.method && !right.valence.instructionActions?.length &&
+      !right.valence.site && !right.valence.prn && !right.cont.condition && !right.cont.guard &&
+      !b?.independentCadence && !b?.clocks?.length && b?.eventAnchors?.length === 1 &&
+      range.end <= b.eventAnchors[0].sourceRange.start && events?.length === 1 &&
+      events[0].sourceRange === b.eventAnchors[0].sourceRange && events[0].administration &&
+      events[0].administration.head.end <= range.start && events[0].selectedScope !== "procedure" &&
+      eventSelections[0].timing && eventSelections[0].owner &&
+      eventSelections[0].representation === "schedule" && left.head.method &&
+      selectedActionOwnsMethod(eventSelections[0].owner, left.head.method)) return true;
   // A bare PreviousTime and its coordinated local Event are two Time
   // complements of the same open head. Keep the reference unresolved:
   // the local Event already occupies this administration's anchor slot.
