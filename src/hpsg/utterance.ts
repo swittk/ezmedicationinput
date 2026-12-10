@@ -2463,16 +2463,35 @@ function calendarProgramContinuation(head: HpsgSynsem, adjunct: HpsgSign): boole
     frame.polarity === AdvicePolarity.Negate && frame.span.start >= boundary.sourceRange.end);
 }
 
+/** An explicit sequence marker may still be open on a postposed
+ * calendar daughter. Its actual preceding hold supplies the missing
+ * endpoint. Keep the same anatomical domain as the preceding scope. */
+function linkedCalendarScope(value: HpsgUtterance, adjunct: HpsgSign): HpsgUtteranceAdjunct | undefined {
+  const scopes = value.adjuncts, scope = scopes?.[scopes.length - 1];
+  const { cont, valence } = adjunct.synsem, markers = cont.instructionRelationMarkers;
+  if (!scope || scope.boundaryPending || scope.alternativeGroup || scope.to !== value.members.length - 1 ||
+      markers?.length !== 1 || markers[0].implicit || markers[0].kind !== AdviceRelation.Then ||
+      scope.sourceRange.end > markers[0].sourceRange.start || cont.coordinationMarker ||
+      valence.instructionCondition || !valence.instructionWithholding?.length) return undefined;
+  const prior = scope.synsem.valence.instructionWithholding, next = valence.instructionWithholding[0].frame;
+  const last = prior?.[prior.length - 1]?.frame;
+  if (!last || last.span.end !== scope.sourceRange.end || markers[0].sourceRange.end > next.span.start ||
+      valence.instructionActions?.[0] !== next) return undefined;
+  const actions = value.members[scope.to].synsem.valence.instructionActions;
+  return actions?.[actions.length - 1] === last ? scope : undefined;
+}
+
 function composeAdjunct(
   head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
-  eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false
+  eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
+  linkedCalendar = false
 ): HpsgSign | undefined {
   const conditional = pendingConditionalTarget(adjunct.synsem);
   let targetDaughter = conditional
     ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible) : adjunct.synsem;
   const actions = targetDaughter.valence.instructionActions;
   const previous = head.synsem.valence.patientInstruction;
-  let composingProgramBoundary = false;
+  let composingProgramBoundary = linkedCalendar;
   // The actual source-owning calendar program preserves its authored body.
   // Other recipients inherit only its clinical restriction through their own rule.
   if (headSide === "left" && previous?.sourceRange && calendarProgramContinuation(head.synsem, adjunct)) {
@@ -2514,7 +2533,7 @@ function composeAdjunct(
   const left = headSide === "left" ? head : adjunct, right = headSide === "left" ? adjunct : head;
   // The selected target daughter owns this scope operation with or without
   // an authored delimiter. Ordinary adjacency must not reuse its open target.
-  const targetScope = adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional) ||
+  const targetScope = linkedCalendar || adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional) ||
     headSide === "left" && unmarkedCalendarAdjunct(adjunct);
   let unified = targetScope
     ? unifySynsem(headSide === "left" ? head.synsem : targetDaughter,
@@ -6750,7 +6769,8 @@ function extend(
   const localEvent = repeat && repeat.force === AdviceForce.Sequence && repeat.polarity !== AdvicePolarity.Negate &&
     isRepeatedAdministrationAction(frameActionDefinition(repeat, context.options));
   const localProgram = headSide === "left" && calendarProgramContinuation(adjacent, adjunct);
-  const distribute = patternHead || patternRoute || Boolean(mealRelation) || course ||
+  const continuation = headSide === "left" && anatomical ? linkedCalendarScope(value, adjunct) : undefined;
+  const distribute = !!continuation || patternHead || patternRoute || Boolean(mealRelation) || course ||
     !localEvent && !localProgram && sharedAdjunct(adjunct, value, phase);
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
@@ -6758,7 +6778,7 @@ function extend(
     (hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE) ||
       value.pending?.kind === "coordination" && Boolean(adjunct.synsem.head.schedule?.timeOfDay?.length &&
         adjunct.synsem.valence.temporal?.clocks?.length));
-  const entirePhrase = adjunct.type === "utterance-adjunct-phrase" ||
+  const entirePhrase = !!continuation || adjunct.type === "utterance-adjunct-phrase" ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
   // A preposed calendar modifier belongs to its actual adjacent Amount.
   // Shared Times can retain that owner; a new authored Amount opens a new scope.
@@ -6771,7 +6791,10 @@ function extend(
   if (conditionalTargets) {
     for (let i = 0; i < conditionalTargets.length; i++) if (conditionalTargets[i].quantifier === "both") { conditionalPair = true; break; }
   }
-  if (entirePhrase) {
+  if (continuation) {
+    domainStart = continuation.from;
+    domainEnd = continuation.to;
+  } else if (entirePhrase) {
     // A postposed anatomical group selects its matching administrations even
     // across independent punctuation. A sequence still closes this domain.
     const siteGroup = headSide === "left" && anatomical &&
@@ -6889,7 +6912,7 @@ function extend(
     const selected = index === edge && completedCourseEdge ? completedCourseEdge
       : anatomical && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
-      : composeAdjunct(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible);
+      : composeAdjunct(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible, !!continuation);
     if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
     // A completed negative directive may reclassify the former command as
     // a procedure. That member must still satisfy its original administration
