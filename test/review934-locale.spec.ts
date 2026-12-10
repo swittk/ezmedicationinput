@@ -122,13 +122,13 @@ describe("review934 locale and procedural meaning", () => {
       source: "Wait between 10 and 15 minutes before use.",
       durationText: "between 10 and 15 minutes",
       quantity: { range: { low: 10, high: 15 }, unit: "min" },
-      preview: "Wait 10-15 minutes before use."
+      preview: "Wait for 10-15 minutes before use."
     },
     {
       source: "Wait between 30 seconds and 1 minute before use.",
       durationText: "between 30 seconds and 1 minute",
       quantity: undefined,
-      preview: "Wait between 30 seconds and 1 minute before use."
+      preview: "Wait for between 30 seconds and 1 minute before use."
     },
     {
       source: "Wait for 10 minutes before use.",
