@@ -456,7 +456,7 @@ export function multiplicativeDoseFrequencyRule(): HpsgLexicalRule<HpsgClauseCon
   });
 }
 
-function compactCadenceAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
+export function compactCadenceAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
   if (!quantityTokenAvailable(context, start)) return undefined;
   const lower = normalizeTokenLower(context.tokens[start]);
   const compactFrequency = compactFrequencyParts(lower);

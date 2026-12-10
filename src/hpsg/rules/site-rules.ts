@@ -1,6 +1,6 @@
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { getBodySiteAdministrationTargetCount } from "../../body-site-target";
-import { monthlyOrdinalWeekdayParts, eventOffsetQuantityAt } from "./timing-rules";
+import { compactCadenceAt, monthlyOrdinalWeekdayParts, eventOffsetQuantityAt } from "./timing-rules";
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -737,8 +737,9 @@ function matchAnchoredSite(
       const candidateLower = normalizeTokenLower(candidate);
       const relationCandidates = resolveActionRelationSurfaceCandidates(candidateLower);
       if (!temporalBoundary && displayTokens.length &&
-          relationCandidates.some(relation =>
-            relationHasGrammarFeature(relation, "activityFallback"))) {
+          (relationCandidates.some(relation =>
+            relationHasGrammarFeature(relation, "activityFallback")) ||
+           candidateLower[0] >= "0" && candidateLower[0] <= "9" && compactCadenceAt(context, cursor))) {
         const prefix = resolveBodySiteLexeme(joinTokenText(displayTokens), context.options?.siteCodeMap, {
           bodySiteContext: context.options?.context?.bodySiteContext
         });
@@ -867,9 +868,19 @@ function matchAnchoredSite(
         bodySiteContext: context.options?.context?.bodySiteContext
       });
     }
-    const abbreviationCandidate = displayTokens.length === 1
-      ? getPrimarySiteMeaningCandidate(displayTokens[0])
-      : undefined;
+    // The anchored and bare forms share the same complete abbreviation
+    // and postpositive modifiers. An exact registered whole remains local.
+    const abbreviatedHead = getPrimarySiteMeaningCandidate(displayTokens[0]);
+    const postmodified = abbreviatedHead && displayTokens.length > 1 &&
+      !resolved?.coding && !resolved?.definition && !resolved?.spatialRelation &&
+      displayTokens.every((part, index) => !index || BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(part)));
+    if (postmodified) {
+      const expanded = abbreviatedHead.text + " " + joinTokenText(displayTokens.slice(1));
+      resolved = resolveBodySiteLexeme(expanded, context.options?.siteCodeMap, {
+        bodySiteContext: context.options?.context?.bodySiteContext
+      }) ?? resolved;
+    }
+    const abbreviationCandidate = displayTokens.length === 1 ? abbreviatedHead : undefined;
     // A bare modifier is not an anatomical nominal. A complete registered
     // symptom can itself fill this explicitly governed site slot, retaining
     // its authored text without borrowing the symptom's code for anatomy.

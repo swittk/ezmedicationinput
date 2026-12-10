@@ -1026,6 +1026,28 @@ export function completeSelectedAdministrationNominal(
   synsem: HpsgSynsem, sourceText?: (start: number, end: number) => string
 ): HpsgSynsem {
   const { dose, method, route } = synsem.head, { prn, instructionActions: actions } = synsem.valence;
+  // A selected spatial Site can fill the entire open complement of this
+  // administration head. Keep the Site itself (including relation and target)
+  // as the daughter, and discharge only the provisional coextensive Object.
+  const site = synsem.valence.site;
+  if (site?.spatialRelation?.targetCoding && site.spatialRelation.relationCoding &&
+      site.range && !site.actionOwner && site.attachmentClass !== "procedure" &&
+      method?.headClass === "administration" && actions?.length) {
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i];
+      if (action.polarity === AdvicePolarity.Negate || action.force === AdviceForce.Warning ||
+          action.force === AdviceForce.Caution || action.modality || !selectedActionOwnsMethod(action, method) ||
+          intrinsicActionDirective(action)?.directObjectRole === AdviceArgumentRole.Object) continue;
+      const object = action.args.find(arg => arg.role === AdviceArgumentRole.Object &&
+        arg.span?.start === site.range!.start && arg.span.end === site.range!.end &&
+        !hasAdviceArgumentFacts(arg) && !arg.authoredPhrase && !arg.sourceId && !arg.sourceExtensions?.length);
+      if (!object) continue;
+      const selected = actions.slice(), frame = selectActionArguments(action, [object]);
+      selected[i] = frame;
+      return publishSelectedAdministrationAction({ ...synsem, valence: { ...synsem.valence,
+        site: { ...site, actionOwner: frame, attachmentClass: "administration" } } }, method, frame, selected);
+    }
+  }
   const binding = dose?.actionBinding, amount = binding?.argument, source = amount?.span;
   if (!sourceText || !binding || binding.preparation || dose?.attachmentClass === "procedure" ||
       amount?.role !== AdviceArgumentRole.Amount || !amount.quantity || !source ||

@@ -1225,7 +1225,11 @@ function combineEventLeftWithClinicalRight(
           Boolean(argument.relation ?? action.relation) &&
           (argument.relation ?? action.relation) === resolveActionRelationSurface(normalizeTokenLower(token))));
       const ownsAuthoredSite = !action.args.some(argument => argument.role === AdviceArgumentRole.Site) &&
-        !(selectedSite?.coding || selectedSite?.spatialRelation?.targetCoding) ||
+        !(selectedSite?.coding || selectedSite?.spatialRelation?.targetCoding ||
+          selectedSite?.coordination || selectedSite?.routeHint ||
+          selectedSite?.range && right.synsem.head.route?.sourceRange &&
+            right.synsem.head.route.sourceRange.start <= selectedSite.range.start &&
+            selectedSite.range.end <= right.synsem.head.route.sourceRange.end) ||
         selectedSite?.actionOwner && selectedActionOrigin(selectedSite.actionOwner) === selectedActionOrigin(action);
       const directive = right.synsem.valence.instructionDirectives?.find(value =>
         selectedActionOrigin(value.frame) === selectedActionOrigin(action));
