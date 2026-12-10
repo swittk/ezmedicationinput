@@ -4990,6 +4990,9 @@ function fuseTimedMembers(
   // A selected conditional branch retains its authored administrations.
   // An actual shared Amount can still govern multiple coordinated Times.
   const sharedAmount = from && to && from.start === to.start && from.end === to.end;
+  // Two saturated governors do not share one Amount just because their
+  // quantities agree. Keep each selected Action with its own Time.
+  if (!sharedAmount && distinctMeasuredAdministrations(a, b)) return undefined;
   if ((left.choice || right.choice) && !sharedAmount ||
       !sameFields(a.head.dose, b.head.dose, AMOUNT_SOURCE) ||
       !compatibleMethod ||
@@ -7633,6 +7636,22 @@ function extendMemberDaughters(
   return daughters;
 }
 
+/** The selected verb and its measured complement form an administration,
+ * even while a coordination marker is still looking for its other operand. */
+function measuredAdministrationOwner(s: HpsgSynsem): AdviceFrame | undefined {
+  const { method, dose } = s.head;
+  const binding = dose?.actionBinding;
+  if (!method || !binding || method.headClass === "procedure" ||
+      dose?.attachmentClass === "procedure" || dose?.defaulted) return undefined;
+  const owner = binding.administration ?? binding.frame;
+  return owner.polarity !== AdvicePolarity.Negate && selectedActionOwnsMethod(owner, method)
+    ? selectedActionOrigin(owner) : undefined;
+}
+function distinctMeasuredAdministrations(a: HpsgSynsem, b: HpsgSynsem): boolean {
+  const first = measuredAdministrationOwner(a);
+  const second = first && measuredAdministrationOwner(b);
+  return Boolean(second && second !== first);
+}
 function extend(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext
 ): HpsgUtterance | undefined {
@@ -7721,6 +7740,11 @@ function extend(
     }
   }
   const edge = headSide === "left" ? value.members.length - 1 : 0;
+  // Open coordination cannot license the Amount of an independent
+  // administration as a modifier of this already saturated recipient.
+  // The coordination production joins both occurrences, with their Times.
+  if (adjunct.synsem.cont.coordinationMarker &&
+      distinctMeasuredAdministrations(adjunct.synsem, value.members[edge].synsem)) return undefined;
   const style = adjunct.type === "utterance-adjunct-phrase" && mannerFragment(adjunct);
   if (style) {
     const member = value.members[edge], dose = member.synsem.head.dose;
