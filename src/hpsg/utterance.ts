@@ -2432,13 +2432,29 @@ function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[]
  * punctuation. The current Action must own the whole selected source envelope. */
 function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem, targets = eventCalendarTargets(sign), clinical = s.cont.clinicalAdjunct;
-  if (!targets || !closed(sign) || s.cont.utterance || s.head.method || s.head.dose || s.head.schedule ||
+  if (!closed(sign) || s.cont.utterance || s.head.method || s.head.dose || s.head.schedule ||
       s.valence.prn || s.cont.guard || s.cont.condition || clinical?.condition ||
       clinical?.calendarDayCondition || clinical?.unresolved) return false;
   const actions = s.valence.instructionActions;
   if (!actions || actions.length !== 1) return false;
   const action = actions[0], range = sourceRange(sign);
   if (action.span.start !== range.start || action.span.end !== range.end) return false;
+  if (!targets) {
+    // A selected Calendar choice is complete advice, not an executable set of
+    // excluded days. Its actual Time and weekday daughters can still accompany
+    // the preceding administration without manufacturing a punctuation link.
+    const daughters = s.valence.instructionWithholding, constraints = s.valence.temporal?.constraints;
+    const occurrences = selectedActionOccurrences(actions);
+    if (clinical || daughters?.length !== 1 || !daughters[0].adviceOnly ||
+        occurrences.current(daughters[0].frame) !== action || !constraints?.length ||
+        !constraints.every(value => value.owner && occurrences.current(value.owner) === action &&
+          value.selectedScope === "procedure" && value.value.dayOfWeek?.length)) return false;
+    const times = action.args.filter(argument => argument.role === AdviceArgumentRole.Time);
+    const time = times.length === 1 ? times[0] : undefined;
+    return Boolean(time?.span && time.relation === AdviceRelation.On &&
+      time.span.start === Math.min(...constraints.map(value => value.sourceRange.start)) &&
+      time.span.end === Math.max(...constraints.map(value => value.sourceRange.end)));
+  }
   return Boolean(s.valence.instructionWithholding?.some(daughter =>
     !daughter.adviceOnly && selectedActionOrigin(daughter.frame) === selectedActionOrigin(action))) &&
     targets.every(target => target.sourceActionRanges?.some(source =>
