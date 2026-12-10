@@ -1061,11 +1061,14 @@ function guardPredicateConstituent(
         guard.expression.value.kind === "state" ? guard.expression.value.name : undefined);
       if (instruction) guard.expression.instruction = instruction;
     }
-    // A complete coordinate Amount/Clock operand has its own lexical category.
-    // Quantity-subject propositions and registered predicates keep theirs.
-    if (coordinated && !guard.licensesBareIf && guard.expression?.kind === "predicate" &&
-        guard.expression.value.kind === "state" && !guard.expression.instruction &&
-        completeGuardMedicationOperand(members, context.options)) return undefined;
+    // A reference can supply a subject or object, but cannot close a predicate
+    // by itself. Preserve registered predicates and full propositions whose
+    // subjects are references or coordinated Amount/Clock operands.
+    if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
+        guard.expression.value.kind === "state" && !guard.expression.instruction) {
+      if (members.length === 1 && context.lexicon.medicationTargetReferences?.has(normalizeTokenLower(members[0])) ||
+          coordinated && completeGuardMedicationOperand(members, context.options)) return undefined;
+    }
     // An opaque predicate is one lexical atom. A clause delimiter or an
     // actual sequence marker and action head belongs to a selected mother,
     // never inside that atom merely because a longer source extent is offered.
