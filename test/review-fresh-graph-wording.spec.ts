@@ -15396,6 +15396,8 @@ describe("FULL6277018727 selected clinical graph and condition ownership", () =>
           expect(rendered.match(/breakfast/g)).toHaveLength(1);
           expect(rendered).toContain("if you feel dizzy before breakfast");
           expect(rendered).not.toContain("call the clinic before breakfast");
+          if (fixture.expected.leading && !fixture.expected.complete)
+            expect(en).toContain(fixture.expected.selectedRow! + " (If you feel dizzy before breakfast)");
           if (fixture.expected.complete || !fixture.expected.leading)
             expect(rendered.match(/dizzy/g)).toHaveLength(1);
         }

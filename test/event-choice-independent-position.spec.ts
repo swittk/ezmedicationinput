@@ -1382,11 +1382,14 @@ describe("FULL6267172150 provider and continuation ownership", () => {
 
   it("B02 gives the registered suffix provider the complete numeric head without consuming a dose fraction", () => {
     const previous = q626717.getMedicationLexerLocalePack("en")!;
+    const providerClocks: unknown[] = [];
     const observed: Array<{ source: string; hasNumericHead: boolean }> = [];
     q626717.registerMedicationLexerLocalePack({
       ...previous, clockSuffixSequences: [...(previous.clockSuffixSequences ?? []), ["hours-local"]],
       apply(tokens, source) {
         const before = structuredClone(tokens), base = previous.apply(tokens, source);
+        if (source === "Take 1 tablet at octoclock/20 hours-local" && base.some(token => token.lower === "hours-local"))
+          providerClocks.push(...base.filter(token => token.lower === "octoclock"));
         const output = base.map((token, index) =>
           token.lower === "octoclock" && token.kind === "WORD"
             ? { ...token, canonical: "08:00:00" }
@@ -1422,9 +1425,19 @@ describe("FULL6267172150 provider and continuation ownership", () => {
         }
         expect(parsed).toStrictEqual(original);
       }
+      expect(providerClocks).toContainEqual(expect.objectContaining({
+        original: "octoclock", canonical: "08:00:00", kind: "TIME_LIKE", sourceStart: 17, sourceEnd: 26
+      }));
+      const temporary = q626717.getMedicationLexerLocalePack("en")!;
+      q626717.registerMedicationLexerLocalePack({ locale: "en", apply: previous.apply });
+      expect(q626717.getMedicationLexerLocalePack("en")?.clockSuffixSequences)
+        .toStrictEqual(temporary.clockSuffixSequences);
     } finally {
       q626717.registerMedicationLexerLocalePack(previous);
     }
+    const restored = q626717.getMedicationLexerLocalePack("en")!;
+    expect(restored.apply).toBe(previous.apply);
+    expect(restored.clockSuffixSequences).toStrictEqual(previous.clockSuffixSequences);
   });
 });
 
@@ -1443,6 +1456,15 @@ describe("FULL6274849664 retained daily positions after a restricted replacement
   ];
   for (const fixture of cases) it(fixture.id, () => {
     const parsed = parseSig(fixture.source), original = structuredClone(parsed);
+    if (fixture.explicit) {
+      const replacement = parsed.meta.canonical.course!.stages[1].administrations.find(
+        member => member.schedule?.recurrence?.anchors?.[0] === "PCM"
+      )!.syntax!.schedule!;
+      expect(Object.keys(replacement)).toStrictEqual([
+        "when", "duration", "durationUnit", "evidence", "offset", "frequency", "period", "periodUnit", "timingCode"
+      ]);
+      expect(replacement.timingCode).toBeUndefined();
+    }
     for (const input of q626717Views(parsed)) {
       const before = structuredClone(input), course = importCanonicalCourse(input);
       expect(course.stages).toHaveLength(2);

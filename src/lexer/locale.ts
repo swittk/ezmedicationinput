@@ -24,7 +24,8 @@ export interface MedicationLexerLocalePack {
   completeTokens?(tokens: readonly LexToken[], input: string): LexToken[];
   listLexemes?(): MedicationLocaleLexeme[];
   /** Raw suffix inventory for this provider's bounded surface lookahead.
-   * Its apply/completeTokens owner supplies clockSuffixLength on selected tokens. */
+   * Its apply/completeTokens owner supplies clockSuffixLength on selected tokens.
+   * Omit to inherit; an explicit undefined restores an empty inventory. */
   clockSuffixSequences?: readonly (readonly string[])[];
   /** Canonical support heads that can join an adjacent medication method. */
   joinedMethodAuxiliaries?: readonly string[];
@@ -51,7 +52,7 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
   const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
   LOCALE_PACKS.set(locale, { ...pack, locale,
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
-    clockSuffixSequences: pack.clockSuffixSequences ?? previous?.clockSuffixSequences,
+    clockSuffixSequences: "clockSuffixSequences" in pack ? pack.clockSuffixSequences : previous?.clockSuffixSequences,
     joinedMethodAuxiliaries,
     requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
     defaultCalendars: pack.defaultCalendars ?? previous?.defaultCalendars,

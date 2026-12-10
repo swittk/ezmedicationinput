@@ -1635,6 +1635,8 @@ function featureDisplayText(features: BodySiteFeatureStructure): string {
   }
 }
 
+const EN_CONDITION_PERSISTENCE = /^(.+?)\s+(?:persists?|continues?|remains?)$/iu;
+
 const EN_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "en",
   removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
@@ -1756,11 +1758,13 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return prefix + (hasSelectedActionWording(frame, this.locale) ? text : lowerInitial(text));
   },
   parseConditionPersistence(body) {
-    const match = body.match(/^(.+?)\s+(?:persists?|continues?|remains?)$/iu);
+    const match = body.match(EN_CONDITION_PERSISTENCE);
     return match ? { body: match[1].trim(), persists: true } : { body, persists: false };
   },
   renderConditionBody(base, conditionForm, persists) {
-    return persists ? `${lowerInitial(base)} persists` : lowerInitial(conditionForm ?? base);
+    if (!persists) return lowerInitial(conditionForm ?? base);
+    const subject = lowerInitial(base);
+    return EN_CONDITION_PERSISTENCE.test(base) ? subject : `${subject} persists`;
   },
   renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
     return realizeMedicationMeasurement(condition, ENGLISH_COURSE, preserveAuthoredWording, normalized);

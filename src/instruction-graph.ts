@@ -4684,7 +4684,8 @@ function realizeInstructionGraphInternal(
             text = text ? joinLocalizedTokens(locale, [text, timingText]) : timingText;
           }
           nodes.push({
-            start: directNode.end, end: directNode.end, text, understood: false,
+            start: directNode.end, end: directNode.end,
+            text: terminal ? text : "(" + text + ")", understood: false,
             conditionTargetActionIndex: relation.toActionIndex, conditionRelation: relation
           });
         }

@@ -133,7 +133,9 @@ function inheritEllipticEventAnchor(
 
 /** The target already matched exactly one position. A dose change can
  * inherit that share only if it did not state its own recurrence. */
-function inheritReplacementShare(target: CanonicalScheduleExpr, clock: boolean): void {
+function inheritReplacementShare(
+  target: CanonicalScheduleExpr, clock: boolean, remainingShare?: number
+): void {
   if (SCHEDULE_FEATURE_GROUPS.recurrence.some(field =>
         !(clock && field === 'timeOfDay') && hasSemanticValue(target[field])) ||
       target.calendarEvents?.length || target.cycleDayConstraint || target.repeatCycle ||
@@ -141,6 +143,8 @@ function inheritReplacementShare(target: CanonicalScheduleExpr, clock: boolean):
   target.frequency = 1;
   target.period = 1;
   target.periodUnit = FhirPeriodUnit.Day;
+  // A whole vacated option transfers its timing-code mask to the replacement.
+  if (remainingShare === 0) target.timingCode = undefined;
 }
 
 /** Lower the selected event options without transferring their offsets to
@@ -196,7 +200,8 @@ export function eventAlternativeScheduleProjections(
       if (replacement.projected) {
         for (const state of replacement.projected) {
           const target = state.primaryClause.schedule;
-          if (target) inheritReplacementShare(target, false);
+          const index = state.eventAlternativeProjection?.alternativeIndex;
+          if (target) inheritReplacementShare(target, false, index === undefined ? undefined : shares[index + 1]);
         }
       } else inheritReplacementShare(replacement.target, !replacement.events);
     }

@@ -4413,6 +4413,17 @@ describe("FULL624627 root completion and calendar ownership", () => {
 
 import * as Review624627B02 from "../src/index";
 
+const expectedPersistenceWording = {
+  en: {
+    long: "Take 1 tablet orally once daily only if rash persists or itching persists.",
+    short: "1 tab PO 1x/d only if rash persists or itching persists."
+  },
+  th: {
+    long: "รับประทานครั้งละ 1 เม็ด วันละครั้ง เฉพาะเมื่อ ยังมีผื่น หรือ ยังคัน.",
+    short: "1 เม็ด PO วันละครั้ง เฉพาะเมื่อ ยังมีผื่น หรือ ยังคัน."
+  }
+};
+
 describe("FULL624627 exact configured persistence finding identity", () => {
   for (const configured of [true, false]) it(
     "keeps complete persistence wording with " + (configured ? "the exact configured finding" : "the stock finding"),
@@ -4454,8 +4465,8 @@ describe("FULL624627 exact configured persistence finding identity", () => {
           expect(Review624627B02.evaluateMedicationCondition(predicate, {
             "rash persists": rash, "itching persists": itching
           })).toBe(rash || itching);
-        for (const locale of ["en", "th"]) for (const style of ["long", "short"] as const)
-          Review624627B02.formatSig(input, style, { locale });
+        for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const)
+          expect(Review624627B02.formatSig(input, style, { locale })).toBe(expectedPersistenceWording[locale][style]);
         expect(course).toStrictEqual(before);
       }
       expect({ parsed, inputs, options }).toStrictEqual(original);
@@ -4556,8 +4567,8 @@ describe("FULL625031 coordinated persistence finding identity", () => {
           expect(Review624627B02.evaluateMedicationCondition(predicate, {
             "rash persists": rash, "itching persists": itching
           })).toBe(rash || itching);
-        for (const locale of ["en", "th"]) for (const style of ["long", "short"] as const)
-          Review624627B02.formatSig(input, style, { locale });
+        for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const)
+          expect(Review624627B02.formatSig(input, style, { locale })).toBe(expectedPersistenceWording[locale][style]);
         expect(course).toStrictEqual(before);
       }
       expect({ parsed, inputs, options }).toStrictEqual(original);
