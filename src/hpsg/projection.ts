@@ -410,7 +410,6 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
     }
     const sourceText = range.end === site.coordination.range.end
       ? site.coordination.sourceText : state.input.slice(range.start, range.end);
-    if (!site.i18n?.en) state.siteText = sourceText;
     state.administrationTargetGroup = {
       coordination: site.coordination.coordination,
       sourceText,
@@ -432,6 +431,11 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
         range: target.range ? { ...target.range } : undefined
       }))
     };
+    // A scoped recipient keeps its own label beside the complete source
+    // conjunction. Overwriting it would expand that recipient a second time.
+    if (!site.i18n?.en && selectedAdministrationTargetIndex(state.primaryClause) === undefined) {
+      state.siteText = sourceText;
+    }
   }
 }
 
