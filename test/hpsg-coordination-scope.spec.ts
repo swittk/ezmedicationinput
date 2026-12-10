@@ -260,20 +260,60 @@ describe('HPSG coordination cadence scope', () => {
       asyncParsed.items,
       linted.items.map(entry => entry.result)
     ]) {
-      expect(items).toHaveLength(2);
-      expect(items.map(item => item.fhir.site?.coding?.[0]?.code))
-        .toEqual([leftCode, rightCode]);
-      expect(items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity))
-        .toMatchObject([{ value: 1, unit: 'g' }, { value: 1, unit: 'g' }]);
-      expect(items.map(item => item.fhir.timing?.repeat?.timeOfDay))
-        .toEqual([
-          ['08:00:00', '20:00:00'],
-          ['08:00:00', '20:00:00']
-        ]);
-      expect(items.every(item =>
-        item.meta.canonical.clauses[0].rawText === input &&
-        item.meta.canonical.clauses[0].administrationTargetGroup?.sourceText === groupText
-      )).toBe(true);
+      // Rows may retain separate authored occurrences or group their clocks.
+      // Require exactly the four site/dose/time tuples and each occurrence's
+      // selected source and SITE constituent, rather than a row layout.
+      for (const item of items) {
+        const clocks = item.fhir.timing?.repeat?.timeOfDay ?? [];
+        expect(clocks.length).toBeGreaterThan(0);
+        const sourceClocks: string[] = [];
+        for (const clause of item.meta.canonical.clauses) {
+          const ownerIndex = members.findIndex(member =>
+            member.sourceRange.start === clause.span?.start &&
+            member.sourceRange.end === clause.span?.end);
+          expect(ownerIndex).toBeGreaterThanOrEqual(0);
+          const owner = members[ownerIndex];
+          const sourceText = input.slice(owner.sourceRange.start, owner.sourceRange.end);
+          expect(clause.rawText).toBe(sourceText);
+          expect(clause.raw).toEqual({ ...owner.sourceRange, text: sourceText });
+          expect(clause.administrationTargetGroup).toMatchObject({
+            coordination: 'conjunction',
+            sourceText: groupText,
+            range: expectedRanges[ownerIndex],
+            targets: [
+              { text: leftText, coding: options.siteCodeMap[left].coding },
+              { text: rightText, coding: options.siteCodeMap[right].coding }
+            ]
+          });
+          expect(clause.schedule.timeOfDay).toEqual(owner.synsem.head.schedule.timeOfDay);
+          sourceClocks.push(...(clause.schedule.timeOfDay ?? []));
+        }
+        expect([...clocks].sort()).toEqual(sourceClocks.sort());
+      }
+      const administrations = items.flatMap(item =>
+        (item.fhir.timing?.repeat?.timeOfDay ?? []).map(clock => ({
+          site: item.fhir.site?.coding?.[0]?.code,
+          system: item.fhir.site?.coding?.[0]?.system,
+          text: item.fhir.site?.text,
+          display: item.fhir.site?.coding?.[0]?.display,
+          dose: item.fhir.doseAndRate?.[0]?.doseQuantity?.value,
+          unit: item.fhir.doseAndRate?.[0]?.doseQuantity?.unit,
+          clock
+        }))).sort((a, b) => String(a.site).localeCompare(String(b.site)) ||
+          a.clock.localeCompare(b.clock));
+      const expected = [
+        { code: leftCode, text: leftText },
+        { code: rightCode, text: rightText }
+      ].flatMap(site => ['08:00:00', '20:00:00'].map(clock => ({
+        site: site.code,
+        system: 'http://example.org/custom-sites',
+        text: site.text,
+        display: site.text,
+        dose: 1,
+        unit: 'g',
+        clock
+      }))).sort((a, b) => a.site.localeCompare(b.site) || a.clock.localeCompare(b.clock));
+      expect(administrations).toEqual(expected);
     }
     expect(sync.meta.leftoverText).toBeUndefined();
     expect(asyncParsed.meta.leftoverText).toBeUndefined();
