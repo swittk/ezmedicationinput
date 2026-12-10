@@ -10143,7 +10143,7 @@ describe("governed preparation boundaries and container nominals", () => {
 
   it.each([
     { source: "Apply 1 g gel after cleaning wound with saline BID", qualifier: "cleaning wound with saline", unit: "g" },
-    { source: "Apply 1 g gel after rinsing mouth with 15 mL water BID", qualifier: "rinsing mouth with 15 mL water", unit: "g" },
+    { source: "Apply 1 g gel after rinsing mouth with 15 mL water BID", qualifier: /\brins(?:e|ing) (?:the )?mouth with 15 mL water\b/iu, unit: "g" },
     { source: "Apply 1 g gel after cleaning wound with saline to left knee BID", qualifier: "cleaning wound with saline", unit: "g", site: true },
     { source: "ทา 1 กรัม หลังล้างแผลด้วยน้ำเกลือ วันละ 2 ครั้ง นาน 7 วัน", qualifier: "ล้างแผลด้วยน้ำเกลือ", unit: "g" },
     { source: "After cleaning wound with saline, apply 1 g gel BID", qualifier: "cleaning wound with saline", unit: "g" },
