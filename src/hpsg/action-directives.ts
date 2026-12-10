@@ -1097,6 +1097,9 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
   let references: { index: number; frame: AdviceFrame; argument: AdviceArgument }[] | undefined;
   if (hasIngestAction) {
     for (let index = 0; index < directives.length; index++) {
+      // An explicit head already licenses its own positive instruction.
+      // Only implicit medication references await an administration/negative mother.
+      if (directives[index].explicit) continue;
       const dirFrame = directives[index].frame;
       const dirOrigin = selectedActionOrigin(dirFrame);
       const frame = occurrences.current(dirFrame);

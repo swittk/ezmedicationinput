@@ -2369,6 +2369,11 @@ function matchLicensedInstructionBody(
       (range.end === selectedFrame.span.end || selectedScheduleTail &&
         selectedFrame.args.every(arg => !arg.span || arg.span.end <= range.end ||
           (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration)));
+    // A typed explicit prefix still selects its actual Action head. A
+    // fragment ending before that head cannot become a separate opaque row.
+    const selectedPrefix = selectedFrame && intrinsicActionDirective(selectedFrame);
+    if (!completeSelectedFrame && selectedFrame && selectedPrefix?.explicit &&
+        range.start === selectedFrame.span.start && range.end <= selectedPrefix.head.start) return [];
     const selectedInstruction: CanonicalAdditionalInstructionExpr | undefined = completeSelectedFrame
       ? { text: realizeSelectedInstructionAction(selectedFrame, "en") || text, frames: [selectedFrame],
           evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
