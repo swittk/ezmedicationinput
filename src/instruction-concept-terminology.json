@@ -316,6 +316,14 @@
       ]
     },
     {
+      "code": "medication-lozenge",
+      "coding": {"system": "http://standardterms.edqm.eu", "code": "15029000", "display": "Lozenge"},
+      "role": "object",
+      "display": "lozenge",
+      "i18n": { "th": "ยาอม" },
+      "aliases": ["ยาอม", "lozenge", "lozenges"]
+    },
+    {
       "code": "medication-tablet",
       "externalCodings": [{"system": "http://standardterms.edqm.eu", "code": "15054000", "display": "Tablet"}],
       "coding": {"system": "http://snomed.info/sct", "code": "732936001", "display": "Tablet"},

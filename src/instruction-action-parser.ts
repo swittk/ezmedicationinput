@@ -1662,7 +1662,10 @@ function preferredRinseRole(relation: AdviceRelation | undefined): AdviceArgumen
       ? AdviceArgumentRole.Result : AdviceArgumentRole.Substance;
 }
 
+type RouteEndAt = (start: number, compound: boolean) => number | undefined;
+
 interface ActionArgumentParseContext {
+  routeEndAt?: RouteEndAt;
   definition: ActionDefinition;
   parts: Lexeme[];
   actionIndex: number;
@@ -2210,6 +2213,22 @@ function resolveDefaultDirectObjectTimeOrSlot(
   return { matched: true, objectEnd: index, selectedMeasuredDoseSlot: false, typedLocalTimes: times };
 }
 
+/** An explicit route has its own lexical daughter. Medication fillers and
+ * a per-dose connector around it do not turn that route into a product. */
+function routeIntroducesActionAmount(c: ActionArgumentParseContext, objectEnd: number): boolean {
+  const { parts, argumentStart, offset, amount, routeEndAt } = c;
+  if (!routeEndAt || !amount?.quantity || !amount.span || !c.definition.definesDose ||
+      c.polarity === AdvicePolarity.Negate || c.definition.procedural ||
+      amount.span.end !== offset + parts[objectEnd - 1].sourceEnd ||
+      amount.span.start <= offset + parts[argumentStart].sourceStart) return false;
+  const start = MEDICATION_OBJECT_FILLERS.has(key(parts[argumentStart])) ? argumentStart + 1 : argumentStart;
+  if (start >= objectEnd || offset + parts[start].sourceStart >= amount.span.start) return false;
+  const end = routeEndAt(start, false);
+  if (end === undefined || end >= objectEnd) return false;
+  const next = key(parts[end]) === "per-dose" ? end + 1 : end;
+  return next < objectEnd && offset + parts[next].sourceStart === amount.span.start;
+}
+
 function refineDefaultDirectObject(
   c: ActionArgumentParseContext,
   object: AdviceArgument | undefined,
@@ -2319,6 +2338,11 @@ function refineDefaultDirectObject(
         parts, argumentStart, objectEnd, input, offset, object.role, options, object, selectedAmount,
         c.definition.applicationVerb && c.definition.definesDose ? c : undefined) ?? object;
     }
+    // Resolve the whole measured noun and its head first, including any
+    // clinic-supplied concept whose spelling is also a route.
+    if (object.role === AdviceArgumentRole.Object && !object.conceptId && !object.coding &&
+        !object.codings?.length && !object.components?.length && !object.authoredPhrase &&
+        routeIntroducesActionAmount(c, objectEnd)) return { object: undefined, finalManner };
     // Ingest advice already admits qualified fluid nominals. Reuse that
     // lexical owner without inventing a dose unit for an authored container.
     if (c.definition.semanticClass === "ingest" && !object.conceptId) {
@@ -4280,7 +4304,8 @@ function buildActionFrame(
   firstAdministrationTime?: AdviceArgument,
   authoredBoundStart?: number,
   selectedElapsed?: SelectedElapsedArguments,
-  intrinsicMatch?: ActionMatch
+  intrinsicMatch?: ActionMatch,
+  routeEndAt?: RouteEndAt
 ): { frame: AdviceFrame; accompanimentAmounts?: HpsgInstructionDirective["accompanimentAmounts"] } | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
@@ -4374,7 +4399,7 @@ function buildActionFrame(
   const argumentParser = ACTION_ARGUMENT_PARSERS[definition.argumentParser ?? "default"] ??
     DEFAULT_ACTION_ARGUMENT_PARSER;
   const parsed = argumentParser({
-    definition, parts, actionIndex, argumentStart,
+    routeEndAt, definition, parts, actionIndex, argumentStart,
     segmentEnd: semanticEnd,
     input, offset, options, polarity,
     relation, relIndex, relationTargetEnd, conditionalTail, relationTimes, accompaniment, amount, duration,
@@ -6012,7 +6037,7 @@ function preparedOffsetAt(
  * hides or completes another head. The chart owns those decisions. */
 export function instructionActionLexicalCandidates(
   sourceText: string, options?: ParseOptions, parts = lexInput(sourceText, options),
-  routeEndAt?: (start: number, compound: boolean) => number | undefined
+  routeEndAt?: RouteEndAt
 ): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals"> {
   const heads = parts.map((part, start) => {
     const prefix = prefixedActionAt(parts, start, options);
@@ -6056,9 +6081,16 @@ export function instructionActionLexicalCandidates(
     const leadingCoordination = !wholeNominal && leadingCoordinationStart < end
       ? coordinationConnectorKind(key(parts[leadingCoordinationStart])) : "unknown";
     const primary = definitionCanRepresentPrimaryAdministration(definition);
-    const measured = !wholeNominal && leadingCoordination === "unknown" &&
+    // The same Amount can be introduced by a neutral medication noun
+    // and a per-dose marker. A following Route still starts at its end.
+    let doseStart = argumentStart;
+    if (primary && !wholeNominal && doseStart < end) {
+      if (MEDICATION_OBJECT_FILLERS.has(key(parts[doseStart]))) doseStart++;
+      if (doseStart < end && key(parts[doseStart]) === "per-dose") doseStart++;
+    }
+    const measured = !wholeNominal && leadingCoordination === "unknown" && doseStart < end &&
       (primary || definition.definesDose && definition.acceptsAmount)
-      ? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
+      ? medicationAmountAt({ tokens: parts, options, limit: end }, doseStart) : undefined;
     const primaryAmount = primary ? measured : undefined;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let governedNominal: ReturnType<typeof buildActionFrame>;
@@ -6482,7 +6514,7 @@ export function instructionActionLexicalCandidates(
       end = argumentStart;
     }
     const built = completedValence ?? buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
-      options, prefix, measuredReference, undefined, elapsed, match);
+      options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
     if (!built) continue;
     if (referenceCadence && measuredReference && built.frame.args.indexOf(measuredReference) >= 0)
       built.frame.args.push(referenceCadence);

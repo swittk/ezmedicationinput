@@ -513,6 +513,13 @@ function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): LexToken[] {
     let prefix = THAI_GRAMMAR_PREFIXES.find((candidate) =>
       token.lower.startsWith(candidate) && token.lower.length > candidate.length
     );
+    // A word breaker can keep the medication filler attached to its verb.
+    // Split only an otherwise unknown compound with a registered dose head.
+    if (!prefix && token.lower.endsWith("ยา")) {
+      const head = token.lower.slice(0, -2);
+      const canonical = canonicalLocaleLexeme(head);
+      if (canonical && getMedicationInstructionAction(canonical)?.definesDose) prefix = head;
+    }
     if (!prefix) {
       // ICU may join the end of a registered nominal to the next Until
       // linker. Refine that pair only; other relation owners stay unchanged.
