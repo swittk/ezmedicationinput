@@ -1685,8 +1685,10 @@ export function applyBodySiteNominalModifiersThai(
   return prefixes.join("") + translatedBase + sides.join("") + THAI_COURSE.joinList(attributes);
 }
 
-const TH_ADAPTER: InstructionActionLocaleAdapter = {
-  locale: "th",
+// A stock nominal can realize the selected side without publishing a new
+// property on a callback receiver. A supplied hook keeps its actual receiver.
+type SiteWording = Pick<InstructionActionLocaleAdapter, "bodySiteNominalModifiers" | "bodySiteLaterality">;
+const TH_SITE_WORDING: SiteWording = {
   bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
   bodySiteLaterality(text, laterality) {
     // Apply the registered suffix only to a known Thai nominal. A supplied
@@ -1696,6 +1698,16 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const suffix = BODY_SITE_LATERALITIES.find(side => side.textPrefix === laterality)?.localeSuffixes.th[0];
     return suffix && !text.endsWith(suffix) ? text + suffix : text;
   },
+};
+
+export function selectedSiteWording(adapter: InstructionActionLocaleAdapter): SiteWording {
+  return adapter.bodySiteNominalModifiers === applyBodySiteNominalModifiersThai &&
+    !("bodySiteLaterality" in adapter) ? TH_SITE_WORDING : adapter;
+}
+
+const TH_ADAPTER: InstructionActionLocaleAdapter = {
+  locale: "th",
+  bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
   materialQualifier: { position: "after", compose: (head, modifier) => head + modifier },
   composeAttributiveSite: (head, qualifiers) => `${head}ที่${qualifiers.join("และ")}`,
   bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation, symptomTranslation }) {
