@@ -1066,7 +1066,12 @@ function guardPredicateConstituent(
     // subjects are references or coordinated Amount/Clock operands.
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate" &&
         guard.expression.value.kind === "state" && !guard.expression.instruction) {
-      if (members.length === 1 && context.lexicon.medicationTargetReferences?.has(normalizeTokenLower(members[0])) ||
+      // A bare copula still selects its complement. A possible Action
+      // reading of the next word cannot turn the subject plus copula into
+      // a closed state. Complete registered atoms and measurements bypass
+      // this unresolved-state constraint.
+      if (context.lexicon.measurementCopula.test(guard.expression.value.text) ||
+          members.length === 1 && context.lexicon.medicationTargetReferences?.has(normalizeTokenLower(members[0])) ||
           coordinated && completeGuardMedicationOperand(members, context.options)) return undefined;
     }
     // An opaque predicate is one lexical atom. A clause delimiter or an
