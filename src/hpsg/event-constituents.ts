@@ -1170,6 +1170,10 @@ function combineEventLeftWithClinicalRight(
           (right.synsem.head.route?.sourceRange ? [right.synsem.head.route.sourceRange] : [])),
         ...(right.synsem.head.schedule?.sourceRanges ?? []),
         ...(recurrences ?? []), ...(clocks?.map(clock => clock.sourceRange) ?? []),
+        // Typed temporal composition has already discharged these actual
+        // conjunction daughters. They still close the Action's source after
+        // its pending coordination marker has been consumed.
+        ...(temporal?.coordinationRanges ?? []),
         ...(right.synsem.cont.eventSelections?.map(event => event.source) ?? [])
       ];
       // A frame envelope is provenance, not proof that an argument owns every
