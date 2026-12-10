@@ -1161,7 +1161,19 @@ function combineEventLeftWithClinicalRight(
       // An executable Action can already include separate cadence/clock
       // daughters beyond its lexical frame. Their actual source ranges close
       // that administration; a trailing coordinator or new head cannot do so.
-      const selectedEnd = recurrences?.some(source => source.end === range.end) ||
+      // A quantity inside the procedure's governed material measures that
+      // argument. It does not independently license a recurrence outside the
+      // completed Action to become part of a BEFORE/AFTER Activity nominal.
+      // Keep the measured Action and any actual selected Clock daughters.
+      const material = binding?.nominal;
+      const materialMeasure = measured && binding && method?.procedureHead &&
+        l.kind === "head" && (l.heads[0].relation === "before" || l.heads[0].relation === "after") &&
+        material?.relation && (material.role === AdviceArgumentRole.Material ||
+          material.role === AdviceArgumentRole.Substance || material.role === AdviceArgumentRole.Container) &&
+        material.span && binding.argument.span &&
+        material.span.start <= binding.argument.span.start && binding.argument.span.end <= material.span.end &&
+        action.args.indexOf(material) >= 0 && action.args.indexOf(binding.argument) >= 0;
+      const selectedEnd = !materialMeasure && recurrences?.some(source => source.end === range.end) ||
         clocks?.some(clock => clock.sourceRange.end === range.end);
       const completeEnd = action.span.end === range.end || action.span.end < range.end && (measured || targeted) && selectedEnd &&
         right.tokens.every(token => token.sourceEnd <= action.span.end ||
