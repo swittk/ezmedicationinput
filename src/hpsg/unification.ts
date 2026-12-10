@@ -240,6 +240,7 @@ function mergeSite(
     coding: mergeOptionalScalar(left.coding, right.coding),
     routeHint: mergeOptionalScalar(left.routeHint, right.routeHint),
     treatmentLocus: left.treatmentLocus ?? right.treatmentLocus,
+    distributive: left.distributive ?? right.distributive,
     spatialRelation: mergeOptionalScalar(left.spatialRelation, right.spatialRelation),
     restrictions: appendUniqueStructured(left.restrictions, right.restrictions),
     lookupRequest: mergeOptionalScalar(left.lookupRequest, right.lookupRequest),
@@ -3644,7 +3645,7 @@ export function unifySynsem(
   if (!selectedDurationAcceptsDose(instructionActions, left.head.dose, left.valence.temporal?.doseRanges) ||
       !selectedDurationAcceptsDose(instructionActions, right.head.dose, right.valence.temporal?.doseRanges))
     return undefined;
-  const instructionAmounts = mergeInstructionAmounts(left, right);
+  let instructionAmounts = mergeInstructionAmounts(left, right);
   if (!selectedAmountActionsCompatible(instructionAmounts, instructionActions)) return undefined;
   const referenced = referencedAdministrationDaughter(left, right, instructionAmounts, instructionActions);
   const leftMethod = selectedMethodScopePair(left.head.method, left.head.dose, right.head.dose, instructionActions);
@@ -3731,6 +3732,27 @@ export function unifySynsem(
     if (!selectedSite) return undefined;
     site = selectedSite.site;
     route = selectedSite.route;
+    // A selected distributive recipient scopes its own administration
+    // Amount, never a procedure amount or a neighbouring action.
+    if (site?.distributive && (site.administrationTargetCount ?? 0) > 1 &&
+        site.attachmentClass !== "procedure" && dose?.unit && dose.allocation === undefined &&
+        dose.attachmentClass !== "procedure" && !dose.actionBinding?.preparation &&
+        (!site.actionOwner || site.actionOwner === dose.actionBinding?.frame ||
+          site.actionOwner === dose.actionBinding?.administration)) {
+      const unscoped = dose;
+      dose = { ...unscoped, allocation: "per-target" };
+      // The head and its selected Amount are reentrant. Preserve that
+      // identity regardless of whether the Site or the Time joins first.
+      if (instructionAmounts) {
+        for (let i = 0; i < instructionAmounts.length; i++) {
+          if (instructionAmounts[i].dose !== unscoped) continue;
+          const amounts = instructionAmounts.slice();
+          amounts[i] = { ...amounts[i], dose };
+          instructionAmounts = amounts;
+          break;
+        }
+      }
+    }
   }
   let instructions = bound.instructions;
   let adjunct: UnifiedAdjunctState | undefined;
@@ -3939,7 +3961,7 @@ function completeReferencedLocationHead(
       location.actionOwner && selectedActionOrigin(location.actionOwner) !== origin) return undefined;
   return { ...location, locationOnly: undefined, actionOwner: location.actionOwner ?? action,
     text: head.text, i18n: head.i18n, coding: head.coding, routeHint: head.routeHint,
-    treatmentLocus: head.treatmentLocus, restrictions: head.restrictions,
+    treatmentLocus: head.treatmentLocus, distributive: head.distributive, restrictions: head.restrictions,
     administrationTargetCount: head.administrationTargetCount,
     lookupRequest: location.lookupRequest && head.lookupRequest
       ? { ...location.lookupRequest, text: head.lookupRequest.text, normalized: head.lookupRequest.normalized,

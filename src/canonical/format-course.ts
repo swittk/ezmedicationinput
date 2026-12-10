@@ -54,8 +54,8 @@ function courseEnvironment(options?: FormatOptions): CourseFormatEnvironment {
     locale: options?.i18n?.locale ?? options?.locale ?? localization?.locale ?? "en" };
 }
 
-function usesTargetScope(quantity: CanonicalMeasure | undefined): boolean {
-  return doseUnitUsesTargetScope(getDoseQuantityUnit(quantity));
+function usesTargetScope(quantity: CanonicalMeasure | undefined, allocation: CanonicalAdministration["doseAllocation"]): boolean {
+  return doseUnitUsesTargetScope(getDoseQuantityUnit(quantity), allocation);
 }
 
 export function joinGeneratedClauses(clauses: readonly string[], separator = "; "): string {
@@ -1163,8 +1163,9 @@ function formatCanonicalBaseNative(
   const primaryRoleText = orderedRole && independentAmountRoleText(primaryRole, orderedRole,
     suppliedAmountRoleWording(primaryRole, env.locale));
   if (primaryRoleText) ranges.push(primaryRoleText);
-  // Target count is independent of quantity scope. Labelled discrete amounts
-  // can be per-target; metric/biologic totals do not become per-target doses.
+  // A single labelled amount can have explicit allocation. In a mixed
+  // vector the discrete and metric entries retain their own unit defaults.
+  const allocation = a.amounts?.length === 1 ? a.doseAllocation : undefined;
   const targetScope: SigDoseScope | undefined = a.doseAllocation !== "total" &&
     a.targetCount !== undefined && a.targetCount > 1 &&
     a.amounts?.length && (labelled || !clause.dose) ? {
@@ -1174,9 +1175,9 @@ function formatCanonicalBaseNative(
   const formatDose = resolveSigDoseFormatter(env.localization);
   for (let index = 0; index < (a.amounts?.length ?? 0); index++) {
     const amount = a.amounts![index];
-    const scope = targetScope && (amount.quantity ? usesTargetScope(amount.quantity) :
-      amount.range && (amount.range.low?.value === undefined || usesTargetScope(amount.range.low)) &&
-        (amount.range.high?.value === undefined || usesTargetScope(amount.range.high))) ? targetScope : undefined;
+    const scope = targetScope && (amount.quantity ? usesTargetScope(amount.quantity, allocation) :
+      amount.range && (amount.range.low?.value === undefined || usesTargetScope(amount.range.low, allocation)) &&
+        (amount.range.high?.value === undefined || usesTargetScope(amount.range.high, allocation))) ? targetScope : undefined;
     // One untyped or ordered dose appears in the primary clause. Multiple
     // entries and other roles remain complete, labelled native amounts.
     if (labelled && amount.quantity) {

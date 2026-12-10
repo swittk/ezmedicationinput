@@ -273,6 +273,8 @@ export interface HpsgAdministrationTargetFeature {
   routeHint?: RouteCode;
   /** This lexical anatomy explicitly licenses treatment-target continuation. */
   treatmentLocus?: true;
+  /** The selected nominal itself requests a separate amount at each target. */
+  distributive?: true;
   attachmentClass?: "administration" | "procedure";
   text?: string;
   i18n?: Record<string, string>;

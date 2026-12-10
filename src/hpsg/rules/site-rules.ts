@@ -351,6 +351,19 @@ function routeHintFromAnatomy(
   return (internal ? stock?.internalRouteHint : undefined) ?? stock?.routeHint;
 }
 
+/** Only the selected definition's actual per-target form distributes an
+ * amount. An anatomical code or paired target count alone does not. */
+function distributiveSite(definition: BodySiteDefinition | undefined, source: string): true | undefined {
+  if (!definition || !definition.perTargetText && !definition.perTargetI18n && !definition.perTargetAliases) return undefined;
+  const key = normalizeBodySiteKey(source);
+  if (definition.perTargetText && normalizeBodySiteKey(definition.perTargetText) === key) return true;
+  if (definition.perTargetI18n) for (const locale in definition.perTargetI18n)
+    if (normalizeBodySiteKey(definition.perTargetI18n[locale]) === key) return true;
+  if (definition.perTargetAliases) for (const alias of definition.perTargetAliases)
+    if (normalizeBodySiteKey(alias) === key) return true;
+  return undefined;
+}
+
 /**
  * A typed internal locative can inherit the route of its anatomical target:
  * for example, a product placed INSIDE an ocular site uses the ocular route.
@@ -955,6 +968,7 @@ function matchAnchoredSite(
       coding: inherited?.coding ?? resolved?.coding,
       routeHint,
       treatmentLocus: resolved?.definition?.treatmentLocus ? true : undefined,
+      distributive: inherited ? undefined : distributiveSite(resolved?.definition, sourceText),
       locationOnly: !inherited && resolved?.features.kind === "locative" ? true : undefined,
       spatialRelation,
       lookupRequest: {
@@ -1051,6 +1065,7 @@ function bareSiteNominalSynsem(
         coding: completeNominal?.coding ?? resolved.coding,
         routeHint,
         treatmentLocus: resolved.definition?.treatmentLocus ? true : undefined,
+        distributive: distributiveSite(resolved.definition, sourceText),
         locationOnly: !completeNominal && resolved.features.kind === "locative" ? true : undefined,
         spatialRelation,
         lookupRequest: {

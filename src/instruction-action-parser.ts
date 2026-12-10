@@ -80,6 +80,8 @@ import {
   CONNECTORS,
   COURSE_DURATION_UNITS,
   DOSE_NUMBER_WORDS,
+  DOSE_PER_TARGET_NOMINAL_PREFIXES,
+  DOSE_TOTAL_NOMINAL_PREFIXES,
   DOSE_UNIT_CONNECTORS,
   isInstructionQuantityNominalConnector,
   DOSE_TARGET_EVENT_MEMBERS,
@@ -2981,6 +2983,22 @@ function modifiedMaterial(
   return { ...nominal, text, normalized: i18n.en ?? text, i18n };
 }
 
+/** Only a complete registered Amount marker may intervene between
+ * a selected nominal and its measured quantity. The dose construction
+ * owns the marker and determines distribution. */
+function amountMarkerStart(parts: Lexeme[], start: number, amount: number): number {
+  if (amount > start && key(parts[amount - 1]) === "per-dose") return amount - 1;
+  for (let index = start; index < amount; index++) {
+    const token = key(parts[index]);
+    const prefixes = DOSE_PER_TARGET_NOMINAL_PREFIXES.get(token) ?? DOSE_TOTAL_NOMINAL_PREFIXES.get(token);
+    if (prefixes) for (const prefix of prefixes) {
+      if (index + prefix.length === amount && prefix.every((word, i) => key(parts[index + i]) === word))
+        return index;
+    }
+  }
+  return amount;
+}
+
 function quantifiedEntityArgument(
   parts: Lexeme[],
   start: number,
@@ -3011,6 +3029,15 @@ function quantifiedEntityArgument(
     if (!entity && quantityEnd !== undefined && quantityEnd < end) {
       materialStart = instructionQuantityNominalStart(parts, quantityEnd, end);
       entity = argumentFromParts(parts, materialStart, end, input, role, options);
+    }
+    if (application && selectedQuantity && quantityStart !== undefined && quantityEnd === end &&
+        quantityStart > start + 1 && entity && unresolvedObjectArgument(entity)) {
+      const marker = amountMarkerStart(parts, start + 1, quantityStart);
+      if (marker < quantityStart) {
+        const site = argumentFromParts(parts, start, marker, input, undefined, options);
+        if (site?.role === AdviceArgumentRole.Site)
+          return { ...site, span: rangeFor(parts, start, marker, offset) };
+      }
     }
     // The application owns its Amount. An independent anatomical or
     // registered temporal daughter keeps its own role and exact source.

@@ -759,6 +759,8 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
         siteFeatures.ADMINISTRATION_OWNER = selectedActionFeature(synsem.valence.site.administrationOwner);
       if (synsem.valence.site.preparationHeads?.length)
         siteFeatures.PREPARATION_HEADS = selectedActionValenceFeature(synsem.valence.site.preparationHeads);
+      if (synsem.valence.site.distributive)
+        siteFeatures.DISTRIBUTIVE = featureAtom(true, "boolean");
       if (synsem.valence.site.treatmentLocus)
         siteFeatures.TREATMENT_LOCUS = featureAtom(true, "boolean");
       valFeatures.SITE = featureNode("site-feature", siteFeatures);

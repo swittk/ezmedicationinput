@@ -503,6 +503,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "both nostrils",
         administrationTargetCount: 2,
         perTargetText: "each nostril",
+        perTargetAliases: ["จมูกข้างละ"],
         perTargetI18n: { th: "รูจมูกข้างละ" },
         pairedDoseScopeI18n: { en: "per nostril", th: "ทั้งสองข้าง" },
         i18n: { th: "รูจมูกทั้งสองข้าง" },
@@ -672,15 +673,17 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         coding: { code: "127949000", display: "Elbow region structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left elbow"],
-      definition: { coding: { code: "368148009", display: "Left elbow" }, routeHint: RouteCode["Topical route"] }
+      names: ["left elbow", "ข้อศอกซ้าย"],
+      definition: { coding: { code: "368148009", display: "Left elbow" },
+        i18n: { en: "left elbow", th: "ข้อศอกซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right elbow"],
-      definition: { coding: { code: "368149001", display: "Right elbow" }, routeHint: RouteCode["Topical route"] }
+      names: ["right elbow", "ข้อศอกขวา"],
+      definition: { coding: { code: "368149001", display: "Right elbow" },
+        i18n: { en: "right elbow", th: "ข้อศอกขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both elbows", "bilateral elbows", "each of the elbows", "each of elbows", "ข้อศอกทั้งสองข้าง", "ข้อศอกข้างละ"],
+      names: ["both elbows", "bilateral elbows", "each of the elbows", "each of elbows", "each elbow", "ข้อศอกทั้งสองข้าง", "ข้อศอกข้างละ"],
       definition: {
         coding: {
           system: SNOMED_SYSTEM,
@@ -691,6 +694,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         },
         text: "both elbows",
         perTargetText: "each of the elbows",
+        perTargetAliases: ["each elbow", "each of elbows"],
         perTargetI18n: { th: "ข้อศอกข้างละ" },
         pairedDoseScopeI18n: { en: "per elbow", th: "ทั้งสองข้าง" },
         i18n: { th: "ข้อศอกทั้งสองข้าง" },
@@ -789,26 +793,28 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["knee", "เข่า"],
+      names: ["knee", "เข่า", "หัวเข่า"],
       definition: { text: "knee", i18n: { th: "เข่า" },
         coding: { code: "72696002", display: "Knee region structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left knee", "เข่าซ้าย"],
+      names: ["left knee", "เข่าซ้าย", "หัวเข่าซ้าย"],
       definition: { coding: { code: "82169009", display: "Left knee" },
         i18n: { en: "left knee", th: "เข่าซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right knee"],
-      definition: { coding: { code: "6757004", display: "Right knee" }, routeHint: RouteCode["Topical route"] }
+      names: ["right knee", "เข่าขวา", "หัวเข่าขวา"],
+      definition: { coding: { code: "6757004", display: "Right knee" },
+        i18n: { en: "right knee", th: "เข่าขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "เข่าทั้งสองข้าง", "เข่าข้างละ"],
+      names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "each knee", "เข่าทั้งสองข้าง", "เข่าข้างละ", "หัวเข่าทั้งสองข้าง", "หัวเข่าข้างละ"],
       definition: {
         coding: { code: "36701003", display: "Both knees" },
         text: "both knees",
         i18n: { th: "เข่าทั้งสองข้าง" },
         perTargetText: "each of the knees",
+        perTargetAliases: ["each knee", "each of knees", "หัวเข่าข้างละ"],
         perTargetI18n: { th: "เข่าข้างละ" },
         pairedDoseScopeI18n: { en: "per knee", th: "ทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
@@ -840,12 +846,13 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6685009", display: "Structure of right ankle" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "ข้อเท้าทั้งสองข้าง", "ข้อเท้าข้างละ"],
+      names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "each ankle", "ข้อเท้าทั้งสองข้าง", "ข้อเท้าข้างละ"],
       definition: {
         coding: { code: "69948000", display: "Both ankles" },
         text: "both ankles",
         i18n: { th: "ข้อเท้าทั้งสองข้าง" },
         perTargetText: "each of the ankles",
+        perTargetAliases: ["each ankle", "each of ankles"],
         perTargetI18n: { th: "ข้อเท้าข้างละ" },
         pairedDoseScopeI18n: { en: "per ankle", th: "ทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
@@ -1376,12 +1383,13 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "73056007", display: "Right breast" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both breasts", "bilateral breasts", "each of the breasts", "each of breasts", "เต้านมทั้งสองข้าง", "เต้านมข้างละ"],
+      names: ["both breasts", "bilateral breasts", "each of the breasts", "each of breasts", "each breast", "เต้านมทั้งสองข้าง", "เต้านมข้างละ"],
       definition: {
         coding: { code: "63762007", display: "Both breasts" },
         text: "both breasts",
         i18n: { th: "เต้านมทั้งสองข้าง" },
         perTargetText: "each of the breasts",
+        perTargetAliases: ["each breast", "each of breasts"],
         perTargetI18n: { th: "เต้านมข้างละ" },
         pairedDoseScopeI18n: { en: "per breast", th: "ทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
@@ -1834,7 +1842,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       names: ["skin", "ผิวหนัง", "ผิว"],
       definition: {
         coding: { code: "181469002", display: "Entire skin" },
-        i18n: { th: "ผิวหนัง" },
+        i18n: { en: "skin", th: "ผิวหนัง" },
         routeHint: RouteCode["Topical route"]
       }
     },

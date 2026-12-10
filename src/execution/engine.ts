@@ -88,6 +88,7 @@ import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
 import { getDoseQuantityUnit } from "../maps";
+import { doseUnitUsesTargetScope } from "../body-site-target";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
   TIMING_CODE_DAILY_FREQUENCIES,
@@ -310,30 +311,16 @@ function clockOffsetRange(
   return low || high ? { low, high, differingOffsets } : undefined;
 }
 
-
-function doseUnitSupportsPerTargetMultiplication(
-  doseUnit: string | undefined,
-  context: MedicationContext | undefined
-): boolean {
-  const semantics = getDoseUnitSemantics(doseUnit, context);
-  if (!semantics) {
-    return false;
-  }
-  return semantics.kind !== "metric" && semantics.kind !== "biologic_unit";
-}
-function getAdministrationTargetMultiplier(
-  dosage: CanonicalAdministration,
-  context: MedicationContext | undefined
-): number {
+function getAdministrationTargetMultiplier(dosage: CanonicalAdministration): number {
   if (dosage.doseAllocation === "total" || dosage.targetCount === undefined || dosage.targetCount === 1) return 1;
   const amount = dosage.amounts?.[0];
   const high = amount?.range?.high;
   const doseUnit = getDoseQuantityUnit(amount?.quantity ??
     (high?.value !== undefined && Number.isFinite(high.value) && high.value > 0 ? high : amount?.range?.low), false);
-  if (!doseUnitSupportsPerTargetMultiplication(doseUnit, context)) {
-    return 1;
-  }
-  return dosage.targetCount ?? 1;
+  // Only a single amount has unambiguous explicit allocation.
+  // Mixed entries retain unit-specific scope, including total fluid volume.
+  const allocation = dosage.amounts?.length === 1 ? dosage.doseAllocation : undefined;
+  return doseUnitUsesTargetScope(doseUnit, allocation) ? dosage.targetCount : 1;
 }
 function isDateAlignedToPeriodCycle(
   candidateDay: Date,
@@ -2636,7 +2623,7 @@ function executableQuantityCaps(
     if (perTargetDose === null || !Number.isFinite(perTargetDose) || perTargetDose <= 0) {
       continue;
     }
-    const equivalentDose = perTargetDose * getAdministrationTargetMultiplier(dosage, context);
+    const equivalentDose = perTargetDose * getAdministrationTargetMultiplier(dosage);
     const doseCapacity = maximum / equivalentDose;
     const max = asQuantity ? doseCapacity * dose.value
       : maximumOperator === "<" ? Math.ceil(doseCapacity - 1e-9) - 1
@@ -2706,7 +2693,7 @@ function executableDoseRange(
   const caps = executableQuantityCaps(dosage, context, true, requireExactPeriod).filter(cap =>
     strictLow || cap.strict ? cap.max > low : cap.max >= low);
   if (!caps.length && maximum === undefined && !retainUncapped) return undefined;
-  const multiplier = getAdministrationTargetMultiplier(dosage, context);
+  const multiplier = getAdministrationTargetMultiplier(dosage);
   return { unit: high, low, high: high.value, strictLow, strictHigh: highOperator === "<",
     multiplier, caps, maximum: maximum === undefined ? undefined : maximum / multiplier };
 }
@@ -9333,7 +9320,7 @@ function prepareMeasuredDose(
     if (!quantity && low?.value !== undefined && Number.isFinite(low.value) && low.value > 0) {
       if (maximum?.value !== undefined && (!operator || operator === "~" || operator === "<=" || operator === "<")) {
         const amount = convertQuantityValue(maximum.value, maximum, low, strength);
-        const value = amount === null ? undefined : amount / getAdministrationTargetMultiplier(dosage, options.context);
+        const value = amount === null ? undefined : amount / getAdministrationTargetMultiplier(dosage);
         if (value !== undefined && (low.comparator === ">" || operator === "<" ? value > low.value : value >= low.value))
           quantity = { ...low, value, comparator: operator === "<" ? "<" : undefined };
       }
@@ -9343,7 +9330,7 @@ function prepareMeasuredDose(
     if (quantity) {
       if (maximum?.value !== undefined && (!operator || operator === "~" || operator === "<=" || operator === "<")) {
         const converted = convertQuantityValue(maximum.value, maximum, quantity, strength);
-        const bound = converted === null ? undefined : converted / getAdministrationTargetMultiplier(dosage, options.context);
+        const bound = converted === null ? undefined : converted / getAdministrationTargetMultiplier(dosage);
         const minimum = low?.value === undefined ? 0 :
           convertQuantityValue(low.value, low, quantity, strength);
         if (bound !== undefined && minimum !== null &&
@@ -9438,7 +9425,7 @@ function weightResolvedAdministration(
     const maximumValue = maximum?.value;
     // Open range ceilings are selected after measurement, where attainability is evaluated.
     if (maximum && maximumValue !== undefined && maximum.comparator !== "<") {
-      const multiplier = getAdministrationTargetMultiplier(resolved, context);
+      const multiplier = getAdministrationTargetMultiplier(resolved);
       const boundedComputedQuantity = (
         quantity: CanonicalMeasure | undefined, source: CanonicalMeasure | undefined
       ): CanonicalMeasure | undefined => {
@@ -9668,7 +9655,7 @@ function remainingLifetimeSupply(
   const dose = dosage.amounts?.[0]?.quantity;
   const converted = convertQuantityValue(lifetime.value, lifetime, dose, strength);
   if (converted === null || !Number.isFinite(converted)) return undefined;
-  const wholeDose = (dose?.value ?? 0) * getAdministrationTargetMultiplier(dosage, options.context);
+  const wholeDose = (dose?.value ?? 0) * getAdministrationTargetMultiplier(dosage);
   const remaining = Math.max(0, converted - actualPriorCount * wholeDose - usedQuantity);
   if (operator === "<") {
     const doseOperator = getQuantityComparator(dose);
@@ -9800,7 +9787,7 @@ function calculateTotalUnitsSingle(
       if (perTarget === null || !Number.isFinite(perTarget)) {
         unevaluatedMaximumDose = true;
       } else {
-        const actual = perTarget * getAdministrationTargetMultiplier(dosage, context);
+        const actual = perTarget * getAdministrationTargetMultiplier(dosage);
         if (actual > limit.value + 1e-9 || limitOperator === "<" &&
             actual >= limit.value - 1e-9 && getQuantityComparator(dose) !== "<") unevaluatedMaximumDose = true;
       }
@@ -10101,7 +10088,7 @@ function calculateTotalUnitsSingle(
     }
   }
   const doseQuantity = dosage.amounts?.[0]?.quantity?.value ?? 0;
-  const targetMultiplier = getAdministrationTargetMultiplier(dosage, context);
+  const targetMultiplier = getAdministrationTargetMultiplier(dosage);
   const acceptedQuantity = supplyAccounting?.acceptedQuantity ??
     measuredRangeQuantity ?? count * doseQuantity * targetMultiplier;
   let totalUnits = roundCalculatedUnits(acceptedQuantity);
@@ -10362,7 +10349,7 @@ function attainedChronologicalSupplyBound(
   if (!quantity || result.unit !== unit || /\/kg$/i.test(unit ?? "")) return false;
   const range = member.amounts![0].range ? executableDoseRange(member, options.context) : undefined;
   if (member.amounts![0].range && !range) return false;
-  const multiplier = getAdministrationTargetMultiplier(member, options.context);
+  const multiplier = getAdministrationTargetMultiplier(member);
   const caps = range?.caps ?? executableQuantityCaps(member, options.context);
   for (const cap of caps) {
     const width = elapsedPeriodMilliseconds(cap);

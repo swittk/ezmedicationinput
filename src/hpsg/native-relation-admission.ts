@@ -204,7 +204,7 @@ type CompleteScheduleFeatureFields = AssertNoMissingFields<
 >;
 type CompleteSiteTargetFields = AssertNoMissingFields<
   Exclude<keyof HpsgAdministrationTargetFeature,
-    "routeHint" | "treatmentLocus" | "attachmentClass" | "text" | "i18n" | "source" | "coding" |
+    "routeHint" | "treatmentLocus" | "distributive" | "attachmentClass" | "text" | "i18n" | "source" | "coding" |
     "spatialRelation" | "restrictions" | "lookupRequest" | "administrationTargetCount" | "range">
 >;
 type CompleteSiteCoordinationFields = AssertNoMissingFields<
@@ -398,6 +398,7 @@ const K_TIME_OF_DAY = hashKey("timeOfDay"), K_CAL_EVENTS = hashKey("calendarEven
 const K_EVENT_WINDOW = hashKey("eventWindow"), K_OCC_CAP = hashKey("occurrenceCap");
 const K_MAX_DOSE_PER_PERIOD = hashKey("maxDosePerPeriod"), K_MAX_DOSE_PER_ADMIN = hashKey("maxDosePerAdministration");
 const K_ROUTE_HINT = hashKey("routeHint"), K_TREAT_LOCUS = hashKey("treatmentLocus");
+const K_DISTRIBUTIVE = hashKey("distributive");
 const K_SPATIAL_REL = hashKey("spatialRelation"), K_RESTRICTIONS = hashKey("restrictions"), K_LOOKUP_REQ = hashKey("lookupRequest");
 const K_NOMINAL_RANGE = hashKey("nominalRange"), K_LAT_COMP = hashKey("lateralComplement"), K_LAT_COMP_REQ = hashKey("lateralComplementRequired");
 const K_LOC_GOV = hashKey("locativeGovernor"), K_LOC_ONLY = hashKey("locationOnly");
@@ -694,6 +695,7 @@ function equalScheduleFeature(a: HpsgScheduleFeature | undefined, b: HpsgSchedul
 function equalSiteTarget(a: HpsgAdministrationTargetFeature, b: HpsgAdministrationTargetFeature): boolean {
   if (a === b) return true;
   if (a.text !== b.text || a.routeHint !== b.routeHint || a.treatmentLocus !== b.treatmentLocus ||
+      a.distributive !== b.distributive ||
       a.attachmentClass !== b.attachmentClass || a.source !== b.source ||
       a.administrationTargetCount !== b.administrationTargetCount) return false;
   if (!equalRange(a.range, b.range)) return false;
@@ -1612,6 +1614,7 @@ export class NativeRelationAdmissionHash {
   private hashSiteTargetFields(s: HpsgAdministrationTargetFeature): [number, number] {
     let hash = 0x6a09e667, count = 0;
     if (s.routeHint !== undefined) { hash = (hash + Math.imul(K_ROUTE_HINT ^ hashStr(s.routeHint), 0x01000193)) >>> 0; count++; }
+    if (s.distributive !== undefined) { hash = (hash + Math.imul(K_DISTRIBUTIVE ^ hashBool(s.distributive), 0x01000193)) >>> 0; count++; }
     if (s.treatmentLocus !== undefined) { hash = (hash + Math.imul(K_TREAT_LOCUS ^ hashBool(s.treatmentLocus), 0x01000193)) >>> 0; count++; }
     if (s.attachmentClass !== undefined) { hash = (hash + Math.imul(K_ATTACH_CLASS ^ hashStr(s.attachmentClass), 0x01000193)) >>> 0; count++; }
     if (s.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(s.text), 0x01000193)) >>> 0; count++; }

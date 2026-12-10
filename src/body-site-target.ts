@@ -136,6 +136,7 @@ export function doseUnitUsesTargetScope(
 ): boolean {
   if (allocation === "total") return false;
   const kind = getDoseUnitKind(unit);
+  if (kind === "metric" && allocation === "per-target") return true;
   return kind !== undefined && kind !== "metric" && kind !== "biologic_unit";
 }
 

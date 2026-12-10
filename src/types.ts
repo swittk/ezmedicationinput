@@ -1115,6 +1115,8 @@ export interface BodySiteDefinition {
   perTargetText?: string;
   /** Locale-specific per-target surface, e.g. Thai `รูจมูกข้างละ`. */
   perTargetI18n?: Record<string, string>;
+  /** Additional registered forms that explicitly distribute one dose to each target. */
+  perTargetAliases?: readonly string[];
   /** Localized qualifier in the explicit-pair form, e.g. `per eye` or `ทั้งสองข้าง`. */
   pairedDoseScopeI18n?: Record<string, string>;
   /** Optional translations for different locales (e.g., { "th": "ตา" }) */
