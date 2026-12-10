@@ -1136,6 +1136,29 @@ function inheritSelectedTime(
         ...(selectedClocks ? { clocks: selectedClocks } : {}), ...(anchors ? { eventAnchors: anchors } : {}) }
     } : {}) },
     cont: selectedEvents ? { ...target.cont, eventSelections: selectedEvents } : target.cont };
+  // PreviousTime contributes a lexical instruction while its Time is open.
+  // Discharge only that same source occurrence when the selected antecedent
+  // supplies its Time. Independent advice and other proofs remain local.
+  const rows = target.valence.instructions;
+  if (referenceRanges.length && rows?.length) {
+    let kept: typeof rows | undefined;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i], proof = row.evidence?.length === 1 ? row.evidence[0] : undefined;
+      const span = proof?.spans?.length === 1 ? proof.spans[0] : undefined;
+      let resolved = false;
+      if (span && proof?.scheduleFields?.length === 1 && proof.scheduleFields[0] === "timingReference" &&
+          !row.frames?.length && !row.unresolvedMaximum && row.attachment !== "independent") {
+        for (const range of referenceRanges) if (span.start === range.start && span.end === range.end) {
+          resolved = true; break;
+        }
+      }
+      if (resolved) {
+        if (!kept) kept = rows.slice(0, i);
+      } else if (kept) kept.push(row);
+    }
+    if (kept?.length) result.valence.instructions = kept;
+    else if (kept) delete result.valence.instructions;
+  }
   if (frame && owner && frame !== owner) {
     const actions = target.valence.instructionActions!.slice();
     actions[actions.indexOf(owner)] = frame;
@@ -1202,6 +1225,22 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
     for (let index = link.to; index < members.length; index++) {
       const target = members[index];
       if (target.phase !== phase) continue;
+      // A reference to the preceding phase cannot select the nearest
+      // conjunct's cadence when its peers prescribe different recurrences.
+      if (target.synsem.head.schedule?.timingReference === "previous") {
+        let common = true;
+        for (const prior of members) {
+          if (prior.phase !== donor.phase) continue;
+          if (prior.choice) { common = false; break; }
+          for (const field of CADENCE) {
+            if (!equalStructuredValues(donor.synsem.head.schedule?.[field], prior.synsem.head.schedule?.[field])) {
+              common = false; break;
+            }
+          }
+          if (!common) break;
+        }
+        if (!common) continue;
+      }
       // A selected delayed point fills its own occurrence valence before
       // the sequence can supply an omitted recurring cadence. A leading
       // interval remains selected after its open action valence is discharged.
@@ -5520,6 +5559,21 @@ function selectNextDayEllipsis(
     text: context.state.input.slice(span.start, span.end), normalized: onset.event }) };
 }
 
+/** A measured replacement that selects the finite predecessor's Time
+ * must join that antecedent through the sequence construction. */
+function previousTimeReplacement(
+  prior: HpsgUtteranceMember, next: HpsgUtteranceMember, selected: HpsgSign,
+  connective: NonNullable<HpsgUtterance["pending"]>
+): boolean {
+  if (connective.kind !== "independent" || !connective.implicit || connective.condition ||
+      prior.choice || next.choice || !prior.synsem.head.dose ||
+      selected.synsem.cont.regimenAdjustment !== "replace" ||
+      selected.synsem.head.schedule?.timingReference !== "previous") return false;
+  const schedule = prior.synsem.head.schedule, amount = doseSource(selected);
+  return !!amount && connective.sourceRange.end <= amount.start && !!schedule &&
+    (schedule.duration !== undefined || schedule.durationMax !== undefined || schedule.boundsEnd !== undefined);
+}
+
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext
@@ -5582,6 +5636,7 @@ function join(
   const adjustmentOrigin = connective.kind !== "alternative" && next.synsem.cont.regimenAdjustment &&
     next.synsem.head.dose && next.synsem.head.schedule?.phaseStartReference === "treatment-day-start" &&
     next.synsem.valence.temporal?.independentPhaseOrigin;
+  const timeReplacement = previousTimeReplacement(prior, next, memberSigns.get(next)!, connective);
   // An onset-only Amount continues a finite course from its own declared day.
   // Its selected origin supplies the phase boundary; cadence and Time close
   // through the ordinary sequence rules after later local adjuncts compose.
@@ -5605,7 +5660,7 @@ function join(
     prior.synsem.head.dose.attachmentClass !== "procedure" && next.synsem.head.dose.attachmentClass !== "procedure" &&
     nextSchedule.sourceRanges?.some(range => range.start === next.sourceRange.start &&
       connective.sourceRange.end <= range.start && range.end <= amount.start);
-  if ((civilPhase || pauseBoundary || followingCourse || adjustmentOrigin || onsetContinuation || indexedStart) && connective.kind !== "sequence") {
+  if ((civilPhase || pauseBoundary || followingCourse || adjustmentOrigin || timeReplacement || onsetContinuation || indexedStart) && connective.kind !== "sequence") {
     const source = connectiveSigns.get(connective);
     connective = Object.assign({}, connective, { kind: "sequence" as const });
     if (source) connectiveSigns.set(connective, source);
@@ -6458,6 +6513,15 @@ function extend(
     // a procedure. That member must still satisfy its original administration
     // admission before an existing regimen relation can retain it.
     if (negativeAdjunct(adjunct) && administration(original) && !administration(selected)) return undefined;
+    // A late PreviousTime can complete the operator after its Amount.
+    // That reading must join as a complete replacement, just as when
+    // the same adjunct was selected before the independent delimiter.
+    if (index > 0 && selected.synsem.cont.regimenAdjustment === "replace" &&
+        selected.synsem.head.schedule?.timingReference === "previous") {
+      for (const link of value.links)
+        if (link.to === index && previousTimeReplacement(members[link.from], members[index], selected, link))
+          return undefined;
+    }
     // Completing an opaque coordinate or its unresolved nominal alternative
     // cannot turn the earlier warning's bare action into a positive member.
     // Retain the same actual implicit boundary admission after adjunction.

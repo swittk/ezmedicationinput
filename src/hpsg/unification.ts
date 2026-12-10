@@ -784,6 +784,17 @@ function closesSelectedTemporalCoordination(
   const range = marker.sourceRange, a = left.valence.temporal, b = right.valence.temporal;
   if (!range || marker.coordination !== "conjunction" ||
       left.cont.coordinationMarker && right.cont.coordinationMarker) return false;
+  // A bare PreviousTime and its coordinated local Event are two Time
+  // complements of the same open head. Keep the reference unresolved:
+  // the local Event already occupies this administration's anchor slot.
+  const previous = left.head.schedule;
+  if (!marker.implicit && previous?.timingReference === "previous" &&
+      previous.sourceRanges?.length === 1 && previous.sourceRanges[0].end <= range.start &&
+      !left.head.dose && !left.head.method && !right.head.dose && !right.head.method &&
+      !actions?.length && !clocks?.length && !a?.eventAnchors?.length &&
+      b?.eventAnchors?.length === 1 && range.end <= b.eventAnchors[0].sourceRange.start &&
+      events?.length === 1 && events[0].sourceRange === b.eventAnchors[0].sourceRange &&
+      !events[0].owner && !events[0].administration && !events[0].selectedScope) return true;
   // An Immediate anchor and a following measured interval can modify
   // the same head. The interval is the recurrence, not another Amount.
   if (a?.eventAnchors?.length === 1 && a.eventAnchors[0].event === EventTiming.Immediate &&

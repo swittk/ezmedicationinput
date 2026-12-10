@@ -1,4 +1,4 @@
-import { directActionNominalSign } from "./core-rules";
+import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { hasOpenInstructionDirective, scopeOpaqueDirectiveInstruction } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
 import { quantityTokenAvailable } from "../quantity-lexicon";
@@ -2414,6 +2414,29 @@ function matchLicensedInstructionBody(
     const hasStructuredInstruction = instructions.some((instruction) =>
       instruction.coding?.code || instruction.frames?.length
     );
+    // A registered replacement selects its following measured Amount.
+    // Neither the head nor its separator is an independent opaque instruction.
+    // Keep coded advice, negated heads and incomplete nominal complements.
+    if (!hasStructuredInstruction) {
+      const replacement = phaseAdjustmentAt(context.tokens, bodyStart, context.limit);
+      if (replacement?.kind === "replace" && replacement.end === bodyTokens[bodyTokens.length - 1].index + 1) {
+        // Use only the available written lexeme. Constructing a Dose here
+        // could register a range before the chart visits the actual Amount.
+        const start = replacement.end, amount = medicationAmountAt(context, start);
+        if (amount?.unit && !sourceRangeOverlapsContextDate(context,
+            context.tokens[start].sourceStart, context.tokens[amount.end - 1].sourceEnd)) {
+          let available = true;
+          for (let i = start; i < amount.end; i++) {
+            const index = context.tokens[i].index;
+            if (!quantityTokenAvailable(context, i) || context.clinicalCache.quantityTokenIndices?.has(index) ||
+                context.clinicalCache.unlicensedRateTokenIndices?.has(index)) {
+              available = false; break;
+            }
+          }
+          if (available) return [];
+        }
+      }
+    }
     // A registered relation alone is an incomplete lexical head. Its actual
     // complement must close it before it can supply a complete instruction.
     if (!hasStructuredInstruction && resolveAdviceRelationSurface(text)) return [];

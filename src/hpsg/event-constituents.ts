@@ -1617,6 +1617,14 @@ function combineEventTail(
         r.daughter.selection.representation === "schedule") return undefined;
     const first = asComplements(l), following = asComplements(r.daughter);
     if (!first || !following) return undefined;
+    // A Time nominal without an Event anchor is instruction content.
+    // A separately governed scheduled Event keeps its own anchor under AND.
+    // Combining the two as a single Event list would erase the local Time.
+    if (r.coordination === "conjunction" && first.length === 1 && following.length === 1 &&
+        first[0].nominal.kind === "event" && first[0].nominal.argument?.role === AdviceArgumentRole.Time &&
+        !first[0].nominal.event && (first[0].bare || first[0].argumentRelation === AdviceRelation.On) &&
+        r.daughter.kind === "phrase" && r.daughter.selection.representation === "schedule" &&
+        following[0].argumentRelation === AdviceRelation.On && selectedTiming(following[0])) return undefined;
     // Compact punctuation is licensed by selected daypart/meal daughters only.
     if (COMPACT_DAYPART_LIST_SEPARATORS.has(r.connector) &&
         ![...first, ...following].every(daughter => daughter.nominal.event &&
