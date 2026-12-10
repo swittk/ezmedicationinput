@@ -4151,8 +4151,13 @@ describe("HPSG inherited phase origins and complete anchor groups", () => {
       expect(course.stages).toHaveLength(2);
       expect(course.stages.map(stage => stage.start)).toEqual([
         expect.objectContaining({ anchor: "treatment-day-start", displacement: expect.objectContaining({ value: 2, unit: "d" }) }),
-        expect.objectContaining({ anchor: "treatment-day-start", displacement: expect.objectContaining({ value: 9, unit: "d" }) })
+        // The two-day hold starts after the five-day phase. Only the
+        // first administration has an explicitly indexed treatment day.
+        expect.objectContaining({ anchor: "previous-phase-end", displacement: expect.objectContaining({ value: 2, unit: "d" }) })
       ]);
+      const length = course.stages[0].administrations[0].schedule?.recurrence?.courseLength;
+      expect([length?.value, length?.code ?? length?.unit]).toEqual([5, "d"]);
+      expect(course.instruction).toBe(source);
       expect(nextDueDoses(input, query)).toEqual(expected);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 11, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 8, unit: "tab" });

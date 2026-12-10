@@ -7536,7 +7536,16 @@ describe("calendar admission and treatment origin ownership", () => {
     const options = { ...query, from: "2026-01-05T08:00:00Z", orderedAt: "2026-01-05T08:00:00Z", limit: 6 };
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const before = structuredClone(input), course = importCanonicalCourse(input);
-      expect(course.stages[2].start).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 7, unit: "d" } });
+      // Two successive two-day courses start on Day 3. The pause
+      // follows the second course even if its duration is later edited.
+      expect(course.stages).toHaveLength(3);
+      expect(course.stages[0].start).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 2, unit: "d" } });
+      expect(course.stages[1].start).toBeUndefined();
+      for (const stage of course.stages.slice(0, 2)) {
+        const length = stage.administrations[0].schedule?.recurrence?.courseLength;
+        expect([length?.value, length?.code ?? length?.unit]).toEqual([2, "d"]);
+      }
+      expect(course.stages[2].start).toMatchObject({ anchor: "previous-phase-end", displacement: { value: 1, unit: "d" } });
       expect(nextDueDoses(input, options)).toEqual([
         "2026-01-07T08:00:00+00:00", "2026-01-08T08:00:00+00:00",
         "2026-01-09T08:00:00+00:00", "2026-01-10T08:00:00+00:00",
