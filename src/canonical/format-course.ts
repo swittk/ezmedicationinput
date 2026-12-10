@@ -1541,7 +1541,12 @@ export function formatCanonicalCourse(
   // by the header. Matching member text already carries those directions.
   const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction, memberTranslation)
     ? headerInstruction : undefined;
-  if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.headerRendered = true;
+  if (headerDirections) {
+    // Direct previews have no import state. Share the displayed header
+    // with each member so a matching translation is displayed only once.
+    authored ??= { text: headerDirections, rendered: false };
+    if (authored.text === (oneOrCourse.instruction ?? "")) authored.headerRendered = true;
+  }
   const only = oneOrCourse.stages.length === 1 ? oneOrCourse.stages[0] : undefined;
   const administration = only?.administrations.length === 1 ? only.administrations[0] : undefined;
   if (
