@@ -6382,14 +6382,15 @@ export function instructionActionLexicalCandidates(
           }
         }
       }
-      // A medication course takes a nonfinite Activity as its argument.
-      // The existing course valence validates the complete target before it
-      // can bind a Duration. Keep independent measured commands available.
-      const courseActivity = competingHead && !nextHead.prefix && definition.semanticClass === "course" &&
-        index === argumentStart && actionActivityForm(parts, index, nextHead.argumentStart,
+      // Let the declared course or safety valence bind an adjacent nonfinite
+      // Activity. A separate directive or measured command still starts a head.
+      const directActivity = competingHead && !nextHead.prefix && index === argumentStart &&
+        (definition.semanticClass === "course" || definition.safetyScopeTarget &&
+          definition.argumentParser === "duration-activity" && !actionDirectiveLicenseAt(parts, index)) &&
+        actionActivityForm(parts, index, nextHead.argumentStart,
           nextHead.match.definition, options) === "nonfinite" &&
         explicitDoseLexicalEnd(parts, nextHead.argumentStart, options, end) === undefined;
-      const nominalHead = courseActivity || materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
+      const nominalHead = directActivity || materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
         options, argumentStart, nextHead.prefix ? undefined : sourceText, end);
       if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
         (coordinatedNominalStarts ??= []).push(index);
