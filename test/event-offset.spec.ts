@@ -2009,6 +2009,31 @@ describe("a registered repeat with its own measured activity", () => {
     }
   });
 
+  it("shares the registered operation and Event in Thai", () => {
+    const source = "ทา 1 กรัม ทุก 2 ชั่วโมง และทาซ้ำหลังว่ายน้ำ 30 นาที";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const [standing, repeat] = course.stages.flatMap(stage => stage.administrations);
+      expect(course.instruction).toBe(source);
+      expect(standing.schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(repeat.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(repeat.schedule?.recurrence).toMatchObject({ count: 1, activityTiming: [{ offset: 30 }] });
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T00:00:00+00:00", "2027-01-01T02:00:00+00:00"]);
+    }
+  });
+
+  it.each(["or reapply", "and apply"])("does not infer a repeated amount across %s", connector => {
+    const parsed = parsePublicSig(`Apply 1 g every 2 hours ${connector} 30 minutes after swimming.`);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[1].amounts?.[0]?.quantity).toBeUndefined();
+    }
+  });
+
   it("does not add an administration for a negative repeat", () => {
     const parsed = parsePublicSig("Apply 1 g every 2 hours and do not reapply 30 minutes after swimming.");
     for (const input of [parsed.meta.canonical.course!,
@@ -2215,6 +2240,11 @@ describe("selected product on a measured repeat", () => {
       const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain(`${fixture.method} 1 g topically 30 minutes after swimming`);
       expect(th).toContain(fixture.thai);
+      if (fixture.guarded) {
+        expect(en).not.toMatch(/only only/iu);
+        expect(th.match(/คัน/gu)).toHaveLength(1);
+        expect(th).not.toMatch(/itchy|sunscreen/iu);
+      }
       expect(th).toContain("หลังว่ายน้ำ 30 นาที");
     }
   });
