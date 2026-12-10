@@ -1606,7 +1606,7 @@ function closeDelayedRecipientTransitions(value: HpsgUtterance, context: HpsgCla
         if (member.phase !== donor.phase || member.choice ||
             member.allowance?.groupId !== donor.allowance.groupId ||
             inheritedTimeOwner(member.synsem) !== delay.administration ||
-            member.synsem.valence.temporal?.clocks?.indexOf(clock) === -1) continue;
+            (member.synsem.valence.temporal?.clocks?.indexOf(clock) ?? -1) < 0) continue;
         for (const value of member.synsem.head.schedule?.timeOfDay ?? [])
           if (clock.values.indexOf(value) >= 0 && clockValues.indexOf(value) < 0) clockValues.push(value);
       }
