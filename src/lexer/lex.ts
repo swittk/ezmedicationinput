@@ -11,13 +11,12 @@ import { directDoseUnitAfter, dottedDoseUnitAt, doseNumberValue, medicationAmoun
   plainClinicalNumberAt } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { classifyLexKind, scanSurfaceTokens } from "./surface";
-import { applyLocaleLexicon } from "./locale";
+import { applyLocaleLexicon, getMedicationLexerLocalePack } from "./locale";
 import { inferMedicationLocale } from "../locale-detection";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
 const TYPOGRAPHIC_APOSTROPHES = /[‘’ʼ]/gu;
-const CLOCK_SUFFIX_LOOKAHEAD = Math.max(1, ...lexicalVocabulary.clockSuffixSequences.map(parts => parts.length));
 // An optional partitive/article can precede the longest declared compound unit.
 const ADJACENT_DOSE_UNIT_TOKEN_LIMIT = 2 + COMPOUND_DOSE_UNITS.reduce((longest, unit) =>
   Math.max(longest, 2, ...(unit.tailSequences ?? []).map(tail => tail.length + 1)), 1);
@@ -610,11 +609,15 @@ function compactMixedRangeParts(
 
 /** Read the registered clock suffix without consuming its adjacent surfaces. */
 function clockWithFollowingSuffix(
-  token: LexToken | undefined, surfaces: readonly SurfaceToken[], start: number, input: string, locale: string
+  token: LexToken | undefined, operandStart: number,
+  surfaces: readonly SurfaceToken[], start: number, input: string, locale: string
 ): ReturnType<typeof parseClockToken> {
   if (!token || !isSurfaceText(surfaces[start])) return undefined;
   const following: LexToken[] = [];
-  for (let index = start; index < surfaces.length && index < start + CLOCK_SUFFIX_LOOKAHEAD; index++) {
+  const pack = getMedicationLexerLocalePack(locale) ?? getMedicationLexerLocalePack("en");
+  let lookahead = 1;
+  for (const suffix of pack?.clockSuffixSequences ?? []) if (suffix.length > lookahead) lookahead = suffix.length;
+  for (let index = start; index < surfaces.length && index < start + lookahead; index++) {
     const surface = surfaces[index];
     // An intermediate meridiem can touch the slash leading to the next clock.
     const divider = surface.original.indexOf("/");
@@ -624,9 +627,11 @@ function clockWithFollowingSuffix(
     if (divider >= 0) break;
   }
   let clock = parseClockAt([token, ...following], 0);
-  if (!clock) {
-    const localized = [token];
-    for (const part of following) localized.push(...boundedLocaleTokens(part, input, locale));
+  if (!clock || clock.tokens.length === 1) {
+    // Only the bounded operand is local. The suffix surfaces already
+    // refer to the complete source supplied to the registered provider.
+    const head = slashOperandSourceOffset(token, operandStart);
+    const localized = applyLocaleLexicon([head, ...following], input, locale);
     clock = parseClockAt(localized, 0);
   }
   return clock && clock.tokens.length > 1 ? clock : undefined;
@@ -664,8 +669,12 @@ function localizedSlashDose(
   return amount?.unit && amount.end === tokens.length ? tokens : undefined;
 }
 
+function slashOperandSourceOffset(token: LexToken, start: number): LexToken {
+  return { ...token, sourceStart: token.sourceStart + start, sourceEnd: token.sourceEnd + start };
+}
+
 function slashOperandSourceOffsets(tokens: LexToken[], start: number): LexToken[] {
-  return tokens.map(token => ({ ...token, sourceStart: token.sourceStart + start, sourceEnd: token.sourceEnd + start }));
+  return tokens.map(token => slashOperandSourceOffset(token, start));
 }
 
 /** Use the ordinary lexical amount owner to distinguish a detached range
@@ -851,8 +860,9 @@ function tryNumericSlashToken(
   input: string,
   preceding: readonly LexToken[],
   locale: string,
+  precedingSuffix: ReturnType<typeof parseClockToken>,
   options?: ParseOptions
-): { tokens: LexToken[]; nextIndex: number } | undefined {
+): { tokens: LexToken[]; nextIndex: number; followingSuffix?: ReturnType<typeof parseClockToken> } | undefined {
   const left = surfaces[index];
   const slash = surfaces[index + 1];
 
@@ -886,6 +896,7 @@ function tryNumericSlashToken(
     let explicitClockCount = 0;
     let onlyExplicitClocks = true;
     let leadingMeridiem = false;
+    let followingSuffix: ReturnType<typeof parseClockToken>;
     let followingFraction: LexToken[] | undefined;
     let nextIndex = index + 1;
     // A surface boundary may fall on either side of the slash. The preceding
@@ -938,8 +949,10 @@ function tryNumericSlashToken(
       const isDose = quantity || localizedDose || followingFraction;
       const clockToken = isDose ? undefined : rawClock ? token : localized?.[0];
       let clock = rawClock ?? parseClockToken(clockToken);
-      if (!isDose && !clock)
-        clock = clockWithFollowingSuffix(clockToken, surfaces, index + 2, input, locale);
+      if (!isDose && !clock) {
+        followingSuffix = clockWithFollowingSuffix(clockToken, token.sourceStart, surfaces, index + 2, input, locale);
+        clock = followingSuffix;
+      }
       if (!isDose && !clock) return undefined;
       if (clock) explicitClockCount++;
       else onlyExplicitClocks = false;
@@ -1020,15 +1033,20 @@ function tryNumericSlashToken(
         // A slash may touch the meridiem of the preceding clock or the hour
         // of the following one. Read those existing neighbors without folding
         // either pair or taking a measured dose's unit.
+        // The previous operand can already have proved a registered suffix
+        // ending at this divider. Keep the source spelling for the full pass.
+        const suffix = precedingSuffix?.tokens[precedingSuffix.tokens.length - 1];
         const precedingClock = operand === 0
-          ? parseClockToken(preceding[preceding.length - 1], clockToken) : undefined;
-        if (precedingClock?.tokens.length === 2) {
+          ? suffix && suffix.sourceStart === token.sourceStart && suffix.sourceEnd === token.sourceEnd
+            ? precedingSuffix : parseClockToken(preceding[preceding.length - 1], clockToken)
+          : undefined;
+        if (precedingClock && precedingClock.tokens.length > 1) {
           clock = precedingClock;
           adjacentMeridiem = leadingMeridiem = true;
         } else if (operand === parts.length - 1) {
-          const followingClock = clockWithFollowingSuffix(clockToken, surfaces, index + 1, input, locale);
-          if (followingClock) {
-            clock = followingClock;
+          followingSuffix = clockWithFollowingSuffix(clockToken, token.sourceStart, surfaces, index + 1, input, locale);
+          if (followingSuffix) {
+            clock = followingSuffix;
             adjacentMeridiem = true;
           }
         }
@@ -1037,7 +1055,13 @@ function tryNumericSlashToken(
       if (clock) explicitClockCount++;
       else onlyExplicitClocks = false;
       if (quantity) tokens.push(...quantity);
-      else tokens.push(adjacentMeridiem ? token : { ...token, kind: LexKind.TimeLike });
+      // The provider may only recognize the original word. Keep its isolated
+      // clock reading when promoting the token, but leave a suffix-dependent
+      // operand in its original category for the complete locale pass.
+      else if (adjacentMeridiem) tokens.push(token);
+      else if (!rawClock && clockToken?.canonical)
+        tokens.push({ ...token, kind: LexKind.TimeLike, canonical: clockToken.canonical });
+      else tokens.push({ ...token, kind: LexKind.TimeLike });
       start += part.length;
       if (operand < parts.length - 1) {
         tokens.push(buildToken("/", [left], input, start, start + 1, true));
@@ -1051,6 +1075,8 @@ function tryNumericSlashToken(
         !(leadingMeridiem && hasClockListContext(preceding, input, locale, undefined, true, preceding.length - 1)))
       return undefined;
     if (followingFraction) tokens.push(...followingFraction);
+    if (followingSuffix && input[followingSuffix.tokens[followingSuffix.tokens.length - 1].sourceEnd] === "/")
+      return { tokens, nextIndex, followingSuffix };
     return { tokens, nextIndex };
   }
 
@@ -1311,6 +1337,7 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
   const surfaces = scanSurfaceTokens(input);
   const output: LexToken[] = [];
   let hasCompactRange = false;
+  let precedingSuffix: ReturnType<typeof parseClockToken>;
   let index = 0;
 
   while (index < surfaces.length) {
@@ -1345,8 +1372,9 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
       continue;
     }
 
-    const fraction = tryNumericSlashToken(surfaces, index, input, output, locale, options);
+    const fraction = tryNumericSlashToken(surfaces, index, input, output, locale, precedingSuffix, options);
     if (fraction) {
+      precedingSuffix = fraction.followingSuffix;
       if (fraction.tokens[fraction.tokens.length - 1]?.kind === LexKind.NumberRange) hasCompactRange = true;
       output.push(...fraction.tokens);
       index = fraction.nextIndex;

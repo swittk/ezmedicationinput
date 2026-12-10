@@ -1244,6 +1244,25 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
       (durationRangeStarts ??= []).push(end);
     token.index = end;
+    // This provider owns raw suffix recognition; shared readers consume only its extent.
+    const originalLower = token.original.toLowerCase();
+    const canonical = token.canonical ?? token.lower;
+    for (const suffix of lexicalSource.clockSuffixSequences) {
+      if (index + suffix.length > normalized.length ||
+          originalLower !== suffix[0] && canonical !== suffix[0]) continue;
+      let matched = true;
+      for (let offset = 1; offset < suffix.length; offset++) {
+        const member = normalized[index + offset], part = suffix[offset];
+        if (member.original.toLowerCase() !== part && (member.canonical ?? member.lower) !== part) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) {
+        token.clockSuffixLength = suffix.length;
+        break;
+      }
+    }
     if (token.canonical && UNIT_DENOMINATOR_LEXEMES.has(token.lower)) token.unitDenominator = true;
     if (/[\u0E00-\u0E7F]/u.test(token.original)) token.compactEventCoordination = true;
     if (dot?.original === "." && token.sourceEnd === dot.sourceStart) {

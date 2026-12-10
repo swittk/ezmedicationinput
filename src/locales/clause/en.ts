@@ -332,6 +332,9 @@ export function englishDoseUnitPlural(unit: string): string | undefined {
     case "ampule":
     case "ampules":
       return "ampules";
+    case "ampoule":
+    case "ampoules":
+      return "ampoules";
     case "packet":
     case "packets":
       return "packets";

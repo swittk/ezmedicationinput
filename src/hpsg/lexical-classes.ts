@@ -1305,20 +1305,17 @@ export function parseClockAt<T extends LexToken>(
   // spelling and value matter. Ordinary dose numbers keep the cheap miss.
   if (!clock && token?.kind !== LexKind.Number) return undefined;
   const cursor = start + (clock?.tokens.length ?? 1);
-  for (const suffix of source.clockSuffixSequences) {
-    if (cursor + suffix.length > limit || !suffix.every((part, index) =>
-      !consumed?.has(tokens[cursor + index].index) &&
-      (tokens[cursor + index].original.toLowerCase() === part ||
-       normalizeTokenLower(tokens[cursor + index]) === part))) continue;
-    if (!clock) {
-      const wholeHour = token.value;
-      if (wholeHour === undefined || !Number.isInteger(wholeHour) || wholeHour < 0 || wholeHour > 23 ||
-          !SHORT_DECIMAL.test(normalizeTokenLower(token))) return undefined;
-      clock = { value: `${pad2(wholeHour)}:00:00`, tokens: [token], secondsSpecified: false };
-    }
-    for (let index = cursor; index < cursor + suffix.length; index++) clock.tokens.push(tokens[index]);
-    break;
+  const suffixLength = tokens[cursor]?.clockSuffixLength;
+  if (!suffixLength || !Number.isInteger(suffixLength) || suffixLength < 1 || cursor + suffixLength > limit) return clock;
+  for (let index = cursor; index < cursor + suffixLength; index++)
+    if (consumed?.has(tokens[index].index)) return clock;
+  if (!clock) {
+    const wholeHour = token.value;
+    if (wholeHour === undefined || !Number.isInteger(wholeHour) || wholeHour < 0 || wholeHour > 23 ||
+        !SHORT_DECIMAL.test(normalizeTokenLower(token))) return undefined;
+    clock = { value: `${pad2(wholeHour)}:00:00`, tokens: [token], secondsSpecified: false };
   }
+  for (let index = cursor; index < cursor + suffixLength; index++) clock.tokens.push(tokens[index]);
   return clock;
 }
 
