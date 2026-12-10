@@ -493,24 +493,37 @@ function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
   if (leftMarker && rightMarker) return false;
   const marker = leftMarker ?? rightMarker, range = marker?.sourceRange;
   if (range && marker?.coordination === "disjunction") {
-    // Action spans may enclose independently selected temporal daughters. An
-    // OR directly joining two actual weekday operands belongs to that Calendar
-    // nominal; it cannot be discharged as a relation between those Actions.
+    // An unfinished Calendar nominal stays within its actual marked daughter.
+    // Its one current Action may already own one On-Time operand while the
+    // other remains unbound. Weekdays on two distinct Action daughters do not
+    // establish this nominal valence and retain ordinary Action OR admission.
+    const marked = leftMarker ? left : right;
+    const actions = marked.synsem.valence.instructionActions;
+    const owner = actions?.length === 1 ? actions[0] : undefined;
     let before: Token | undefined, after: Token | undefined;
-    for (const sign of [left, right]) for (const token of sign.tokens) {
+    for (const token of marked.tokens) {
       if (token.sourceEnd <= range.start && (!before || before.sourceEnd < token.sourceEnd)) before = token;
       if (range.end <= token.sourceStart && (!after || token.sourceStart < after.sourceStart)) after = token;
     }
-    if (before && after) {
-      let beforeCalendar = false, afterCalendar = false;
-      for (const sign of [left, right]) for (const value of sign.synsem.valence.temporal?.constraints ?? []) {
-        if (!value.value.dayOfWeek?.length) continue;
+    if (owner && before && after) {
+      let beforeCalendar = false, afterCalendar = false, ownedTime = false;
+      for (const value of marked.synsem.valence.temporal?.constraints ?? []) {
+        if (!value.value.dayOfWeek?.length ||
+            (value.owner ? value.owner !== owner || value.selectedScope !== "procedure" : value.selectedScope)) continue;
+        let beforeOperand = false, afterOperand = false;
         for (const nominal of value.value.sourceRanges ?? [value.sourceRange]) {
-          if (nominal.start <= before.sourceStart && before.sourceEnd <= nominal.end) beforeCalendar = true;
-          if (nominal.start <= after.sourceStart && after.sourceEnd <= nominal.end) afterCalendar = true;
+          if (nominal.start <= before.sourceStart && before.sourceEnd <= nominal.end) beforeOperand = true;
+          if (nominal.start <= after.sourceStart && after.sourceEnd <= nominal.end) afterOperand = true;
         }
+        beforeCalendar ||= beforeOperand;
+        afterCalendar ||= afterOperand;
+        if ((beforeOperand || afterOperand) && value.owner === owner &&
+            owner.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+              argument.relation === AdviceRelation.On && argument.span &&
+              argument.span.start <= value.sourceRange.start && value.sourceRange.end <= argument.span.end))
+          ownedTime = true;
       }
-      if (beforeCalendar && afterCalendar) return false;
+      if (beforeCalendar && afterCalendar && ownedTime) return false;
     }
   }
   return Boolean(range &&
