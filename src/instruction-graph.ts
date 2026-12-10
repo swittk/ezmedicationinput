@@ -1,5 +1,4 @@
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
-import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
 import { selectsCompleteSite, preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
@@ -33,6 +32,7 @@ import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } fro
 import {
   getInstructionActionLocaleAdapter,
   hasRegisteredInstructionActionCallbacks,
+  hasRegisteredInstructionActionWording,
   instructionArgumentNeedsAuthoredDirections,
   instructionSiteRelation,
   instructionFrameMaterialRelation,
@@ -3591,7 +3591,7 @@ function recordDisplayedAdvice(displayed: Set<string>, graph: CanonicalInstructi
 function selectedRowsUseActionWording(
   graph: CanonicalInstructionGraph, action: AdviceFrame, rows: readonly InstructionAdviceBinding[], locale: string
 ): boolean {
-  if (action.authoredOccurrenceId === undefined || !nativeGrammarCallbacks()) return false;
+  if (action.authoredOccurrenceId === undefined) return false;
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i], instruction = row.instruction, selected = instruction.frames?.[0];
     if (!row.graphOwnsWording || row.alreadyRendered || !row.completeRow || row.actionIndices.length !== 1 ||
@@ -3943,7 +3943,8 @@ function realizeInstructionGraphInternal(
           (index === 0 || bindings[index - 1].range!.end <= row.range.start)) &&
         uncoveredSourceRanges(frame.span, bindings.map(row => row.range!)).every(range =>
           !trimOpaqueSpan(graph.sourceText, range.start, range.end)) &&
-        (editedPrimary || !selectedRowsUseActionWording(graph, sourceFrame, bindings, locale))) {
+        (editedPrimary || registeredAdviceWording || hasRegisteredInstructionActionWording(locale, frame.polarity === AdvicePolarity.Negate) ||
+          !selectedRowsUseActionWording(graph, sourceFrame, bindings, locale))) {
       // Several selected rows can be pieces of one enriched action frame.
       // Their own authored pieces, not a replay of that full frame per row,
       // supply wording while the action and external relations keep identity.

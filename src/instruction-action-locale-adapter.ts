@@ -282,6 +282,15 @@ export function getInstructionActionLocaleAdapter(locale: string): InstructionAc
   return ADAPTERS.get(key)??ADAPTERS.get("en")!;
 }
 
+/** Only the effective action renderer can supply its own composite wording.
+ * Recognition hooks and providers for other languages leave it unchanged. */
+export function hasRegisteredInstructionActionWording(locale: string, negated: boolean): boolean {
+  const actual = getInstructionActionLocaleAdapter(locale);
+  const stock = NATIVE_ADAPTERS.get(actual.locale) ?? NATIVE_ADAPTERS.get("en")!;
+  return actual.render !== stock.render || actual.selectLexicalRealization !== stock.selectLexicalRealization ||
+    (negated ? actual.renderNegated !== stock.renderNegated : actual.applyPositiveModality !== stock.applyPositiveModality);
+}
+
 function lowerInitial(value: string): string {
   return value ? value.charAt(0).toLowerCase() + value.slice(1) : value;
 }
