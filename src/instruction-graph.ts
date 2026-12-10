@@ -4064,12 +4064,12 @@ function realizeInstructionGraphInternal(
             graph, prePrevious.end, primary.start, locale, localeAdapter
           );
         const firstPostAction = firstPost?.actionIndex === undefined ? undefined : graph.actions[firstPost.actionIndex];
-        // A generated complete Instruction is an imperative clause, not an
+        // A generated Instruction or Sequence Action is an imperative clause, not an
         // Activity nominal. The relation supplies its finite clause wording;
         // authored/source-replayed rows retain their own grammatical form.
         const postBeforeProfile = firstPost?.completeAction && !firstPost.sourceReplayed &&
           firstPost.rowIndex === undefined && !firstPost.warning &&
-          firstPostAction?.force === AdviceForce.Instruction &&
+          (firstPostAction?.force === AdviceForce.Instruction || firstPostAction?.force === AdviceForce.Sequence) &&
           firstPostAction.polarity !== AdvicePolarity.Negate && !firstPostAction.modality
           ? "temporalAction" : "temporal";
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
