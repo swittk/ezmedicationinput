@@ -6017,6 +6017,21 @@ function governedResultOwnsHead(
     argument.span.start <= parts[start].sourceStart && parts[end - 1].sourceEnd <= argument.span.end);
 }
 
+// A registered medium can include the apparent adjunct. Its authored
+// name may begin after its own vehicle quantity, as in quantifiedEntityArgument.
+function configuredMedium(
+  parts: Lexeme[], start: number, stop: number, end: number, input: string, options: ParseOptions
+): boolean {
+  const last = semanticArgumentBounds(parts, start, end).endExclusive;
+  if (resolveMedicationInstructionConcept(sourceFor(parts, start, last, input), options)) return true;
+  const measure = medicationAmountAt({ tokens: parts, options, limit: stop }, start);
+  if (!measure?.unit || measure.end >= stop) return false;
+  const noun = instructionQuantityNominalStart(parts, measure.end, stop);
+  return noun < stop && Boolean(
+    resolveMedicationInstructionConcept(sourceFor(parts, noun, last, input), options) ||
+    resolveMedicationInstructionConcept(canonicalTokenRange(parts, noun, last), options));
+}
+
 function preparedOffsetAt(
   parts: Lexeme[], mediumStart: number, start: number, end: number, input: string, options?: ParseOptions
 ): boolean {
@@ -6336,17 +6351,39 @@ export function instructionActionLexicalCandidates(
         break;
       }
       const argumentRelation = actionArgumentRelation(key(parts[index]));
-      // Release a complete offset only after the prepared dose has its
-      // own medium. A vehicle quantity and an Activity with a further
-      // object are not complete medication timing windows.
+      // A prepared dose can close only after its own medium. A vehicle
+      // quantity is not itself a dose limit or an Activity offset.
       if (definition.argumentParser === "mix-substance") {
         if (argumentRelation === AdviceRelation.In || argumentRelation === AdviceRelation.With) {
           mediumStart = index + 1;
         } else if (measured?.unit && prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality &&
-            mediumStart !== undefined && index > mediumStart &&
-            preparedOffsetAt(parts, mediumStart, index, end, sourceText, options)) {
-          end = index;
-          break;
+            mediumStart !== undefined && index > mediumStart) {
+          if (preparedOffsetAt(parts, mediumStart, index, end, sourceText, options)) {
+            end = index;
+            break;
+          }
+          const lead = key(parts[index]);
+          const maximum = MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lead)
+            ? maximumDosePerPeriodAt({ tokens: parts, options, limit: end }, index) : undefined;
+          if (maximum && !maximum.rateDenominator ||
+              !PRN_STANDALONE_REASON_LEADS.has(lead) && isExplicitPrnClauseLead(parts, index)) {
+            const stop = semanticArgumentBounds(parts, mediumStart, index).endExclusive;
+            if (stop > mediumStart &&
+                !resolveMedicationInstructionConcept(canonicalTokenRange(parts, mediumStart, end), options) &&
+                !(options?.instructionConceptMap &&
+                  configuredMedium(parts, mediumStart, stop, end, sourceText, options))) {
+              const complete = buildActionFrame(parts, start, stop, argumentStart, sourceText, 0, 0,
+                options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+              if (complete?.frame.args.some(argument =>
+                  (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
+                  (argument.conceptId || argument.coding?.code) &&
+                  argument.span?.end === parts[stop - 1].sourceEnd)) {
+                completedValence = complete;
+                end = stop;
+                break;
+              }
+            }
+          }
         }
       }
       if (relationHasSemanticClass(argumentRelation, "temporal")) activityRelationStart = index;
