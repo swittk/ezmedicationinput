@@ -4499,6 +4499,49 @@ function sharedDirectiveConditionSynsem(
   return result;
 }
 
+/** A fronted condition selects an occurrence, not the width of its
+ * lexical head. When that same occurrence closes its own trailing
+ * Activity, advance both scope carriers to the completed argument. */
+function extendGuardedEvent(synsem: HpsgSynsem, context: HpsgUnificationContext): HpsgSynsem {
+  const actions = synsem.valence.instructionActions;
+  const scopes = synsem.cont.scopedAdministrations;
+  const events = synsem.cont.eventSelections;
+  if (!actions?.length || !scopes?.length || !events?.length || !context.sourceText) return synsem;
+  const occurrences = selectedActionOccurrences(actions);
+  let result = synsem;
+  for (const scope of scopes) {
+    const condition = scope.condition;
+    if (scope.head.dose || condition.targetRanges || condition.frames.length !== 1 ||
+        condition.sourceEnd > condition.targetStart || condition.boundWithholdingActions?.length) continue;
+    const frame = occurrences.current(condition.frames[0]);
+    if (!frame || frame.span.start < condition.targetStart || frame.span.start >= condition.targetEnd ||
+        frame.span.end <= condition.targetEnd) continue;
+    if (!events.some(event => event.owner === frame && event.source.start >= condition.targetEnd &&
+        event.source.end === frame.span.end && event.arguments?.length &&
+        event.arguments.every(arg => arg.role === AdviceArgumentRole.Activity && frame.args.indexOf(arg) >= 0))) continue;
+    const antecedent = result.valence.instructionConditionAntecedents?.find(value =>
+      !value.alternative && !value.clinicalGuard && value.predicate === condition.predicate &&
+      value.sourceStart === condition.sourceStart && value.sourceEnd === condition.sourceEnd &&
+      value.targetStart === condition.targetStart && value.targetEnd === condition.targetEnd);
+    if (!antecedent) continue;
+    const targetEnd = frame.span.end, frames = [frame];
+    const fullText = context.sourceText(condition.sourceStart, targetEnd);
+    const expanded = { ...condition, frames, targetEnd, fullText };
+    const closed = { ...antecedent, frames, targetEnd };
+    const predicate = CONDITION_PREDICATE_SIGNS.get(antecedent);
+    if (predicate) CONDITION_PREDICATE_SIGNS.set(closed, predicate);
+    const patient = result.valence.patientInstruction;
+    result = { ...result, valence: { ...result.valence,
+      instructionConditionAntecedents: result.valence.instructionConditionAntecedents?.map(value =>
+        value === antecedent ? closed : value),
+      instructions: scopedInstruction(expanded, result),
+      patientInstruction: patient?.text === condition.fullText ? { ...patient, text: fullText } : patient
+    }, cont: { ...result.cont, scopedAdministrations: result.cont.scopedAdministrations?.map(value =>
+      value === scope ? { ...value, condition: expanded } : value) } };
+  }
+  return result;
+}
+
 /** An explicit conjunction extends the actual fronted procedural target.
  * Either daughter can retain the coordinator; the selected predicate and
  * completed right target still discharge the ordinary condition valence. */
@@ -5461,6 +5504,8 @@ function finalizeCombinedSynsem(
     }
   }
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
+  if (synsem.cont.scopedAdministrations?.length && synsem.cont.eventSelections?.length)
+    synsem = extendGuardedEvent(synsem, context);
   // A resolved withholding Action cannot donate a local suffix to an
   // executable schedule. Bind the entire cadence on its actual adjacent
   // Action first. A preceding prescription keeps its own source ranges.

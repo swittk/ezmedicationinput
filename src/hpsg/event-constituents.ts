@@ -296,10 +296,11 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     // A complete caller-selected nominal keeps its own lexical interpretation.
     if (governedActivity && !argument.conceptId && !argument.coding?.code && !argument.codings?.length &&
         nominalSpecificity(context, start, last + 1, 0) !== 4) continue;
-    // A provisional unknown Object cannot take the lexical coordinator's role.
-    // Exact registered/provider nominal candidates retain their separate entry.
-    if (governedObject && last === start && !argument.conceptId && !argument.coding?.code &&
-        !argument.codings?.length && coordinationConnectorKind(lead) !== "unknown") continue;
+    // An untyped provisional complement cannot end with an
+    // unsatisfied coordinator. Preserve complete registered nominals.
+    if (!argument.conceptId && !argument.coding?.code && !argument.codings?.length &&
+        coordinationConnectorKind(normalizeTokenLower(context.tokens[last])) !== "unknown" &&
+        nominalSpecificity(context, start, last + 1, 0) !== 4) continue;
     result.push({ start, end: last + 1, kind: substance ? "substance" : material ? "material"
         : governedActivity && argument.relation !== AdviceRelation.Without ? "activity" : "opaque", lead,
       argument, specificity: nominalSpecificity(context, start, last + 1, 3) });

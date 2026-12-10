@@ -4049,6 +4049,17 @@ function realizeInstructionGraphInternal(
         let actionConnector: string | undefined;
         let affirmativePrefix = "";
         let completeSharedNegativeRow = false;
+        // A preposed guard is the first emitted part of its action.
+        // An authored alternative ends at that guard, not at the later verb.
+        // Require the selected connector and the guard's actual target.
+        if (!explicitRelation && previous.understood && previous.actionIndex !== undefined &&
+            node.conditionTargetActionIndex !== undefined &&
+            nextNode?.actionIndex === node.conditionTargetActionIndex &&
+            previous.end <= node.start) {
+          const kind = selectedCoordinationBetween(graph, previous.end, node.start);
+          if (kind === "disjunction") actionConnector =
+            localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
+        }
         if (!explicitRelation && previous.understood && node.understood &&
             previous.actionIndex !== undefined && ownerIndex !== undefined) {
           const left = graph.actions[previous.actionIndex], right = graph.actions[ownerIndex];
