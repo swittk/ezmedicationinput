@@ -2173,8 +2173,22 @@ function scopeSynsem(
       const previous = actions?.[position] ?? owner;
       const argument: AdviceArgument = { ...tail.argument, text: tail.instruction.text,
         normalized: normalizeLoosePhraseKey(tail.instruction.text), span: tail.sourceRange };
-      const completed = preserveSelectedActionOrigin(previous,
-        { ...previous, args: previous.args.concat(argument) });
+      // The closed coordinate is an argument of this exact frame. Its
+      // adjacent source belongs to that occurrence as well; an independent
+      // row, an intervening constituent or an existing longer view does not.
+      const start = Math.min(condition.sourceStart, condition.targetStart);
+      const adjacent = previous.span.end <= tail.sourceRange.start &&
+        !condition.fullText.slice(previous.span.end - start, tail.sourceRange.start - start).trim();
+      const end = tail.sourceRange.end;
+      const sourceText = adjacent && previous.span.start >= start &&
+        condition.fullText.slice(previous.span.start - start, end - start);
+      const completed = preserveSelectedActionOrigin(previous, {
+        ...previous, args: previous.args.concat(argument),
+        ...(sourceText && sourceText.length === end - previous.span.start &&
+          sourceText.slice(0, previous.span.end - previous.span.start) === previous.sourceText &&
+          sourceText.slice(tail.sourceRange.start - previous.span.start) === argument.text
+          ? { sourceText, span: { start: previous.span.start, end } } : {})
+      });
       actions ??= targetActions.slice();
       actions[position] = completed;
       argumentsByDirective.set(index, argument);
