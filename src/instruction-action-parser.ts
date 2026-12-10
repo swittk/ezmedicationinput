@@ -1251,11 +1251,12 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
       ? doseComparatorNumberAt(parts, index, endExclusive, lower) : undefined;
     if (quantity) { index = quantity.numericIndex; continue; }
     const relation = actionArgumentRelation(lower);
-    // A bounded temporal relation requires its selected duration. Its
-    // unquantified spatial homograph remains with the anatomical nominal.
+    // A bounded temporal relation selects the same scalar or range as its
+    // Duration daughter. Otherwise a range-internal connector can be mistaken
+    // for the first locative relation and consume the preceding Site.
     if (relationHasGrammarFeature(relation, "includeDuration") &&
         !relationHasGrammarFeature(relation, "durationLead") &&
-        !clinicalDurationAt(quantityContext, index + 1)) continue;
+        !clinicalDurationAt(quantityContext, index + 1, true)) continue;
     if (
       (Boolean(relation) || anatomicalAnchors && SITE_ANCHORS.has(lower)) &&
       (anatomicalAnchors && SITE_ANCHORS.has(lower) ||

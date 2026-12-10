@@ -1804,11 +1804,13 @@ export const lexicalSubstanceClosure: HpsgLexicalClosure<HpsgClauseContext> = {
 /** A bounded lexical lookahead may request all one-head/complement derivations.
  * It uses the same phrase rule and returns every candidate; it does not select
  * an owner or install an opaque range before the main chart resolves ambiguity. */
-export function eventComplementCandidatesAt(context: HpsgClauseContext, start: number): HpsgSign[] {
+export function eventComplementCandidatesAt(
+  context: HpsgClauseContext, start: number, selectedDurationEnd?: number
+): HpsgSign[] {
   if (!quantityTokenAvailable(context, start)) return [];
   const lower = normalizeTokenLower(context.tokens[start]);
   const prepositionalTime = !mealRelationFromToken(lower);
-  const measured = isEventOffsetQualifiedLead(context, start, lower);
+  const measured = selectedDurationEnd !== undefined && isEventOffsetQualifiedLead(context, start, lower);
   if (prepositionalTime && !EVENT_PREPOSITIONS.has(lower) && !measured) return [];
   const lexical = eventConstituentLexicalRule();
   const initial = lexical.match(context, start);
@@ -1816,7 +1818,8 @@ export function eventComplementCandidatesAt(context: HpsgClauseContext, start: n
   // A qualified measure and its registered unresolved connector are actual
   // head daughters. Reuse the ordinary phrase rule before selecting a nominal.
   if (measured) for (const measure of initial) {
-    if (measure.synsem.cont.eventSyntax?.kind !== "measure") continue;
+    if (measure.synsem.cont.eventSyntax?.kind !== "measure" ||
+        context.tokens[measure.span.end - 1].sourceEnd !== selectedDurationEnd) continue;
     for (const connector of lexical.match(context, measure.span.end)) {
       const syntax = connector.synsem.cont.eventSyntax;
       if (syntax?.kind !== "head" || syntax.heads.length !== 1 || !syntax.heads[0].unresolved) continue;

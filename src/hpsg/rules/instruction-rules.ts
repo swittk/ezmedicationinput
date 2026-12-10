@@ -565,7 +565,7 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
         relationHasGrammarFeature(argument.relation, "durationLead")) continue;
     const start = sign.tokens.findIndex(token => token.sourceStart === argument.span!.start);
     if (start <= 0) continue;
-    const daughters = eventComplementCandidatesAt(context, sign.tokens[start].index).filter(candidate => {
+    const daughters = eventComplementCandidatesAt(context, sign.tokens[start].index, argument.span.end).filter(candidate => {
       const event = candidate.synsem.cont.eventSelections?.[0], daughter = event?.daughters[0];
       return candidate.span.end >= sign.span.end && event?.representation === "instruction" &&
         event.daughters.length === 1 && daughter?.unresolved && daughter.quantity &&
@@ -588,7 +588,13 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
       // This head selects this complete Time daughter. Its actual owner is
       // known before binding; a truncated lexical envelope is not authority to
       // turn the Activity suffix into an independent command.
-      const selected = { ...event, owner: selectedHead };
+      // The lexical Duration already supplies the actual governor. Retain its
+      // relation once and keep the whole unresolved reference as authored text,
+      // without turning a range or an opaque anchor into an executable offset.
+      const reference: AdviceArgument = { role: AdviceArgumentRole.Time,
+        relation: argument.relation, span: event.source,
+        text: context.state.input.slice(context.tokens[event.start + 1].sourceStart, event.source.end) };
+      const selected = { ...event, owner: selectedHead, arguments: [reference] };
       const synsem: HpsgSynsem = { ...daughter.synsem, cont: { ...daughter.synsem.cont,
         eventSyntax: { kind: "phrase", selection: selected }, eventSelections: [selected] } };
       const owned = { ...daughter, synsem, fs: { ...daughter.fs, features: { ...daughter.fs.features,
@@ -596,7 +602,7 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
       const complete = combineSigns(head, owned, context.deps, "hpsg.cx.action.measured-time-complement");
       if (complete) results.push(complete);
     }
-    return results;
+    if (results.length) return results;
   }
   return [sign];
 }
