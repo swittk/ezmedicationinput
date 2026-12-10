@@ -2705,6 +2705,24 @@ function selectIndexedPredecessor(prior: HpsgUtteranceMember, next: HpsgUtteranc
     sourceText: context.state.input.slice(span.start, span.end) });
   return changedMember(prior, publishSelectedAdministrationAction(s, s.head.method, frame, [frame]));
 }
+/** The same selected Amount opens the parenthesis and its own Time
+ * closes it. An independent Action, target, indication or different
+ * schedule still licenses a separate administration. */
+function qualifiedRestatement(first: HpsgSign, second: HpsgSign, amount: TextRange, end: number): boolean {
+  const next = second.synsem, notes = next.valence.instructions;
+  const time = next.head.schedule?.sourceRanges?.[0];
+  if (!time || time.end !== end || amount.end > time.start || !hasAnchors(next.head.schedule) ||
+      notes?.length !== 1 || !notes[0].text || notes[0].coding || notes[0].frames?.length ||
+      notes[0].unresolvedMaximum || next.head.method || next.head.route || next.valence.site ||
+      next.valence.prn || next.cont.condition || next.cont.guard || next.cont.clinicalAdjunct ||
+      next.valence.instructionActions?.length || next.head.dose?.actionBinding ||
+      !sameFields(first.synsem.head.dose, next.head.dose, AMOUNT_SOURCE)) return false;
+  const outerCourse = !hasScheduleKeys(first.synsem.head.schedule, COURSE) &&
+    next.valence.temporal?.durations?.some(d => d.kind === "duration" && d.sourceRange.start > end);
+  return sameFields(first.synsem.head.schedule, next.head.schedule,
+    outerCourse ? TIMING_OUTSIDE_COURSE : TIMING_SOURCE);
+}
+
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
@@ -2719,6 +2737,12 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
     // Equal target codes still require the ordinary independent-time license.
     if (firstTarget.system === secondTarget.system && firstTarget.code === secondTarget.code) return false;
   }
+  // A parenthesis can restate the preceding Amount and Time to
+  // qualify them. Its free wording remains an instruction of that
+  // administration through ordinary nominal unification.
+  const group = second.tokens[0].parenthesis;
+  if (group && group.previousEnd === sourceRange(first).end && group.start === to.start &&
+      qualifiedRestatement(first, second, to, group.end)) return false;
   // Do not split an open civil AFTER from the recurring Amount it fronts.
   // The first administration already has its own cadence. A bound offset
   // inside its Action, or an elapsed single point, has no such open edge.
@@ -5174,6 +5198,8 @@ function sameFields(left: object | undefined, right: object | undefined, ignored
 const AMOUNT_SOURCE = new Set(["actionBinding", "defaulted", "defaultedUnit"]);
 const METHOD_SOURCE = new Set(["sourceRange", "sourceRanges"]);
 const ROUTE_SOURCE = new Set(["sourceRange", "sourceRanges", "attachmentClass"]);
+const TIMING_SOURCE = new Set(["sourceRanges", "attachmentClass"]);
+const TIMING_OUTSIDE_COURSE = new Set([...TIMING_SOURCE, ...COURSE]);
 const ANCHOR_SOURCE = new Set(["when", "timeOfDay", "sourceRanges", "attachmentClass"]);
 const WINDOW_SOURCE = new Set(["eventWindow", "period", "periodUnit", "timingCode", "sourceRanges", "attachmentClass"]);
 /** A punctual Event can fill the start of the same administration's

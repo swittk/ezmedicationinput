@@ -28,6 +28,9 @@ export interface LexToken {
   lower: string;
   /** Canonical grammar lexeme when locale-aware normalization has one. */
   canonical?: string;
+  /** Paired parenthesis on the first enclosed token. The boundaries
+   * identify its complete content and the preceding surface constituent. */
+  parenthesis?: { start: number; end: number; previousEnd?: number };
   /** Provider-owned clock suffix extent, starting at this token and retaining all source tokens. */
   clockSuffixLength?: number;
   /** Provider-owned period denominator, distinct from a frequency adverb with the same canonical lexeme. */

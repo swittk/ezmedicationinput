@@ -1395,6 +1395,7 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
   const locale = inferMedicationLocale(input, options?.locale ?? "en");
   const surfaces = scanSurfaceTokens(input);
   const output: LexToken[] = [];
+  let parentheses: { surface: number; token: number }[] | undefined;
   let hasCompactRange = false;
   let precedingSuffix: ReturnType<typeof parseClockToken>;
   let index = 0;
@@ -1448,7 +1449,18 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
     }
 
     if (current.kind === SurfaceTokenKind.Separator) {
-      if ([",", ";", ".", "!", "?"].indexOf(current.original) >= 0) {
+      // Parentheses delimit constituents but do not separate clauses.
+      // Pair the actual delimiters before discarding the surface tokens.
+      if (current.original === "(") {
+        (parentheses ??= []).push({ surface: index, token: output.length });
+      } else if (current.original === ")") {
+        const open = parentheses?.pop(), first = open && output[open.token];
+        if (open && first && first.sourceStart === surfaces[open.surface + 1].start &&
+            output[output.length - 1].sourceEnd === surfaces[index - 1].end) {
+          first.parenthesis = { start: first.sourceStart, end: surfaces[index - 1].end,
+            previousEnd: surfaces[open.surface - 1]?.end };
+        }
+      } else if ([",", ";", ".", "!", "?"].indexOf(current.original) >= 0) {
         output.push(buildToken(current.original, [current], input));
       }
       index += 1;
