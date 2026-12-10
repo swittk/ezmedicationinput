@@ -94,11 +94,11 @@ describe("selected action modifiers and medication target ownership", () => {
   });
 
   it("shares the negative directive through a bare modifier while keeping that modifier local", () => {
-    for (const [source, shared, immediate] of [
-      ["Do not chew or immediately swallow the tablet", true, true],
-      ["Do not chew or swallow the tablet", true, false],
-      ["Do not chew; immediately swallow the tablet", false, true],
-      ["Do not chew or do immediately swallow the tablet", false, true]
+    for (const [source, shared, immediate, boundary] of [
+      ["Do not chew or immediately swallow the tablet", true, true, "shared"],
+      ["Do not chew or swallow the tablet", true, false, "shared"],
+      ["Do not chew; immediately swallow the tablet", false, true, "independent"],
+      ["Do not chew or do immediately swallow the tablet", false, true, "explicit"]
     ] as const) {
       for (const { input, before, member, graph } of views(source)) {
         expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["chew", "swallow"]);
@@ -106,11 +106,35 @@ describe("selected action modifiers and medication target ownership", () => {
         expect(chew.polarity).toBe(AdvicePolarity.Negate);
         expect(swallow.polarity === AdvicePolarity.Negate).toBe(shared);
         expect(chew.args.some(arg => arg.conceptId === "immediacy")).toBe(false);
-        expect(swallow.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.conceptId === "immediacy")).toBe(immediate);
+        expect(swallow.args.some(arg => arg.conceptId === "medication-tablet")).toBe(true);
+        const localImmediate = swallow.args.some(arg =>
+          arg.role === AdviceArgumentRole.Time && arg.conceptId === "immediacy");
+        const alternatives = (graph.connectorSpans ?? []).filter(span => span.coordination === "disjunction");
+        if (boundary === "independent") {
+          // The independently scheduled Swallow owns IMD; it is not a duplicate Action argument.
+          expect(alternatives).toHaveLength(0);
+          expect(graph.primaryOwnership?.administrationActionIndex).toBe(1);
+          expect(member.schedule?.recurrence?.anchors).toEqual([EventTiming.Immediate]);
+          expect(localImmediate).toBe(false);
+        } else {
+          expect(localImmediate).toBe(immediate);
+          expect(alternatives).toHaveLength(1);
+          expect(alternatives[0]).toMatchObject({
+            start: 12, end: 14, text: "or",
+            actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+          });
+          expect(alternatives[0].actionEndpoints?.explicitRight).toBe(
+            boundary === "explicit" ? true : undefined);
+          expect(swallow.polaritySource).toBe(shared ? "shared" : undefined);
+        }
         if (shared) expect(member.schedule?.recurrence).toBeUndefined();
         for (const locale of ["en", "th"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           if (shared) expect(text).toMatch(locale === "en" ? /do not swallow/i : /ห้ามกลืน/);
+          if (boundary === "explicit") {
+            expect(text).toMatch(locale === "en" ? /\bor do swallow\b/i : /หรือ\s*ให้กลืน/u);
+            expect(text).not.toMatch(locale === "en" ? /do not swallow/i : /ห้ามกลืน/);
+          }
         }
         expect(graph.sourceText).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
