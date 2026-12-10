@@ -53,6 +53,12 @@ function unqualified(frame: AdviceFrame, synsem: HpsgSynsem, mandatory = false):
   if (frame.polarity === AdvicePolarity.Negate || frame.modality &&
       !(mandatory && frame.modality === AdviceModality.Must) ||
       frame.relation && relationHasGrammarFeature(frame.relation, "conditionScope")) return false;
+  // A completed scope still qualifies its selected Action when the open
+  // condition has been discharged into the administration.
+  const scoped = synsem.cont.scopedAdministrations;
+  if (scoped) for (const scope of scoped) {
+    for (const target of scope.condition.frames) if (sameHead(frame, target)) return false;
+  }
   const condition = synsem.cont.condition;
   if (condition) {
     for (const target of condition.frames) if (sameHead(frame, target)) return false;

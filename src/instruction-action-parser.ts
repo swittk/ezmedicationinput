@@ -2895,7 +2895,20 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
     temporalTarget.span && c.amount?.span &&
     temporalTarget.span.start <= c.amount.span.start && c.amount.span.end <= temporalTarget.span.end;
-  return { args: parsedArgs(temporalAmount ? undefined : c.amount,
+  // The registered Material immediately beside a measured dose belongs
+  // to the same Action. Keep the Amount as the dose and the noun's own
+  // span as its material, distinct from a prepositional accompaniment.
+  const heads = c.definition.argumentParserConfig?.primaryConcepts;
+  let product: AdviceArgument | undefined;
+  if (heads?.length && !temporalAmount && c.amount?.span) {
+    const start = partIndexAfterAbsoluteSourceEnd(c.parts, c.amount.span.end, c.offset, c.argumentStart);
+    if (start !== undefined && start < c.segmentEnd && (c.relIndex < 0 || start < c.relIndex) &&
+        configuredConceptIndex(c.parts, start, start + 1, heads) === start) {
+      product = argumentFromParts(c.parts, start, start + 1, c.input, AdviceArgumentRole.Material, c.options);
+      if (product) product.span = rangeFor(c.parts, start, start + 1, c.offset);
+    }
+  }
+  return { args: parsedArgs(temporalAmount ? undefined : c.amount, product,
     c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])),
     ...(temporalAmount ? { ownsAmount: true } : {}) };
 };

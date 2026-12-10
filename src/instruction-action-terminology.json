@@ -1031,6 +1031,7 @@
         }
       ],
       "argumentParser": "amount-duration",
+      "argumentParserConfig": { "primaryConcepts": ["mouthwash"] },
       "realizer": "amount-duration"
     },
     {
