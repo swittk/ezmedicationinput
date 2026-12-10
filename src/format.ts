@@ -784,6 +784,14 @@ export function retainedNamedCycleText(
 ): string | undefined {
   const source = cycle.sourceText.trim();
   if (!named || !source) return undefined;
+  // The selected day-one definition can also start a longer source note.
+  // Keep any independent text beyond its complete occurrence.
+  const definition = cycle.dayOneSourceText?.trim();
+  if (definition && source.startsWith(definition)) {
+    const rest = source.slice(definition.length);
+    if (!rest || /^[\s,;:.。]/u.test(rest) || /[.。]$/u.test(definition))
+      return rest.replace(/^[\s,;:.。]+|[.。]$/gu, "").trim() || undefined;
+  }
   const normalized = source.replace(/[–—]/gu, "-");
   for (const locale of ["en", "th"]) {
     const words = locale === "th" ? THAI_COURSE : ENGLISH_COURSE;
@@ -793,7 +801,7 @@ export function retainedNamedCycleText(
     const rest = source.slice(timing.length);
     if (!/^[\s,;:.。]/u.test(rest)) continue;
     const extra = rest.replace(/^[\s,;:.。]+|[.。]$/gu, "").trim();
-    if (extra && extra !== cycle.dayOneSourceText?.trim()) return extra;
+    if (extra && extra !== definition?.replace(/[.。]$/u, "").trim()) return extra;
   }
   return undefined;
 }
