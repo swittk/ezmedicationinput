@@ -125,6 +125,7 @@ import {
   argumentFromConceptDefinition,
   medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept,
+  isElapsedRepeatReference,
   isMedicationDosageFormConcept,
   getMedicationInstructionConcept
 } from "./instruction-concept-terminology";
@@ -4476,6 +4477,25 @@ function buildActionFrame(
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
+  // analyzeFrameRelations bounds the head at its conditional daughter.
+  // With a selected elapsed reference a Repeat can take its own Amount.
+  // Only the complete, unresolved direct nominal can fill that slot:
+  // a registered object and an independent regimen keep their readings.
+  if (definition.semanticClass === "repeat" && definition.acceptsAmount === undefined &&
+      directObjectValence && relIndex > argumentStart && semanticEnd < argumentLimit &&
+      polarity !== AdvicePolarity.Negate && !modality && args.some(isElapsedRepeatReference)) {
+    const bounds = semanticArgumentBounds(parts, argumentStart, relIndex);
+    for (let i = 0; i < args.length; i++) {
+      const nominal = args[i], span = nominal.span;
+      if (nominal.role !== AdviceArgumentRole.Object || !span || hasAdviceArgumentFacts(nominal) ||
+          span.start !== offset + parts[bounds.start].sourceStart ||
+          span.end !== offset + parts[bounds.endExclusive - 1].sourceEnd) continue;
+      const selected = parseQuantityArgument(parts, bounds.start, bounds.endExclusive, input, offset, options);
+      if (selected?.quantity?.unit && selected.span?.start === span.start && selected.span.end === span.end)
+        args[i] = selected;
+      break;
+    }
+  }
   const modifier = prefixed?.preposedModifier;
   if (modifier) pushArgument(args, {
     ...modifier.argument, span: rangeFor(parts, modifier.index, modifier.index + 1, offset)

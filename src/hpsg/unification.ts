@@ -10,7 +10,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
-import { isFirstAdministrationReference } from "../instruction-concept-terminology";
+import { isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
@@ -4062,7 +4062,7 @@ export function unifySynsem(
   // at each recurrence. A selecting head retains a comparative Amount.
   if (dose?.occurrenceMaximum && !dose.actionBinding && !method) {
     const action = instructionActions?.length === 1 ? instructionActions[0] : undefined;
-    if (action && unmeasuredRepeat(action)) return undefined;
+    if (action && (unmeasuredRepeat(action) || isMeasuredFollowUpAdministration(action))) return undefined;
     const source = right.valence.temporal?.doseRanges?.[0];
     if (source && right.head.dose === dose &&
         left.valence.temporal?.recurrenceRanges?.some(range => range.end <= source.start)) return undefined;

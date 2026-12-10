@@ -30,16 +30,23 @@ export function isFirstAdministrationReference(argument: AdviceArgument): boolea
     (argument.conceptId === "after-first-administration" || isAuthoredMeasuredTime(argument));
 }
 
+/** A measured elapsed interval, distinct from a named event or course. */
+export function isElapsedRepeatReference(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Duration && argument.relation === AdviceRelation.After &&
+    argument.quantity !== undefined;
+}
+
 /** Both quantities must be arguments of this exact selected administration.
  * A course duration, caution, or undosed instruction is not a second dose. */
 export function isMeasuredFollowUpAdministration(action: AdviceFrame): boolean {
   if (action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate ||
-      action.predicate.semanticClass !== "administration") return false;
+      (action.predicate.semanticClass !== "administration" && action.predicate.semanticClass !== "repeat")) return false;
   let amount = false, reference = false;
   for (const arg of action.args) {
     if (!arg.quantity) continue;
     if (arg.role === AdviceArgumentRole.Amount) amount = true;
-    else if (isFirstAdministrationReference(arg)) reference = true;
+    else if (isFirstAdministrationReference(arg) || action.predicate.semanticClass === "repeat" &&
+        isElapsedRepeatReference(arg)) reference = true;
   }
   return amount && reference;
 }
