@@ -2849,7 +2849,7 @@ function applySelectedWithholdingUpdate(
       row.text === row.frames[0].sourceText && row.text === currentFrames[0].sourceText;
     if (frames || completeSelectedRow) (selectedRows ??= rows.slice())[index] = {
       ...row, frames: currentFrames,
-      ...(completeSelectedRow ? { evidence: [{
+      ...(completeSelectedRow ? { attachment: row.attachment ?? "independent", evidence: [{
         rule: "hpsg.cx.medication-withholding", lexicalCategory: "instruction",
         spans: [{ ...currentFrames[0].span, text: currentFrames[0].sourceText }]
       }] } : {})

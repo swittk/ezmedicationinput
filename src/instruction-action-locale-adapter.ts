@@ -1759,7 +1759,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       (precedingText === undefined || inferMedicationLocale(precedingText.charAt(0), "en") === "th")
       ? text : ` ${text}`;
   },
-  sequenceSeparator() { return " จากนั้น"; },
+  sequenceSeparator(sharedGuard, implicit) { return implicit && !sharedGuard ? "; " : " จากนั้น"; },
   coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? " " : " และ"; },
   affirmativeAlternativePrefix: "ให้",
   continuationText(text) { return text; }
