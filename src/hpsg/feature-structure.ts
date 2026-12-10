@@ -151,6 +151,7 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
       ARGUMENT: selectedActionArgumentFeature(tail.argument), COORDINATION: featureAtom(tail.coordination, "string"),
       SOURCE_START: featureAtom(tail.sourceRange.start, "number"), SOURCE_END: featureAtom(tail.sourceRange.end, "number"),
       ...(tail.closed ? { CLOSED: featureAtom(true, "boolean") } : {}),
+      ...(tail.duration ? { DURATION: selectedActionArgumentFeature(tail.duration) } : {}),
       // The completed opaque row remains the actual scoped constituent value.
       ...(tail.instruction ? { INSTRUCTION: featureAtom(tail.instruction, "json") } : {})
     }));

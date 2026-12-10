@@ -14,7 +14,7 @@ import { isFirstAdministrationReference } from "../../instruction-concept-termin
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
-import { negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
+import { durationArgumentAt, negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
@@ -421,6 +421,19 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   const explicitProhibition = native && !object && ACTION_COORDINATED_DIRECTIVE_PREFIXES.some(prefix =>
     !prefix.complement && prefix.polarity === AdvicePolarity.Negate && prefix.parts.length < tokens.length &&
     prefix.parts.every((part, index) => normalizeTokenLower(tokens[index]) === part));
+  // The marker and its nominal can select an overt elapsed complement.
+  // Preserve an actual terminal measure, never an interior number, as a
+  // daughter of the closed tail. Its wording still belongs to the same row.
+  let duration: AdviceArgument | undefined;
+  if (!object && !explicitProhibition && frame.force === AdviceForce.Warning) {
+    for (let index = 1; index + 1 < tokens.length; index++) {
+      const relation = resolveActionRelationSurface(normalizeTokenLower(tokens[index]));
+      if (!relationHasGrammarFeature(relation, "includeDuration")) continue;
+      const bound = durationArgumentAt(tokens, index, tokens.length, context.state.input, 0);
+      if (bound?.quantity && bound.span?.end === sourceRange.end) duration = bound;
+      if (bound) break;
+    }
+  }
   const scopedInstruction = object ? undefined :
     scopeOpaqueDirectiveInstruction(instruction, frame, argument, undefined, explicitProhibition);
   if (object) {
@@ -433,6 +446,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
     instructionDirectives: selected.valence.instructionDirectives?.map(value =>
       value.frame === frame && value.unresolvedCoordinationTail === originalTail
         ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true,
+          ...(duration ? { duration } : {}),
           ...(explicitProhibition ? { explicitProhibition: true as const } : {}),
           ...(scopedInstruction ? { instruction: scopedInstruction } : {}) } } : value),
     ...(instructions ? { instructions } : {})

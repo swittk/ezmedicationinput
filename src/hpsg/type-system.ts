@@ -621,6 +621,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     SAFETY_SCOPE_TARGET: { valueType: "boolean" },
     IMPLICIT: { valueType: "boolean" }, POLARITY: { valueType: "string" }, CLOSED: { valueType: "boolean" },
     INSTRUCTION: { valueType: "json" },
+    DURATION: { valueType: "action-argument-feature" },
     DIRECT_OBJECT_ROLE: { valueType: "string" }, DIRECT_OBJECT_CATEGORY: { valueType: "string" },
     COMPLEMENT_START: { valueType: "number" }, COMPLEMENT_END: { valueType: "number" },
     LEFT_ARGUMENT: { valueType: "action-argument-feature" }, RIGHT_ARGUMENT: { valueType: "action-argument-feature" },

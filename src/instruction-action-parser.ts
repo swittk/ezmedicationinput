@@ -1488,7 +1488,7 @@ function shortProcedureDurationUnit(unitKey: string): FhirPeriodUnit | undefined
     ? unit : undefined;
 }
 
-function durationArgumentAt(
+export function durationArgumentAt(
   parts: Lexeme[],
   start: number,
   endExclusive: number,

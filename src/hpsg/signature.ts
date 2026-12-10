@@ -364,6 +364,9 @@ export interface HpsgInstructionDirective {
   unresolvedCoordinationTail?: {
     argument: AdviceArgument; coordination: "conjunction" | "disjunction";
     sourceRange: TextRange; closed?: true;
+    /** Marked elapsed complement inside this opaque row. Preserve the
+     * complete row until a scoped owner actually selects its arguments. */
+    duration?: AdviceArgument;
     /** This unresolved body already contains its own prohibitive prefix. */
     explicitProhibition?: true;
     /** The exact opaque row produced by this completed constituent. */

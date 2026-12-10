@@ -2212,8 +2212,15 @@ function scopeSynsem(
            argument.role === AdviceArgumentRole.Container))) continue;
       const position = targetActions.indexOf(owner);
       const previous = actions?.[position] ?? owner;
-      const argument: AdviceArgument = { ...tail.argument, text: tail.instruction.text,
-        normalized: normalizeLoosePhraseKey(tail.instruction.text), span: tail.sourceRange };
+      // Only this scoped owner discharges the measured tail. Retain the
+      // marker with its nominal and the quantity with its own introducer.
+      const duration = tail.duration?.span?.end === tail.sourceRange.end &&
+        !previous.args.some(arg => arg.role === AdviceArgumentRole.Duration) ? tail.duration : undefined;
+      const text = duration?.span
+        ? tail.instruction.text.slice(0, duration.span.start - tail.sourceRange.start).trim()
+        : tail.instruction.text;
+      const argument: AdviceArgument = { ...tail.argument, text, normalized: normalizeLoosePhraseKey(text),
+        span: duration ? { start: tail.sourceRange.start, end: tail.sourceRange.start + text.length } : tail.sourceRange };
       // The closed coordinate is an argument of this exact frame. Its
       // adjacent source belongs to that occurrence as well; an independent
       // row, an intervening constituent or an existing longer view does not.
@@ -2224,10 +2231,10 @@ function scopeSynsem(
       const sourceText = adjacent && previous.span.start >= start &&
         condition.fullText.slice(previous.span.start - start, end - start);
       const completed = preserveSelectedActionOrigin(previous, {
-        ...previous, args: previous.args.concat(argument),
+        ...previous, args: duration ? previous.args.concat(argument, duration) : previous.args.concat(argument),
         ...(sourceText && sourceText.length === end - previous.span.start &&
           sourceText.slice(0, previous.span.end - previous.span.start) === previous.sourceText &&
-          sourceText.slice(tail.sourceRange.start - previous.span.start) === argument.text
+          sourceText.slice(tail.sourceRange.start - previous.span.start) === tail.instruction.text
           ? { sourceText, span: { start: previous.span.start, end } } : {})
       });
       actions ??= targetActions.slice();
