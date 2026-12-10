@@ -4197,8 +4197,8 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
           if (expected.translated) {
             expect(limit.period).toMatchObject(fixture.r5[0].maxDosePerPeriod[0].denominator);
             for (const style of ["short", "long"] as const) {
-              expect(texts.en[style]).toContain("1 clinic dosing day");
-              expect(texts.th[style]).toContain("1 วันให้ยาตามคลินิก");
+              expect(texts.en[style]).toMatch(/(?<![\d.,])4\s+(?:tablets?|tabs?)\b[^.;]*?(?<![\d.,])1 clinic dosing day\b/iu);
+              expect(texts.th[style]).toMatch(/(?<![\d.,])4\s*เม็ด[^.;]*?(?<![\d.,])1 วันให้ยาตามคลินิก/u);
             }
           } else {
             expect(texts.en.long).not.toContain("clinic");
@@ -11978,6 +11978,16 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
             }
           }
         } else if (expected.kind === "single-position") {
+          if (expected.timingCode) {
+            const projection = release626347.projectCanonicalCourse(course);
+            for (const timing of [projection.fhir[0].timing, projection.fhirNext.step![0].component[0].timing]) {
+              expect(timing?.code?.coding).toContainEqual(expect.objectContaining({
+                system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: expected.timingCode
+              }));
+              if (fixture.r5?.[0].timing?.repeat?.when?.length)
+                expect(timing?.repeat?.when).toStrictEqual(fixture.r5[0].timing.repeat.when);
+            }
+          }
           const en = text("en", "long"), th = text("th", "long");
           expect(en.match(expected.position === "HS" ? /at bedtime/g : /in the morning/g)).toHaveLength(1);
           expect(th.match(expected.position === "HS" ? /ก่อนนอน/g : /ตอนเช้า/g)).toHaveLength(1);

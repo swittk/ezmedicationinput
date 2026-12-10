@@ -3344,7 +3344,7 @@ function resolveAdministrationWindow(
     // Absolute events belong to the cycle containing their authored instant.
     // A later cycle's event cannot complete this cycle's predecessor early.
     const completion = explicitAdministrationCompletion(administration, cadence.origin,
-      eligibleFrom, options ?? { from: cadence.origin, timeZone }, timeZone, cycleEnd, endExclusive,
+      eligibleFrom, countOptions ?? { from: cadence.origin, timeZone }, timeZone, cycleEnd, endExclusive,
       "exact", !deferFiniteCompletion);
     // The calendar probe cannot spend a rolling allowance. Defer only a
     // complete, independent scalar list with no other clinical end or history.
@@ -3879,20 +3879,6 @@ function treatmentStepWindow(
         : successor.calendarPredicate ? undefined
         : resolveRepeatBoundsPeriod(successor.schedule?.recurrence, timeZone,
           (getAdministrationOffsetMinutes(successor) ?? 0) * 60000).start ?? undefined;
-      // A later precise event locates itself even when the preceding duration
-      // only clips starts. Keep the earlier clips and do not complete a NEXT.
-      const events = successor.schedule?.explicitEvents;
-      if (!end && events?.length && !successor.calendarPredicate && !successor.phaseStart &&
-          !successor.phaseOrigin && !successor.phasePredecessors?.length && !successor.onsetReference &&
-          !completionPending && !dependencies?.pending && administrations.length &&
-          administrations.some(member => member.endExclusive && !member.completionEnd)) {
-        // The normal execution wrapper applies a delay to this nominal origin.
-        // An advance must already admit the earlier actual event at the floor.
-        const displacement = (getAdministrationOffsetMinutes(successor) ?? 0) * 60000;
-        const opening = firstExplicitOpening(events, timeZone, Math.min(0, displacement), false);
-        if (opening && administrations.every(member => member.endExclusive && member.endExclusive <= opening))
-          end = opening;
-      }
       // A retained empty predecessor cannot block an independently anchored
       // member. Resolve its typed origin through the same cadence owner.
       if (!end && !stage.administrations.length &&
@@ -3903,6 +3889,30 @@ function treatmentStepWindow(
         // Authored boundaries and backwards origins retain their order checks.
         emptyAtKnownOrigin = end.getTime() === start.getTime();
       }
+    }
+    // A precise event locates its own opening after a qualified clip. Every
+    // parallel member must have one. An undated member cannot borrow a date.
+    if (!end && !nextStart && nextStage?.administrations[0]?.schedule?.explicitEvents?.length &&
+        !completionPending && !dependencies?.pending &&
+        administrations.some(member => member.endExclusive && !member.completionEnd)) {
+      let opening: Date | null = null;
+      for (const successor of nextStage.administrations) {
+        const events = successor.schedule?.explicitEvents;
+        if (!events?.length || successor.calendarPredicate || successor.phaseStart ||
+            successor.phaseOrigin || successor.phasePredecessors?.length || successor.onsetReference) {
+          opening = null;
+          break;
+        }
+        // The execution wrapper applies delays to the nominal origin. An
+        // advance must already admit the earlier actual event at the floor.
+        const displacement = (getAdministrationOffsetMinutes(successor) ?? 0) * 60000;
+        const first = firstExplicitOpening(events, timeZone, Math.min(0, displacement), false);
+        if (!first) { opening = null; break; }
+        opening = earlierDate(opening, first);
+      }
+      const boundary = opening;
+      if (boundary && administrations.every(member => member.endExclusive && member.endExclusive <= boundary))
+        end = boundary;
     }
   }
   // A known end can already precede the query fallback without an authored
@@ -11204,11 +11214,21 @@ function calculateCourseTotalUnits(
     }
     const successor = proveSuccessor?.();
     if (clippedWithoutCompletion && !successor?.capacity && !successor?.resumeAfter) {
-      // A qualified clip proves that the earlier doses are outside this
-      // window, but cannot prove zero supply from a dependent successor.
+      // Even a zero subtotal has an entry when the query overlaps the earlier
+      // window. It proves nothing about a dependent stage beyond the clip.
       const next = course.stages[index + 1];
-      if (!capacityOnly && !entries.length && !proveSuccessor && queryStart < queryEnd &&
-          window.administrations.every(member => member.endExclusive && member.endExclusive <= queryStart) &&
+      if (!capacityOnly && !proveSuccessor && queryStart < queryEnd &&
+          window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd) &&
+          !entries.some(entry => entry.total.totalUnits > 0) &&
+          // No earlier administration can trigger NEXT when every precise
+          // event falls at or beyond its own exclusive admission cutoff.
+          !window.administrations.every(member => {
+            const events = member.administration.schedule?.explicitEvents;
+            if (!events?.length || !member.endExclusive) return false;
+            const shift = (getAdministrationOffsetMinutes(member.administration) ?? 0) * 60000;
+            const first = firstExplicitOpening(events, zone, shift, false);
+            return !!first && first >= member.endExclusive;
+          }) &&
           (!next.start || isPreviousPhaseAnchor(next.start.anchor)) && next.administrations.some(member =>
             !member.schedule?.recurrence?.calendarWindow?.start && !member.schedule?.explicitEvents?.length &&
             (!member.phaseStart || isPreviousPhaseAnchor(member.phaseStart.anchor)) && !member.phaseOrigin))
@@ -11637,18 +11657,22 @@ function explicitAdministrationCompletion(
   };
   const ownedEnd = earlierDate(absoluteEventCycleBoundary(dosage, cycleEnd) ?? null, admissionEnd ?? null) ?? undefined;
   const eventStatus: ExplicitEventStatus = { possible: false, end: ownedEnd };
-  const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from: eligibleFrom, orderedAt: start,
-    candidateOnly: true, explicitEventStatus: eventStatus,
-    // Local admission uses the same recorded history as enumeration.
-    // A chronological collector applies that history at final acceptance.
-    priorCount: undefined, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
-    limit: 10000 } as PhaseCountOptions);
   const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
+  // Supplied use already accounts for starts before the query. Only the
+  // locally counted phase spends that allowance here. A shared chronological
+  // collector applies history and limits at final acceptance.
+  const priorCount = localAdmission && count !== undefined ? options.priorCount : undefined;
+  const requestedFrom = priorCount === undefined ? eligibleFrom : coerceDate(options.from, "from");
+  const from = requestedFrom > eligibleFrom ? requestedFrom : eligibleFrom;
+  const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
+    candidateOnly: true, explicitEventStatus: eventStatus,
+    priorCount, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
+    limit: 10000 } as PhaseCountOptions);
   // The sorted probe can include later absolute events. Only this cycle's
   // opportunities determine its completion; a final finite tail has no fence.
   let ownedCount = due.length;
   if (ownedEnd) while (ownedCount && new Date(due[ownedCount - 1]) >= ownedEnd) ownedCount--;
-  if (eventStatus.possible && (count === undefined || ownedCount < count)) return undefined;
+  if (eventStatus.possible && (count === undefined || ownedCount < count - Math.floor(priorCount ?? 0))) return undefined;
   const last = ownedCount ? new Date(due[ownedCount - 1]) : undefined;
   if (!last) return undefined;
   const completion = completionAfterAcceptedAdministration(dosage, last, zone, purpose);

@@ -324,6 +324,9 @@ export function englishDoseUnitPlural(unit: string): string | undefined {
     case "ampule":
     case "ampules":
       return "ampules";
+    case "ampoule":
+    case "ampoules":
+      return "ampoules";
     case "packet":
     case "packets":
       return "packets";
@@ -1412,7 +1415,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         clockPart = `at ${timeStrings.join(", ")}`;
       }
     }
-    appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule.timeOfDay?.length === 1);
+    appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule);
     const timing = combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options);
     const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeek(schedule);
     const monthDayPart = describeDayOfMonth(schedule);

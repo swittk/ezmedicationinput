@@ -2805,3 +2805,241 @@ describe("FULL6278860982 selected clinical wording and provider boundaries", () 
     expect(options).toStrictEqual(saved);
   });
 });
+
+import { combineMultilingualDosages as q628Combine, getPrimitiveTranslation as q628Translation,
+  evaluateMedicationCondition as q628Evaluate, EventTiming as Q628Event, type ParseOptions as Q628Options } from "../src/index";
+import { resolveMedicationInstructionActionCandidates as q628Action } from "../src/instruction-action-terminology";
+
+describe("FULL6280349120 timing relations and registered wording", () => {
+  const day = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const system = "http://snomed.info/sct";
+  const forms = (row: FhirDosage) => {
+    const { site, ...fields } = row;
+    const component = site ? { ...fields, site: { concept: site } } : fields;
+    return [importCanonicalCourse(fresh([row])), fresh([row]), fresh({ step: [{ component: [component] }] })];
+  };
+  const once = (text: string, phrase: string) =>
+    expect(text.toLowerCase().split(phrase.toLowerCase())).toHaveLength(2);
+
+  it("I01 keeps the Until endpoint separate from the dose named by At", () => {
+    for (const until of [true, false]) {
+      const warning = "If dizzy, do not take it " + (until ? "until" : "at") + " 8 PM";
+      const source = "Take 1 tablet at 8 AM and 8 PM. " + warning;
+      const parsed = parseSig(source);
+      for (const input of views(parsed)) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        const members = course.stages[0].administrations;
+        expect(members.flatMap(member => member.schedule?.recurrence?.clocks ?? []).sort())
+          .toEqual(["08:00:00", "20:00:00"]);
+        for (const member of members) {
+          expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          if (until || member.schedule?.recurrence?.clocks?.includes("08:00:00"))
+            expect(member.predicate).toBeUndefined();
+          else expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+        }
+        const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+        expect(actions.flatMap(action => action.args)).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Time, relation: until ? AdviceRelation.Until : AdviceRelation.On,
+          normalized: "20:00:00", text: "8 PM"
+        }));
+        once(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }), warning);
+        if (!until) for (const dizzy of [true, false]) {
+          const options = { ...query, limit: 2, evaluateCondition: (condition: Parameters<typeof q628Evaluate>[0]) =>
+            q628Evaluate(condition, { dizzy }) };
+          expect(nextDueDoses(input, options)).toEqual(["2027-01-01T08:00:00+00:00",
+            dizzy ? "2027-01-02T08:00:00+00:00" : "2027-01-01T20:00:00+00:00"]);
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("I02 keeps a governed three-week duration distinct from a bare measured lead", () => {
+    for (const governed of [true, false]) {
+      const phrase = (governed ? "for 3 weeks" : "15 minutes") + " before bedtime";
+      const source = "Reinsert the ring " + phrase;
+      for (const input of views(parseSig(source))) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        const action = member.syntax!.instructionGraph!.actions.find(item => item.predicate.lemma === "reinsert")!;
+        expect(action.args.find(arg => arg.role === AdviceArgumentRole.Object)).toMatchObject({ text: "the ring" });
+        const duration = action.args.filter(arg => arg.role === AdviceArgumentRole.Duration);
+        const time = action.args.filter(arg => arg.role === AdviceArgumentRole.Time);
+        expect(time).toHaveLength(1);
+        expect(time[0]).toMatchObject({ relation: AdviceRelation.Before, conceptId: "bedtime" });
+        expect(time[0].quantity).toEqual(governed ? undefined : { value: 15, unit: "min" });
+        expect(duration).toHaveLength(governed ? 1 : 0);
+        if (governed) expect(duration[0]).toMatchObject({
+          relation: AdviceRelation.For, quantity: { value: 3, unit: "wk" },
+          span: { start: source.indexOf("for 3"), end: source.indexOf(" before") }
+        });
+        expect(member.schedule).toBeUndefined();
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        once(text, phrase);
+        once(text, governed ? "3 weeks" : "15 minutes");
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("I08 retains the measured Before offset once on a weekday-qualified meal", () => {
+    const phrase = "15 minutes before breakfast every Monday";
+    for (const label of ["breakfast every Monday", phrase]) {
+      const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [{
+        force: AdviceForce.Sequence, predicate: { lemma: "call", semanticClass: "counsel", display: "Call" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [
+          { role: AdviceArgumentRole.Object, text: "the clinic", normalized: "the clinic", i18n: { en: "the clinic" } },
+          { role: AdviceArgumentRole.Time, text: label, normalized: "CM", relation: AdviceRelation.Before,
+            quantity: { value: 15, unit: "min" }, i18n: { en: label } }
+        ]
+      }] };
+      for (const input of forms({ ...tablet, timing: { repeat: { ...day, timeOfDay: ["08:00:00"] } },
+        extension: [buildInstructionGraphExtension(graph)!] })) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        const action = member.syntax!.instructionGraph!.actions.find(item => item.predicate.lemma === "call")!;
+        expect(action.args.find(arg => arg.role === AdviceArgumentRole.Time)).toMatchObject(graph.actions[0].args[1]);
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        once(text, "Call the clinic " + phrase);
+        once(text, "15 minutes");
+        expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("I09 separates an independent morning administration from the single evening clock", () => {
+    for (const shared of [false, true]) {
+      const clock = shared ? "08:00:00" : "18:00:00";
+      const repeat = { ...day, frequency: shared ? 1 : 2, timeOfDay: [clock],
+        ...(shared ? { when: [Q628Event.Morning] } : {}) };
+      for (const input of forms({ ...tablet, timing: { repeat },
+        additionalInstruction: [{ coding: [{ system, code: "73775008", display: "Morning" }] }] })) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: repeat.frequency, clocks: [clock] });
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        if (shared) expect(en).toBe("Use 1 tablet once daily in the morning at 8:00 am.");
+        else {
+          once(en, "twice daily");
+          once(en, "morning");
+          once(en, "6:00 pm");
+          expect(en).not.toMatch(/morning\s+at\s+6:00 pm/iu);
+          expect(en).not.toContain("8:00 am");
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("B01 preserves the slash after a registered clock suffix and the next clock", () => {
+    const previous = q627886Pack("en")!;
+    const calls: string[] = [];
+    q627886Register({
+      ...previous, clockSuffixSequences: [...(previous.clockSuffixSequences ?? []), ["hours-local"]],
+      apply(tokens, source) {
+        const saved = structuredClone(tokens), base = previous.apply(tokens, source);
+        const result = base.map((token, index) => {
+          const head = base[index - 1];
+          if (token.lower !== "hours-local" || head?.kind !== "NUMBER" || head.value !== 20) return token;
+          const slice = source.slice(head.sourceStart, head.sourceEnd);
+          calls.push(slice);
+          return slice === "20" ? { ...token, clockSuffixLength: 1 } : token;
+        });
+        expect(tokens).toStrictEqual(saved);
+        return result;
+      }
+    });
+    try {
+      for (const separator of ["/", " / "]) {
+        const source = "Take 1 tablet at 08:00/20 hours-local" + separator + "22:00";
+        const start = calls.length, parsed = parseSig(source, { locale: "en" });
+        expect(calls.length).toBeGreaterThan(start);
+        expect(calls.slice(start).every(slice => slice === "20")).toBe(true);
+        const clocks = ["08:00:00", "20:00:00", "22:00:00"];
+        for (const input of views(parsed)) {
+          const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+          expect(members).toHaveLength(1);
+          expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(members[0].schedule?.recurrence?.clocks).toEqual(clocks);
+          expect(nextDueDoses(input, { ...query, limit: 6 })).toEqual(
+            [1, 2].flatMap(d => clocks.map(clock => "2027-01-0" + d + "T" + clock + "+00:00")));
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: 6, unit: "tab" });
+          expect(input).toStrictEqual(before);
+        }
+      }
+    } finally {
+      q627886Register(previous);
+    }
+    expect(q627886Pack("en")!.apply).toBe(previous.apply);
+  });
+
+  it("B02 ranks the canonical action before a later sequence alias and preserves its valence", () => {
+    type Action = NonNullable<Q628Options["instructionActionMap"]>[string];
+    const canonical: Action = { code: "configured-intake", display: "Take", procedural: true, acceptsAmount: true,
+      argumentParser: "amount-duration", coding: { system: "urn:test:action", code: "intake" } };
+    const authored: Action = { code: "other-head", display: "Inspect", procedural: true,
+      sequenceAliases: ["กิน"], coding: { system: "urn:test:action", code: "inspect" } };
+    const candidates = ["take", "กิน"];
+    for (const map of [{ authored, take: canonical }, { take: canonical, authored }]) {
+      const options = { locale: "th", instructionActionMap: map }, before = structuredClone(options);
+      expect(q628Action(candidates, map, true)).toMatchObject({
+        surface: "take", definition: { code: "configured-intake", argumentParser: "amount-duration",
+          acceptsAmount: true, coding: canonical.coding }
+      });
+      const action = qParseInstructionActions("แล้ว กิน 1 tablet", 0, options)
+        .find(item => item.predicate.lemma === "configured-intake")!;
+      expect(action.predicate.codings).toContainEqual(expect.objectContaining(canonical.coding!));
+      expect(action.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
+        .toMatchObject({ value: 1, unit: "tab" });
+      expect(options).toStrictEqual(before);
+    }
+    const sequence = { ...authored, sequenceAliases: ["take"] };
+    expect(q628Action(candidates, { take: canonical, sequence }, true)?.definition.code).toBe("other-head");
+    expect(q628Action(candidates, { authored }, true)?.surface).toBe("กิน");
+    expect(candidates).toEqual(["take", "กิน"]);
+  });
+
+  it("B03 recognizes English ampoules and ampules without changing supplied units", () => {
+    for (const unit of ["ampoules", "ampules", "custom container"]) {
+      const quantity = { value: 2, unit };
+      for (const input of forms({ doseAndRate: [{ doseQuantity: quantity }] })) {
+        const before = structuredClone(input);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].quantity)
+          .toMatchObject(quantity);
+        expect(qHasUntranslatedText(input, "en")).toBe(unit === "custom container");
+        if (unit !== "custom container")
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe("Use 2 " + unit + ".");
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("B08 preserves the explicit Thai wound translation beside a stock Thai PRN label", () => {
+    const indicated = (text: string, translation?: string): FhirDosage => ({
+      ...tablet, asNeeded: true, asNeededFor: [{ text, coding: [{ system, code: "418363000", display: "Itching of skin" }],
+        ...(translation ? { _text: q627886Translation(undefined, "th", translation) } : {}) }]
+    });
+    const label = "คันบริเวณแผล";
+    const en = indicated("Wound itching", label), th = indicated("คันแผล");
+    for (const [index, primary] of forms(en).entries()) {
+      const pair = { en: primary, th: forms(th)[index] }, before = structuredClone(pair);
+      const result = q628Combine(pair);
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error(JSON.stringify(result.conflicts));
+      for (const reason of [result.fhir[0].asNeededFor, result.fhirNext.step![0].component[0].asNeededFor]) {
+        expect(reason).toHaveLength(1);
+        expect(reason![0]).toMatchObject({ text: "Wound itching", coding: [{ system, code: "418363000" }] });
+        expect(q628Translation(reason![0]._text, "th")).toBe(label);
+      }
+      expect(pair).toStrictEqual(before);
+    }
+    expect(q628Combine({ en, th: indicated("คัน") }).ok).toBe(false);
+    expect(q628Combine({ en, th: indicated("คันแผล", "คันบริเวณบาดแผล") })).toMatchObject({
+      ok: false, conflicts: expect.arrayContaining([expect.objectContaining({ reason: "different-translation" })])
+    });
+  });
+});

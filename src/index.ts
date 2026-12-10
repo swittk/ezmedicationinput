@@ -141,7 +141,7 @@ export function projectCanonicalCourse(course: CanonicalCourse, options?: ParseO
 import {
   toFhirR5Dosages as toFhirR5DosagesInternal, toEzDosages,
   assertCurrentR6DosageInstruction,
-  withDosageEditProvenance,
+  withDosageEditProvenance, isRenderedInstructionMarker,
   dosageMatchesSavedProjection, markFreshDoseSource, getFreshDoseSource,
   getDosageSourceTextAgreement,
   getDosageSourceOwnership,
@@ -1423,13 +1423,15 @@ export function formatSigBatch(
 ):string {
   const separator=options?.separator??", ";
   const sequence=dosages[0]?.sequence??1;
-  let hasCourse=false,hasChoice=false;
+  let hasCourse=false,hasChoice=false,hasCondition=false;
   // One classification walk. Do not format through an R6 intermediary or
   // repeat a whole-array scan for each independent classification flag.
   for(const dosage of dosages){
     if((dosage.sequence??1)!==sequence || getTimingSharedCount(dosage.timing?.repeat))hasCourse=true;
-    for(const e of dosage.modifierExtension??[])
+    for(const e of dosage.modifierExtension??[]) {
       if(e.url===DOSAGE_DETAILS_R5_URL||e.url===PARALLEL_COMPONENT_PHASE_ORIGIN_URL)hasCourse=true;
+      else if(e.url===DOSAGE_CONDITION_R5_URL)hasCondition=true;
+    }
     if(!hasChoice&&getDosageAlternativeChoice(dosage))hasChoice=true;
   }
   if(hasCourse||hasChoice) {
@@ -1437,6 +1439,18 @@ export function formatSigBatch(
     // may already need that formatter for their independent clinical facts.
     return formatCanonicalCourse(courseFromR5(dosages,undefined,undefined,undefined,true),style,
       defaultFormatOptions(options, hasCourse ? undefined : separator));
+  }
+  // A conditional target can split one instruction into several parallel rows.
+  // Only the complete course can distinguish the same warning occurrence
+  // from independently authored warnings. Standalone defaults remain complete.
+  if(hasCondition && style==="long" && dosages.length>1 && options?.realizationMode!=="roundtrip" &&
+      dosages[0].extension?.some(isRenderedInstructionMarker) &&
+      dosages[0].extension?.some(e=>e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) &&
+      !hasClauseFormatOverride(resolveSigLocalization(options?.locale,options?.i18n),style)) {
+    const course=courseFromR5(dosages,undefined,undefined,undefined,true);
+    if(course.provenance?.sourceTextAgreed && course.stages[0]?.administrations.some(member=>
+        member.predicate && member.syntax?.instructionGraph?.relations?.some(relation=>relation.targetBindingComplete)))
+      return formatCanonicalCourse(course,style,options);
   }
   const text:string[]=[];
   let completeSentences=style==="long"&&options?.separator===undefined;

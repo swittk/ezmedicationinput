@@ -2835,7 +2835,8 @@ function trailingTimeArgument(
 
 const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options, c.relIndex, c.relation, c.offset);
-  let completeMeasuredTime = false;
+  let selectedDuration: AdviceArgument | undefined;
+  let ownsTemporalTail = false;
   if (time && !time.argument.quantity && c.duration?.span) {
     const measuredRelationIndex = partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset);
     const relationToken = measuredRelationIndex === undefined ? undefined : c.parts[measuredRelationIndex];
@@ -2846,17 +2847,23 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         (measuredRelation === AdviceRelation.Before || measuredRelation === AdviceRelation.After) &&
         c.parts.slice(measuredRelationIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part))) &&
         (time.argument.conceptId || event) && start !== undefined && start >= c.argumentStart) {
-      // The existing complete Duration owns its range connector. Its following
-      // governor attaches the whole measurement to this complete Time daughter.
-      const text = sourceFor(c.parts, start, c.segmentEnd, c.input);
-      const span = rangeFor(c.parts, start, c.segmentEnd, c.offset);
-      time = { start, argument: c.duration.quantity
-        ? { ...time.argument, relation: measuredRelation, quantity: c.duration.quantity,
-            ...(event ? { normalized: event.normalized } : {}), text, span }
-        // Advice quantities have one unit. A mixed-unit range retains its whole
-        // authored Time instead of assigning either endpoint to that one unit.
-        : { role: AdviceArgumentRole.Time, relation: measuredRelation, text, span } };
-      completeMeasuredTime = true;
+      // A Duration that already owns a governor keeps its whole span. A bare
+      // measure instead belongs to the relative Time, including any range.
+      if (c.duration.relation) {
+        selectedDuration = c.duration;
+        time = { start, argument: { ...time.argument, relation: measuredRelation,
+          span: time.argument.span ?? rangeFor(c.parts, time.start, c.segmentEnd, c.offset) } };
+      } else {
+        const text = sourceFor(c.parts, start, c.segmentEnd, c.input);
+        const span = rangeFor(c.parts, start, c.segmentEnd, c.offset);
+        time = { start, argument: c.duration.quantity
+          ? { ...time.argument, relation: measuredRelation, quantity: c.duration.quantity,
+              ...(event ? { normalized: event.normalized } : {}), text, span }
+          // Advice quantities have one unit. A mixed-unit range retains its whole
+          // authored Time instead of assigning either endpoint to that one unit.
+          : { role: AdviceArgumentRole.Time, relation: measuredRelation, text, span } };
+      }
+      ownsTemporalTail = true;
     }
   }
   if (!time && c.relIndex >= c.argumentStart && c.duration?.quantity && c.duration.span &&
@@ -2884,9 +2891,9 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     !object.coding && !object.codings?.length && !object.i18n && c.amount?.quantity && c.amount.span &&
     c.amount.span.start === c.offset + c.parts[c.argumentStart]?.sourceStart &&
     c.amount.span.end === c.offset + c.parts[objectEnd - 1]?.sourceEnd;
-  return { args: parsedArgs(amountOnly ? undefined : object,
+  return { args: parsedArgs(amountOnly ? undefined : object, selectedDuration,
     time && timeRelation ? { ...time.argument, relation: c.relation } : time?.argument
-  ), ...(completeMeasuredTime ? {
+  ), ...(ownsTemporalTail ? {
     ...(c.relIndex >= time!.start && c.offset + c.parts[c.relIndex].sourceEnd <= c.duration!.span!.end
       ? { ownsFrameRelation: true as const } : {}), tailRelationIndex: -1
   } : {}) };

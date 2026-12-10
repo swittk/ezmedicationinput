@@ -3214,6 +3214,17 @@ export function measurementConditionWordingCovered(
     sameMeasurement(expression.value);
 }
 
+/** The guard already owns its words. Add only the live comparison.
+ * Preserve an installed renderer's own return, including an empty string. */
+function uncoveredGuardMeasurement(
+  adapter: InstructionActionLocaleAdapter, measurement: Parameters<typeof realizeMedicationMeasurement>[0],
+  normalized?: string
+): string | undefined {
+  return adapter.renderConditionMeasurement
+    ? adapter.renderConditionMeasurement(measurement, normalized, false)?.trim()
+    : realizeMedicationMeasurement(measurement);
+}
+
 export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage,
   retainSourceWording = false): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);
@@ -3236,8 +3247,14 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
       ? adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized, false)
       : adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized))?.trim() ||
       condition.measurement.text?.trim() || condition.text?.trim() || condition.normalized?.trim();
-    return supplied && measured && supplied !== measured
+    const wording = supplied && measured && supplied !== measured
       ? joinLocalizedTokens(locale, [supplied, "(" + measured + ")"]) : measured ?? supplied;
+    // A wire measurement without its own text inherits the finding label.
+    // A qualitative label alone cannot stand in for the live cutoff.
+    if (adapter.renderConditionMeasurement ||
+        measured && measurementConditionWordingCovered(condition, locale, measured)) return wording;
+    const comparison = realizeMedicationMeasurement(condition.measurement, words);
+    return wording ? joinLocalizedTokens(locale, [wording, "(" + comparison + ")"]) : comparison;
   }
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;
@@ -3358,10 +3375,7 @@ function localizeConditionRelationText(
     if (selectedInlineBody === undefined && condition && !("operator" in condition) && condition.measurement) {
       const sourceBody = conditionRelationBody(text, relation.kind);
       if (sourceBody && !measurementConditionWordingCovered(condition, targetLocale, sourceBody)) {
-        // Keep the whole selected source sentence. A qualitative label does not
-        // replace its independent live comparison, already owned by this hook.
-        const measured = targetAdapter.renderConditionMeasurement?.(
-          condition.measurement, condition.normalized, false)?.trim();
+        const measured = uncoveredGuardMeasurement(targetAdapter, condition.measurement, condition.normalized);
         if (measured) return joinLocalizedTokens(targetLocale, [
           /[.!?]$/u.test(retained) ? retained : retained + ".", "(" + measured + ")"
         ]);
@@ -3590,6 +3604,32 @@ function inlineInstructionConditions(
   return conditions.length ? conditions : undefined;
 }
 
+/** A time on the action is not evidence about the guard. Locate the selected
+ * guard between its unchanged neighbours without using stale inner offsets. */
+function retainedGuardBody(
+  relation: CanonicalInstructionRelation, target: AdviceFrame, wording: string, before: string, after: string
+): string | undefined {
+  const tail = after.replace(/[.!?]*\s*$/u, "");
+  if (before.length + tail.length >= wording.length || !wording.startsWith(before) || !wording.endsWith(tail))
+    return undefined;
+  let end = wording.length - tail.length;
+  // A retained predicate span can stop just before its own unspanned Time.
+  // Only an immediately adjacent, complete relation and anchor may extend it.
+  const timing = relation.conditionTiming;
+  const span = relation.span;
+  if (tail && span && timing?.relation && !timing.span && !timing.quantity && timing.text) {
+    const stop = tail.search(/[,;.!?]/u);
+    const width = stop < 0 ? tail.length : stop;
+    const adjacent = tail.slice(0, width).trim();
+    if (adjacent && adjacent !== timing.text &&
+        adviceRelationBody(adjacent, timing.relation) === timing.text &&
+        !target.args.some(arg => arg.role === timing.role && arg.span &&
+          arg.span.start < span.end + width && arg.span.end > span.end))
+      end += width;
+  }
+  return conditionRelationBody(wording.slice(before.length, end), relation.kind);
+}
+
 /** A replayed action and a complete direct row both retain their own wording.
  * Only a final guard can accept a bare Time after it. A leading guard must
  * keep its timing separate from the intervening action. A null result means
@@ -3597,11 +3637,11 @@ function inlineInstructionConditions(
 function coveredConditionSupplement(
   relation: CanonicalInstructionRelation, target: AdviceFrame,
   sourceLocale: string, targetLocale: string, wordingLocale: string,
-  wording: string, terminal: boolean, body: string | undefined
+  terminal: boolean, body: string | undefined
 ): string | null | undefined {
   const timing = relation.conditionTiming;
-  const needsTiming = timing && !conditionWordingCoversTime(wording, timing, wordingLocale) ? timing : undefined;
-  if (needsTiming && !terminal) {
+  const needsTiming = timing && (!body || !conditionWordingCoversTime(body, timing, wordingLocale)) ? timing : undefined;
+  if (needsTiming && (!terminal || !body)) {
     let guard = instructionGraphCondition(
       { ...relation, conditionTiming: undefined }, target, sourceLocale, targetLocale)?.text;
     if (!guard) return null;
@@ -3618,8 +3658,8 @@ function coveredConditionSupplement(
   if (condition && instructionConditionHasMeasurement(condition)) {
     if ("operator" in condition) measured = realizeCodedCondition(condition, targetLocale);
     else if (!body || !measurementConditionWordingCovered(condition, wordingLocale, body))
-      measured = getInstructionActionLocaleAdapter(targetLocale).renderConditionMeasurement?.(
-        condition.measurement!, condition.normalized, false)?.trim();
+      measured = uncoveredGuardMeasurement(getInstructionActionLocaleAdapter(targetLocale),
+        condition.measurement!, condition.normalized);
   }
   const comparison = measured && measured !== body ? "(" + measured + ")" : undefined;
   const time = needsTiming ? realizeConditionTiming(needsTiming, targetLocale) : undefined;
@@ -3655,9 +3695,14 @@ function instructionGraphCondition(
       if (!measured && !relation.conditionTiming) return undefined;
       const terminal = Boolean(relation.span && relation.span.end === target.span.end &&
         relation.span.start > target.span.start);
+      const source = target.sourceText;
+      const body = relation.span && source
+        ? retainedGuardBody(relation, target, replayedText ?? source,
+          source.slice(0, relation.span.start - target.span.start),
+          source.slice(relation.span.end - target.span.start))
+        : measured && !relation.conditionTiming ? conditionRelationBody(relation.text ?? "", relation.kind) : undefined;
       const text = coveredConditionSupplement(relation, target, sourceLocale, targetLocale, sourceLocale,
-        replayedText ?? target.sourceText ?? relation.text ?? "", terminal,
-        measured ? conditionRelationBody(relation.text ?? "", relation.kind) : undefined);
+        terminal, body);
       return text ? {
         text,
         position: "post",
@@ -4713,20 +4758,29 @@ function realizeInstructionGraphInternal(
       if (!measured && !relation.conditionTiming || directNode) {
         if (directNode) {
           const span = relation.span!;
-          let body: string | undefined;
-          if (measured) {
-            // The selected condition can be longer than its source. Locate
-            // it by the intact outer wording, not by stale character offsets
-            // or an unrelated number elsewhere in the same row.
-            const before = graph.sourceText.slice(directNode.start, span.start);
-            const after = graph.sourceText.slice(span.end, directNode.end).replace(/[.!?]*\s*$/u, "");
-            if (directNode.text.startsWith(before) && directNode.text.endsWith(after))
-              body = conditionRelationBody(directNode.text.slice(before.length, directNode.text.length - after.length),
-                relation.kind);
-          }
+          let body = retainedGuardBody(relation, target, directNode.text,
+            graph.sourceText.slice(directNode.start, span.start),
+            graph.sourceText.slice(span.end, directNode.end));
           const terminal = span.end === directNode.end && span.start > target.span.start;
+          // A complete row translation can replace the action prefix as well.
+          // Only a terminal condition has the rest of this row to itself.
+          if (!body && terminal && relation.conditionTiming && !measured) {
+            const condition = relation.condition;
+            const label = condition && !("operator" in condition) && localizedValue(condition.i18n, locale)?.trim();
+            const lead = label && localizeAdviceRelation(relation.kind, locale);
+            if (lead && label) {
+              const separator = localeRealizationProfile(locale).tokenSeparator;
+              const guard = lead + separator + label;
+              const start = directNode.text.indexOf(guard);
+              const end = start + guard.length;
+              if (start > 0 && start === directNode.text.lastIndexOf(guard) &&
+                  (!separator || /\s/u.test(directNode.text[start - 1]) &&
+                    (end === directNode.text.length || /[\s.!?]/u.test(directNode.text[end]))))
+                body = directNode.text.slice(end - label.length);
+            }
+          }
           const text = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
-            directNode.text, terminal, body);
+            terminal, body);
           if (text === null) continue;
           if (text) nodes.push({
             start: directNode.end, end: directNode.end,

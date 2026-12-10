@@ -1,5 +1,6 @@
 import { CanonicalAdditionalInstructionExpr, CanonicalScheduleExpr, EventTiming, FhirPeriodUnit } from "./types";
 import { EVENT_TIMING_TOKENS } from "./maps";
+import { clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES } from "./hpsg/lexical-classes";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
   getMealTimingGroup,
@@ -105,6 +106,11 @@ function applyLocalizedEventOffset(
   return grammar.formatEventOffset(phrase, schedule, event, mealGroup);
 }
 
+function temporalInstructionPosition(instruction: CanonicalAdditionalInstructionExpr): EventTiming | undefined {
+  const concept = getMedicationInstructionConcept(instruction.coding!.code!, instruction.coding!.system);
+  return concept && EVENT_TIMING_TOKENS[concept.code];
+}
+
 export function collectLocalizedWhenPhrases(
   schedule: CanonicalScheduleExpr | undefined,
   grammar: LocalizedTimingGrammar,
@@ -118,8 +124,7 @@ export function collectLocalizedWhenPhrases(
       schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined) {
     const covered = new Set<EventTiming>();
     for (const instruction of inlineQualifiers.keys()) {
-      const concept = getMedicationInstructionConcept(instruction.coding!.code!, instruction.coding!.system);
-      const position = concept && EVENT_TIMING_TOKENS[concept.code];
+      const position = temporalInstructionPosition(instruction);
       if (position) covered.add(position);
     }
     if (covered.size) eventSchedule = { ...schedule, when: schedule.when.filter(event => !covered.has(event)) };
@@ -199,11 +204,20 @@ function isBedtimeOnlyWhen(
  * position. Independent event phrases remain in the caller's existing list. */
 export function appendLocalizedClockAndQualifiers(
   events: string[], qualifiers: ReadonlyMap<CanonicalAdditionalInstructionExpr, string> | undefined,
-  timingText: string | undefined, clock: string | undefined, singleClock: boolean
+  timingText: string | undefined, clock: string | undefined, schedule: CanonicalScheduleExpr
 ): void {
-  if (clock && singleClock && !timingText && qualifiers?.size === 1) {
-    events.push(qualifiers.values().next().value! + " " + clock);
-    return;
+  // One supplied clock can be only one part of a multi-dose day. Join
+  // only an unshifted, matching daypart of the sole daily position.
+  if (clock && schedule.timeOfDay?.length === 1 && !timingText && !events.length && qualifiers?.size === 1 &&
+      schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
+      schedule.frequencyMax === undefined && inferExplicitDailyFrequency(schedule) === 1) {
+    const [instruction, phrase] = qualifiers.entries().next().value!;
+    const position = temporalInstructionPosition(instruction);
+    const range = position && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(position);
+    if (range && clockHourInRange(Number(schedule.timeOfDay[0].split(":")[0]), range)) {
+      events.push(phrase + " " + clock);
+      return;
+    }
   }
   if (qualifiers) events.push(...qualifiers.values());
   if (timingText) events.push(timingText);

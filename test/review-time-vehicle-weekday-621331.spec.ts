@@ -1776,6 +1776,12 @@ describe("FULL6254296665 hold, continuation and qualified timing ownership", () 
           time: dose.time, amount: dose.administration.amounts?.[0].quantity?.value, choice: dose.administration.choice
         }))).toStrictEqual(expected.map(time => ({ time, amount: 2, choice })));
         for (const dizzy of [false, true]) {
+          const continued = { ...later,
+            evaluateCondition: (condition: Parameters<typeof q589Evaluate>[0]) => q589Evaluate(condition, { dizzy }) };
+          expect(nextDueDoses(input, continued)).toStrictEqual(expected);
+          expect(nextDueDosesDetailed(input, continued).map(dose => ({
+            time: dose.time, amount: dose.administration.amounts?.[0].quantity?.value, choice: dose.administration.choice
+          }))).toStrictEqual(expected.map(time => ({ time, amount: 2, choice })));
           const selected = { ...options, limit: 2,
             evaluateCondition: (condition: Parameters<typeof q589Evaluate>[0]) => q589Evaluate(condition, { dizzy }) };
           const phaseOne = !branch && dizzy

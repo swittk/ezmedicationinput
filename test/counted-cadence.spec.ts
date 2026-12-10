@@ -262,6 +262,7 @@ describe("cadence and guard after a dotted dose unit", () => {
       const normalized = formatSig(input, "long", { locale: row.locale, realizationMode: "normalized" });
       expect(normalized).toContain(row.cadenceText);
       expect(normalized).toContain(row.measurementText);
+      expect(normalized).toMatch(/\bSBP\s*>\s*100(?!\d|\.\d)/u);
       expect(nextDueDoses(input, { ...query, limit: row.hours.length, evaluateCondition: atPressure(100) })).toEqual([]);
       expect(nextDueDoses(input, { ...query, limit: row.hours.length, evaluateCondition: atPressure(110) }))
         .toEqual(row.hours.map(hour => `2026-12-01T${hour}:00:00+00:00`));

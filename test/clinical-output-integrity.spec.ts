@@ -160,7 +160,10 @@ describe("clinical output meaning and wording", () => {
           expect(amount?.rateRange?.high).toMatchObject({ value: 150, unit });
         }
         for (const locale of ["en", "th"]) {
-          expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(unit);
+          const ratePreview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(ratePreview).toContain(unit);
+          if (kind === "rateQuantity")
+            expect(ratePreview).toMatch(unit === "mL" ? /(?<![\d.,])100\s*mL\b/u : /(?<![\d.,])100\s*milliliters\b/u);
           if (kind === "rateRatio")
             expect.soft(formatSig(input, "long", { locale, realizationMode: "normalized" }))
               .toMatch(new RegExp("(?<![\\d.])100\\s+" + unit + "\\s*/\\s*1\\s*(?:h(?:ours?)?|ชั่วโมง)(?![A-Za-z])", "u"));

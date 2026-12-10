@@ -37,7 +37,7 @@ import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
 import { resolveCompletePrnWording, resolveLocatedPrnWording, resolveWholePrnSymptom } from "../prn";
-import { matchesDefaultSymptomText } from "../symptom-terminology";
+import { defaultSymptomDefinitionByCoding, matchesDefaultSymptomText } from "../symptom-terminology";
 import {
   matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
 } from "../timing-summary";
@@ -386,6 +386,8 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
   return equivalent(left, right, (a, b) => {
     switch (a.kind) {
       case "measurement": return b.kind === a.kind && a.name === b.name && a.operation === b.operation &&
+        // Only the selected text can retain a qualifier such as posture.
+        (state?.policy.unknownContent !== "exact" || a.text === b.text) &&
         // The named predicate owns its scale when both use the same authored unit
         // (including an omitted unit). No dose-unit or strength inference is needed.
         (a.unit === b.unit ? a.value === b.value :
@@ -637,18 +639,27 @@ function prnWording(
 }
 
 /** A stock focus and anatomical code do not discharge independently resolved qualifiers. */
-function stockPrnWording(meaning: ReturnType<typeof prnWording>): boolean {
+function stockPrnWording(
+  meaning: ReturnType<typeof prnWording>, purpose: "agreement" | "translation" = "agreement"
+): boolean {
   if (!meaning || meaning === true) return Boolean(meaning);
   const symptom = "symptom" in meaning ? meaning.symptom : meaning;
   const coding = symptom.coding, system = codingSystemWithSnomedDefault(coding);
-  if (!coding?.code || system === undefined ||
-      !matchesDefaultSymptomText(system, coding.code, symptom.text)) return false;
+  if (!coding?.code || system === undefined) return false;
+  // Agreement with a bare code requires its own default meaning. Once both
+  // reasons agree, a more specific registered label is also stock wording.
+  if (purpose === "translation") {
+    if (!matchesDefaultSymptomText(system, coding.code, symptom.text)) return false;
+  } else {
+    const focus = defaultSymptomDefinitionByCoding(system, coding.code);
+    if (!focus || focus.text !== symptom.text) return false;
+  }
   return !("symptom" in meaning) || !meaning.site?.nominalModifiers?.length &&
     !meaning.site?.restrictions?.length && !meaning.site?.features.qualifier;
 }
 
 export function prnUsesStockWording(row: CanonicalConcept): boolean {
-  return stockPrnWording(prnWording(row, resolveWholePrnSymptom(row.text)));
+  return stockPrnWording(prnWording(row, resolveWholePrnSymptom(row.text)), "translation");
 }
 
 function prnDifference(left: CanonicalAdministration, right: CanonicalAdministration, path: string,

@@ -15,7 +15,7 @@ import type {
   CanonicalSafety,
   RegimenPosition,
 } from "./course";
-import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, hasAmountRole, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
+import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 import { findAdditionalInstructionDefinitionByCoding } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
@@ -388,7 +388,7 @@ function boundaryEventText(
   }
   // A translation of the whole boundary is independent of any live
   // displacement. Only an event label may fill the event argument.
-  const whole = !context && boundary.anchor === "coded-event"
+  const whole = boundary.anchor === "coded-event"
     ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
     : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
@@ -416,7 +416,14 @@ function boundaryEventText(
   }
   if (position === undefined && boundary.displacementRange)
     position = relativeBoundaryRangeText(boundary.displacementRange, words, event);
-  if (whole) return position ? whole + " (" + position + ")" : whole;
+  if (whole) {
+    if (position) return whole + " (" + position + ")";
+    // With no position to carry the event, retain a separately selected
+    // translation of that event beside the whole boundary wording.
+    const selected = localizedValue(boundary.contextCode?.i18n, locale) ??
+      getPrimitiveTranslation(selectedCoding?._display, locale) ?? localizedValue(selectedCoding?.i18n, locale);
+    return selected && context && context !== whole ? context + " (" + whole + ")" : whole;
+  }
   return position ?? event;
 }
 
@@ -1020,15 +1027,16 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
 }
 
 /** Independent role wording qualifies the selected coded amount itself. */
-function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding, selected?: string): string | undefined {
+export function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding, selected?: string): string | undefined {
   const text = selected === undefined ? role?.text?.trim() || coding.display?.trim() : selected.trim();
   return text && text.toLowerCase() !== coding.code ? text : undefined;
 }
 
 /** Amount roles qualify their own dose/rate; neither array position nor a
  * preferred role selects a prescription from multiple authored amounts. */
-function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage, locale?: string, roleAlreadyCovered = false): string {
-  const ordinary = kind === "dose" ? words.doseLabel : kind === "rate" ? words.rateLabel : words.rateRangeLabel;
+function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage,
+  locale?: string, roleAlreadyCovered = false, expression = false): string {
+  const ordinary = expression ? "" : kind === "dose" ? words.doseLabel : kind === "rate" ? words.rateLabel : words.rateRangeLabel;
   const role = amount.role;
   if (!role) return ordinary;
   let source = role.text?.trim() || undefined;
@@ -1215,7 +1223,7 @@ function formatCanonicalBaseNative(
   // role wording still qualifies that same administration.
   const primaryRole = primaryAmount?.role;
   const orderedRole = primaryRole?.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
-  // A rendered rate already carries a companion-only qualifier in its label.
+  // A rendered rate or expression already carries its companion-only label.
   // Ordered Codings still need the independent wording in primary directions.
   const selectedRoleText = primaryRateLabelled && !orderedRole
     ? undefined : suppliedAmountRoleWording(primaryRole, env.locale);
@@ -1915,13 +1923,13 @@ export function formatCanonicalCourse(
             }
             const rateRange = amount.rateRange && rateRangePreview(amount.rateRange, environment.locale);
             if (rateRange) expressions.push(amountLabel(amount, "rateRange", words, environment.locale, roleAlreadyCovered) + rateRange);
-            if (roleAlreadyCovered && expressions.length > beforeRate) primaryRateLabelled = true;
             if (amount.expression)
-              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "dose", words, environment.locale, roleAlreadyCovered) : "") +
+              expressions.push(amountLabel(amount, "dose", words, environment.locale, roleAlreadyCovered, true) +
                 unevaluatedExpressionText(amount.expression, "dose", words, environment.locale));
             if (amount.rateExpression)
-              expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) : "") +
+              expressions.push(amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered, true) +
                 unevaluatedExpressionText(amount.rateExpression, "rate", words, environment.locale));
+            if (roleAlreadyCovered && expressions.length > beforeRate) primaryRateLabelled = true;
           }
           if (component.carrierVolume) {
             const carrier = component.carrierVolume, unit = measureUnitTranslation(carrier, environment.locale) ?? carrier.unit ?? carrier.code;

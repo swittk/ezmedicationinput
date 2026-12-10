@@ -482,15 +482,15 @@ function customDefinitionMatchesSurface(
   return false;
 }
 
-/** Resolve configured candidates in one map traversal. Sequence-only aliases
- * retain priority over ordinary forms, including the stock sequence fallback. */
+/** Select a configured candidate in one map traversal. A sequence alias
+ * has priority within a candidate, including the stock sequence fallback. */
 export function resolveMedicationInstructionActionCandidates(
   surfaces: readonly string[],
   map: NonNullable<ParseOptions["instructionActionMap"]>,
   includeSequence = false
 ): { surface: string; definition: MedicationInstructionActionDefinition } | undefined {
   const targets = surfaces.map(normalizeActionSurface);
-  let ordinary: { surface: string; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
+  let ordinary: { index: number; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
   let sequence: { index: number; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
   for (const configuredSurface of Object.keys(map)) {
     const input = map[configuredSurface];
@@ -504,25 +504,27 @@ export function resolveMedicationInstructionActionCandidates(
           return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
         sequence = { index, configuredSurface, input };
       }
-      if (!ordinary && customDefinitionMatchesSurface(configuredSurface, input, target)) {
+      if ((!ordinary || index < ordinary.index) && customDefinitionMatchesSurface(configuredSurface, input, target)) {
         if (!includeSequence)
           return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
-        ordinary = { surface: surfaces[index], configuredSurface, input };
+        ordinary = { index, configuredSurface, input };
       }
     }
   }
-  if (sequence) return {
+  const last = ordinary?.index ?? surfaces.length - 1;
+  if (sequence && sequence.index <= last) return {
     surface: surfaces[sequence.index],
     definition: normalizeCustomDefinition(sequence.configuredSurface, sequence.input)
   };
   if (includeSequence) {
-    for (const surface of surfaces) {
+    for (let index = 0; index <= last; index++) {
+      const surface = surfaces[index];
       const definition = resolveMedicationInstructionSequenceAction(surface);
       if (definition) return { surface, definition };
     }
   }
   return ordinary && {
-    surface: ordinary.surface,
+    surface: surfaces[ordinary.index],
     definition: normalizeCustomDefinition(ordinary.configuredSurface, ordinary.input)
   };
 }

@@ -147,7 +147,9 @@ describe("selected action modifiers and medication target ownership", () => {
         ]));
         for (const locale of ["en", "th"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-          expect(text).toContain("5");
+          expect(text).toMatch(locale === "en"
+            ? /\bswish\s+5\s*mL\b/iu
+            : /กลั้วปาก\s*(?:ครั้งละ\s*)?5\s*(?:มิลลิลิตร|มล\.?)/u);
           expect(text).toContain("30");
           expect(text).toMatch(locale === "en"
             ? /(?:after taking 1 tablet at (?:08:00|8:00 am|8 am)|taking 1 tablet at (?:08:00|8:00 am|8 am);\s*then swish 5 mL for 30 seconds)/iu

@@ -147,8 +147,12 @@ export function findSymptomDefinitionByCoding(
 export function matchesDefaultSymptomText(
   system: string, code: string, text: string | undefined
 ): boolean {
-  const definition = defaultSymptomDefinitionByCoding(system, code);
-  return definition !== undefined && definition.text === text;
+  // A broad coding can identify multiple distinct registered symptom texts.
+  for (const { definition } of DEFAULT_SYMPTOM_SOURCE) {
+    if (definition.coding?.system === system && definition.coding.code === code && definition.text === text)
+      return true;
+  }
+  return false;
 }
 
 /** Internal normalized stock wording check; retain the existing display fallback. */

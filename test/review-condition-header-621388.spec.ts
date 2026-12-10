@@ -659,6 +659,7 @@ describe("FULL6252731992 Thai selected pain polarity", () => {
         expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" } });
         expect(th).toMatch(/เว้นแต่[^.;]*(?:ปวด|pain)/u);
         expect(th).toMatch(/เว้นแต่\s*(?:ปวด|pain)(?=[.;]|$)/u);
+        expect(th).not.toMatch(/(?:ใช้)?เมื่อ\s*(?:ปวด|pain)/iu);
       }
       expect(input).toStrictEqual(before);
       expect(course).toStrictEqual(beforeCourse);

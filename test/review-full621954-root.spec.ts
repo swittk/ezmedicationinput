@@ -2717,7 +2717,7 @@ describe("FULL621954 complete clinical preview oracles", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         const connector = source.includes("8 am and 8 pm") ? "and" : source.includes("8 am or 8 pm") ? "or" : "single";
         expectTabletClocks(text, locale, connector);
-        if (connector === "or") expectDailySwish(text, locale);
+        expectDailySwish(text, locale);
         expect(text).toMatch(locale === "en"
           ? /\bthen spit out(?: immediately)?\.?$/iu
           : /(?:จากนั้น|แล้ว)บ้วนทิ้ง(?:ทันที)?\.?$/u);

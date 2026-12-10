@@ -474,8 +474,11 @@ function withholdsMedicationAdministration(
         !argument.conceptId && !argument.coding && !argument.relation && words.length === 1 &&
         medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input))
           .medicationTargetReferences?.has(words[0]) &&
+        // A hold endpoint cannot identify an administration to suppress.
+        // Every selected temporal sibling can reach the target binder below.
         frame.args.every(member => member === argument ||
-          member.role === AdviceArgumentRole.Time || member.role === AdviceArgumentRole.Duration ||
+          member.role === AdviceArgumentRole.Time && (member.relation ?? frame.relation) !== AdviceRelation.Until ||
+          member.role === AdviceArgumentRole.Duration ||
           member.role === AdviceArgumentRole.Site && Boolean(member.coding?.code)) &&
         frame.args.some(member => {
           if (argumentEventTiming(member)) return true;

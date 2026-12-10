@@ -2467,7 +2467,7 @@ function formatLongThai(
       clockPart = `เวลา ${timeStrings.join(", ")}`;
     }
   }
-  appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule.timeOfDay?.length === 1);
+  appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule);
   const timing = combineFrequencyAndEventsThai(schedule, frequencyPart, eventParts, options);
   const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeekThai(schedule);
   const monthDayPart = describeDayOfMonthThai(schedule);

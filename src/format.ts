@@ -901,7 +901,9 @@ export function formatNativeCanonicalClause(
   const rendered = style === "short"
     ? native.short(clause, words, resolvedMethod,
       options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale, administrationTimingNote)
-    : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote);
+    : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections,
+      // An action adapter can be registered without a matching clause pack.
+      localization?.locale ?? options?.locale, administrationTimingNote);
   const schedule = clause.schedule;
   const authoredTiming = !schedule?.timingTextIsLiteral &&
     authoredCountTimingText(schedule?.timingText ?? schedule?.timingCode, schedule);

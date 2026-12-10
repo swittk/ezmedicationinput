@@ -563,6 +563,12 @@ export function instructionDirectivePrefixCoversSource(
   });
 }
 
+/** A complete distributive weekday qualifies an anchor without supplying an offset. */
+function suppliedWeekdayQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
+  return start + 2 === limit && EVERY_INTERVAL_TOKENS_DATA.has(lead) &&
+    WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[start + 1]));
+}
+
 /** A registered event can retain its authored qualifiers. A point-time lead
  * belongs to a complete equivalent clock, not to the selected relative offset.
  * Other supplied Time wording remains authoritative. */
@@ -593,7 +599,9 @@ function suppliedTimeAnchor(
     // The selected event qualifier uses the same parentheses as a clock qualifier.
     // Keep its entire wording; inspect only the registered relation inside them.
     if (tokens[qualifierStart]?.lower === "(" && tokens[limit]?.lower === ")") qualifierStart++;
-    const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
+    const qualifierLead = normalizeTokenLower(tokens[qualifierStart]);
+    if (quantity && suppliedWeekdayQualifier(tokens, qualifierStart, limit, qualifierLead)) return anchorLabel;
+    const qualifier = resolveActionRelationSurface(qualifierLead);
     return qualifierStart + 1 < limit &&
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
       ? anchorLabel : undefined;
@@ -624,10 +632,8 @@ function suppliedTimeAnchor(
     if (!quantity || qualifierStart + 1 >= clockContext.limit) return undefined;
     const qualifierLead = normalizeTokenLower(clockTokens[qualifierStart]);
     const qualifier = resolveActionRelationSurface(qualifierLead);
-    // A distributive weekday qualifies the clock without supplying its displacement.
-    const weekday = qualifierStart + 2 === clockContext.limit && EVERY_INTERVAL_TOKENS_DATA.has(qualifierLead) &&
-      WEEKDAY_ARGUMENTS.has(normalizeTokenLower(clockTokens[qualifierStart + 1]));
-    if (!weekday && !relationHasSemanticClass(qualifier, "locative") &&
+    if (!suppliedWeekdayQualifier(clockTokens, qualifierStart, clockContext.limit, qualifierLead) &&
+        !relationHasSemanticClass(qualifier, "locative") &&
         !relationHasSemanticClass(qualifier, "accompaniment")) return undefined;
     // A registered displacement operator can follow the complete qualified
     // clock. An ordinary relation inside the qualifier can instead govern
@@ -1337,7 +1343,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const amount = c.amount ? (c.theme ? " (" + c.amount + ")" : " " + c.amount) : "";
       const site = c.theme && c.site ? " to " + c.site : "";
       return c.label + (object ? " " + object : "") + amount + site +
-        (time ? " " + time : "");
+        (c.duration ? " " + realizeDurationArgument(c, "for ") : "") + (time ? " " + time : "");
     }
     case "separable-object-relation": {
       const object = c.theme ?? c.site;
@@ -1525,7 +1531,8 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const time = realizeTimeArgument(c);
       const amount = c.amount ? " " + c.amount : "";
       const site = c.theme && c.site ? "บริเวณ" + c.site : "";
-      return c.label + (object ?? "") + amount + site + (time ?? "");
+      return c.label + (object ?? "") + amount + site +
+        (c.duration ? " " + realizeDurationArgument(c, "") : "") + (time ?? "");
     }
     case "separable-object-relation": {
       const object = c.theme ?? c.site;

@@ -837,6 +837,8 @@ describe("FULL6274849664 Release selected role safety boundary and locale", () =
         expect(texts.short).toContain("08:00");
       }
       for (const text of fixture.kind === "temporal-label" ? [texts.long] : [texts.short, texts.long]) {
+        if (fixture.id === "B08-whole-translation")
+          expect(text).not.toContain("หากลืมยาให้กลับมาใช้ตามเวลาปกติในวันถัดไป");
         for (const part of fixture.expected.contains) expect(text).toContain(part);
         for (const part of fixture.expected.absent ?? []) expect(text).not.toContain(part);
         for (const part of fixture.expected.once ?? []) expect(text.split(part).length - 1).toBe(1);
@@ -874,6 +876,10 @@ describe("FULL6274849664 Release selected role safety boundary and locale", () =
         expect(projected.fhirNext.step![0].component[0].additionalInstruction)
           .toStrictEqual(fixture.r6!.step![0].component[0].additionalInstruction);
       } else if (fixture.kind === "condition-locale") {
+        if (fixture.id === "B09-independent-advice") {
+          expect(texts.long).toContain("clinic-selected light-headedness");
+          expect(texts.long).toMatch(/use the blue bottle/iu);
+        }
         expect(Release627484.getDosageCondition(projected.fhir[0])).toMatchObject(fixture.condition!);
         expect(Release627484.nextDueDoses(input, {
           ...release627484Query, evaluateCondition: () => false

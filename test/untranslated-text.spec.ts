@@ -1199,6 +1199,7 @@ describe("FULL621116 selected wording and authored translation obligations", () 
           for (const style of ["short", "long"] as const) {
             const th = formatSig(input, style, { locale: "th-TH", realizationMode: "normalized" });
             expect(th).toContain(kind === "base" ? "ปวดบริเวณสายระบาย" : "ปวดบริเวณสายระบายเฉพาะที่");
+            if (kind === "base") expect(th).not.toContain("ปวดบริเวณสายระบายเฉพาะที่");
             expect(th).not.toContain("Pain at the drain site");
           }
           expect(hasUntranslatedText(input, "th-TH")).toBe(false);
