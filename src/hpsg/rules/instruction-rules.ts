@@ -425,6 +425,23 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   };
 }
 
+/** A completed finite pause preserves earlier clinical facts on its recipient.
+ * The lexical whole and the selected head/complement mother publish one fact. */
+function withTreatmentPause(
+  synsem: HpsgSynsem, pause: NonNullable<ReturnType<typeof finiteTreatmentPauseAt>>["pause"]
+): HpsgSynsem | undefined {
+  const prior = synsem.cont.clinicalAdjunct, existing = prior?.treatmentPause;
+  if (existing) return existing.durationDays === pause.durationDays &&
+    existing.range.start === pause.range.start && existing.range.end === pause.range.end ? synsem : undefined;
+  return { ...synsem, cont: { ...synsem.cont, clinicalAdjunct: {
+    ...prior, treatmentPause: pause,
+    localRanges: [...prior?.localRanges ?? [], pause.range],
+    evidence: [...prior?.evidence ?? [], {
+      rule: "hpsg.cx.treatmentPause", kind: "treatment-pause", ranges: [pause.range]
+    }]
+  } } };
+}
+
 /** A Duration following a governed nominal is a daughter in its own right.
  * Its lexical supplier may also be a verb inside that nominal. Only an actual
  * selected head can assert a predicate when the phrase closes. */
@@ -468,6 +485,25 @@ export const PROCEDURE_DURATION_RULE: HpsgPhraseRule<HpsgClauseContext> = {
         cont: { ...target.cont, eventSelections: [selected],
           ...(target.cont.eventSyntax?.kind === "phrase" && target.cont.eventSyntax.selection === event ?
             { eventSyntax: { ...target.cont.eventSyntax, selection: selected } } : {}) } };
+    }
+    if (intrinsic && actions) {
+      // The Duration belongs to this actual selected head, not to another
+      // administration that happens to follow the same lexical argument.
+      for (const owner of actions) {
+        if (owner.args.indexOf(duration) < 0) continue;
+        const directive = target.valence.instructionDirectives?.find(value => value.frame === owner);
+        const head = directive?.head;
+        if (!head) continue;
+        const token = left.tokens.find(value => value.sourceStart === head.start);
+        if (!token || !left.tokens.some(value => value.sourceEnd === head.end)) continue;
+        const pause = finiteTreatmentPauseAt(context, owner, token.index);
+        if (!pause || pause.duration.span.start !== right.span.start ||
+            pause.duration.span.end !== right.span.end) continue;
+        const completed = withTreatmentPause(synsem, pause.pause);
+        if (!completed) return undefined;
+        synsem = completed;
+        break;
+      }
     }
     const fs = combineSignFeatureStructures(left.fs, right.fs, "head-complement-phrase", "left", synsem);
     if (!fs) return undefined;
@@ -544,7 +580,13 @@ function matchProceduralActionAt(
         token.sourceEnd <= durationRange.end);
       if (members.length && members[members.length - 1].sourceEnd === durationRange.end &&
           members.every(token => !context.state.consumed.has(token.index))) {
-        const nominal = candidates.governedElapsedNominals?.get(durationOwner!.frame);
+        const owner = durationOwner!.frame;
+        const selectedDuration = owner.args.find(argument => argument.role === AdviceArgumentRole.Duration &&
+          argument.quantity && argument.span?.start === durationRange.start &&
+          argument.span.end === durationRange.end);
+        // A complete quantified Duration is a nominal daughter. It cannot
+        // assert its supplier's Action without that actual selected head.
+        const nominal = candidates.governedElapsedNominals?.get(owner) ?? selectedDuration;
         if (nominal?.span?.start === durationRange.start && nominal.span.end === durationRange.end) {
           signs.push(lexicalSign({ type: "procedure-duration-sign", rule: "hpsg.lex.action.elapsedNominal",
             lexicalCategory: "instruction", tokens: members,
@@ -979,10 +1021,8 @@ function matchProceduralActionAt(
             text: context.state.input.slice(headTokens[0].sourceStart, headTokens[headTokens.length - 1].sourceEnd)
           } }, cont: { clauseKind: "administration" } }
         });
-        const synsem = { ...sign.synsem, cont: { ...sign.synsem.cont, clinicalAdjunct: {
-          treatmentPause: pause.pause, localRanges: [pause.pause.range],
-          evidence: [{ rule: "hpsg.cx.treatmentPause", kind: "treatment-pause" as const, ranges: [pause.pause.range] }]
-        } } };
+        const synsem = withTreatmentPause(sign.synsem, pause.pause);
+        if (!synsem) continue;
         const left = pause.headSide === "left" ? head : pause.duration;
         const right = pause.headSide === "left" ? pause.duration : head;
         const fs = combineSignFeatureStructures(left.fs, right.fs, "head-complement-phrase", pause.headSide, synsem);
