@@ -232,6 +232,41 @@ function fingerprint(result: Result): unknown {
 }
 
 describe("50-case human realization semantic round trip", () => {
+  it("keeps the full avoidance warning on a bound WITH row in both languages", () => {
+    const source = "Apply to affected skin once daily; avoid contact with eyes.";
+    const first = parseSig(source);
+    const wording = formatSig(first.fhir, "long", { locale: "en", realizationMode: "roundtrip" });
+    const second = parseSig(wording, { locale: "en" });
+    for (const parsed of [first, second]) {
+      for (const rows of [parsed.fhir.additionalInstruction,
+        parsed.fhirNext.step?.[0].component[0].additionalInstruction]) {
+        expect(rows?.map(row => row.text?.toLowerCase())).toEqual(["avoid contact with eyes"]);
+      }
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify([parsed.fhir])),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input);
+        const course = importCanonicalCourse(input);
+        const warnings = course.stages.flatMap(stage => stage.administrations)
+          .flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+          .filter(action => action.force === AdviceForce.Warning);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatchObject({
+          predicate: { lemma: "avoid" },
+          args: [
+            { role: AdviceArgumentRole.Object, text: "contact" },
+            { role: AdviceArgumentRole.Object, relation: "with", text: "eyes" }
+          ]
+        });
+        for (const locale of ["en", "th"]) {
+          const label = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+          expect(label.split("avoid contact with eyes")).toHaveLength(2);
+          expect(label).not.toContain("take with eyes");
+        }
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
+  });
+
   it("retains the selected site and ten-second pressure in the patch procedure", () => {
     const source = "Remove backing, press patch onto skin for 10 seconds, then wash hands.";
     const parsed = parsePublicSig(source);
