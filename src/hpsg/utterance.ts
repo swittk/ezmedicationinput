@@ -394,6 +394,12 @@ function closeAdditionSequenceAmounts(value: HpsgUtterance, context: HpsgClauseC
 /** A temporal alternative inherits its head from an actual Time-bearing daughter. */
 function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
   const synsem = member.synsem;
+  // Only the selected administration can supply an omitted dosing head.
+  // A preparation's local Amount and Time belong to the procedure until
+  // a consuming Action actually takes that Amount as its dose.
+  const { dose, schedule } = synsem.head, binding = dose?.actionBinding;
+  if (dose?.attachmentClass === "procedure" || schedule?.attachmentClass === "procedure" ||
+      binding?.preparation && !binding.administration) return false;
   return hasAnchors(synsem.head.schedule) || hasRecurringSchedule(synsem.head.schedule, false) ||
     Boolean(synsem.cont.eventSelections?.some(event =>
     event.timing || event.daughters.some(daughter =>
@@ -794,6 +800,7 @@ interface SelectedTemporalChoiceBranch {
   arguments: AdviceArgument[];
   ranges: TextRange[];
   remainder: AdviceFrame;
+  amount: HpsgSynsem["head"]["dose"];
 }
 function choiceInGroup(choice: HpsgUtteranceMember["choice"], group: string) {
   while (choice && choice.groupId !== group) choice = choice.nested;
@@ -825,8 +832,15 @@ function temporalChoiceBranch(item: HpsgUtteranceMember): SelectedTemporalChoice
   const args = frame.args.filter(argument => !arguments_.some(actual => equalStructuredValues(actual, argument)));
   // Compare every non-temporal value, including provider annotations and force.
   // Only each branch's selected timing and source envelope may differ.
-  const remainder = { ...frame, args, span: { start: 0, end: 0 }, sourceText: "" };
-  return { member: item, frame, arguments: arguments_, ranges, remainder };
+  const relation = frame.relation && arguments_.some(argument => argument.relation === frame.relation) &&
+    !args.some(argument => argument.relation === frame.relation) ? undefined : frame.relation;
+  const remainder = { ...frame, args, relation, span: { start: 0, end: 0 }, sourceText: "" };
+  // The Amount references this very Action. Compare the same non-temporal
+  // content along both paths while retaining independent owners unchanged.
+  const amount = { ...s.head.dose!, actionBinding: { ...binding,
+    frame: binding.frame === frame ? remainder : binding.frame,
+    administration: binding.administration === frame ? remainder : binding.administration } };
+  return { member: item, frame, arguments: arguments_, ranges, remainder, amount };
 }
 /** A shared head selecting an actual temporal disjunction retains one complete
  * argument as well as its executable branch daughters. Later mothers derive it
@@ -864,7 +878,7 @@ function temporalChoiceSynsem(
     const origin = selectedActionOrigin(first.frame), firstSynsem = first.member.synsem;
     if (selected.some(branch => branch.member.phase !== first.member.phase ||
         selectedActionOrigin(branch.frame) !== origin ||
-        !equalStructuredValues(branch.member.synsem.head.dose, firstSynsem.head.dose) ||
+        !equalStructuredValues(branch.amount, first.amount) ||
         !equalStructuredValues(branch.remainder, first.remainder) ||
         !equalStructuredValues(branch.member.synsem.head.method, firstSynsem.head.method) ||
         !equalStructuredValues(branch.member.synsem.head.route, firstSynsem.head.route) ||
@@ -900,6 +914,7 @@ function temporalChoiceSynsem(
       span, ...(completePhrase ? { authoredPhrase: true } : relation ? { relation } : {}) };
     const parentSpan = { start: first.frame.span.start, end: Math.max(span.end, ...selected.map(branch => branch.frame.span.end)) };
     const parent = preserveSelectedActionOrigin(first.frame, { ...first.frame,
+      relation: completePhrase ? first.remainder.relation : first.frame.relation,
       args: [...first.remainder.args, argument].sort((a, b) => (a.span?.start ?? parentSpan.start) - (b.span?.start ?? parentSpan.start)),
       span: parentSpan, sourceText: context.deps.sourceText?.(parentSpan.start, parentSpan.end) ??
         context.state.input.slice(parentSpan.start, parentSpan.end) });
@@ -907,7 +922,7 @@ function temporalChoiceSynsem(
     if (members.length === value.members.length) completeHead = firstSynsem;
   }
   if (!actions.length) return undefined;
-  return { head: completeHead ? {
+  const result: HpsgSynsem = { head: completeHead ? {
     method: completeHead.head.method, dose: completeHead.head.dose, route: completeHead.head.route
   } : {}, valence: { instructionActions: actions,
     ...(completeHead?.valence.site ? { site: completeHead.valence.site } : {}),
@@ -920,6 +935,7 @@ function temporalChoiceSynsem(
       ...(completeHead?.cont.guard ? { guard: completeHead.cont.guard } : {}),
       ...(completeHead?.cont.clinicalAdjunct ? { clinicalAdjunct: completeHead.cont.clinicalAdjunct } : {})
     } };
+  return completeHead ? publishSelectedActionOccurrences(result) : result;
 }
 /** A connected day-domain Amount inherits the selected administration head,
  * while this occurrence's actual Amount and Clock supply its own arguments.

@@ -946,7 +946,7 @@ function mergePatientInstruction(
   return { text: `${left.text}; ${right.text}` };
 }
 
-/** Actual Clock daughters, or Event and Clock daughters, close their conjunction.
+/** Actual Clock and Event daughters close their selected temporal coordination.
  * Source order and selected ownership keep an outer connective unresolved. */
 function closesSelectedTemporalCoordination(
   left: HpsgSynsem, right: HpsgSynsem,
@@ -957,8 +957,10 @@ function closesSelectedTemporalCoordination(
   actions: HpsgSynsem["valence"]["instructionActions"]
 ): boolean {
   const range = marker.sourceRange, a = left.valence.temporal, b = right.valence.temporal;
-  if (!range || marker.coordination !== "conjunction" ||
+  const alternative = marker.coordination === "disjunction";
+  if (!range || !alternative && marker.coordination !== "conjunction" ||
       left.cont.coordinationMarker && right.cont.coordinationMarker) return false;
+  if (alternative && (!a?.clocks?.length || !b?.clocks?.length || events?.length)) return false;
   // A bare PreviousTime and its coordinated local Event are two Time
   // complements of the same open head. Keep the reference unresolved:
   // the local Event already occupies this administration's anchor slot.
@@ -1035,6 +1037,16 @@ function closesSelectedTemporalCoordination(
     if (index === 0) { owner = nextOwner; scope = nextScope; }
     else if (nextOwner !== owner || nextScope !== scope) return false;
   }
+  // A procedure can select one Time argument containing the connective
+  // and both Clock daughters. An executable choice still needs its own
+  // administration in each branch.
+  if (alternative) return scope === "procedure" && !!owner?.args.some(argument => {
+    const span = argument.span;
+    return argument.role === AdviceArgumentRole.Time && !!span &&
+      span.start < range.start && range.end < span.end && !!clocks?.every(clock =>
+        clock.arguments?.length && clock.arguments.every(part => part.span &&
+          span.start <= part.span.start && part.span.end <= span.end));
+  });
   return true;
 }
 

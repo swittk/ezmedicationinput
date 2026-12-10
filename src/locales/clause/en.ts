@@ -938,7 +938,10 @@ function formatSite(
   // A stock label must not replace an already authored English synonym.
   const stockTranslation = authoredTranslation && clause.site?.coding &&
     baseLanguageTag(locale) === "en" && inferMedicationLocale(normalizedText) === "en" &&
-    authoredTranslation === getBodySiteText(clause.site.coding) &&
+    // Several nominal forms may share a code. The unchanged localized
+    // noun on the selected form still takes its ordinary English article.
+    (authoredTranslation === getBodySiteText(clause.site.coding) ||
+      (authoredTranslation === text && authoredTranslation === resolvedSite?.definition?.i18n?.en)) &&
     bodySiteWordingIncludesTarget(normalizedText, clause.site.coding, resolvedSite?.coding);
   let selectedTranslation = stockTranslation ? undefined : authoredTranslation;
   if (selectedTranslation && selectedTranslation !== text && resolvedSite?.nominalModifiers?.length) {
