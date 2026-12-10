@@ -825,9 +825,10 @@
       "aliases": [
         "use",
         "using",
-        "ใช้"
+        "ใช้",
+        "ใช้ยา"
       ],
-      "verbalAliases": ["use", "ใช้"]
+      "verbalAliases": ["use", "ใช้", "ใช้ยา"]
     },
     {
       "code": "morning",

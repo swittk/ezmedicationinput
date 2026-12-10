@@ -1930,6 +1930,34 @@ export function opaqueInstructionDaughters(
   };
 }
 
+/** A Site can already belong to the head, or arrive as the first
+ * constituent of [Site Event]. Both associations require the same Site. */
+function adjacentSiteHead(
+  actions: AdviceFrame[], head: HpsgSynsem, adjunct: HpsgSynsem,
+  headSign: HpsgSign, adjunctSign: HpsgSign, event: HpsgEventSelection, side: "left" | "right",
+  delimited: boolean
+): AdviceFrame | undefined {
+  const site = head.valence.site;
+  if (site?.actionOwner && !site.administrationOwner && site.range) {
+    const touches = side === "left"
+      ? headSign.tokens[headSign.tokens.length - 1]?.sourceEnd === site.range.end &&
+        adjunctSign.tokens[0]?.sourceStart === event.source.start
+      : (delimited || adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceEnd === event.source.end) &&
+        headSign.tokens[0]?.sourceStart === site.actionOwner.span.start;
+    return touches ? selectedActionOccurrences(actions).current(site.actionOwner) : undefined;
+  }
+  const range = adjunct.valence.site?.range;
+  if (side !== "left" || site || !range || actions.length !== 1 ||
+      adjunct.valence.site?.actionOwner || adjunct.valence.site?.administrationOwner ||
+      adjunctSign.tokens[0]?.sourceStart !== range.start) return undefined;
+  const index = event.daughters[0].start - adjunctSign.span.start;
+  if (adjunctSign.tokens[index - 1]?.sourceEnd !== range.end ||
+      adjunctSign.tokens[index]?.sourceStart !== event.source.start) return undefined;
+  const owner = actions[0];
+  return owner.args.some(arg => arg.role === AdviceArgumentRole.Site &&
+    arg.span?.start === range.start && arg.span.end === range.end) ? owner : undefined;
+}
+
 /** The actual headed constituent selects an adjacent closed event adjunct.
  * An opaque head must discharge its own obligation first. Ambiguous action
  * heads retain their separate event rather than choosing a source neighbour. */
@@ -1945,8 +1973,47 @@ export function eventHeadDaughters(
   const adjunctSign = headSide === "left" ? right : left;
   const events = adjunct.cont.eventSelections;
   const actions = head.valence.instructionActions;
-  if (actions?.length !== 1) return undefined;
-  const owner = actions[0], origin = selectedActionOrigin(owner), binding = head.head.dose?.actionBinding;
+  const headSign = headSide === "left" ? left : right;
+  const event = events?.length === 1 ? events[0] : undefined;
+  // The same implicit delimiter can mark a fronted Event or coordinate
+  // heads. Discharge both views only inside the complete Event + recipient.
+  const comma = headSide === "right" && adjunct.cont.coordinationMarker?.implicit
+    ? adjunct.cont.coordinationMarker.sourceRange : undefined;
+  const links = adjunct.cont.instructionRelationMarkers;
+  const delimited = comma && event && !event.owner && event.timing?.schedule.activityTiming?.length &&
+    !adjunct.head.dose && !adjunct.head.method && !adjunct.valence.instructionActions?.length &&
+    !adjunct.cont.condition && !adjunct.cont.scopeClosed &&
+    links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
+    links[0].sourceRange.start === comma.start && links[0].sourceRange.end === comma.end &&
+    adjunctSign.tokens[0]?.sourceStart === event.source.start &&
+    adjunctSign.tokens[adjunctSign.tokens.length - 2]?.sourceEnd === event.source.end &&
+    adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceStart === comma.start &&
+    adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceEnd === comma.end;
+  if (!actions?.length) {
+    const dose = head.head.dose;
+    if (!delimited || !dose || dose.attachmentClass === "procedure" || dose.defaulted ||
+        dose.value === undefined || !dose.unit || head.valence.temporal?.doseRanges?.[0]?.start !==
+          headSign.tokens[0]?.sourceStart) return undefined;
+    return { left: { ...adjunct, cont: { ...adjunct.cont,
+      coordinationMarker: undefined, instructionRelationMarkers: undefined } }, right: head };
+  }
+  const local = event && !event.owner && !event.inheritedAdministration &&
+      !adjunct.head.dose && !adjunct.head.method
+    ? adjacentSiteHead(actions, head, adjunct, headSign, adjunctSign, event, headSide, !!delimited) : undefined;
+  // A whole governed Activity joins the adjacent cleansing head through
+  // its actual Site. An earlier dose can own neither that Site nor its event.
+  const args = event?.timing?.arguments ?? event?.arguments;
+  const localActivity = local && local.predicate.semanticClass === "cleanse" &&
+    args?.length && args.every(arg => arg.role === AdviceArgumentRole.Activity &&
+      (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) &&
+    event!.daughters.every(d => !d.quantity && !d.nominal.action && !d.nominal.administrationRange) &&
+    !local.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) &&
+    !head.valence.temporal?.recurrenceRanges?.some(range => local.span.start <= range.start) &&
+    (!head.head.dose || head.head.dose.actionBinding &&
+      selectedActionOrigin(head.head.dose.actionBinding.administration ?? head.head.dose.actionBinding.frame) !==
+        selectedActionOrigin(local)) ? local : undefined;
+  if (actions.length !== 1 && !localActivity) return undefined;
+  const owner = localActivity ?? actions[0], origin = selectedActionOrigin(owner), binding = head.head.dose?.actionBinding;
   const adjunctBinding = adjunct.head.dose?.actionBinding;
   if (!events?.some(event => !event.owner) ||
       adjunct.head.method && !selectedActionOwnsMethod(owner, adjunct.head.method) ||
@@ -1957,7 +2024,7 @@ export function eventHeadDaughters(
     return undefined;
   // A following head can select its own preposed complement. It cannot
   // acquire an earlier standing schedule outside that authored head's valence.
-  if (headSide === "right" && events.some(event => !event.owner &&
+  if (!localActivity && headSide === "right" && events.some(event => !event.owner &&
       (event.source.start < origin.span.start || origin.span.end < event.source.end))) return undefined;
   if (!head.valence.instructionDirectives?.some(directive => selectedActionOrigin(directive.frame) === selectedActionOrigin(owner)) &&
       !(head.head.method && selectedActionOwnsMethod(owner, head.head.method)) &&
@@ -2006,9 +2073,14 @@ export function eventHeadDaughters(
     ? selected.find(event => event.source === syntax.selection.source) : undefined;
   const bound = { ...adjunct, valence, cont: { ...adjunct.cont,
     eventSelections: selected.length ? selected : undefined,
+    ...(localActivity && delimited ? { coordinationMarker: undefined, instructionRelationMarkers: undefined } : {}),
     ...(syntax?.kind === "phrase" ? { eventSyntax: selectedSyntax
       ? { ...syntax, selection: selectedSyntax } : undefined } : {}) } };
-  return headSide === "left" ? { left: leftSynsem, right: bound } : { left: bound, right: rightSynsem };
+  const method = head.head.method;
+  const selectedHead = localActivity && method?.procedureHead && !method.doseReference &&
+      selectedActionOwnsMethod(owner, method) && method.headClass !== "procedure"
+    ? { ...head, head: { ...head.head, method: { ...method, headClass: "procedure" as const } } } : head;
+  return headSide === "left" ? { left: selectedHead, right: bound } : { left: bound, right: selectedHead };
 }
 
 /** The selected preparation and its governed Material can own a following
