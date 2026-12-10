@@ -2859,6 +2859,9 @@
     "and",
     "or"
   ],
+  "negativeCoordinationMarkers": [
+    "nor"
+  ],
   "actionDiscourseConnectors": [
     "but"
   ],

@@ -757,6 +757,8 @@ export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES
 export const ACTION_COORDINATION_CONNECTORS = setOf([
   ...source.actionCoordinationConnectors, ...Object.keys(source.actionCoordinationConnectorAliases)
 ]);
+/** Negative list linkers cannot open a choice of independent administrations. */
+export const NEGATIVE_COORDINATION_MARKERS = setOf(source.negativeCoordinationMarkers);
 /** Closed-class contrast that connects two instructions, not a new action. */
 export const ACTION_DISCOURSE_CONNECTORS = setOf(source.actionDiscourseConnectors);
 /** Compositional phrasal sequencers; single-token THEN remains the relation lexicon's authority. */

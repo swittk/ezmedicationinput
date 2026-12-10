@@ -20,7 +20,7 @@ import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../ev
 import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { adviceTemplateRepresentedActions, selectedWarningWording, selectAdditionalInstructionFromFrames, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
+import { hasAdviceArgumentFacts, adviceTemplateRepresentedActions, selectedWarningWording, selectAdditionalInstructionFromFrames, resolveRegisteredAdditionalInstruction, resolveAdviceStyleAt, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -52,6 +52,7 @@ import {
 import { mapIntervalUnit } from "../timing-lexicon";
 import {
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
+  NEGATIVE_COORDINATION_MARKERS,
   ACTION_DIRECTIVE_SUBJECTS,
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
@@ -1172,6 +1173,19 @@ function matchProceduralActionAt(
       let tokens = directiveFrames.length === 1 ? frameTokens(context, frame)
         : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
+      if (frame.polarity === AdvicePolarity.Negate && directiveFrames.length === 1 && directiveHead?.explicit &&
+          NEGATIVE_COORDINATION_MARKERS.has(normalizeTokenLower(tokens[tokens.length - 1]))) {
+        // Multiple lexical readings of this same head can intervene in the
+        // candidate list. Each actual adjacent operand supplies its own span.
+        const first = context.tokens[tokens[tokens.length - 1].index + 1];
+        const previous = signs.length;
+        if (first) for (const next of selectedFrames) {
+          if (next.span.start !== first.sourceStart) continue;
+          const tail = negativeCoordinateTail(context, frame, tokens, next);
+          if (tail) signs.push(opaqueNegativeInstruction(context, tokens.concat(tail), context.tokens.slice(start, frameStart)));
+        }
+        if (signs.length > previous) continue;
+      }
       if (frameStart > start) tokens = [...context.tokens.slice(start, frameStart), ...tokens];
       // The WITHOUT governor and its Object/Activity remain actual event
       // daughters beside this head, including under an explicit negative prefix.
@@ -2337,6 +2351,38 @@ function opaqueDirectiveListTail(context: HpsgClauseContext, start: number): Tok
   return undefined;
 }
 
+/** A negative-only linker is neither an Object of the preceding prohibition
+ * nor a license for a positive administration. Preserve both heads as one
+ * unresolved span only when its adjacent bare directive is complete. */
+function negativeCoordinateTail(context: HpsgClauseContext, first: AdviceFrame,
+  tokens: Token[], next: AdviceFrame): Token[] | undefined {
+  const link = tokens[tokens.length - 1], object = first.args[0];
+  if (first.args.length !== 1 || object.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(object) ||
+      object.span?.start !== link.sourceStart || object.span.end !== link.sourceEnd ||
+      next.modality || next.polarity === AdvicePolarity.Negate) return undefined;
+  const directive = intrinsicActionDirective(next);
+  if (!directive || directive.explicit || directive.dependent || directive.complementRelation ||
+      directive.head.start !== next.span.start) return undefined;
+  const amount = next.args[0];
+  if (next.args.length ? next.args.length !== 1 || amount.role !== AdviceArgumentRole.Amount ||
+      !amount.quantity || !amount.span || amount.span.start < directive.head.end || amount.span.end !== next.span.end :
+      directive.head.end !== next.span.end) return undefined;
+  const tail = frameTokens(context, next);
+  if (!tail.length || tail[0].index !== link.index + 1 || tail[tail.length - 1].sourceEnd !== next.span.end ||
+      tail.some(token => context.state.consumed.has(token.index))) return undefined;
+  return tail;
+}
+
+function opaqueNegativeInstruction(context: HpsgClauseContext, tokens: Token[], separators: Token[]): HpsgSign {
+  const range = rangeFromTokens(tokens)!;
+  const text = context.state.input.slice(range.start, range.end);
+  const instruction: CanonicalAdditionalInstructionExpr = { text, frames: [], attachment: "administration",
+    evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction", spans: [{ ...range, text }] }] };
+  return lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+    tokens: separators.concat(tokens), synsem: { head: {}, valence: { instructions: [instruction] },
+      cont: { clauseKind: "administration" } }, score: 9 });
+}
+
 /** An unresolved head under an actual negative prefix retains its complete
  * coordinated wording. A typed suffix cannot invent the unknown predicate. */
 function opaqueNegativeDirective(
@@ -2358,15 +2404,10 @@ function opaqueNegativeDirective(
       tail = opaqueDirectiveListTail(context, end);
     } while (tail);
     const range = rangeFromTokens(tokens)!;
-    const text = context.state.input.slice(range.start, range.end);
     const nominal = context.state.input.slice(token.sourceStart, range.end);
     if (resolveMedicationInstructionConcept(nominal, context.options) ||
         resolveMedicationInstructionConcept(context.tokens.slice(unknown, end).map(normalizeTokenLower).join(" "), context.options)) continue;
-    const instruction: CanonicalAdditionalInstructionExpr = { text, frames: [], attachment: "administration",
-      evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction", spans: [{ ...range, text }] }] };
-    return lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
-      tokens: separators.concat(tokens), synsem: { head: {}, valence: { instructions: [instruction] },
-        cont: { clauseKind: "administration" } }, score: 9 });
+    return opaqueNegativeInstruction(context, tokens, separators);
   }
   return undefined;
 }
