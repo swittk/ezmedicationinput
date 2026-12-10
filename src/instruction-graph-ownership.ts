@@ -18,7 +18,7 @@ import {
   instructionActionDefinitionForRealization
 } from "./instruction-action-locale-adapter";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
-import { ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION } from "./hpsg/lexical-classes";
+import { ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import {
   getMedicationInstructionAction,
   normalizeActionSurface,
@@ -35,6 +35,8 @@ import {
   AdvicePolarity,
   AdviceRelation,
   CanonicalDoseExpr,
+  CanonicalActivityTimingExpr,
+  FhirPeriodUnit,
   CanonicalInstructionGraph,
   CanonicalSigClause,
   CanonicalAdditionalInstructionExpr,
@@ -583,18 +585,90 @@ function courseOwnsDuration(arg: AdviceArgument, schedule: NonNullable<Canonical
     quantity.comparator === schedule.durationComparator && schedule.durationMaxComparator === undefined);
 }
 
+/** A canonical Activity owns only the complete same elapsed offset. Unknown
+ * units, strict/approximate comparisons and unmatched endpoints stay authored. */
+function activityOwnsDuration(
+  timing: CanonicalActivityTimingExpr, duration: AdviceArgument | undefined
+): boolean {
+  if (!duration) return timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined;
+  const quantity = duration.quantity;
+  if (!quantity?.unit || duration.authoredPhrase || duration.relationAlternatives?.length) return false;
+  const minutes = (value: number | undefined): number | undefined => value === undefined ||
+    !Number.isFinite(value) || value < 0 ? undefined
+    : elapsedDurationInUnit(value, quantity.unit as FhirPeriodUnit, FhirPeriodUnit.Minute);
+  let exact: number | undefined, minimum: number | undefined, maximum: number | undefined;
+  if (quantity.range) {
+    if (quantity.comparator || quantity.value !== undefined && quantity.value !== quantity.range.low) return false;
+    minimum = minutes(quantity.range.low); maximum = minutes(quantity.range.high);
+    if (minimum === undefined || maximum === undefined || maximum < minimum) return false;
+  } else {
+    const value = minutes(quantity.value);
+    if (value === undefined) return false;
+    if (quantity.comparator === undefined) exact = value;
+    else if (quantity.comparator === ">=") minimum = value;
+    else if (quantity.comparator === "<=") maximum = value;
+    else return false;
+  }
+  return timing.offset === exact && timing.offsetMin === minimum && timing.offsetMax === maximum;
+}
+
+/** Match only the arguments fully represented by a current Activity timing. */
+function canonicalActivityArgumentCoverage(
+  frame: AdviceFrame, clause: CanonicalSigClause, nativeActivityOffsetWording: boolean, hasCourseDuration: boolean
+): Set<AdviceArgument> | undefined {
+  const schedule = clause.schedule!;
+  let activityDuration: AdviceArgument | undefined;
+  let activityCount = 0, activityDurationCount = 0;
+  for (const arg of frame.args) {
+    if (arg.role === AdviceArgumentRole.Activity) activityCount++;
+    if (arg.role === AdviceArgumentRole.Duration && !(hasCourseDuration && courseOwnsDuration(arg, schedule!))) {
+      activityDuration ??= arg;
+      activityDurationCount++;
+    }
+  }
+  // Multiple possible owners do not prove an Activity/Duration pair. Wording
+  // providers retain their complete original arguments and invocation order.
+  const ownsActivityOffset = nativeActivityOffsetWording && activityCount === 1 && activityDurationCount === 1;
+  // Resolve the selected Activity/Duration pair before rendering either
+  // argument, so their authored order cannot decide which copy survives.
+  let coveredActivityArguments: Set<AdviceArgument> | undefined;
+  for (const arg of frame.args) {
+    if (arg.role !== AdviceArgumentRole.Activity || !arg.coding?.code || arg.quantity) continue;
+    const relation = arg.relation ?? frame.relation;
+    const duration = durationIsActivityOffset(activityDuration, relation) ? activityDuration : undefined;
+    if (duration && (!ownsActivityOffset || arg.authoredPhrase || arg.relationAlternatives?.length)) continue;
+    for (const timing of schedule!.activityTiming!) {
+      if (timing.relation !== relation || !activityOwnsDuration(timing, duration) ||
+          !(timing.activity.text.trim() === arg.text.trim() ||
+            timing.activity.text.trim() === arg.normalized?.trim() ||
+            clause.instructionGraph?.sourceLocale !== undefined &&
+              localizedInstructionConceptText(timing.activity, clause.instructionGraph.sourceLocale)?.trim() === arg.text.trim()) ||
+          timing.activity.coding?.code !== arg.coding.code ||
+          timing.activity.coding?.system !== arg.coding.system || timing.activity.coding?.version !== arg.coding.version ||
+          !Object.keys(arg.i18n ?? {}).every(locale =>
+            arg.i18n![locale] === localizedInstructionConceptText(timing.activity, locale))) continue;
+      (coveredActivityArguments ??= new Set()).add(arg);
+      if (duration) coveredActivityArguments.add(duration);
+      break;
+    }
+  }
+  return coveredActivityArguments;
+}
+
 /** Apply the selected primary's live schedule/site in one display-only pass.
  * A source graph clock is independent unless the wire source established
  * structured clock ownership. Source arguments and other actions stay intact. */
-export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: CanonicalSigClause): AdviceFrame {
+export function frameWithCanonicalPrimaryContext(
+  frame: AdviceFrame, clause: CanonicalSigClause, nativeActivityOffsetWording = false
+): AdviceFrame {
   const schedule = clause.schedule;
   const hasOffset = schedule?.offset !== undefined || schedule?.offsetMin !== undefined ||
     schedule?.offsetMax !== undefined;
   const hasClocks = Boolean(schedule?.timeOfDay?.length);
   const hasCourseDuration = schedule?.duration !== undefined || schedule?.durationMax !== undefined;
   const hasActivities = Boolean(schedule?.activityTiming?.length);
-  const activityDuration = hasActivities ? frame.args.find(arg =>
-    arg.role === AdviceArgumentRole.Duration && !(hasCourseDuration && courseOwnsDuration(arg, schedule!))) : undefined;
+  const coveredActivityArguments = hasActivities
+    ? canonicalActivityArgumentCoverage(frame, clause, nativeActivityOffsetWording, hasCourseDuration) : undefined;
   const ownsClocks = clause.sourceHasStructuredClocks === true;
   // A saved false means the graph event was independent. Native clauses
   // without source evidence keep their existing schedule-owned interpretation.
@@ -611,22 +685,9 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   for (const arg of frame.args) {
     // Preserve the first explicitly governed daughter selected by defaultActionArguments.
     if (!frameRelationOwner && arg.relation && arg.relation === frame.relation) frameRelationOwner = arg;
-    // The current schedule can own the identical registered activity phrase.
-    // Require complete text, relation, coding and selected locale wording;
-    // an independent or opaque activity keeps its original graph realization.
-    if (arg.role === AdviceArgumentRole.Activity && arg.coding?.code && !arg.quantity &&
-        !durationIsActivityOffset(activityDuration, arg.relation ?? frame.relation) &&
-        schedule?.activityTiming?.some(timing =>
-          timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
-          timing.relation === (arg.relation ?? frame.relation) &&
-          (timing.activity.text.trim() === arg.text.trim() ||
-            timing.activity.text.trim() === arg.normalized?.trim() ||
-            clause.instructionGraph?.sourceLocale !== undefined &&
-              localizedInstructionConceptText(timing.activity, clause.instructionGraph.sourceLocale)?.trim() === arg.text.trim()) &&
-          timing.activity.coding?.code === arg.coding?.code &&
-          timing.activity.coding?.system === arg.coding?.system && timing.activity.coding?.version === arg.coding?.version &&
-          Object.keys(arg.i18n ?? {}).every(locale =>
-            arg.i18n![locale] === localizedInstructionConceptText(timing.activity, locale)))) {
+    // This display copy omits only the complete Activity/Duration pair already
+    // represented by the current canonical schedule. The saved graph is intact.
+    if (coveredActivityArguments?.has(arg)) {
       changed = true;
       if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
       if (arg === frameRelationOwner) removedFrameRelationOwner = true;

@@ -4,7 +4,7 @@ import { preserveSelectedActionOrigin, selectedActionOrigin } from "./hpsg/actio
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { authoredWarningOccurrence, rememberDisplayedWarning } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";
-import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
+import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording, hasRegisteredAdviceCallbacks } from "./advice-locale-adapter";
 import {
   composedCodedAdviceActions,
   partitionSelectedAdviceInstruction,
@@ -30,6 +30,7 @@ import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSo
 import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
+  hasRegisteredInstructionActionCallbacks,
   instructionArgumentNeedsAuthoredDirections,
   instructionSiteRelation,
   instructionFrameMaterialRelation,
@@ -1993,6 +1994,13 @@ export function realizeSelectedOpaqueDirective(
   return attachInstructionGraphPrimaryConditions(text, selected, locale);
 }
 
+/** The renderer owns callback capabilities; graph coverage receives only the
+ * known native wording fact and never consults a provider registry. */
+function hasNativeActivityOffsetWording(clause: CanonicalSigClause): boolean {
+  return Boolean(clause.schedule?.activityTiming?.length) &&
+    !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks();
+}
+
 /** A rich source action can carry its own Manner/Time but no Amount because a
  * preceding preparatory verb supplied the original quantity. When the
  * clinician edits the canonical dose, never let that amountless rich action
@@ -2008,7 +2016,7 @@ export function realizeRichPrimaryWithCanonicalDose(
 ): string {
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
-  frame = frameWithCanonicalPrimaryContext(frame, clause);
+  frame = frameWithCanonicalPrimaryContext(frame, clause, hasNativeActivityOffsetWording(clause));
   const conflictingAmount = primaryAmountConflicts(sourceAmount, clause.dose,
     !clause.dose && clause.sourceProjectionVerified === false);
   // Generated realization composes an owned Amount from its typed facts,
@@ -3306,7 +3314,8 @@ function realizeInstructionGraphInternal(
     const ownsPrimary = primaryAction >= 0
       ? actionIndex === primaryAction : !graph.primaryOwnership && sourceFrame === amountOwner;
     const frame = ownsPrimary && options?.omitCanonicalAdministration
-      ? frameWithCanonicalPrimaryContext(sourceFrame, options.omitCanonicalAdministration) : sourceFrame;
+      ? frameWithCanonicalPrimaryContext(sourceFrame, options.omitCanonicalAdministration,
+        hasNativeActivityOffsetWording(options.omitCanonicalAdministration)) : sourceFrame;
     if (sourceFrame === amountOwner) displayedAmountOwner = frame;
     const inPosition = inRequestedPosition(frame.span.start, frame.span.end, actionIndex);
     // A preposed condition can precede its canonically rendered primary

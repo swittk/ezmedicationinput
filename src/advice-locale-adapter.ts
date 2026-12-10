@@ -1,3 +1,4 @@
+import { nativeCallbackFieldsMatch } from "./native-callbacks";
 import { stockLetterClass } from "./unicode-patterns";
 import { thaiNegatedModalityPrefix } from "./instruction-action-locale-adapter";
 import meaningVocabulary from "./lexer/meaning-terminology.json";
@@ -88,7 +89,12 @@ function singleConditionMatch(pattern: RegExp): RegExp {
 
 const ADAPTERS = new Map<string, AdviceLocaleAdapter>();
 const STOCK_WORDING_ADAPTERS = new Map<string, AdviceLocaleAdapter>();
+const NATIVE_CALLBACK_FIELDS = new Map<string, AdviceLocaleAdapter>();
 let adapterRevision = 0;
+const registeredCallbackLocales = new Set<string>();
+
+/** Includes source referents and Site coordination, as well as wording. */
+export function hasRegisteredAdviceCallbacks(): boolean { return registeredCallbackLocales.size !== 0; }
 
 /** Revision of the registered lexical capabilities used by derived caches. */
 export function adviceLocaleAdapterRevision(): number {
@@ -164,6 +170,9 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
     referentIdentity: adapter.referentIdentity ?? previous?.referentIdentity,
     siteCoordination: adapter.siteCoordination ?? previous?.siteCoordination
   });
+  const native = NATIVE_CALLBACK_FIELDS.get(locale);
+  if (native && nativeCallbackFieldsMatch(ADAPTERS.get(locale)!, native)) registeredCallbackLocales.delete(locale);
+  else registeredCallbackLocales.add(locale);
   adapterRevision++;
 }
 
@@ -463,5 +472,6 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
 
 for (const adapter of [EN_ADAPTER, TH_ADAPTER]) {
   STOCK_WORDING_ADAPTERS.set(adapter.locale, adapter);
+  NATIVE_CALLBACK_FIELDS.set(adapter.locale, { ...adapter });
   registerAdviceLocaleAdapter(adapter);
 }

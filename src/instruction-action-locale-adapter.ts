@@ -1,3 +1,4 @@
+import { nativeCallbackFieldsMatch } from "./native-callbacks";
 import { eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { selectedActionSiteRelation } from "./hpsg/action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
@@ -219,12 +220,27 @@ export function localizedTemporalInstruction(
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
 let adapterRevision = 0;
+const NATIVE_ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
+const registeredCallbackLocales = new Set<string>();
+
+export function hasRegisteredInstructionActionCallbacks(): boolean { return registeredCallbackLocales.size !== 0; }
 
 export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
   // Wording replacements retain omitted optional language capabilities.
   ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter, locale });
+  const native = NATIVE_ADAPTERS.get(locale);
+  if (native && nativeCallbackFieldsMatch(ADAPTERS.get(locale)!, native)) registeredCallbackLocales.delete(locale);
+  else registeredCallbackLocales.add(locale);
   adapterRevision += 1;
+}
+
+/** Native language modules declare their own callback implementations. Public
+ * registrations still preserve every observable provider invocation. */
+export function registerNativeInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
+  const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
+  NATIVE_ADAPTERS.set(locale, { ...NATIVE_ADAPTERS.get(locale), ...adapter, locale });
+  registerInstructionActionLocaleAdapter(adapter);
 }
 
 export function instructionActionLocaleAdapterRevision(): number {
@@ -1721,5 +1737,6 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   continuationText(text) { return text; }
 };
 
-registerInstructionActionLocaleAdapter(EN_ADAPTER);
-registerInstructionActionLocaleAdapter(TH_ADAPTER);
+for (const adapter of [EN_ADAPTER, TH_ADAPTER]) {
+  registerNativeInstructionActionLocaleAdapter(adapter);
+}
