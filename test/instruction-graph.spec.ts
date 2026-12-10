@@ -13889,12 +13889,51 @@ describe("selected graph relation and opaque source precedence", () => {
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input);
       const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
-      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(resolved ? ["cover", "wash"] : ["wash"]);
-      expect(graph.opaqueSpans?.map(span => span.text)).toContain(warning);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(course.stages[0].administrations[0]).toMatchObject({
+        amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d" } }
+      });
+      const order = before ? ["wash", "drive", "drink"] : ["drive", "drink", "wash"];
+      if (resolved) order.unshift("cover");
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(order);
+      const named = (lemma: string) => graph.actions.find(action => action.predicate.lemma === lemma)!;
+      expect(named("wash").polarity).not.toBe(AdvicePolarity.Negate);
+      expect(named("wash").args).toMatchObject([{ role: AdviceArgumentRole.Site, conceptId: "hands" }]);
+      if (resolved) {
+        expect(named("cover").polarity).not.toBe(AdvicePolarity.Negate);
+        expect(named("cover").args).toMatchObject([{ role: AdviceArgumentRole.Object,
+          conceptId: "occlusive_dressing", text: "procedure" }]);
+      }
+      expect(named("drive").polarity).toBe(AdvicePolarity.Negate);
+      expect(named("drink")).toMatchObject({ polarity: AdvicePolarity.Negate, polaritySource: "shared",
+        args: [{ role: AdviceArgumentRole.Substance, conceptId: "alcohol" }] });
+      const tail = "or operate machinery" + suffix, start = source.indexOf(tail);
+      expect(graph.opaqueSpans).toEqual([{ start, end: start + tail.length, text: tail }]);
+      expect(graph.coverage?.complete).toBe(false);
+      expect(graph.connectorSpans).toContainEqual(expect.objectContaining({
+        start, end: start + 2, text: "or", coordination: "disjunction"
+      }));
       expect(graph.relations?.some(relation => relation.text?.includes("operate machinery")) ?? false).toBe(false);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text.split(warning)).toHaveLength(2);
+        const lower = text.toLowerCase();
+        const wash = locale === "en" ? "wash hands" : "ล้างมือ";
+        const drive = locale === "en" ? "do not drive" : "ห้ามขับรถ";
+        const drink = locale === "en" ? "avoid alcoholic drinks" : "หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์";
+        const unknown = "operate machinery" + suffix;
+        for (const part of [wash, drive, drink, unknown]) expect(lower.split(part)).toHaveLength(2);
+        expect(lower.indexOf(drive)).toBeLessThan(lower.indexOf(drink));
+        expect(lower.indexOf(drink)).toBeLessThan(lower.indexOf(unknown));
+        expect(lower).toMatch(locale === "en" ? /do not operate machinery/u : /ห้าม\s*operate machinery/u);
+        if (before) expect(lower.indexOf(wash)).toBeLessThan(lower.indexOf(drive));
+        else expect(lower.indexOf(wash)).toBeGreaterThan(lower.indexOf(unknown));
+        if (resolved) {
+          const cover = locale === "en" ? "cover an occlusive dressing" : "ปิดคลุมแผ่นปิดแบบทึบ";
+          expect(lower.split(cover)).toHaveLength(2);
+          expect(lower.indexOf(cover)).toBeLessThan(lower.indexOf(wash));
+        }
       }
       expect(course.stages[0].administrations[0].predicate).toBeUndefined();
       expect(calculateTotalUnits({ dosage: input, from: "2027-01-01T00:00:00Z",
