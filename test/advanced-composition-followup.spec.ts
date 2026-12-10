@@ -310,8 +310,30 @@ describe("advanced compositional follow-up", () => {
     // distinct from water-only mixing or mixing after an unrelated event.
     expect(before.fhir.additionalInstruction?.flatMap(row =>
       row.coding?.map(coding => coding.code) ?? [])).toContain("417995008");
-    expect(before.meta.canonical.clauses[0]?.additionalInstructions?.[0]?.frames?.[0]?.args?.[0]?.coding?.code)
-      .toBe("422400008");
+    // The preparation and warning retain separate supporting occurrences
+    // even when the coded preparation is the first additional instruction.
+    for (const result of [before, reread]) {
+      const rows = result.meta.canonical.clauses[0]?.additionalInstructions ?? [];
+      const preparations = rows.filter(row => row.frames?.some(frame => frame.predicate.lemma === "dissolve"));
+      const warnings = rows.filter(row => row.frames?.some(frame => frame.predicate.lemma === "cause"));
+      expect(preparations).toHaveLength(1);
+      expect(warnings).toHaveLength(1);
+      expect(preparations[0]).not.toBe(warnings[0]);
+      expect(preparations[0].coding?.code).toBe("417995008");
+      const dissolve = preparations[0].frames?.find(frame => frame.predicate.lemma === "dissolve");
+      expect(dissolve?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Substance, conceptId: "water",
+          coding: expect.objectContaining({ code: "11713004" }) }),
+        expect.objectContaining({ role: AdviceArgumentRole.Activity, conceptId: "drinking-activity",
+          relation: AdviceRelation.Before })
+      ]));
+      const cause = warnings[0].frames?.find(frame => frame.predicate.lemma === "cause");
+      expect(cause).toMatchObject({ force: AdviceForce.Warning, modality: AdviceModality.May });
+      expect(cause?.args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Object, conceptId: "422400008",
+        coding: expect.objectContaining({ code: "422400008" })
+      }));
+    }
   });
 
   it("keeps an authored post-primary Then without creating a cross-primary warning edge", () => {
