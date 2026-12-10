@@ -2981,6 +2981,7 @@ describe("round54: current unit identity and graph argument ownership", () => {
     "gives the current spatial site ownership after a fresh dose submission (%s)", relation => {
       const source = "Apply 1 g above the ear gently", parsed = parseInstructionActions("Apply 1 g")[0];
       const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+        primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 0 } },
         primaryAdministrationSpan: { start: 0, end: source.length }, actions: [{ ...parsed,
           sourceText: source, span: { start: 0, end: source.length }, args: [
             parsed.args.find(arg => arg.role === AdviceArgumentRole.Amount)!,
@@ -2995,6 +2996,7 @@ describe("round54: current unit identity and graph argument ownership", () => {
         ])] }
       };
       const expected = persist(parseInstructionGraphExtension(row.extension)!);
+      expect(expected.primaryOwnership).toEqual(graph.primaryOwnership);
       expect(expected.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Site)).toEqual([
         expect.objectContaining({ role: AdviceArgumentRole.Site, text: "above the ear",
           normalized: "above the ear", i18n: { th: "เหนือหู" } })

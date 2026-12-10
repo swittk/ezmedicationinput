@@ -3482,12 +3482,21 @@ describe("review 20: edited canonical administration cannot steal an independent
 });
 
 
+// These hand-built graphs name one administration with one typed dose argument.
+// The caller selects the Action. Neither the source span nor a dose value selects it.
+function manualPrimaryAmount(primary: AdviceFrame, actionIndex: number) {
+  const amounts = primary.args.filter(arg => arg.role === AdviceArgumentRole.Amount);
+  expect(amounts).toHaveLength(1);
+  return { administrationActionIndex: actionIndex, dose: { actionIndex, argumentIndex: primary.args.indexOf(amounts[0]) } };
+}
+
 describe("November 16 explicit primary action owner", () => {
   it("omits the selected second administration with unchanged canonical dose", () => {
     const source = "Take 1 tablet, then take 2 tablets";
     const actions = parseInstructionActions(source);
     const clause = parsePublicSig("Take 2 tablets").meta.canonical.clauses[0];
     const graph = { sourceText: source, sourceLocale: "en", actions,
+      primaryOwnership: manualPrimaryAmount(actions[1], 1),
       primaryAdministrationSpan: { ...actions[1].span } };
     const snapshot = JSON.stringify(graph);
     for (const preferSourceText of [false, true]) {
@@ -3501,6 +3510,7 @@ describe("November 16 explicit primary action owner", () => {
       "long", resolveSigLocalization("en"), { realizationMode: "roundtrip" });
     expect(whole.toLowerCase().match(/take 2 tablets/g)).toHaveLength(1);
     expect(whole.toLowerCase()).toContain("take 1 tablet");
+    expect(graph.actions[graph.primaryOwnership.administrationActionIndex]).toBe(actions[1]);
     expect(JSON.stringify(graph)).toBe(snapshot);
   });
 });
@@ -4143,8 +4153,10 @@ describe("round32 action meaning combinations", () => {
     const warning = parseInstructionActions("Do not touch right eye")[0];
     warning.span = { start: source.length + 2, end: source.length + 24 };
     warning.sequenceIndex = 1;
+    const primaryOwnership = manualPrimaryAmount(primary, 0);
     const extension = buildInstructionGraphExtension({
       sourceText: source + "; Do not touch right eye", sourceLocale: "en",
+      primaryOwnership,
       primaryAdministrationSpan: { start: 0, end: 7 }, actions: [primary, warning]
     })!;
     const row = JSON.parse(JSON.stringify(original));
@@ -4153,6 +4165,8 @@ describe("round32 action meaning combinations", () => {
     row.site = parsePublicSig("Instill 1 drop into left eye").fhir[0].site;
     const before = JSON.stringify(row);
     for (const input of [row, toDosageDetails([row])]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+        .toEqual(primaryOwnership);
       const en = formatSig(input, "long", { locale: "en", realizationMode });
       const th = formatSig(input, "long", { locale: "th", realizationMode });
       expect(en).toMatch(/^Instill.*gently.*left eye/u);
@@ -4560,10 +4574,14 @@ describe("round57 independent graph and calendar meaning", () => {
       { role: AdviceArgumentRole.Amount, text: "1 patch", quantity: { value: 1, unit: "patch" }, span: { start: 6, end: 13 } },
       { role: AdviceArgumentRole.Time, text: "bedtime", normalized: "HS", relation: AdviceRelation.On, i18n: { th: "ก่อนนอน" } }
     ];
+    const primaryOwnership = { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 1 } };
     const row: FhirDosage = { method: { text: "Apply" }, doseAndRate: [{ doseQuantity: { value: 2, unit: "patch" } }],
-      extension: [buildInstructionGraphExtension({ sourceText: text, sourceLocale: "en", primaryAdministrationSpan: frame.span, actions: [frame] })!] };
+      extension: [buildInstructionGraphExtension({ sourceText: text, sourceLocale: "en",
+        primaryAdministrationSpan: frame.span, primaryOwnership, actions: [frame] })!] };
     const before = fresh(row);
     for (const input of views(row)) for (const locale of ["en", "th"]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+        .toEqual(primaryOwnership);
       const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
       const patchUnit = locale === "th" ? "แผ่นแปะ" : "patches";
       expect(preview.split("2 " + patchUnit)).toHaveLength(2);
@@ -4753,15 +4771,20 @@ describe("round58 graph fidelity and current typed arguments", () => {
         i18n: { th: "ผิวหนังเดิม" }
       } : arg);
       const text = variant === "changed" ? "ผิวหนังใหม่" : "ผิวหนังเดิม";
+      const primaryOwnership = manualPrimaryAmount(frame, 0);
       const row: FhirDosage = { method: { text: "Apply" },
         doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
         site: { text: "skin", coding: [siteCoding], ...(variant !== "graph-only" ? {
           _text: { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/translation", extension: [
             { url: "lang", valueCode: "th" }, { url: "content", valueString: text }
           ] }] }
-        } : {}) }, extension: [marker(frame)] };
+        } : {}) }, extension: [buildInstructionGraphExtension({
+          sourceText: "", sourceLocale: "en", primaryAdministrationSpan: frame.span, primaryOwnership, actions: [frame]
+        })!] };
       const before = JSON.stringify(row);
       for (const input of views(row)) {
+        expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+          .toEqual(primaryOwnership);
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
           .toBe("Apply 1 g thinly to skin.");
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
@@ -4944,9 +4967,11 @@ describe("round59 graph argument fidelity and current action coverage", () => {
       const parsed = parsePublicSig(source);
       const original = fresh(toFhirR5Dosages(parsed.fhir)[0]);
       const conditionAt = source.indexOf(" if");
+      const actions = fresh(parseInstructionActions(source));
+      const primaryOwnership = manualPrimaryAmount(actions[0], 0);
       const graph = { sourceText: source, sourceLocale: "en",
         primaryAdministrationSpan: { start: 0, end: conditionAt >= 0 ? conditionAt : source.length },
-        actions: fresh(parseInstructionActions(source)),
+        primaryOwnership, actions,
         coverage: { complete: true, ratio: 1, understoodCharacters: source.length, opaqueCharacters: 0 } };
       const marker = buildInstructionGraphExtension(graph)!;
       original.extension = (original.extension ?? []).filter(entry => !entry.url.endsWith("medication-instruction-graph"));
@@ -4956,6 +4981,8 @@ describe("round59 graph argument fidelity and current action coverage", () => {
       const before = fresh(edited);
       for (const input of [[edited], toDosageDetails([fresh(edited)]),
         fresh(toFhirR5Dosages(toDosageDetails([fresh(edited)])))]) {
+        expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+          .toEqual(primaryOwnership);
         for (const locale of ["en", "th"]) {
           const rendered = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(rendered).toContain(locale === "en" ? "2 tablets" : "2 เม็ด");
@@ -5543,10 +5570,12 @@ describe("round65 structured cadence and action ownership", () => {
   it("does not replace an explicit primary with a later equal-valued independent action", () => {
     const source = "Take 1 tablet, then drink 5 mL with water";
     const actions = parseInstructionActions(source);
+    const primaryOwnership = manualPrimaryAmount(actions[0], 0);
     const marker = buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en",
-      primaryAdministrationSpan: actions[0].span, actions })!;
+      primaryAdministrationSpan: actions[0].span, primaryOwnership, actions })!;
     const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 5, unit: "mL" } }], extension: [marker] };
     const before = fresh(row), imported = fromFhirDosage(row);
+    expect(imported.meta.canonical.clauses[0].instructionGraph?.primaryOwnership).toEqual(primaryOwnership);
     expect(instructionGraphRichPrimaryAction(imported.meta.canonical.clauses[0])).toBeUndefined();
     for (const input of [row, fresh(toDosageDetails([row]))]) {
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
