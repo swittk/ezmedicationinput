@@ -882,6 +882,34 @@ describe("authored headers and safety wording coverage", () => {
       expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("Take");
     }
+    const coordinated = parseSig("Instill 1 drop in the left eye and right 2 drops daily, at 8 am");
+    const directR5 = fresh(coordinated.fhir), before = JSON.stringify(directR5);
+    for (const locale of ["en", "th"] as const) {
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(directR5, style, { locale, realizationMode: "normalized" });
+        expect(text).not.toMatch(/Current:|original directions:|ปัจจุบัน:|ข้อความเดิม:/u);
+        expect(text).toMatch(locale === "th" ? /1 หยด/u : /1 drop/u);
+        expect(text).toMatch(locale === "th" ? /2 หยด/u : /2 drop/u);
+        expect(text).toContain(locale === "th" ? "ตาซ้าย" : "left eye");
+        expect(text).toContain(locale === "th" ? "ตาขวา" : "right eye");
+        const directions = text.split(/;|[.,](?!\d)/u);
+        const leftDirections = directions.filter(part => part.includes(locale === "th" ? "ตาซ้าย" : "left eye"));
+        const rightDirections = directions.filter(part => part.includes(locale === "th" ? "ตาขวา" : "right eye"));
+        expect(leftDirections).toHaveLength(1);
+        expect(rightDirections).toHaveLength(1);
+        const dropAmounts = (direction: string) => Array.from(direction.matchAll(locale === "th"
+          ? /(?<![\d.,])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*หยด/gu
+          : /(?<![\d.,])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s+drops?\b/giu),
+        match => Number(match[1]));
+        expect(dropAmounts(leftDirections[0])).toStrictEqual([1]);
+        expect(dropAmounts(rightDirections[0])).toStrictEqual([2]);
+        const dailyAtEight = locale === "th" ? /วันละครั้ง\s+(?:เวลา\s+)?08:00(?![\d:])/u
+          : style === "long" ? /\bonce daily at 8:00 am\b/iu : /\b1x\/d\s+08:00(?![\d:])/u;
+        for (const direction of [leftDirections[0], rightDirections[0]]) expect(direction).toMatch(dailyAtEight);
+      }
+    }
+    expect(hasUntranslatedText(directR5, "th")).toBe(false);
+    expect(JSON.stringify(directR5)).toBe(before);
   });
 
   it.each([

@@ -138,6 +138,12 @@ describe("nested choices supplied in independent FHIR stages", () => {
 });
 
 
+function q622901Alternatives(text: string, locale: "en" | "th") {
+  const prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
+  expect(text.split(prefix)).toHaveLength(2);
+  return text.split(prefix)[1].split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+}
+
 describe("shared measured choices retain their complete event list", () => {
   it.each(["native", "r5", "r6"] as const)("selects both meals with their shared measured relation in %s", view => {
     const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner");
@@ -162,6 +168,30 @@ describe("shared measured choices retain their complete event list", () => {
     expect(text).toContain("before dinner");
     expect(text).toContain("after breakfast");
     expect(text).toContain("after dinner");
+    const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    for (const meal of ["breakfast", "dinner"]) {
+      expect.soft(text).toMatch(new RegExp("(?<![\\d.])30 minutes before " + meal, "iu"));
+      expect.soft(text).toMatch(new RegExp("(?<![\\d.])(?:1 hour|60 minutes) after " + meal, "iu"));
+    }
+    for (const meal of ["อาหารเช้า", "อาหารเย็น"]) {
+      expect.soft(thai).toMatch(new RegExp("ก่อน" + meal + "\\s*(?<![\\d.])30\\s*นาที", "u"));
+      expect.soft(thai).toMatch(new RegExp("หลัง" + meal + "\\s*(?<![\\d.])(?:1\\s*ชั่วโมง|60\\s*นาที)", "u"));
+    }
+    const enOptions = q622901Alternatives(text, "en"), thOptions = q622901Alternatives(thai, "th");
+    expect(enOptions).toHaveLength(2);
+    expect(thOptions).toHaveLength(2);
+    for (const meal of ["breakfast", "dinner"]) {
+      expect(enOptions[0]).toMatch(new RegExp("(?<![\\d.])30 minutes before " + meal, "iu"));
+      expect(enOptions[1]).toMatch(new RegExp("(?<![\\d.])(?:1 hour|60 minutes) after " + meal, "iu"));
+    }
+    for (const meal of ["อาหารเช้า", "อาหารเย็น"]) {
+      expect(thOptions[0]).toMatch(new RegExp("ก่อน" + meal + "\\s*(?<![\\d.])30\\s*นาที", "u"));
+      expect(thOptions[1]).toMatch(new RegExp("หลัง" + meal + "\\s*(?<![\\d.])(?:1\\s*ชั่วโมง|60\\s*นาที)", "u"));
+    }
+    expect(enOptions[0]).not.toMatch(/\bafter\b/iu);
+    expect(enOptions[1]).not.toMatch(/\bbefore\b/iu);
+    expect(thOptions[0]).not.toContain("หลังอาหาร");
+    expect(thOptions[1]).not.toContain("ก่อนอาหาร");
   });
 
   it("keeps the breakfast-only measured control", () => {
