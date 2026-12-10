@@ -5951,6 +5951,7 @@ export function instructionActionLexicalCandidates(
        prefix?.polarity === AdvicePolarity.Negate && definitionCanRepresentPrimaryAdministration(definition))
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
       : undefined;
+    let courseDurationEnd = argumentStart;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
       if (withoutActivityRegimenTail(parts, start, actionStart, argumentStart, index, definition, options)) {
         end = index;
@@ -6101,7 +6102,14 @@ export function instructionActionLexicalCandidates(
           }
         }
       }
-      const nominalHead = materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
+      // A medication course takes a nonfinite Activity as its argument.
+      // The existing course valence validates the complete target before it
+      // can bind a Duration. Keep independent measured commands available.
+      const courseActivity = competingHead && !nextHead.prefix && definition.semanticClass === "course" &&
+        index === argumentStart && actionActivityForm(parts, index, nextHead.argumentStart,
+          nextHead.match.definition, options) === "nonfinite" &&
+        explicitDoseLexicalEnd(parts, nextHead.argumentStart, options, end) === undefined;
+      const nominalHead = courseActivity || materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
         options, argumentStart, nextHead.prefix ? undefined : sourceText, end);
       if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
         (coordinatedNominalStarts ??= []).push(index);
@@ -6235,6 +6243,13 @@ export function instructionActionLexicalCandidates(
           argumentFromParts(parts, argumentStart, index, sourceText, undefined, options)?.role === AdviceArgumentRole.Time) {
         end = index;
         break;
+      }
+      // An interval unit can also have an independent cadence reading.
+      // Do not split the course's own qualified Duration at that unit.
+      if (definition.semanticClass === "course") {
+        const header = followingCourseDurationHeaderAt(parts, index);
+        if (header && header.tokenEnd <= end) courseDurationEnd = header.tokenEnd;
+        if (index < courseDurationEnd) continue;
       }
       const nominal = cadenceBoundaryNominalAt({ tokens: parts, options }, index);
       if (!nominal) continue;

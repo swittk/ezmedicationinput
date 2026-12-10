@@ -546,7 +546,9 @@ export function directActionNominalSign(
       const argument = complement.argument;
       return !argument.relation && !argument.quantity && complement.span &&
         (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-          argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
+          argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material ||
+          selectedAction.predicate.semanticClass === "course" && argument.role === AdviceArgumentRole.Activity &&
+            argument.conceptId === "medication-administration") &&
         // The independently licensed Amount remains available to its head.
         (!amountSpan || amountSpan.end <= complement.span.start || complement.span.end <= amountSpan.start) &&
         complement.span.start === context.tokens[sign.span.end]?.sourceStart;
