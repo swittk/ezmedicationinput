@@ -1043,6 +1043,10 @@ function courseHasClinicalFacts(course: CanonicalCourse): boolean {
   return false;
 }
 
+export function amountRoleCodingApplies(roleText: string | undefined, coding: FhirCoding): boolean {
+  return !roleText || roleText === coding.display?.trim();
+}
+
 /** A supplied role translation covers the whole role or its selected Coding
  * display, never an independently qualified role text. Both rendering and
  * audit consume this same selection without copying the role or its Coding. */
@@ -1054,7 +1058,7 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
   const text = role.text?.trim();
   for (const item of role.coding ?? []) {
     const coding = item as FhirCoding;
-    if (text && text !== coding.display?.trim()) continue;
+    if (!amountRoleCodingApplies(text, coding)) continue;
     const selected = localizedValue(coding.i18n, locale) ?? getPrimitiveTranslation(coding._display, locale);
     if (selected !== undefined) return selected;
   }
@@ -1114,7 +1118,7 @@ function formatCanonicalBase(
     formatCanonicalBaseNative(a, target, options, clause, env, source, authored, deferredDirections));
 }
 
-function componentTranslation(member: CanonicalAdministration, locale: string | undefined): string | undefined {
+export function componentTranslation(member: CanonicalAdministration, locale: string | undefined): string | undefined {
   return getPrimitiveTranslation(member.provenance?.data._text as FhirR6PrimitiveElement | undefined, locale);
 }
 

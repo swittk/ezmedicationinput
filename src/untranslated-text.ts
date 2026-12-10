@@ -4,7 +4,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, suppliedAmountRoleWording, independentAmountRoleText } from "./canonical/format-course";
+import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText } from "./canonical/format-course";
 import { registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
 import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -355,19 +355,19 @@ function untranslatedSafety(safety: CanonicalSafety | undefined, raw: unknown, l
 }
 
 function untranslatedAmountRole(role: Wording | undefined, locale: string): boolean {
-  if (suppliedAmountRoleWording(role, locale) !== undefined) return false;
-  for (const coding of role?.coding ?? []) {
-    if (!standardAmountRoleCode(coding)) continue;
-    // The selected role may carry its only qualification on a primitive.
-    if (!independentAmountRoleText(role, coding)) {
-      const display = (coding as FhirCoding)._display;
-      return Boolean(missingCompanionWording(role?._text, locale, coding) ||
-        missingCompanionWording(display, locale, coding));
-    }
-    return untranslatedWording(role, locale, "concept", undefined, undefined, coding);
+  if (!role || suppliedAmountRoleWording(role, locale) !== undefined) return false;
+  const standard = role.coding?.find(standardAmountRoleCode);
+  const text = role.text?.trim();
+  // An independent qualification may live on a local Coding beside the standard role.
+  for (const item of role.coding ?? []) {
+    const coding = item as FhirCoding;
+    if (amountRoleCodingApplies(text, coding) &&
+        missingCompanionWording(coding._display, locale, standard)) return true;
   }
-  return Boolean(!role?.text?.trim() && missingCompanionWording(role?._text, locale)) ||
-    untranslatedWording(role, locale);
+  if (standard && !independentAmountRoleText(role, standard))
+    return Boolean(missingCompanionWording(role._text, locale, standard));
+  return Boolean(!text && missingCompanionWording(role._text, locale)) ||
+    untranslatedWording(role, locale, "concept", undefined, undefined, standard);
 }
 
 function untranslatedPrnReason(
@@ -532,10 +532,10 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput | CanonicalC
   // directions beside a timing-only member, or be the entire native course.
   const companion = course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined;
   if (course.instruction?.trim()) {
-    if (courseNeedsAuthoredHeader(course, course.instruction) && !suppliedTranslation(target, companion)) return true;
+    if (courseNeedsAuthoredHeader(course, course.instruction, member => componentTranslation(member, target)) && !suppliedTranslation(target, companion)) return true;
   } else {
     const missing = missingCompanionWording(companion, target);
-    if (missing && courseNeedsAuthoredHeader(course, missing)) return true;
+    if (missing && courseNeedsAuthoredHeader(course, missing, member => componentTranslation(member, target))) return true;
   }
   if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
