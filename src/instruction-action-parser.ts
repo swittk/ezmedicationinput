@@ -5623,6 +5623,14 @@ function governedNominalOwnsHead(
         !relationHasSemanticClass(relation, "locative") &&
         !relationHasSemanticClass(relation, "accompaniment") &&
         !relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
+    // The actual measured accompaniment owns its complete nominal tail.
+    // Its bare internal head remains an independent lexical candidate, but
+    // does not truncate this selected Material/Substance valence.
+    if (nominal.quantity && !explicitDirective && headEnd < end &&
+        !actionAtDirectiveBoundary(parts, headStart) &&
+        relationHasSemanticClass(relation, "accompaniment") &&
+        (nominal.role === AdviceArgumentRole.Substance ||
+         nominal.role === AdviceArgumentRole.Material)) return true;
     if (!definition.argumentParser || definition.argumentParser === "default") {
       // A direct Object followed by its accompaniment keeps the complete
       // governed nominal. The bare internal head must have a nominal tail;
@@ -5843,7 +5851,9 @@ export function instructionActionLexicalCandidates(
         if (leadingCoordination === "unknown" &&
             (definition.argumentParser === "mix-substance" ||
              accompanimentRelationStart !== undefined &&
-               (!definition.argumentParser || definition.argumentParser === "default") ||
+               (!definition.argumentParser || definition.argumentParser === "default" ||
+                definition.argumentParser === "site-relation" ||
+                definition.argumentParser === "amount-duration") ||
              activityRelationStart !== undefined &&
                actionArgumentRelation(key(parts[activityRelationStart])) === AdviceRelation.Until)) {
           const complete = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
