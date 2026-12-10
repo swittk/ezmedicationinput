@@ -1693,15 +1693,18 @@ export function selectedProcedurePrnDaughtersCompatible(
   sourceText?: (start: number, end: number) => string
 ): boolean {
   for (const antecedent of mother.valence.instructionConditionAntecedents ?? []) {
-    // The predicate and its adjacent explicit imperative form a conditional
-    // instruction. Closing the symptom backward as PRN would leave its actual
-    // consequent unguarded. Check the selected head, even when the prefix was
-    // contributed by the other daughter. A delimiter is a separate boundary.
-    if (antecedent.prnReading?.conditional && antecedent.targetEnd <= antecedent.sourceStart &&
-        mother.valence.prn?.sourceRange?.start === antecedent.sourceStart) {
+    // An immediately adjacent imperative licenses the consequent of the
+    // selected guard, including a safety instruction after an ordinary IF.
+    // Closing the guard backward would leave that head unguarded. A
+    // delimiter remains a separate boundary.
+    const prn = antecedent.prnReading?.conditional &&
+      mother.valence.prn?.sourceRange?.start === antecedent.sourceStart;
+    const clinicalIf = antecedent.relation === AdviceRelation.If && antecedent.clinicalCondition;
+    if (antecedent.targetEnd <= antecedent.sourceStart && (prn || clinicalIf)) {
       for (const directive of mother.valence.instructionDirectives ?? []) {
         if (directive.head.start <= antecedent.sourceEnd ||
-            directive.frame.polarity === AdvicePolarity.Negate) continue;
+            directive.frame.polarity === AdvicePolarity.Negate ||
+            !prn && !directive.safetyScopeTarget) continue;
         const tokens = left.tokens.concat(right.tokens);
         const head = tokens.findIndex(token => token.sourceStart === directive.head.start);
         if (head < 1) continue;

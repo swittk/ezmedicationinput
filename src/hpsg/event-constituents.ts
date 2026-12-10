@@ -23,7 +23,7 @@ import {
   resolveMedicationInstructionConcept, medicationInstructionConceptCodings
 } from "../instruction-concept-terminology";
 import { frameActionDefinition, realizeSelectedInstructionAction } from "../instruction-graph";
-import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations } from "../relation-terminology";
+import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
 import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext } from "./rule-context";
@@ -443,6 +443,7 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         const lower = normalizeTokenLower(token), relation = resolveAdviceRelationSurface(lower);
         return Boolean(EVENT_TIMING_TOKENS[lower] || mealRelationFromToken(lower) ||
           relation === AdviceRelation.Without || relation === AdviceRelation.With || relation === AdviceRelation.On ||
+          relationHasGrammarFeature(relation, "activityFallback") ||
           resolveCompoundAdviceNominalAt(context.tokens, index)?.argument.relation);
       });
     if (!quantityTokenAvailable(context, start)) return [];
@@ -474,7 +475,7 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     const adviceRelation = resolveAdviceRelationSurface(lower);
     const relation = mealRelationFromToken(lower) ??
       (adviceRelation === AdviceRelation.Without ? "without" : undefined);
-    if (relation || EVENT_PREPOSITIONS.has(lower))
+    if (relation || EVENT_PREPOSITIONS.has(lower) || relationHasGrammarFeature(adviceRelation, "activityFallback"))
       signs.push(eventLexeme(context, start, start + 1, "event-head-sign",
         { kind: "head", heads: [{ start, end: start + 1, ...(relation ? { relation } : { argumentRelation: resolveActionRelationSurface(lower) ?? adviceRelation }),
           ...(EVERY_INTERVAL_TOKENS_DATA.has(lower) ? { recurring: true as const } : {}) }] }));
@@ -933,6 +934,10 @@ function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean
   // its action-head valence and cannot turn that verb into an opaque noun.
   if (nominal.kind === "activity") return head.unresolved && Boolean(head.quantity) ||
     head.relation === "before" || head.relation === "after" ||
+    // An overt non-offset governor can select a complete registered Activity
+    // as an Action argument without creating a medication schedule.
+    relationHasGrammarFeature(head.argumentRelation, "activityFallback") &&
+      nominal.argument?.role === AdviceArgumentRole.Activity && Boolean(nominal.temporalActivity) ||
     head.relation === "without" && Boolean(completedActivityAction(nominal)) ||
     head.relation === "with" && nominal.argument?.role === AdviceArgumentRole.Activity &&
       nominal.argument.relation === AdviceRelation.With;
