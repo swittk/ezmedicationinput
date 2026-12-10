@@ -57,7 +57,7 @@ import type { CanonicalStage } from "../canonical/course";
 import { administrationFromR5, stageFromFields, amountFromWire, administrationFromR6, boundaryFromR6, safetyFromWire, doseLimitFromWire, measureFromWire, removeLiftedPartialMaximumMirrors } from "./canonical-course";
 import { hashStructuredValue } from "../stable-structure";
 import { COURSE_CYCLE_COUNT_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount, getCourseTrackCycles } from "../dosage-course";
-import { FHIR_TRANSLATION_EXTENSION_URL } from "../fhir-translations";
+import { FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveTranslations } from "../fhir-translations";
 import { R6_DRAFT_STEPS_SOURCE_URL, retainedDraftStepIndices } from "./canonical-course";
 import { quantityFromR5, quantityForR5, getQuantityComparator } from "../fhir-quantity-operator";
 import { DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RECONCILIATION_WARNING_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, compactCourseMarker, decodeR5RetainedFields, encodeR5RetainedFields, matchingProjectionFingerprint, matchesOffsetCadence, matchesDosageProjectionFingerprint, dosageTextFingerprint, getFreshDoseSource, getDosageSourceProjectionFingerprint, isRenderedInstructionMarker, hasUnrecognizedEditMetadata, localReconciliationSource, retainedCourseStepSource, executablePhaseMetadata, equivalentProjection, r6StepMetadata, reconcileR5SafetySnapshot, retainedDoseRateMatches, decodeCourseDetails, sourceWithoutNestedHistory, retainField, liveDosageProjection, getDosageAlternativeChoice, getDosageExcludedDates, type DosageAlternativeChoice } from "../dosage-course";
@@ -2511,7 +2511,11 @@ export function courseFromR5(
   let unverifiedAuthoredRows: Set<FhirDosage | EzDosage> | undefined;
   for (let index = 0; index < dosages.length; index++) {
     const dosage = dosages[index];
-    const unownedText = !hasInstructionBaseline && dosage.text?.trim() && !getFreshDoseSource(dosage);
+    // Companion translations can own directions without a scalar source value.
+    // The existing reader excludes ID-only and empty translation annotations.
+    const unownedText = !hasInstructionBaseline &&
+      (dosage.text?.trim() || dosage._text && getPrimitiveTranslations(dosage._text)) &&
+      !getFreshDoseSource(dosage);
     if (!hasInstructionBaseline && !dosage.extension?.length) {
       if (unownedText) (unverifiedAuthoredRows ??= new Set()).add(dosage);
       continue;
