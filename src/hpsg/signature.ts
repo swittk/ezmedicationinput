@@ -456,6 +456,8 @@ export interface HpsgInstructionConditionDaughter {
   clinicalCondition?: MedicationCondition;
   calendarDayCondition?: MedicationCondition;
   clinicalGuard?: true;
+  /** This exact temporal predicate is also a registered onset expression. */
+  symptomOnset?: true;
   /** Intrinsic PRN lookup reading; the actual target mother licenses execution. */
   prnReading?: HpsgPrnFeature;
   /** An authored alternative marker awaits one already closed antecedent daughter. */

@@ -742,6 +742,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     PREDICATE: { valueType: "json" }, TIMING: { valueType: "action-argument-feature" },
     CLINICAL: { valueType: "json" }, CALENDAR: { valueType: "json" },
     CLINICAL_GUARD: { valueType: "boolean" }, PRN_READING: { valueType: "json" },
+    SYMPTOM_ONSET: { valueType: "boolean" },
     ALTERNATIVE: { valueType: "boolean" }, ANTECEDENT: { valueType: "instruction-condition-daughter-feature" },
     TARGET_START: { valueType: "number" }, TARGET_END: { valueType: "number" }, ACTIONS: { valueType: "action-valence-feature" }
   } },

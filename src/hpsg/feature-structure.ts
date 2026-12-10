@@ -517,6 +517,7 @@ function instructionConditionFeature(value: NonNullable<HpsgSynsem["valence"]["i
     ...(value.clinicalCondition ? { CLINICAL: featureAtom(value.clinicalCondition, "json") } : {}),
     ...(value.calendarDayCondition ? { CALENDAR: featureAtom(value.calendarDayCondition, "json") } : {}),
     ...(value.clinicalGuard ? { CLINICAL_GUARD: featureAtom(true, "boolean") } : {}),
+    ...(value.symptomOnset ? { SYMPTOM_ONSET: featureAtom(true, "boolean") } : {}),
     ...(value.prnReading ? { PRN_READING: featureAtom(value.prnReading, "json") } : {}),
     ...(value.alternative ? { ALTERNATIVE: featureAtom(true, "boolean") } : {}),
     ...(value.antecedent ? { ANTECEDENT: instructionConditionFeature(value.antecedent) } : {}),

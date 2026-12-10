@@ -2514,10 +2514,18 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
     if (supplied && measurementConditionWordingCovered(condition, locale)) return supplied;
     const measured = (supplied && selectedConditionCoversMeasurementSource(condition)
       ? adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized, false)
-      : adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized))?.trim() ||
-      condition.measurement.text?.trim() || condition.text?.trim() || condition.normalized?.trim();
-    return supplied && measured && supplied !== measured
-      ? joinLocalizedTokens(locale, [supplied, "(" + measured + ")"]) : measured ?? supplied;
+      : adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized))?.trim();
+    if (!measured) {
+      // A locale can omit the optional measurement renderer. Its qualitative
+      // label still needs the supplied comparison, exactly once.
+      const retained = supplied || (retainSourceWording &&
+        (condition.text?.trim() || condition.normalized?.trim() || condition.measurement.text?.trim()));
+      if (retained && measurementConditionWordingCovered(condition, locale, retained)) return retained;
+      const comparison = realizeMedicationMeasurement(condition.measurement, words ?? resolveCourseLanguage(locale));
+      return retained ? joinLocalizedTokens(locale, [retained, "(" + comparison + ")"]) : comparison;
+    }
+    return supplied && supplied !== measured
+      ? joinLocalizedTokens(locale, [supplied, "(" + measured + ")"]) : measured;
   }
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;
@@ -2548,6 +2556,15 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
 }
 
 
+/** An alternative cue can refer back to a distinct, earlier predicate. */
+function boundAlternativeCue(relation: SelectedInstructionCondition): boolean {
+  const condition = relation.condition;
+  return Boolean(relation.text && relation.alternativeCue && relation.kind === AdviceRelation.Unless &&
+    !relation.conditionTiming && relation.span && condition?.span &&
+    condition.span.end <= relation.span.start &&
+    relation.span.end - relation.span.start === relation.text.length);
+}
+
 /** A separately owned time does not authorize a partial predicate to replace
  * an authored qualifier. The realizer and wording audit share this decision. */
 export function instructionConditionRetainsAuthoredQualifier(
@@ -2557,10 +2574,7 @@ export function instructionConditionRetainsAuthoredQualifier(
   if (!relation.text || !condition) return false;
   // A bound alternative names its earlier predicate without repeating it.
   // Only the selected cue itself may yield to the complete translated guard.
-  if (relation.alternativeCue && relation.kind === AdviceRelation.Unless &&
-      !relation.conditionTiming && relation.span && condition.span &&
-      condition.span.end <= relation.span.start &&
-      relation.span.end - relation.span.start === relation.text.length) return false;
+  if (boundAlternativeCue(relation)) return false;
   // Only a complete selected predicate can replace the authored body.
   // Incomplete imports and extra qualifications retain the entire phrase.
   if (relation.restrictive && relation.kind === AdviceRelation.If) {
@@ -2593,17 +2607,23 @@ function realizeConditionTiming(timing: AdviceArgument, locale: string): string 
 /** Compare only the displayed guard against the selected measurement.
  * Retaining the predicate's source span is not comparison coverage. */
 function missingGuardMeasurement(
-  condition: CanonicalInstructionCondition | undefined, body: string | undefined,
+  relation: SelectedInstructionCondition, body: string | undefined,
   wordingLocale: string, targetLocale: string
 ): string | undefined {
+  const condition = relation.condition;
   if (!condition || !instructionConditionHasMeasurement(condition)) return undefined;
   if ("operator" in condition) {
     const measured = realizeCodedCondition(condition, targetLocale);
     return measured !== body ? measured : undefined;
   }
+  // The bound cue points back to the positive test. Appending that test
+  // to the alternative would put it on the opposite instruction.
+  if (relation.targetBindingComplete && boundAlternativeCue(relation) && condition.text &&
+      measurementConditionWordingCovered(condition, wordingLocale, condition.text)) return undefined;
   if (body && measurementConditionWordingCovered(condition, wordingLocale, body)) return undefined;
   return getInstructionActionLocaleAdapter(targetLocale).renderConditionMeasurement?.(
-    condition.measurement!, condition.normalized, false)?.trim();
+    condition.measurement!, condition.normalized, false)?.trim() ||
+    realizeMedicationMeasurement(condition.measurement!, resolveCourseLanguage(targetLocale));
 }
 
 function guardIncludesTiming(
@@ -2645,7 +2665,7 @@ function localizeConditionRelationText(
       instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))) {
     const retained = separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
     if (selectedInlineBody !== undefined || !relation.condition) return retained;
-    const measured = missingGuardMeasurement(relation.condition,
+    const measured = missingGuardMeasurement(relation,
       conditionRelationBody(text, relation.kind), wordingLocale, targetLocale);
     if (!measured) return retained;
     // The selected authored sentence remains intact. Its live comparison
@@ -2844,7 +2864,7 @@ function coveredConditionSupplement(
   const timing = relation.conditionTiming;
   const time = timing && !guardIncludesTiming(relation, wording, wordingLocale)
     ? realizeConditionTiming(timing, locale) : undefined;
-  const measured = missingGuardMeasurement(relation.condition,
+  const measured = missingGuardMeasurement(relation,
     wording && conditionRelationBody(wording, relation.kind), wordingLocale, locale);
   if (time && !terminal) {
     const guard = measured && !relation.restrictive

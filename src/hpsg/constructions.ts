@@ -24,6 +24,7 @@ import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
 import { closedCadenceNominalEnd } from "./rules/timing-rules";
+import { hasSymptomOnsetPrnAt } from "./rules/prn-rules";
 import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
@@ -1578,6 +1579,9 @@ function intrinsicConditionSign(
     ...("predicateTiming" in selected && selected.predicateTiming ? { predicateTiming: selected.predicateTiming } : {}),
     ...(clinicalCondition ? { clinicalCondition } : {}),
     ...(guard ? { clinicalGuard: true as const } : {}),
+    ...(!guard && relationHasGrammarFeature(relation, "symptomOnsetPrnLead") &&
+        hasSymptomOnsetPrnAt(context, start, tokens[tokens.length - 1])
+      ? { symptomOnset: true as const } : {}),
     ...(calendarDayCondition ? { calendarDayCondition } : {})
   };
   const synsem = { head: {}, valence: { instructionCondition: daughter }, cont: {} };

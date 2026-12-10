@@ -5094,6 +5094,15 @@ function blockedByPreposedGuardBoundary(left: HpsgSign, right: HpsgSign, synsem:
     // A consequent reference to this administration retains the existing
     // sentence-boundary requirement; a comma alone does not make a new dose.
     for (const antecedent of antecedents) {
+      // A registered onset immediately after the measured head cannot
+      // open a separate untyped instruction by taking the following THEN.
+      // An independent fronted warning keeps its own preceding boundary.
+      const predicate = antecedent.predicate;
+      if (antecedent.symptomOnset && antecedent.consequentMarker && !antecedent.alternative &&
+          predicate && !("operator" in predicate) && !predicate.aspect && !predicate.measurement &&
+          !hasAdviceArgumentFacts(predicate) && antecedent.sourceEnd <= antecedent.targetStart &&
+          administration.span.end === left.tokens[left.tokens.length - 1]?.sourceEnd &&
+          antecedent.sourceStart === right.tokens[0]?.sourceStart) return true;
       if (!antecedent.clinicalGuard || !antecedent.consequentMarker ||
           antecedent.sourceEnd > antecedent.targetStart || administration.span.end > antecedent.sourceStart ||
           !antecedent.frames.some(frame => frame.args.some(argument =>

@@ -739,6 +739,9 @@ function knownSymptomSpan(
   endLimit: number
 ): { tokens: Token[]; text: string } | undefined {
   for (let end = Math.min(endLimit, start + 6); end > start; end -= 1) {
+    // Reason coordination separates atoms. Loose terminology matching may
+    // ignore a final separator, but that token still belongs to the linker.
+    if (PRN_REASON_COORDINATORS.has(normalizeTokenLower(context.tokens[end - 1]))) continue;
     const tokens = context.tokens.slice(start, end);
     if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
     const range = rangeFromTokens(tokens);
@@ -787,8 +790,9 @@ function symptomOnsetMatch(
   return undefined;
 }
 
-export function hasSymptomOnsetPrnAt(context: HpsgClauseContext, start: number): boolean {
-  return Boolean(symptomOnsetMatch(context, start));
+export function hasSymptomOnsetPrnAt(context: HpsgClauseContext, start: number, through?: Token): boolean {
+  const match = symptomOnsetMatch(context, start);
+  return Boolean(match && (!through || match.tokens[match.tokens.length - 1] === through));
 }
 
 export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
