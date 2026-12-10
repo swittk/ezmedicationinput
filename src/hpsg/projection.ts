@@ -1,3 +1,4 @@
+import type { HpsgUtterance } from "./utterance-model";
 import { selectedReviewOnlyFollowUp } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
@@ -769,6 +770,66 @@ export function projectHpsgSignToState(
         ...projected, spans: spans.map(span => ({ ...span }))
       });
     }
+  }
+}
+
+/** Only repeated references across selected sequence links need a donor.
+ * An overt second dose can have the same value with an independent source. */
+export function sequenceEvidenceOwners(value: HpsgUtterance) {
+  let owners: Map<object, CanonicalEvidence | undefined> | undefined;
+  for (const link of value.links) {
+    if (link.kind !== "sequence") continue;
+    const a = value.members[link.from].synsem, b = value.members[link.to].synsem;
+    share(a.head.dose?.actionBinding?.argument ?? a.head.dose, b.head.dose?.actionBinding?.argument ?? b.head.dose);
+    share(a.head.method, b.head.method);
+    share(a.head.route, b.head.route);
+    share(a.valence.site, b.valence.site);
+  }
+  return owners;
+
+  function share(source?: object, target?: object): void {
+    if (source && source === target) (owners ??= new Map()).set(source, undefined);
+  }
+}
+
+/** A sequence can select the same lexical object from more than one
+ * member. Carry only that object's original evidence into its other
+ * projections. Equal text, units or target codes do not license sharing. */
+export function projectSequenceEvidence(
+  sign: HpsgSign, clause: CanonicalSigClause, owners: Map<object, CanonicalEvidence | undefined>
+): void {
+  const { head, valence } = sign.synsem;
+  const argument = head.dose?.actionBinding?.argument;
+  const ranges = valence.temporal?.doseRanges;
+  record("dose", argument ?? head.dose, argument?.span ?? (ranges?.length === 1 ? ranges[0] : undefined));
+  record("method", head.method, head.method?.sourceRange);
+  record("site", valence.site, valence.site?.range);
+  record("route", head.route, head.route?.sourceRange);
+
+  function record(field: "dose" | "method" | "site" | "route", owner?: object, range?: TextRange): void {
+    const projected = clause[field];
+    if (!owner || !owners.has(owner) || !projected || projected.evidence?.length) return;
+    const evidence = owners.get(owner);
+    if (!evidence && range) {
+      for (const local of clause.evidence) {
+        // A method or anatomical target can supply an implicit route. Keep
+        // its actual lexical role rather than fabricating a route token.
+        if (local.lexicalCategory !== field && !(field === "route" &&
+            (local.lexicalCategory === "method" || local.lexicalCategory === "site"))) continue;
+        const span = local.spans[0];
+        if (local.spans.length !== 1 || span.start > range.start || span.end < range.end) continue;
+        owners.set(owner, local);
+        projected.evidence = [{ ...local, spans: [{ ...span }] }];
+        return;
+      }
+    }
+    if (!evidence) return;
+    const inherited = { ...evidence, spans: [{ ...evidence.spans[0] }] };
+    projected.evidence = [inherited];
+    for (const item of clause.evidence)
+      if (item.lexicalCategory === inherited.lexicalCategory && item.spans[0]?.start === inherited.spans[0].start &&
+          item.spans[0].end === inherited.spans[0].end) return;
+    clause.evidence.push(inherited);
   }
 }
 

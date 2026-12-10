@@ -168,7 +168,7 @@ import {
 } from "./regimen/regimen";
 import {
   administrationTargetProjections, selectedAdministrationTargetIndex,
-  cloneSiteRestrictions,
+  cloneSiteRestrictions, projectSequenceEvidence, sequenceEvidenceOwners,
   projectAdministrationTargetClauses
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
@@ -606,7 +606,8 @@ function* iterateCoordinatedSegmentStates(
   const selected = selectedUtteranceClauseSigns(boundaryPlan.selectedHpsgSign);
   if (!selected) { yield whole; return; }
   const sourceTokens = selected.map(() => [] as ParserState["tokens"]);
-  const members = boundaryPlan.selectedHpsgSign!.synsem.cont.utterance!.members;
+  const utterance = boundaryPlan.selectedHpsgSign!.synsem.cont.utterance!;
+  const members = utterance.members, sources = sequenceEvidenceOwners(utterance);
   const authored = members.map((member, index) => member.authored === false ? -1 : index).filter(index => index >= 0);
   const consumed = new Set(boundaryPlan.selectedHpsgSign!.consumedTokenIndices);
   let owner = 0;
@@ -623,6 +624,7 @@ function* iterateCoordinatedSegmentStates(
     const segment = segments[index];
     const state = projectSelectedClauseSign(input, whole.tokens, selected[index], options,
       { start: segment.start, end: segment.end }, sourceTokens[index]);
+    if (sources) projectSequenceEvidence(selected[index], state.primaryClause, sources);
     const member = members[index];
     const selectedSite = member.synsem.valence.site, selectedDose = member.synsem.head.dose;
     // A shared condition can extend one member's source envelope across
