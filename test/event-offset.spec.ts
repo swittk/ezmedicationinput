@@ -1745,6 +1745,40 @@ describe("selected measured follow-up qualifiers remain local", () => {
     }
   });
 
+  it.each([
+    { tail: "each morning", text: "each morning", time: "MORN", en: "every morning", th: "ทุกเช้า" },
+    { tail: "every morning", text: "every morning", time: "MORN", en: "every morning", th: "ทุกเช้า" },
+    { tail: "ทุกเช้า", text: "ทุกเช้า", time: "MORN", en: "every morning", th: "ทุกเช้า", thai: true },
+    { tail: "each night", text: "each night", time: "NIGHT", en: "every night", th: "ทุกคืน" },
+    { tail: "every breakfast", text: "every breakfast", time: "CM", en: "every breakfast", th: "ทุกมื้อเช้า" },
+    { tail: "each morning for 3 days", text: "each morning", time: "MORN", en: "every morning", th: "ทุกเช้า", bound: true },
+    { tail: "for 3 days each morning", text: "each morning", time: "MORN", en: "every morning", th: "ทุกเช้า", bound: true }
+  ])("keeps the quantified Event on the referenced dose: $tail", fixture => {
+    const source = fixture.thai ? thaiPrefix + " " + fixture.tail : prefix + " " + fixture.tail + ".";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const initial = importCanonicalCourse(input).stages[0].administrations[0];
+      const { provenance, ...recurrence } = initial.schedule!.recurrence!;
+      expect(recurrence).toEqual({ count: 1 });
+      const action = initial.syntax!.instructionGraph!.actions.find(value =>
+        value.args.some(arg => arg.conceptId === "after-first-administration"))!;
+      const start = source.indexOf(fixture.text);
+      expect(action.args.filter(arg => arg.normalized === fixture.time)).toEqual([expect.objectContaining({
+        role: "time", text: fixture.text, authoredPhrase: true, span: { start, end: start + fixture.text.length }
+      })]);
+      if (fixture.bound) expect(action.args.filter(arg => arg.role === "duration")).toEqual([
+        expect.objectContaining({ quantity: { value: 3, unit: "d" } })
+      ]);
+      for (const locale of ["th", "en"] as const) {
+        const line = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(line.split(fixture[locale])).toHaveLength(2);
+      }
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expectUnresolvedFollowUp(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }));
+    }
+  });
+
   it("keeps the same symptom as a PRN reason on a standalone dose", () => {
     const parsed = parsePublicSig("Take 1 tablet for severe pain.");
     for (const input of [parsed.meta.canonical.course!,
