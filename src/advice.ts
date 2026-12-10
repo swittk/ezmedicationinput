@@ -686,6 +686,8 @@ function buildAdviceFrameTemplateArgument(
 ): AdviceFrameTemplateArgument {
   const role = mapAdviceArgumentRole(source.role);
   const concept = source.conceptId && getMedicationInstructionConcept(source.conceptId);
+  const normalized = normalizeAdditionalInstructionKey(source.text);
+  const nominal = !concept && source.conceptId ? findExactConcept(normalized) : undefined;
   const codings = concept ? medicationInstructionConceptCodings(concept) : undefined;
   const selectedRelation = role === AdviceArgumentRole.Free || role === AdviceArgumentRole.Condition ||
     role === AdviceArgumentRole.Substance && relationHasSemanticClass(relation, "accompaniment") ? relation : undefined;
@@ -694,13 +696,14 @@ function buildAdviceFrameTemplateArgument(
   return {
     role,
     text: source.text,
-    normalized: normalizeAdditionalInstructionKey(source.text),
+    normalized,
     conceptId: source.conceptId,
     relation: selectedRelation,
     sourceRelationCoding: adviceTemplateRelationCoding(selectedRelation),
     coding: codings?.[0], codings,
     components: concept ? concept.components : undefined,
-    i18n: concept ? { en: concept.display, ...concept.i18n } : undefined
+    i18n: concept ? { en: concept.display, ...concept.i18n } :
+      nominal && nominal.conceptId === source.conceptId ? nominal.i18n : undefined
   };
 }
 
@@ -1351,7 +1354,7 @@ export function composedAdviceCodingDefinition(
  * equivalence for independently provided rows, or for coding reassignment. */
 export function selectedWarningWording(
   frame: AdviceFrame, coding: Pick<FhirCoding, "system" | "code" | "_system">
-): "avoidance" | { effect: string } | undefined {
+): "avoidance" | { effect: string; i18n?: Record<string, string> } | undefined {
   if (frame.force !== AdviceForce.Warning || frame.relation || frame.sourceRelationCoding ||
       frame.predicate.semanticComponents?.length || frame.args.length !== 1) return undefined;
   const system = codingSystemWithSnomedDefault(coding);
@@ -1374,12 +1377,16 @@ export function selectedWarningWording(
       (frame.polarity === AdvicePolarity.Negate ? frame.predicate.semanticClass === "ingest"
         : frame.predicate.lemma === template.predicate.lemma && frame.predicate.semanticClass === "avoidance"))
     return "avoidance";
-  // Only the Thai possibility label is shared. The English modal is authored.
-  if (frame.polarity !== AdvicePolarity.Negate && frame.modality && template.modality &&
-      WARNING_MODALITIES.has(frame.modality) && WARNING_MODALITIES.has(template.modality) &&
+  if (frame.polarity !== AdvicePolarity.Negate && template.modality && WARNING_MODALITIES.has(template.modality) &&
       frame.predicate.semanticClass === "effect" && frame.predicate.lemma === template.predicate.lemma &&
-      template.predicate.semanticClass === "effect" && actual.role === AdviceArgumentRole.Object)
-    return { effect: expected.text };
+      template.predicate.semanticClass === "effect" && actual.role === AdviceArgumentRole.Object) {
+    // Only a selected modal can use the stock possibility label. A direct
+    // assertion needs both selected lexical labels in the same language.
+    if (frame.modality) return WARNING_MODALITIES.has(frame.modality) ? { effect: expected.text } : undefined;
+    const i18n = composeLocalizedRecords([frame.predicate.i18n, actual.i18n],
+      (parts, locale) => joinLocalizedTokens(locale, parts));
+    if (i18n) return { effect: expected.text, i18n };
+  }
   return undefined;
 }
 

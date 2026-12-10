@@ -1361,15 +1361,16 @@ function matchProceduralActionAt(
       }
       const text = context.state.input.slice(directiveRange.start, directiveRange.end).trim();
       if (!text) continue;
-      // A medical-advice head is an instruction without an overt modal or
-      // negative marker. Its selected frame owns the authored instruction row.
+      // A registered advice head can itself express a warning. Its selected
+      // frame owns the row even without an overt modal or negative marker.
       const directiveInstructions: CanonicalAdditionalInstructionExpr[] =
         frame.polarity === AdvicePolarity.Negate || frame.modality
           ? [{
             ...selectAdditionalInstructionFromFrames(text, directiveFrames),
             attachment: "independent"
           }]
-          : frame.predicate.semanticClass === "medical_advice"
+          : frame.predicate.semanticClass === "medical_advice" ||
+              definition?.adviceClauseHead && frame.force === AdviceForce.Warning
             ? [selectAdditionalInstructionFromFrames(text, directiveFrames)] : [];
       // Preparation, storage and an affirmative avoidance of a selected
       // substance can own a registered row without an overt negative marker.
@@ -1411,7 +1412,8 @@ function matchProceduralActionAt(
           const registered = directiveFrames.length === 1 && instruction.coding?.code
             ? selectedWarningWording(frame, instruction.coding) : undefined;
           if (registered === "avoidance") continue;
-          if (registered && instruction.coding?.i18n?.th)
+          if (registered?.i18n) instruction.i18n = { ...registered.i18n, ...instruction.i18n };
+          else if (registered && instruction.coding?.i18n?.th)
             instruction.i18n = { th: instruction.coding.i18n.th, ...instruction.i18n };
           const initial = instruction.text?.charAt(0) ?? text.charAt(0);
           const sourceI18n = frame.modality && directiveFrames.length === 1 &&

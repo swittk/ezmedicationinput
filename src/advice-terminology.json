@@ -82,7 +82,7 @@
     { "surface": "sun", "lemma": "sun", "semanticClass": "object", "conceptId": "sunlight" },
     { "surface": "sunlight", "lemma": "sunlight", "semanticClass": "object", "conceptId": "sunlight" },
     { "surface": "sun lamps", "lemma": "sun lamps", "semanticClass": "object", "conceptId": "sun_lamps" },
-    { "surface": "drowsiness", "lemma": "drowsiness", "semanticClass": "effect", "conceptId": "drowsiness" },
+    { "surface": "drowsiness", "lemma": "drowsiness", "semanticClass": "effect", "conceptId": "drowsiness", "i18n": { "en": "drowsiness", "th": "อาการง่วงซึม" } },
     { "surface": "drowsy", "lemma": "drowsiness", "semanticClass": "effect", "conceptId": "drowsiness" },
     { "surface": "next day", "lemma": "next day", "semanticClass": "time", "conceptId": "next_day" },
     { "surface": "overnight", "lemma": "overnight", "semanticClass": "duration", "conceptId": "overnight" },
