@@ -807,10 +807,38 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
   return featureNode("synsem", selectedFeatures).features;
 }
 
+/** A sign may share by shape only when its SYNSEM can. Both selected
+ * domains preserve the source object's identity; keep the corresponding
+ * shallow or full sign validation even on the first occurrence. */
+function synsemSharing(synsem: HpsgSynsem): "shape" | "selected" | "selected-full" {
+  if (synsem.head.method?.procedureHead ||
+      synsem.head.dose?.allocation ||
+      synsem.head.dose?.occurrenceMaximum ||
+      synsem.head.dose?.actionBinding ||
+      synsem.valence.instructionAmounts?.length ||
+      synsem.valence.nominalArgument ||
+      hasTemporalDaughters(synsem) ||
+      hasInstructionComplements(synsem) ||
+      synsem.valence.instructionActions?.length ||
+      synsem.valence.instructionSiteEllipsis ||
+      synsem.valence.site?.actionOwner ||
+      synsem.valence.site?.nominalRange ||
+      synsem.cont.utterance ||
+      synsem.cont.eventSyntax ||
+      synsem.cont.eventSelections?.length ||
+      synsem.cont.instructionRelations?.length ||
+      synsem.cont.instructionRelationMarkers?.length ||
+      synsem.cont.administrationTechnique ||
+      synsem.cont.guard?.nominalComplements?.length) return "selected";
+  if (synsem.head.method?.actionOwner || synsem.valence.instructionCondition ||
+      synsem.valence.instructionConditionAntecedents?.length ||
+      synsem.valence.instructionWithholding?.length || synsem.cont.condition?.predicateDaughter ||
+      synsem.cont.scopedAdministrations?.some(scope => scope.condition.predicateDaughter)) return "selected-full";
+  return "shape";
+}
+
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.head.method?.procedureHead || synsem.head.method?.actionOwner || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.occurrenceMaximum || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
-      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique ||
-      synsem.cont.guard?.nominalComplements?.length || synsem.cont.condition?.predicateDaughter || synsem.cont.scopedAdministrations?.some(scope => scope.condition.predicateDaughter)) {
+  if (synsemSharing(synsem) !== "shape") {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
     if (cached) return cached;
     // Type and shallow appropriateness remain available immediately via a
@@ -895,13 +923,21 @@ export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
   return result;
 }
 
+function validateSignStructure(sign: HpsgFeatureNode): void {
+  const issues = validateFeatureStructure(sign, HPSG_TYPE_SYSTEM);
+  if (issues.length) {
+    throw new Error(`Invalid HPSG feature structure: ${issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ")}`);
+  }
+}
+
 export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.head.method?.procedureHead || synsem.head.dose?.allocation || synsem.head.dose?.occurrenceMaximum || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
-      synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique || synsem.cont.guard?.nominalComplements?.length) {
+  const sharing = synsemSharing(synsem);
+  if (sharing !== "shape") {
     const cached = ACTION_SIGN_CACHE.get(synsem)?.get(type);
     if (cached) return cached;
     const sign = featureNode(type, { SYNSEM: synsemFeatureStructure(synsem) });
-    if (!isValidFeatureStructureShallow(sign, HPSG_TYPE_SYSTEM)) {
+    if (sharing === "selected-full") validateSignStructure(sign);
+    else if (!isValidFeatureStructureShallow(sign, HPSG_TYPE_SYSTEM)) {
       const issues = validateFeatureStructureShallow(sign, HPSG_TYPE_SYSTEM);
       if (issues.length) throw new Error(issues.map(issue => issue.path + ": " + issue.message).join("; "));
     }
@@ -917,10 +953,7 @@ export function signFeatureStructure(type: HpsgType, synsem: HpsgSynsem): HpsgFe
   const cached = SIGN_CACHE.get(cacheKey);
   if (cached) return cached;
   const sign = featureNode(type, { SYNSEM: synsemFeatureStructure(synsem) });
-  const issues = validateFeatureStructure(sign, HPSG_TYPE_SYSTEM);
-  if (issues.length) {
-    throw new Error(`Invalid HPSG feature structure: ${issues.map((issue) => `${issue.path}: ${issue.message}`).join("; ")}`);
-  }
+  validateSignStructure(sign);
   SIGN_CACHE.set(cacheKey, sign);
   return sign;
 }
