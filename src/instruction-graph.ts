@@ -1,4 +1,5 @@
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
+import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
 import { selectsCompleteSite, preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
@@ -3584,6 +3585,28 @@ function recordDisplayedAdvice(displayed: Set<string>, graph: CanonicalInstructi
   if (occurrence !== undefined) displayed.add(occurrence);
 }
 
+/** One selected action may supply both the complete frame and a row for
+ * each of its local arguments. A translated row can carry the stock wording
+ * of that frame. Only compose them when no row supplies distinct wording. */
+function selectedRowsUseActionWording(
+  graph: CanonicalInstructionGraph, action: AdviceFrame, rows: readonly InstructionAdviceBinding[], locale: string
+): boolean {
+  if (action.authoredOccurrenceId === undefined || !nativeGrammarCallbacks()) return false;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], instruction = row.instruction, selected = instruction.frames?.[0];
+    if (!row.graphOwnsWording || row.alreadyRendered || !row.completeRow || row.actionIndices.length !== 1 ||
+        instruction.coding?.code || instruction.frames?.length !== 1 || !selected ||
+        selected.authoredOccurrenceId !== action.authoredOccurrenceId ||
+        !row.range || row.range.start < action.span.start || row.range.end > action.span.end ||
+        instruction.text !== graph.sourceText.slice(row.range.start, row.range.end) ||
+        (i === 0 ? selected.span.start !== action.span.start || selected.span.end !== action.span.end
+          : !row.derivedQualifier)) return false;
+    const label = localizedValue(instruction.i18n, locale);
+    if (label && label !== realizeSelectedInstructionAction(selected, locale, graph, false)) return false;
+  }
+  return true;
+}
+
 /** The single action/condition/opaque node selection and emission owner. */
 function realizeInstructionGraphInternal(
   graph: CanonicalInstructionGraph,
@@ -3919,7 +3942,8 @@ function realizeInstructionGraphInternal(
     if (bindings && bindings.length > 1 && bindings.every((row, index) => !row.partlyDisplayed && row.range &&
           (index === 0 || bindings[index - 1].range!.end <= row.range.start)) &&
         uncoveredSourceRanges(frame.span, bindings.map(row => row.range!)).every(range =>
-          !trimOpaqueSpan(graph.sourceText, range.start, range.end))) {
+          !trimOpaqueSpan(graph.sourceText, range.start, range.end)) &&
+        (editedPrimary || !selectedRowsUseActionWording(graph, sourceFrame, bindings, locale))) {
       // Several selected rows can be pieces of one enriched action frame.
       // Their own authored pieces, not a replay of that full frame per row,
       // supply wording while the action and external relations keep identity.
