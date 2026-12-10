@@ -13,7 +13,7 @@ import { normalizeTokenLower, isInstructionQuantityNominalConnector } from "./le
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
-import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
+import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext } from "./unification";
 import { canPlanNativeUnification } from "./native-unification-context";
@@ -946,6 +946,44 @@ export function bindReferencedActionDose(
       !actions.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(reference.frame))) return dose;
   return { ...dose, attachmentClass: "administration",
     actionBinding: { ...binding, administration: reference.frame } };
+}
+
+/** A selected administration Clock can own the locative governor of a
+ * provisional Object. Discharge it only when actual Time and Site daughters
+ * exhaust the argument, leaving no independent nominal or qualifier. */
+export function bindSelectedLocativeArgument(
+  actions: AdviceFrame[], method: HpsgMethodFeature, clocks: readonly HpsgClockDaughter[],
+  site: HpsgSiteFeature, sourceText: (start: number, end: number) => string
+): AdviceFrame[] {
+  const range = site.range;
+  if (!range || !site.coding?.code || site.actionOwner || site.attachmentClass === "procedure") return actions;
+  for (let index = 0; index < actions.length; index++) {
+    const owner = actions[index];
+    if (owner.polarity === AdvicePolarity.Negate || owner.force === AdviceForce.Warning ||
+        owner.force === AdviceForce.Caution || owner.modality || !selectedActionOwnsMethod(owner, method) ||
+        intrinsicActionDirective(owner)?.directObjectRole === AdviceArgumentRole.Object) continue;
+    for (const object of owner.args) {
+      const span = object.span;
+      if (object.role !== AdviceArgumentRole.Object || !span || span.end !== range.end ||
+          span.start >= range.start || !relationHasSemanticClass(object.relation, "locative") ||
+          object.authoredPhrase || object.sourceId || object.sourceExtensions?.length ||
+          hasAdviceArgumentFacts({ ...object, relation: undefined })) continue;
+      for (const clock of clocks) {
+        const time = clock.arguments?.length === 1 ? clock.arguments[0] : undefined;
+        if (clock.selectedScope !== "administration" || clock.owner && clock.owner !== owner ||
+            time?.role !== AdviceArgumentRole.Time || time.relation !== object.relation ||
+            time.span?.start !== span.start || time.span.end !== clock.sourceRange.end ||
+            time.span.end > range.start || sourceText(time.span.end, range.start).trim()) continue;
+        let frame = selectActionArguments(owner, [object]);
+        if (frame.relation === object.relation && !frame.args.some(arg => arg.relation === frame.relation))
+          frame = preserveSelectedActionOrigin(frame, { ...frame, relation: undefined });
+        const selected = actions.slice();
+        selected[index] = frame;
+        return selected;
+      }
+    }
+  }
+  return actions;
 }
 
 /** The selected lexical route discharges the provisional nominal at that same
