@@ -1351,6 +1351,7 @@ describe('HPSG coordination cadence scope', () => {
   it.each([
     {
       input: 'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน ตาซ้าย 1 หยดวันละ 2 ครั้ง',
+      kind: 'coordination', phases: [0, 0],
       segments: [
         'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน',
         'ตาซ้าย 1 หยดวันละ 2 ครั้ง'
@@ -1358,28 +1359,67 @@ describe('HPSG coordination cadence scope', () => {
     },
     {
       input: 'OD 1 drop QID x7d OS 1 drop BID',
+      kind: 'coordination', phases: [0, 0],
       segments: ['OD 1 drop QID x7d', 'OS 1 drop BID']
     },
     {
       input: 'OD one drop QID x7d OS one drop BID',
+      kind: 'coordination', phases: [0, 0],
       segments: ['OD one drop QID x7d', 'OS one drop BID']
     },
     {
       input: 'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน. ตาซ้าย 1 หยดวันละ 2 ครั้ง',
+      kind: 'independent', phases: [0, 1],
       segments: [
         'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน',
         'ตาซ้าย 1 หยดวันละ 2 ครั้ง'
       ]
     }
-  ])('licenses an independent boundary between complete dosage heads: $input', ({ input, segments }) => {
-    const { plan } = observeSelectedRegimen(input);
+  ])('licenses an independent boundary between complete dosage heads: $input', ({ input, segments, kind, phases }) => {
+    const { plan, sign, graph, clauses } = observeSelectedRegimen(input);
     expect(plan.segments.map(segment => segment.text)).toEqual(segments);
+    expect(plan.segments.map(segment => input.slice(segment.start, segment.end))).toEqual(segments);
+    const utterance = sign!.synsem.cont.utterance!;
+    expect(utterance.members).toHaveLength(2);
+    expect(utterance.members.map(member => member.phase)).toEqual(phases);
+    expect(graph.sequences).toEqual([]);
+    expect(utterance.members.map(member => member.synsem.valence.site?.coding?.code))
+      .toEqual(['1290032005', '1290031003']);
+    expect(utterance.members.map(member => member.synsem.head.dose))
+      .toMatchObject([{ value: 1, unit: 'drop' }, { value: 1, unit: 'drop' }]);
+    expect(utterance.members.map(member => member.synsem.head.schedule))
+      .toMatchObject([
+        { frequency: 4, period: 1, periodUnit: 'd', duration: 7, durationUnit: 'd' },
+        { frequency: 2, period: 1, periodUnit: 'd' }
+      ]);
+    expect(utterance.members.map(member => member.synsem.head.schedule?.duration))
+      .toEqual([7, undefined]);
+    expect(utterance.members.map(member => member.synsem.head.schedule?.count))
+      .toEqual([undefined, undefined]);
+    expect(clauses.map(clause => clause.site?.coding?.code)).toEqual(['1290032005', '1290031003']);
+    expect(clauses.map(clause => clause.dose))
+      .toEqual([{ value: 1, unit: 'drop' }, { value: 1, unit: 'drop' }]);
+    expect(clauses.map(clause => clause.schedule?.frequency)).toEqual([4, 2]);
+    expect(clauses.map(clause => clause.schedule?.duration)).toEqual([7, undefined]);
+
+    // Unmarked complete target/cadence daughters are concurrent coordination.
+    // A period retains its independent boundary without inventing a sequence.
+    const first = plan.segments[0], second = plan.segments[1];
+    expect(input.slice(first.end, second.start)).toBe(kind === 'coordination' ? ' ' : '. ');
+    const range = { start: first.end, end: kind === 'coordination' ? second.start : first.end + 1 };
     expect(plan.relations).toEqual([
       expect.objectContaining({
-        kind: 'independent',
+        from: 0, to: 1, kind, range,
         rule: 'hpsg.phrase.utterance'
       })
     ]);
+    expect(utterance.links).toEqual([
+      expect.objectContaining({ from: 0, to: 1, kind, sourceRange: range })
+    ]);
+    if (kind === 'coordination') {
+      expect(utterance.links[0].implicit).toBe(true);
+      expect(utterance.links[0].phaseBoundary).toBeUndefined();
+    } else expect(utterance.links[0].phaseBoundary).toBe(true);
   });
 
   it('does not treat a coordinated SITE-NP followed by one dose as two dosage heads', () => {
