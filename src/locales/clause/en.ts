@@ -22,7 +22,7 @@ import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, localiz
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
-import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type ActionRealizationCoverage, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
+import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, instructionGraphRoundTripSource, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type ActionRealizationCoverage, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
@@ -1566,10 +1566,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   if (
     !authoredPrimary && !hasCalendarQualifiers && !schedule.clockWindow && roundTrip &&
     (!hasExplicitMethod || primaryGraphAction && !needsCurrentPrimary) && graphSourceMatchesLocale &&
-    clause.instructionGraph?.sourceText.trim() && !instructionGraphSourceConflictsWithDose(clause, options) &&
     (!condition || clause.sourceProjectionVerified !== false)
   ) {
-    return clause.instructionGraph.sourceText.trim();
+    const source = instructionGraphRoundTripSource(clause, options);
+    if (source) return source;
   }
   if (!hasCanonicalAdministration) {
     const parts = [formatPatientInstructionSentence(preGraphInstruction, false),

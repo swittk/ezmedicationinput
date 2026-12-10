@@ -152,6 +152,7 @@ export {
   canonicalSiteOwnsPrimaryPhrase,
   instructionGraphPreparationOwnsDose,
   instructionGraphSourceConflictsWithDose,
+  instructionGraphRoundTripSource,
   instructionGraphRoundTripPrimaryAction,
   instructionGraphPrimarySiteRelation,
   instructionGraphPrimaryAdministrationModality,

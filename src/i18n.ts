@@ -70,7 +70,7 @@ import { realizeCodedCondition,
   instructionGraphRichPrimaryAction,
   realizeRichPrimaryWithCanonicalDose,
   type ActionRealizationCoverage,
-  instructionGraphSourceConflictsWithDose,
+  instructionGraphRoundTripSource,
   instructionGraphPreparationOwnsDose,
   instructionGraphRoundTripPrimaryAction,
   realizeSelectedInstructionAction,
@@ -2360,10 +2360,10 @@ function formatLongThai(
   if (
     !authoredPrimary && !administrationTimingNote && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
     clause.instructionGraph?.sourceLocale?.toLowerCase().startsWith("th") &&
-    clause.instructionGraph.sourceText.trim() && !instructionGraphSourceConflictsWithDose(clause, options) &&
     (!clause.clinicalAdjuncts?.condition || clause.sourceProjectionVerified !== false)
   ) {
-    return clause.instructionGraph.sourceText.trim();
+    const source = instructionGraphRoundTripSource(clause, options);
+    if (source) return source;
   }
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false, clause.route?.codingDisplay);

@@ -1104,6 +1104,43 @@ export function instructionGraphRichPrimaryAction(
   return rich || suppliesMissingHead ? action : undefined;
 }
 
+/** A detached row can retain its own complete primary wording even when its
+ * source graph records several administrations. Resolve ownership first. The
+ * span limits what can be replayed, and never establishes a primary binding. */
+export function instructionGraphRoundTripSource(
+  clause: CanonicalSigClause, options?: Pick<ParseOptions, "instructionActionMap">
+): string | undefined {
+  const graph = clause.instructionGraph;
+  if (!graph?.sourceText.trim()) return undefined;
+  if (graph.sourceProjectionVerified !== false)
+    return instructionGraphSourceConflictsWithDose(clause, options) ? undefined : graph.sourceText.trim();
+  const binding = graph.primaryOwnership, primary = graph.primaryAdministrationSpan;
+  if (!clause.sourceProjectionVerified || !clause.dose?.sourceDoseVerified ||
+      graph.actions.length !== 1 || binding?.administrationActionIndex !== 0 || binding.dose?.actionIndex !== 0 ||
+      !primary || !graph.coverage?.complete || graph.relations?.length || graph.opaqueSpans?.length ||
+      clause.clinicalAdjuncts || clause.prn || clause.patientInstruction || clause.site || clause.provisionalSchedule)
+    return undefined;
+  const action = instructionGraphRoundTripPrimaryAction(clause);
+  const amount = action?.args[binding.dose.argumentIndex];
+  if (!action?.authoredOccurrenceId || !amount || !quantityCoveredByDose(amount, clause.dose))
+    return undefined;
+  const { start, end } = action.span;
+  const local = (span?: TextRange) => span && start <= span.start && span.end <= end;
+  if (start < 0 || end > graph.sourceText.length || !local(primary) || end - start !== graph.coverage.understoodCharacters ||
+      graph.sourceText.slice(start, end) !== action.sourceText || !action.args.every(arg => local(arg.span)) ||
+      clause.additionalInstructions?.some(item => !item.frames?.length || item.frames.some(frame =>
+        frame.authoredOccurrenceId !== action.authoredOccurrenceId || !local(frame.span)))) return undefined;
+  // The receiving row may carry timing inherited from outside that action.
+  const { timeOfDay, when, evidence, ...other } = clause.schedule ?? {};
+  if (objectValues(other).some(value => value !== undefined) ||
+      action.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+        !scheduledClockForTimeArgument(action, arg, clause) && !timeArgumentCoversSingleScheduledEvent(action, arg, clause)) ||
+      timeOfDay?.some(value => !action.args.some(arg => scheduledClockForTimeArgument(action, arg, clause) === value)) ||
+      when?.length && !action.args.some(arg => timeArgumentCoversSingleScheduledEvent(action, arg, clause)))
+    return undefined;
+  return action.sourceText.trim();
+}
+
 export function instructionGraphRoundTripPrimaryAction(
   clause: CanonicalSigClause
 ): AdviceFrame | undefined {
