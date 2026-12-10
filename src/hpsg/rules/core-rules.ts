@@ -1,3 +1,4 @@
+import { parseClockAt } from "../lexical-classes";
 import { selectedRegimenEventNominal } from "../event-constituents";
 import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
@@ -2172,6 +2173,13 @@ function isClockDoseContext(
   if (comparator && (isClockLikeLower(lower) ||
       meridiem && isAmPmLower(normalizeTokenLower(meridiem))) &&
       !unitAfter(context, start + 1) && parseClockToken(context.tokens[start], meridiem)) return true;
+  // A whole relative Clock owns the hour and its meridiem or unit.
+  // Do not release the numeral as an elliptical medication endpoint.
+  if (lead && meridiem && (meridiem.clockSuffixLength || isAmPmLower(normalizeTokenLower(meridiem)))) {
+    const relation = resolveActionRelationSurface(leadLower);
+    if ((relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+        !unitAfter(context, start + 1) && parseClockAt(context.tokens, start, context.limit, context.state.consumed)) return true;
+  }
   if (!isClockLikeLower(lower)) return false;
   if (CLOCK_LEAD_TOKENS.has(leadLower)) {
     return true;

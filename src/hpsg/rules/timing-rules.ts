@@ -1,10 +1,11 @@
+import { selectedActionValenceAt } from "../procedural-context";
 import { timingCodeForDailyFrequency } from "../timing-lexicon";
 import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
   eventOffsetQuantityAt, isEventOffsetQualifiedLead, eventOffsetMinutes, type EventOffsetQuantity } from "../event-lexicon";
 export { relatedEventTimingExpression, eventOffsetQuantityAt } from "../event-lexicon";
-import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
+import { clinicalMassTerm, medicationAmountAt, precedingMedicationAmountEnd, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
 import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { resolveRegisteredAdditionalInstruction } from "../../advice";
@@ -1288,6 +1289,13 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       })];
     }
     const descriptor = timingAbbreviationAt(token, lower);
+    // A registered meridiem on a relative clock cannot introduce
+    // a separate daypart recurrence when the hour is already consumed.
+    if (descriptor && start >= 2 && isAmPmLower(lower)) {
+      const relation = resolveActionRelationSurface(normalizeTokenLower(context.tokens[start - 2]));
+      if ((relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+          parseClockAt(context.tokens, start - 1, context.limit, context.state.consumed)?.tokens[1] === token) return [];
+    }
     const countCadenceUnit = mapFrequencyAdverb(lower);
     const followingCount = context.tokens[start + 1];
     const followingTimes = context.tokens[start + 2];
@@ -2504,6 +2512,22 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
           return syntax?.kind === "head" && syntax.heads.some(head =>
             head.relation === "before" || head.relation === "after");
         });
+      // A second local clock preceded by a bare elapsed quantity
+      // cannot turn that quantity into the first clock's course.
+      if (bare && previous && coordinationConnectorKind(normalizeTokenLower(previous)) === "conjunction" &&
+          duration.span.end < context.limit && !medicationAmountAt(context, start)) {
+        const first = precedingMedicationAmountEnd(context, start - 1);
+        if (first !== undefined && first < start - 1) {
+          const amount = context.tokens[first - 1];
+          const clocks = timeOfDayRule();
+          if (selectedActionValenceAt(context, amount.sourceStart, amount.sourceEnd)?.attachmentClass !== "procedure" &&
+              clocks.match(context, first).some(t => t.span.end === start - 1 && t.synsem.valence.temporal?.clocks?.length) &&
+              (clocks.match(context, duration.span.end).some(t => t.span.start === duration.span.end &&
+                t.synsem.valence.temporal?.clocks?.length) ||
+               eventTimingPhraseRule().match(context, duration.span.end).some(t =>
+                 t.span.start === duration.span.end && t.synsem.head.schedule?.when?.length))) return [];
+        }
+      }
       // A bounded temporal nominal is not a course merely because its event
       // complement is unregistered. Its source remains available as advice.
       const boundedNominalOwned = bare && previous &&

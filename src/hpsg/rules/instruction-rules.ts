@@ -2294,16 +2294,42 @@ function coordinatedElapsedAdjuncts(context: HpsgClauseContext, link: number): H
   const tail = elapsed.end < context.limit ? normalizeTokenLower(context.tokens[elapsed.end]) : "";
   const relation = resolveActionRelationSurface(tail, ["temporal"]);
   const directional = relation === AdviceRelation.Before || relation === AdviceRelation.After;
-  const anchor = directional ? elapsed.end + 1 : elapsed.end;
+  const later = RELATIVE_INTERVAL_TRAILING_RELATIONS.get(tail) === AdviceRelation.After;
   const readings: HpsgSign[] = [];
-  if (anchor < context.limit) for (const clock of CLOCK_COMPLEMENT_RULE.match(context, anchor)) {
-    if (clock.span.start !== elapsed.end || !clock.synsem.valence.temporal?.clocks?.length) continue;
+  const close = (end: number) => {
     // An administration already bounded by its own course cannot trade
-    // that bound for a second one attached to the unresolved clock.
+    // that bound for a second one attached to the unresolved description.
     const prior = durationNominalAt(context.tokens, amountEnd, link);
-    const local = prior?.span.end === link ? durationNominalAt(context.tokens, clock.span.end, context.limit) : undefined;
+    const local = prior?.span.end === link ? durationNominalAt(context.tokens, end, context.limit) : undefined;
     readings.push(source(local?.synsem.valence.temporal?.durations?.[0]?.relation === AdviceRelation.For
-      ? local.span.end : clock.span.end));
+      ? local.span.end : end));
+  };
+  const guards = (start: number) => start < context.limit &&
+    isExplicitPrnClauseLead(context.tokens, start, context.state.consumed) ? prnAt(context, start) : [];
+  const time = (start: number, guarded: boolean) => {
+    const anchor = !guarded && directional ? start + 1 : start;
+    if (anchor >= context.limit) return;
+    const timed = (end: number) => {
+      const count = readings.length;
+      if (!guarded) for (const guard of guards(end))
+        if (guard.synsem.valence.prn?.enabled) close(guard.span.end);
+      if (count === readings.length) close(end);
+    };
+    for (const clock of CLOCK_COMPLEMENT_RULE.match(context, anchor)) {
+      if (clock.span.start === start && clock.synsem.valence.temporal?.clocks?.length) timed(clock.span.end);
+    }
+    // A directional Event already licenses the offset. A bare measure
+    // with a point Event does not have that valence.
+    if (anchor === start && amountEnd < link) for (const event of EVENT_COMPLEMENT_RULE.match(context, start)) {
+      if (event.span.start === start && event.synsem.head.schedule?.when?.length) timed(event.span.end);
+    }
+  };
+  time(elapsed.end, false);
+  if (!directional && amountEnd < link) for (const guard of guards(elapsed.end + (later ? 1 : 0))) {
+    if (!guard.synsem.valence.prn?.enabled) continue;
+    const count = readings.length;
+    time(guard.span.end, true);
+    if (count === readings.length) close(guard.span.end);
   }
   if (readings.length) return readings;
   if (relation === AdviceRelation.For &&
@@ -2313,7 +2339,6 @@ function coordinatedElapsedAdjuncts(context: HpsgClauseContext, link: number): H
   // Only an already closed regimen licenses an independent interval
   // here. A mixed duration or a following overt repeat retains its head.
   if (amountEnd >= link || EVENT_TIMING_TOKENS[elapsed.unitSurface!]) return;
-  const later = RELATIVE_INTERVAL_TRAILING_RELATIONS.get(tail) === AdviceRelation.After;
   const end = elapsed.end + (later ? 1 : 0);
   const terminal = end === context.limit || end < context.limit && isPunctuation(normalizeTokenLower(context.tokens[end]));
   const course = later && !terminal ? durationNominalAt(context.tokens, end, context.limit) : undefined;

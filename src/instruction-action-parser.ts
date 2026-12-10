@@ -6293,6 +6293,19 @@ export function instructionActionLexicalCandidates(
       // selected nominals and unresolved Activity wording keep their extent.
       if (primaryAmount?.unit && activityRelationStart !== undefined &&
           prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality) {
+        // A governed Clock ends at its own meridiem or clock unit.
+        // The following coordinated Amount starts a separate member.
+        if (activityRelationStart === primaryAmount.end && index > activityRelationStart + 1 &&
+            (LIST_SEPARATORS.has(key(parts[index])) || coordinationConnectorKind(key(parts[index])) === "conjunction")) {
+          const relation = actionArgumentRelation(key(parts[activityRelationStart]));
+          const clock = (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+            parseClockAt(parts, activityRelationStart + 1, index);
+          if (clock && activityRelationStart + 1 + clock.tokens.length === index &&
+              medicationAmountAt({ tokens: parts, options, limit: end }, index + 1)?.unit) {
+            end = index;
+            break;
+          }
+        }
         const addition = additionalDoseCoordinationAt(parts, index, end, options);
         if (addition && addition.boundaryStart > activityRelationStart + 1) {
           const relation = actionArgumentRelation(key(parts[activityRelationStart]));

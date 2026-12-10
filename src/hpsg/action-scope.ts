@@ -614,8 +614,12 @@ export function selectClockDaughters(
     const selected = selectedActionScope(clock.sourceRange, actions, dose, method, undefined, AdviceArgumentRole.Time);
     const targetOwner = !selected.owner ? selectedWithholdingClockOwner(clock, actions, withholding) : undefined;
     const owner = targetOwner ?? selected.owner;
+    // A directional clock on an unheaded Amount is still a constraint,
+    // even when there is no overt Action to bind its Time argument.
     const relative = (clock.relation === "before" || clock.relation === "after") &&
-      selected.argument?.role === AdviceArgumentRole.Time && selected.argument.relation === clock.relation;
+      (selected.argument?.role === AdviceArgumentRole.Time && selected.argument.relation === clock.relation ||
+       !owner && dose && clock.arguments?.some(value =>
+         value.role === AdviceArgumentRole.Time && value.relation === clock.relation));
     const selectedScope = targetOwner || relative ? "procedure" : selected.attachmentClass;
     if (clock.owner === owner && clock.selectedScope === selectedScope) return clock;
     return { ...clock, owner, selectedScope };

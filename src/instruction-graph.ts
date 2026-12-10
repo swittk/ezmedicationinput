@@ -967,6 +967,17 @@ export function buildInstructionGraph(
       for (const opaque of actionSourceGaps(input, range, selected)) pushOpaqueSpan(opaqueSpans, opaque);
     }
   }
+  // A selected directional Clock is a qualifier of the actual Action.
+  // It has no exact scheduled time that could carry its meaning.
+  const clockOwner = selectedPrimaryAction && selection.clocks?.length
+    ? program.frames[fullInputFrames.indexOf(selectedPrimaryAction)] : undefined;
+  const relativeClock = clockOwner && selection.clocks?.some(clock => clock.owner === clockOwner &&
+    clock.selectedScope === "procedure" && (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After) &&
+    clock.arguments?.some(argument => argument.role === AdviceArgumentRole.Time && argument.relation === clock.relation &&
+      clockOwner.args.some(value => value.span && argument.span && value.span.start === argument.span.start &&
+        value.role === AdviceArgumentRole.Time && value.relation === argument.relation &&
+        (value.span.end > argument.span.end || value.span.end === argument.span.end &&
+          sameAdviceArgumentMeaning(value, argument)))));
   for (const frame of fullInputFrames) {
     if (semanticOwnershipRanges?.some((range) =>
       range.start <= frame.span.start && frame.span.end <= range.end
@@ -975,7 +986,7 @@ export function buildInstructionGraph(
       consumesSelectedPreparation(frame) || ownsSelectedMeasuredNominal(frame) || frameIsProcedural(frame, options) ||
       frameIsSecondaryAdministration(frame, clause, selectedPrimaryAction, options) ||
       frameIsPrimaryAdministrationWithExtraMeaning(frame, clause, selectedPrimaryAction, options) ||
-      ownsTemporalEdge(frame)
+      frame === selectedPrimaryAction && relativeClock || ownsTemporalEdge(frame)
     ) {
       pushActionIfUnique(actions, frame);
     }

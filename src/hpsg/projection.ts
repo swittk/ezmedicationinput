@@ -1,3 +1,6 @@
+import { getAdviceRelationRealizations } from "../relation-terminology";
+import { composeLocalizedRecords } from "../localization";
+import { joinLocalizedTokens } from "../locale-realization";
 import type { HpsgUtterance } from "./utterance-model";
 import { selectedReviewOnlyFollowUp } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
@@ -9,6 +12,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { sameInstructionSourceOccurrence } from "./unification";
 import { ParserState, Token } from "../parser-state";
 import {
+  AdviceRelation,
   EventTiming,
   FhirDayOfWeek,
   FhirDosage,
@@ -642,6 +646,19 @@ export function projectHpsgSignToState(
     projectInstructionsToState(instructions, state, sign.synsem);
   }
 
+  // The selected unheaded Amount has no action graph to carry a
+  // directional Clock. Project the same daughter as a local qualifier.
+  if (sign.synsem.head.dose && !selectedActions.length) for (const clock of state.temporalValence?.clocks ?? []) {
+    if (clock.owner || clock.selectedScope !== "procedure" ||
+        clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After) continue;
+    const { start, end } = clock.sourceRange;
+    const text = state.input.slice(start, end);
+    const i18n = composeLocalizedRecords([getAdviceRelationRealizations(clock.relation)],
+      ([relation], locale) => joinLocalizedTokens(locale, [relation, clock.values[0]]));
+    projectInstructionsToState([{ text, i18n, attachment: "administration", frames: [],
+      evidence: [{ rule: "hpsg.lex.schedule.relativeClock", lexicalCategory: "instruction",
+        spans: [{ start, end, text }] }] }], state, sign.synsem);
+  }
   const patientInstruction = sign.synsem.valence.patientInstruction;
   if (patientInstruction?.text) {
     state.patientInstruction = state.patientInstruction
