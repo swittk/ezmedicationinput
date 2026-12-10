@@ -117,6 +117,9 @@
         "en": "before",
         "th": "ก่อน"
       },
+      "realizationProfiles": {
+        "temporalAction": { "en": "before you", "th": "ก่อน" }
+      },
       "semanticClass": "temporal",
       "grammar": {
         "preposedAction": true,

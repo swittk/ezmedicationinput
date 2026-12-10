@@ -4064,6 +4064,14 @@ function realizeInstructionGraphInternal(
             graph, prePrevious.end, primary.start, locale, localeAdapter
           );
         const firstPostAction = firstPost?.actionIndex === undefined ? undefined : graph.actions[firstPost.actionIndex];
+        // A generated complete Instruction is an imperative clause, not an
+        // Activity nominal. The relation supplies its finite clause wording;
+        // authored/source-replayed rows retain their own grammatical form.
+        const postBeforeProfile = firstPost?.completeAction && !firstPost.sourceReplayed &&
+          firstPost.rowIndex === undefined && !firstPost.warning &&
+          firstPostAction?.force === AdviceForce.Instruction &&
+          firstPostAction.polarity !== AdvicePolarity.Negate && !firstPostAction.modality
+          ? "temporalAction" : "temporal";
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
           firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
           (!(firstPostAction.modality || isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
@@ -4080,7 +4088,8 @@ function realizeInstructionGraphInternal(
                 !relationHasSemanticClass(relation.kind, "sequence"));
           const separator = localeRealizationProfile(locale).tokenSeparator;
           preview.result.postAdministrationSeparator = reference
-            ? separator + (localizeAdviceRelation(reference.kind, locale, "temporal") ?? reference.kind) + separator
+            ? separator + (localizeAdviceRelation(reference.kind, locale,
+                reference.kind === AdviceRelation.Before ? postBeforeProfile : "temporal") ?? reference.kind) + separator
             : administrationCoordinationSeparator(graph, primary.end, firstPost.start, locale, localeAdapter);
         }
         // These edges already prove the omitted primary endpoint and its order.
@@ -4095,7 +4104,8 @@ function realizeInstructionGraphInternal(
             ? relation.kind === AdviceRelation.Before : relation.kind === AdviceRelation.After;
           const separator = localeRealizationProfile(locale).tokenSeparator;
           const connective = separator +
-            (localizeAdviceRelation(AdviceRelation.Before, locale, "temporal") ?? AdviceRelation.Before) + separator;
+            (localizeAdviceRelation(AdviceRelation.Before, locale,
+              actionBeforePrimary ? "temporal" : postBeforeProfile) ?? AdviceRelation.Before) + separator;
           if (actionBeforePrimary && prePrevious?.actionIndex === index &&
               (prePrevious.completeAction || representedActions?.has(index))) {
             preview.result.preFlowsIntoAdministration = true;
