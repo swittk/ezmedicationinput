@@ -956,6 +956,36 @@ function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEvent
       span: sourceRange(context, nominal.start, end), components } };
 }
 
+/** A quantified reference may own a single alternative Time argument.
+ * Both Clock daughters and the explicit linker must close that exact
+ * argument before the Action can serve as an Event nominal. */
+function ownsClockAlternative(right: HpsgSign, action: AdviceFrame): boolean {
+  const { head, valence, cont } = right.synsem;
+  const marker = cont.coordinationMarker, link = marker?.sourceRange;
+  const binding = head.dose?.actionBinding, clocks = valence.temporal?.clocks;
+  if (!link || marker?.coordination !== "disjunction" || marker.implicit ||
+      binding?.frame !== action || action.args.indexOf(binding.argument) < 0 ||
+      clocks?.length !== 2) return false;
+  const [first, second] = clocks;
+  if (first.sourceRange.end > link.start || link.end > second.sourceRange.start) return false;
+  for (const clock of clocks) {
+    if (clock.owner !== action || clock.selectedScope !== "administration" ||
+        clock.arguments?.length !== 1 || clock.values.length !== 1) return false;
+    const arg = clock.arguments[0];
+    if (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.normalized !== clock.values[0] ||
+        arg.span.start < clock.sourceRange.start || arg.span.end !== clock.sourceRange.end ||
+        arg.relation !== AdviceRelation.On && (clock === first || arg.relation !== undefined)) return false;
+  }
+  const start = first.arguments![0].span!.start, end = second.sourceRange.end;
+  if (!action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
+      arg.span?.start === start && arg.span.end === end)) return false;
+  for (const token of right.tokens) {
+    if (token.sourceStart < first.sourceRange.end || token.sourceEnd > second.sourceRange.start) continue;
+    if (token.sourceStart < link.start || token.sourceEnd > link.end) return false;
+  }
+  return true;
+}
+
 function combineEventLeftWithClinicalRight(
   context: HpsgClauseContext,
   left: HpsgSign,
@@ -1148,7 +1178,10 @@ function combineEventLeftWithClinicalRight(
       const coordination = right.synsem.cont.coordinationMarker, coordinationRange = coordination?.sourceRange;
       // A complete list of this Action's actual Clock daughters closes its
       // internal conjunction before the governing Event takes the nominal.
-      const clockCoordination = coordinationRange && coordination?.coordination === "conjunction" && !coordination.implicit &&
+      const alternativeTime = coordination?.coordination === "disjunction" && l.kind === "head" &&
+        (l.heads[0].relation === "before" || l.heads[0].relation === "after") &&
+        ownsClockAlternative(right, action);
+      const clockCoordination = alternativeTime || coordinationRange && coordination?.coordination === "conjunction" && !coordination.implicit &&
         (measured || targeted) && clocks?.length && clocks.every(clock =>
           clock.owner === action && clock.selectedScope === "administration" &&
           range.start <= clock.sourceRange.start && clock.sourceRange.end <= range.end &&
@@ -1267,7 +1300,9 @@ function combineEventLeftWithClinicalRight(
         };
         for (const recurrence of recurrences ?? []) retainTime(selectedCadenceTimeArgument(
           right.synsem, recurrence, args, context.state.input.slice(recurrence.start, recurrence.end)));
-        for (const clock of clocks ?? []) for (const argument of clock.arguments ?? [])
+        // A disjunction already has its single lexical argument. Copying
+        // each Clock as well would assert two additional independent times.
+        if (!alternativeTime) for (const clock of clocks ?? []) for (const argument of clock.arguments ?? [])
           retainTime(argument);
         if (args !== action.args) args.sort((left, right) =>
           (left.span?.start ?? action.span.start) - (right.span?.start ?? action.span.start));

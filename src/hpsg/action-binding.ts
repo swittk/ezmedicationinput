@@ -11,7 +11,7 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventT
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
-import { argumentEventTiming, sameArgumentQuantity } from "../instruction-graph-ownership";
+import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
 import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -2203,7 +2203,14 @@ export function selectedDurationAcceptsDose(
   if (!actions?.length || !dose || dose.actionBinding || dose.clinicalQuantity || dose.defaulted ||
       !sources?.length || dose.value === undefined && !dose.range) return true;
   return !actions.some(action => action.args.some(argument => {
-    if (!argument.quantity || !argument.span) return false;
+    if (!argument.span) return false;
+    // The hour of a selected relative Clock cannot simultaneously fill
+    // an unbound medication Amount, even through a headless Event nominal.
+    if (!argument.quantity && !dose.unit && !dose.range &&
+        (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After) &&
+        isClockTimeArgument(argument))
+      return sources.some(source => source.start === argument.span!.start && source.end < argument.span!.end);
+    if (!argument.quantity) return false;
     // The selected measured material owns its numeric daughter. It cannot
     // also fill an unbound medication Amount from that same occurrence.
     if ((argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&

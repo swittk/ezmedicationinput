@@ -810,9 +810,15 @@ function normalizedClockValue(time: string): string {
   return time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "");
 }
 
+/** A clock keeps its type under a relative governor, even when it cannot
+ * realize a direct dosing point. */
+export function isClockTimeArgument(arg: AdviceArgument): arg is AdviceArgument & { normalized: string } {
+  return arg.role === AdviceArgumentRole.Time && !!arg.normalized &&
+    /^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized);
+}
+
 export function selectedDirectClock(frame: AdviceFrame, arg: AdviceArgument): string | undefined {
-  if (arg.role !== AdviceArgumentRole.Time || !arg.normalized ||
-      !/^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized)) return undefined;
+  if (!isClockTimeArgument(arg)) return undefined;
   const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
   return !relation || relationHasGrammarFeature(relation, "directTimeRealization")
     ? normalizedClockValue(arg.normalized) : undefined;
