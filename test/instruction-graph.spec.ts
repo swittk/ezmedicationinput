@@ -5146,8 +5146,11 @@ describe("round59 stored action codes keep their selected lexical meaning", () =
     expect(administrations).toHaveLength(2);
     expect(administrations.map(item => item.amounts![0].quantity?.value)).toEqual([1, 2]);
     expect(administrations.map(item => item.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+    // The connective and the two authored branch starts identify this choice.
+    const groupId = "choice-" + source.indexOf("or take");
     expect(administrations.map(item => item.choice)).toEqual([
-      { groupId: "choice-1", branchId: "branch-1" }, { groupId: "choice-1", branchId: "branch-2" }
+      { groupId, branchId: "branch-" + source.indexOf("Take") },
+      { groupId, branchId: "branch-" + source.indexOf("take 2") }
     ]);
     expect(result.longText).toContain("Choose one:");
     expect(result.longText).toContain("1 tablet orally in the morning");
@@ -5630,7 +5633,7 @@ describe("round66 persisted primary action and amount ownership", () => {
       const parsed = parsePublicSig("Disperse 3 tablets in 100 mL water, then " + ending, options);
       const original = JSON.stringify(parsed);
       const binding = { administrationActionIndex: 1,
-        dose: { actionIndex: 0, argumentIndex: 0 } };
+        dose: { actionIndex: 0, argumentIndex: 0, preparation: "amount" } };
       expect(parsed.meta.canonical.clauses[0].instructionGraph?.primaryOwnership).toEqual(binding);
       for (const rows of [parsed.fhir, toFhirR5Dosages(parsed.fhirNext)])
         expect(parseInstructionGraphExtension(rows[0].extension)?.primaryOwnership).toEqual(binding);
@@ -5701,7 +5704,8 @@ describe("round66 persisted primary action and amount ownership", () => {
     });
     const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["cover", "disperse", "swallow"]);
-    expect(graph.primaryOwnership).toEqual({ administrationActionIndex: 2, dose: { actionIndex: 1, argumentIndex: 0 } });
+    expect(graph.primaryOwnership).toEqual({ administrationActionIndex: 2,
+      dose: { actionIndex: 1, argumentIndex: 0, preparation: "amount" } });
     const rows = fresh(parsed.fhir);
     rows[0].doseAndRate![0].doseQuantity!.value = 3;
     for (const input of [rows, fresh(toDosageDetails(rows))]) {
