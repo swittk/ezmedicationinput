@@ -2252,6 +2252,39 @@ describe("review934 complete mixed event offsets", () => {
 
 describe("selected product on a measured repeat", () => {
   const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  it("guards only the measured reapplication when the rash persists", () => {
+    const source = "Apply 1 g every 2 hours and reapply 30 minutes after swimming if rash persists.";
+    const parsed = parsePublicSig(source, undefined);
+    for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(dosage);
+      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      const [standing, repeat] = members;
+      expect(standing.predicate).toBeUndefined();
+      expect(standing.schedule?.recurrence).toMatchObject({ period: 2, periodUnit: "h" });
+      expect(standing.schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(repeat.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "g" });
+      expect(repeat.asNeeded).not.toBe(true);
+      expect(repeat.predicate).toMatchObject({ kind: "state", expected: true, name: "rash persists" });
+      expect(repeat.schedule?.recurrence).toMatchObject({ count: 1, activityTiming: [
+        { relation: "after", offset: 30, activity: { coding: { code: "20461001" } } }
+      ] });
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/if rash persists/iu);
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain("ยังมีผื่น");
+      // The swim has no timestamp. The extra gram is a supply ceiling only.
+      for (const active of [false, true]) {
+        const options = { ...query, evaluateCondition: () => active };
+        expect(nextDueDoses(dosage, { ...options, limit: 2 })).toEqual([
+          "2027-01-01T00:00:00+00:00", "2027-01-01T02:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 13, unit: "g", quantityKind: "maximum" });
+      }
+      expect(JSON.stringify(dosage)).toBe(before);
+    }
+  });
+
   it.each([
     { first: "Apply sunscreen", repeat: "reapply sunscreen", method: "Reapply sunscreen", thai: "ทากันแดดซ้ำ", guarded: false },
     { first: "Apply sunscreen", repeat: "reapply sunscreen", method: "Reapply sunscreen", thai: "ทากันแดดซ้ำ", guarded: true },
