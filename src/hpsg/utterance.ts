@@ -1434,7 +1434,14 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
         !target.synsem.valence.temporal?.independentCadence && !schedule?.cycleDayConstraint &&
         !schedule?.repeatCycle && !schedule?.calendarEvents?.length &&
         !members.some(peer => peer !== donor && peer.phase === donor.phase);
-      let selected = delayedPoint || localClock || !target.synsem.head.schedule || target.synsem.valence.prn?.enabled
+      // A selected weekday with its own dated opening already supplies
+      // the recurrence. The predecessor's daily frequency would impose its
+      // clinic clock on that independently scheduled day.
+      const localWeekday = schedule?.boundsStart && schedule.dayOfWeek?.length && !schedule.timingReference &&
+        target.synsem.valence.temporal?.constraints?.some(constraint =>
+          constraint.value.dayOfWeek === schedule.dayOfWeek &&
+          target.sourceRange.start <= constraint.sourceRange.start && constraint.sourceRange.end <= target.sourceRange.end);
+      let selected = delayedPoint || localClock || localWeekday || !schedule || target.synsem.valence.prn?.enabled
         ? target : shareSchedule(target, donor, monthly ? MONTHLY_CADENCE : CADENCE, context);
       if (unboundedPoint(selected) && (selected.synsem.valence.relativeInterval ||
           selected.synsem.head.schedule?.relativeAdministrationInterval))
