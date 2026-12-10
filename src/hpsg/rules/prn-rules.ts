@@ -66,6 +66,7 @@ import {
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { ACTION_SEQUENCE_MARKERS } from "../../relation-terminology";
 import {
+  clinicalDurationAt,
   HpsgClauseContext,
   maximumCountLeadAt,
   maximumOccurrenceAt,
@@ -889,18 +890,12 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // A complete following-course duration owns its modifier and quantity;
       // the prefix is not an incomplete PRN reason ("for next").
       if (followingCourseDurationHeaderAt(context.tokens, start)) return [];
-      // The same complete FOR occurrence complement selected by the timing
-      // grammar owns this governor; it is not an empty purpose/PRN constituent.
+      // A complete occurrence or duration daughter owns its FOR governor.
+      // Shared quantity parsing retains bounds, approximation and ranges;
+      // no part of that temporal complement supplies a PRN indication.
       if (resolveActionRelationSurface(leadLower) === AdviceRelation.For &&
-          maximumOccurrenceAt(context, start + 1)) return [];
-      // A spelled duration ("for five days") is not a PRN reason.
-      // The timing construction owns both the cardinal and its time unit.
-      const durationUnitToken = context.tokens[start + 2];
-      if (leadLower === "for" &&
-          (next?.kind === LexKind.Number || next?.kind === LexKind.NumberRange ||
-            FREQUENCY_NUMBER_WORDS[nextLower ?? ""] !== undefined) &&
-          durationUnitToken &&
-          mapIntervalUnit(normalizeTokenLower(durationUnitToken))) return [];
+          (maximumOccurrenceAt(context, start + 1) ||
+           clinicalDurationAt(context, start + 1, true))) return [];
       if (!nextLower || next?.kind === LexKind.Number || next?.kind === LexKind.NumberRange ||
           prnReasonBoundary(nextLower, context)) {
         return [];

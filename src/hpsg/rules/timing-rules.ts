@@ -2209,11 +2209,12 @@ export function durationNominalAt(
   const make = (
     end: number, value: number | undefined, unit: FhirPeriodUnit | undefined,
     rule: string, score: number, maximum?: number, upper?: { value: number; unit: FhirPeriodUnit },
-    pairedRange?: true
+    pairedRange?: true, comparator?: HpsgScheduleFeature["durationComparator"]
   ): HpsgSign | undefined => {
     if (end > limit) return undefined;
     const schedule = buildDurationScheduleFeature(value, unit, maximum);
     if (!schedule) return undefined;
+    if (comparator) schedule.durationComparator = comparator;
     if (upper && (upper.unit !== unit || pairedRange)) {
       schedule.durationMax = upper.value;
       if (upper.unit !== unit) schedule.durationMaxUnit = upper.unit;
@@ -2289,6 +2290,13 @@ export function durationNominalAt(
   const valueToken = tokens[cursor];
   if (!valueToken || cursor >= limit) return undefined;
   const valueWord = normalizeTokenLower(valueToken);
+  const qualified = DOSE_COMPARATOR_PREFIXES.has(valueWord) || DOSE_COMPARATOR_SYMBOLS[valueWord[0]]
+    ? clinicalDurationAt({ tokens, limit }, cursor, true, courseDurationUnit) : undefined;
+  if (qualified?.comparator && !qualified.range) return make(
+    qualified.end, qualified.value, qualified.unit,
+    "hpsg.lex.schedule.duration.qualified", 8 + qualified.end - start,
+    undefined, undefined, undefined, qualified.comparator
+  );
   // The fronted header already selected both timing-cardinal daughters.
   // Keep that complete range when it enters the ordinary duration chart.
   const ranged = following?.range ? undefined : doseRangeNumberAt(tokens, cursor, limit, false,
@@ -3284,7 +3292,7 @@ export function finiteTreatmentPauseAt(
 function durationQuantity(sign: HpsgSign): FhirQuantity | undefined {
   const duration = sign.synsem.head.schedule;
   if (duration?.duration === undefined || !duration.durationUnit ||
-      duration.durationMax !== undefined) return undefined;
+      duration.durationMax !== undefined || duration.durationComparator !== undefined) return undefined;
   return { value: duration.duration, unit: duration.durationUnit,
     code: duration.durationUnit, system: "http://unitsofmeasure.org" };
 }
