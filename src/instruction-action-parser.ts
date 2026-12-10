@@ -4384,12 +4384,34 @@ function actionCandidateIsNominalComplement(
   index: number,
   governor: ActionDefinition | undefined,
   options?: ParseOptions,
-  argumentStart = index
+  argumentStart = index,
+  input?: string,
+  end = parts.length
 ): boolean {
   if (governor?.semanticClass !== "avoidance" || governor.argumentParser !== "object-duration") return false;
+  const previous = parts[index - 1];
+  // A direct Activity may select its own measure. At a list boundary only
+  // the declared nominal forms continue that object. A verbal alias still
+  // introduces a command, even when it names the same registered concept.
+  if (input !== undefined && (index === argumentStart ||
+      ACTION_COORDINATION_CONNECTORS.has(key(previous)) || key(previous) === ",")) {
+    const surface = key(parts[index]);
+    const nominal = resolveMedicationInstructionConcept(surface, options);
+    if (nominal?.role === AdviceArgumentRole.Activity &&
+        (index === argumentStart || (nominal.verbalAliases?.indexOf(surface) ?? -1) < 0)) return true;
+    // An ambiguous substance word can close a typed nominal list before
+    // its Duration. An administered Amount or a new object cannot satisfy
+    // that complement. Keep the independent head in the lexical inventory.
+    if (nominal?.role === AdviceArgumentRole.Substance && index > argumentStart) {
+      const after = index + 1;
+      const durationStart = after < end && DURATION_LEAD_TOKENS.has(key(parts[after])) ? after + 1 : after;
+      if ((after === end || durationStart < end && durationArgumentAt(parts, durationStart, end, input, 0)) &&
+          coordinatedTypedArgumentFromParts(parts, argumentStart, after, input, options)?.role === AdviceArgumentRole.Substance)
+        return true;
+    }
+  }
   // A later nominal head can follow a modifier or a preceding noun. An
   // explicit coordinator still introduces its own possible directive.
-  const previous = parts[index - 1];
   if (index > argumentStart && (previous?.kind !== "WORD" ||
       ACTION_COORDINATION_CONNECTORS.has(key(previous)) || ACTION_SEQUENCE_MARKERS.has(key(previous)))) return false;
   const candidate = actionMatchAt(parts, index, options);
@@ -4660,13 +4682,6 @@ function actionCandidateBelongsToCurrentFrame(
   // validator decides whether that activity continues this medication.
   if (current.semanticClass === "course" && index === argumentStart &&
       nominal?.role === AdviceArgumentRole.Activity && !startsAmount) return true;
-  if (
-    current.semanticClass === "avoidance" &&
-    (index === argumentStart || ACTION_COORDINATION_CONNECTORS.has(previous) || previous === ",") &&
-    (nominal?.role === AdviceArgumentRole.Activity &&
-      (index === argumentStart || (nominal.verbalAliases?.indexOf(candidateSurface) ?? -1) < 0) ||
-      nominal?.role === AdviceArgumentRole.Substance && !startsAmount)
-  ) return true;
   // A temporal/prepositional predicate can select a coordinated LIST of
   // substances. An ambiguous noun/verb such as "drink" is not a fresh
   // imperative after "wait ... before food, drink, or other medicines".
@@ -5768,6 +5783,7 @@ export function instructionActionLexicalCandidates(
     let accompanimentRelationStart: number | undefined;
     let quantifiedActivity: ReturnType<typeof quantifiedWorkflowActivityAt>;
     let negativeAlternativeStarts: number[] | undefined;
+    let coordinatedNominalStarts: number[] | undefined;
     const withholdingAlternative = !wholeNominal &&
       (definition.argumentParserConfig?.medicationConditionEffect === "withhold" ||
        prefix?.polarity === AdvicePolarity.Negate && definitionCanRepresentPrimaryAdministration(definition))
@@ -5874,9 +5890,14 @@ export function instructionActionLexicalCandidates(
       const quantifiedActivityOwnsHead = nextHead && !nextHead.prefix && quantifiedActivity &&
         quantifiedActivity.start <= nextHead.start && nextHead.argumentStart <= quantifiedActivity.end;
       // A governed nominal keeps its extent; independent heads remain in the chart.
-      if (nextHead && nextHead.actionStart > actionStart && !governedAbility && !quantifiedActivityOwnsHead &&
-          governedList?.role !== AdviceArgumentRole.Substance &&
-          !actionCandidateIsNominalComplement(parts, index, definition, options, argumentStart)) {
+      const competingHead = nextHead && nextHead.actionStart > actionStart && !governedAbility &&
+        !quantifiedActivityOwnsHead && governedList?.role !== AdviceArgumentRole.Substance;
+      const nominalHead = competingHead && actionCandidateIsNominalComplement(parts, index, definition,
+        options, argumentStart, nextHead.prefix ? undefined : sourceText, end);
+      if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
+        (coordinatedNominalStarts ??= []).push(index);
+      }
+      if (competingHead && !nominalHead) {
         // Reuse the same head's actual governed argument construction. MIX
         // retains its nominal alternative; a direct Object/accompaniment or
         // Until Result keeps its selected extent. Independent heads remain.
@@ -6101,9 +6122,12 @@ export function instructionActionLexicalCandidates(
                   const frame = operand.span ? complete.frame : { ...complete.frame,
                     args: [{ ...operand, span: rangeFor(parts, argumentStart, completeEnd, 0) }] };
                   candidates.push({ ...complete, frame,
-                    // A declared nominal article licenses the unknown operand
-                    // as part of this actual Object, not a separate command.
-                    ...(boundary + 2 < nominalEnd && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[boundary + 1]))
+                    // Keep the actual right operand in the selected Object when
+                    // its article or the governing valence licensed a nominal.
+                    // A measure inside a registered Activity can make the whole
+                    // span opaque without releasing that Activity from scope.
+                    ...((coordinatedNominalStarts?.indexOf(boundary + 1) ?? -1) >= 0 ||
+                        boundary + 2 < nominalEnd && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[boundary + 1]))
                       ? { directObjectCoordinations: [{
                         argument: opaqueObject, left: frame.args[0], right: opaque, coordination,
                         sourceRange: rangeFor(parts, boundary, boundary + 1, 0)
