@@ -268,6 +268,45 @@ function hasOpaqueWarningChain(synsem: HpsgSynsem, first: AdviceFrame): boolean 
   return closed.has(first);
 }
 
+/** A bare list member followed by an actual OR still belongs to the
+ * preceding prohibition. Its lexical Method is not evidence of a new
+ * administration. A measured, guarded or independently scheduled member,
+ * an explicit directive or a governed complement has its own scope. */
+function bareWarningDisjunction(synsem: HpsgSynsem, first: AdviceFrame,
+  directive: HpsgInstructionDirective): boolean {
+  const { head, valence, cont } = synsem;
+  const edges = valence.instructionCoordinations;
+  if (!edges?.length || first.args.length || first.modality || directive.dependent ||
+      directive.complementRelation || head.dose || valence.prn || valence.instructionCondition ||
+      cont.scopedAdministrations?.length || cont.clinicalAdjunct ||
+      head.schedule && !head.schedule.activityTiming?.length) return false;
+  const occurrences = selectedActionOccurrences(valence.instructionActions!);
+  for (const edge of edges) {
+    if (edge.coordination !== "disjunction" || edge.implicit || edge.sourceRange.start < directive.head.end ||
+        occurrences.current(edge.left) !== first) continue;
+    const last = occurrences.current(edge.right);
+    if (!last || last.modality || last.polarity === AdvicePolarity.Negate) continue;
+    for (const target of valence.instructionDirectives!) {
+      if (occurrences.current(target.frame) !== last) continue;
+      if (target.explicit || target.dependent || target.complementRelation ||
+          edge.sourceRange.end > target.head.start) return false;
+      // The same trailing Activity may still be a schedule daughter.
+      // Require exactly that Event at the right edge of the list.
+      const schedule = head.schedule;
+      if (!schedule) return true;
+      const events = cont.eventSelections;
+      if (events?.length !== 1 || schedule.sourceRanges?.length !== 1 ||
+          target.head.end > events[0].source.start ||
+          events[0].source.start !== schedule.sourceRanges[0].start ||
+          events[0].source.end !== schedule.sourceRanges[0].end) return false;
+      for (const key of Object.keys(schedule))
+        if (key !== "attachmentClass" && key !== "sourceRanges" && key !== "activityTiming") return false;
+      return true;
+    }
+  }
+  return false;
+}
+
 /** The same actual implicit directive boundary cannot partition an unclosed
  * warning into separate administrations under another binary association. */
 export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem, range: TextRange): boolean {
@@ -292,7 +331,8 @@ export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem
     left.valence.instructionDirectives ?? [], left.valence.instructionCoordinations ?? []);
   if (!owner) return false;
   if (unresolvedWarningNominal(owner.frame, owner.directive, to, after)) return true;
-  return !after.explicit && to.polarity !== AdvicePolarity.Negate && hasOpaqueWarningChain(right, to);
+  return !after.explicit && to.polarity !== AdvicePolarity.Negate &&
+    (hasOpaqueWarningChain(right, to) || bareWarningDisjunction(right, to, after));
 }
 
 /** The selected negative directive owns a bare second head before an
