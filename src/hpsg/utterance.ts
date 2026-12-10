@@ -3764,8 +3764,8 @@ function fuseMedicationReferenceAdvice(
     clinical.evidence.length > 0 && adviceClinical.evidence.length > 0 &&
     clinical.evidence.every(item => adviceClinical.evidence.some(other => sameClinicalSource(item, other))) &&
     adviceClinical.evidence.every(item => clinical.evidence.some(other => sameClinicalSource(item, other)));
-  if (!dose || dose.defaulted || dose.attachmentClass === "procedure" || !reference?.unit ||
-      dose.unit !== reference.unit || b.head.dose || b.valence.prn ||
+  if (!dose || dose.defaulted || dose.attachmentClass === "procedure" || !reference ||
+      reference.unit !== undefined && dose.unit !== reference.unit || b.head.dose || b.valence.prn ||
       adviceClinical && !equalStructuredValues(clinical, adviceClinical) && !sharedClinicalScope ||
       b.cont.guard || b.cont.scopedAdministrations?.length ||
       !(link.kind === "independent" || link.kind === "coordination" && link.implicit) ||
@@ -3779,14 +3779,27 @@ function fuseMedicationReferenceAdvice(
     event.timing?.schedule.when?.length === 1 && event.timing.schedule.when[0] === EventTiming.Meal &&
     equalStructuredValues(b.head.schedule, { ...event.timing.schedule, attachmentClass: "administration" })
     ? event.timing : undefined;
-  if (!frame || b.head.schedule && !meal ||
+  // The actual medication Object and its selected occurrence Event can
+  // discharge an earlier Amount even for an unqualified product Theme.
+  // An unmeasured beverage, independent amount or bare heading cannot.
+  const timed = dose.actionBinding && !dose.actionBinding.preparation && frame &&
+    frame === reference.frame && b.head.method && selectedActionOwnsMethod(frame, b.head.method) &&
+    frame.predicate.semanticClass === "ingest" && event?.owner === frame &&
+    event.kind === "complement" && event.timing && !event.coordination &&
+    !event.alternativeDaughters && event.daughters.length === 1 &&
+    event.timing.schedule.when?.length === 1 && !meal &&
+    equalStructuredValues(b.head.schedule, { ...event.timing.schedule, attachmentClass: "administration" })
+    ? event.timing : undefined;
+  if (!frame || !timed && (!reference.unit || b.head.schedule && !meal) ||
       selectedActionOrigin(frame) !== selectedActionOrigin(reference.frame) ||
       frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
       frame.args.indexOf(reference.argument) < 0 || frame.args.length < 2 ||
       frame.args.some(argument => argument !== reference.argument &&
         !(argument.role === AdviceArgumentRole.Manner && !argument.quantity ||
-          argument.role === AdviceArgumentRole.Time && meal?.arguments.some(value => equalStructuredValues(value, argument)) ||
+          argument.role === AdviceArgumentRole.Time && (meal?.arguments.some(value => equalStructuredValues(value, argument)) ||
+            timed?.arguments.some(value => value.span && argument.span && value.relation === argument.relation &&
+              value.span.start === argument.span.start && value.span.end === argument.span.end)) ||
           argument.relation === AdviceRelation.With &&
           (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material))))
     return undefined;
@@ -3802,7 +3815,15 @@ function fuseMedicationReferenceAdvice(
     "hpsg.cx.utterance.marked-medication-reference-advice");
   const selected = marked && combineSigns(first, marked, context.deps,
     "hpsg.cx.utterance.medication-reference-advice");
-  if (!selected || !closed(selected) || selected.synsem.head.dose !== dose ||
+  if (!selected || !closed(selected)) return undefined;
+  if (timed) {
+    const current = selectedActionOccurrences(selected.synsem.valence.instructionActions ?? []).current(frame);
+    const bound = selected.synsem.head.dose?.actionBinding;
+    if (!current || !bound || bound.argument !== dose.actionBinding!.argument ||
+        bound.administration !== current || current.args.indexOf(reference.argument) < 0 ||
+        !selected.synsem.head.method || !selectedActionOwnsMethod(current, selected.synsem.head.method) ||
+        !selected.synsem.cont.eventSelections?.some(item => item.owner === current && item.timing === timed)) return undefined;
+  } else if (selected.synsem.head.dose !== dose ||
       !selected.synsem.valence.instructionActions?.some(action =>
         selectedActionOrigin(action) === selectedActionOrigin(frame) &&
         frame.args.every(argument => action.args.indexOf(argument) >= 0))) return undefined;

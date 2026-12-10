@@ -10,7 +10,7 @@ import { composeInstructionRelations, completeImplicitProcedureSequence, prepare
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { completeSelectedAdministrationNominal, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
-import { hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
+import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
@@ -4778,6 +4778,29 @@ function completeSelectedProcedureCoordination(
   const headed = owner && a.head.method && selectedActionOwnsMethod(owner, a.head.method) &&
     owner.polarity !== AdvicePolarity.Negate && !owner.modality &&
     a.valence.instructionActions?.some(current => selectedActionOrigin(current) === selectedActionOrigin(owner));
+  // The sole selected ingestion Method can take an anonymous Amount across
+  // its own implicit delimiter. A registered manner is the whole predicate
+  // complement; a separate beverage or a second authored head cannot bind it.
+  if (anonymous && marker!.implicit && administration === left &&
+      !dose.defaulted && dose.attachmentClass !== "procedure" && ranges?.length === 1 &&
+      synsem.head.dose === dose && synsem.head.method?.headClass === "administration" &&
+      frame?.predicate.semanticClass === "ingest" && frame.force === AdviceForce.Sequence &&
+      frame.polarity !== AdvicePolarity.Negate && !frame.modality &&
+      synsem.valence.instructionActions?.length === 1 && synsem.valence.instructionActions[0] === frame &&
+      selectedActionOwnsMethod(frame, synsem.head.method) && frame.args.length &&
+      frame.args.every(arg => arg.role === AdviceArgumentRole.Manner && (arg.conceptId || arg.coding?.code)) &&
+      ranges[0].end <= boundary.start && boundary.end <= frame.span.start &&
+      !b.cont.guard && !b.cont.scopedAdministrations?.length && !b.cont.clinicalAdjunct && !b.valence.prn) {
+    const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+    for (let index = 0; index < count; index++) {
+      const relation = relationView ? relationView.relationAtSlot(index) : synsem.cont.instructionRelations![index];
+      if (relation?.implicit && relation.kind === AdviceRelation.Then &&
+          relation.sourceRange.start === boundary.start && relation.sourceRange.end === boundary.end &&
+          relation.from.administration && relation.from.sourceRange.start === ranges[0].start &&
+          relation.from.sourceRange.end === ranges[0].end && relation.to.action === frame)
+        return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
+    }
+  }
   if (dose.defaulted || dose.attachmentClass === "procedure" || !anonymous && !headed ||
       ranges?.length !== 1 || !frame || frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frame.force !== AdviceForce.Sequence || frame.predicate.semanticClass !== "cleanse" ||
@@ -5266,6 +5289,19 @@ function finalizeCombinedSynsem(
   const relationRight = prepared.hasRelationOverride
     ? Object.assign({}, right, { synsem: selectedRight }) : right;
   if (selectedConstruction.construction.kind === "procedure-sequence") {
+    // A registered medication pronoun with its own Time selects the
+    // preceding measured administration. An instruction-only sibling cannot
+    // discard that Method obligation and consume the Time as a procedure.
+    const dose = synsem.head.dose, binding = dose?.actionBinding;
+    const actions = synsem.valence.instructionActions;
+    if (binding && !binding.preparation && !binding.administration && !dose?.defaulted &&
+        dose?.attachmentClass !== "procedure" && actions?.length === 2 &&
+        actions[0] === binding.frame && actions[0].polarity !== AdvicePolarity.Negate &&
+        actions[1].predicate.semanticClass === "ingest" && actions[1].force === AdviceForce.Sequence &&
+        actions[1].polarity !== AdvicePolarity.Negate && !actions[1].modality &&
+        actions[0].span.end <= actions[1].span.start && actions[1].args.length === 2 &&
+        actions[1].args[1].role === AdviceArgumentRole.Time &&
+        registeredMedicationMaterialReference(actions[1].args[0])) return undefined;
     const completed = completeImplicitProcedureSequence(relationLeft, relationRight, synsem, inheritedRelations);
     if (completed !== synsem) {
       synsem = completed;
