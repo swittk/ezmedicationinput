@@ -18,7 +18,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { combineSigns, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
+import { combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -6757,6 +6757,14 @@ function join(
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
   const occurrence = next.synsem.head.dose, administered = prior.synsem.head.dose;
+  if (occurrence && administered && connective.implicit && !connective.condition &&
+      (connective.kind === "independent" || connective.kind === "coordination") &&
+      (complementaryAdministrationFlow(prior.synsem, next.synsem) ||
+       complementaryAdministrationFlow(next.synsem, prior.synsem))) {
+    const separator = connectiveSigns.get(connective);
+    if (separator?.tokens.length === 1 &&
+        (separator.tokens[0].original === "," || separator.tokens[0].original === ";")) return undefined;
+  }
   // An omitted Method can select the preceding measured administration.
   // If that exact Amount already selected a registered With Time, a bare
   // Substance reading of the same nominal cannot replace its timing here.

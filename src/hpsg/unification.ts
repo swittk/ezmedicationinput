@@ -5348,6 +5348,64 @@ function explicitWarningList(marker: HpsgSign, daughter: HpsgSign): boolean {
   return !links?.length || links.some(edge => !edge.implicit);
 }
 
+/** A flow rate and an administration duration are dependents of an Amount,
+ * not scalar doses. A bare argument may carry its local separator until
+ * the complementary Amount is actually selected. */
+function administrationMeasure(s: HpsgSynsem): boolean {
+  if (s.head.method || s.head.route || s.valence.site || s.valence.prn ||
+      s.valence.instructionActions?.length || s.cont.utterance || s.cont.condition || s.cont.guard) return false;
+  const amount = s.head.dose, schedule = s.head.schedule;
+  if (!amount) return schedule?.administrationDuration !== undefined &&
+    schedule.attachmentClass !== "procedure" && !hasRecurringTiming(schedule);
+  const quantity = amount.clinicalQuantity;
+  return !schedule && amount.value === undefined && !amount.range && !amount.actionBinding &&
+    quantity?.representation === "rate-quantity" && quantity.status === "resolved" &&
+    !quantity.projectedDose && !quantity.dailyTotal && !quantity.administrationDuration;
+}
+
+/** A single administration head with a separate dose and bare flow has
+ * two complementary arguments. A second method or a timed flow is a
+ * distinct head, not an argument supplied by the measured administration. */
+export function complementaryAdministrationFlow(rate: HpsgSynsem, target: HpsgSynsem): boolean {
+  const flow = rate.head.dose, amount = target.head.dose;
+  if (!flow || !amount || flow.clinicalQuantity?.representation !== "rate-quantity" ||
+      flow.clinicalQuantity.status !== "resolved" || flow.clinicalQuantity.dailyTotal ||
+      flow.clinicalQuantity.projectedDose || flow.clinicalQuantity.administrationDuration ||
+      flow.value !== undefined || flow.range || flow.actionBinding || rate.head.schedule ||
+      rate.valence.site || rate.valence.prn || rate.cont.condition || rate.cont.guard ||
+      !amount.unit || amount.defaulted || amount.attachmentClass === "procedure" ||
+      amount.value === undefined && !amount.range || amount.clinicalQuantity &&
+        (!amount.clinicalQuantity.dividedDoseCount || amount.clinicalQuantity.representation !== "dose")) return false;
+  // The total nominal is already an Amount before its division is
+  // selected. The governing Method can still be outside both daughters.
+  if (target.head.method && !target.head.method.durationValence ||
+      rate.head.method && (!rate.head.method.durationValence || target.head.method) ||
+      target.head.route || rate.head.route || !rate.head.method && rate.valence.instructionActions?.length ||
+      !target.head.method && target.valence.instructionActions?.length) return false;
+  return flow.clinicalQuantity.numerator.dimension === "volume" &&
+    (amount.unit === "mL" || amount.unit === "L");
+}
+
+function localMeasureArgument(marked: HpsgSign, owner: HpsgSign, before: boolean): HpsgSign {
+  const s = marked.synsem, links = s.cont.instructionRelationMarkers;
+  if (links?.length !== 1 || !links[0].implicit || links[0].kind !== AdviceRelation.Then ||
+      !administrationMeasure(s)) return marked;
+  const edge = marked.tokens[before ? marked.tokens.length - 1 : 0], delimiter = links[0].sourceRange;
+  const target = owner.synsem, amount = target.head.dose;
+  const onset = !before && !s.head.dose && !amount && target.valence.relativeInterval &&
+    target.head.schedule?.relativeAdministrationInterval && !target.head.method;
+  if (edge.sourceStart !== delimiter.start || edge.sourceEnd !== delimiter.end ||
+      edge.original !== "," && edge.original !== ";" || target.cont.utterance) return marked;
+  if (s.head.dose ? !complementaryAdministrationFlow(s, target)
+      : !onset && (!amount || amount.defaulted || amount.attachmentClass === "procedure" ||
+        amount.value === undefined && !amount.range || !target.head.method?.durationValence)) return marked;
+  const boundary = s.cont.coordinationMarker;
+  if (boundary && (!boundary.implicit || boundary.coordination !== "conjunction" ||
+      boundary.sourceRange?.start !== delimiter.start || boundary.sourceRange.end !== delimiter.end)) return marked;
+  return { ...marked, synsem: { ...s, cont: { ...s.cont,
+    coordinationMarker: undefined, instructionRelationMarkers: undefined } } };
+}
+
 function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): boolean {
   const links = marker.synsem.cont.instructionRelationMarkers;
   if (!links?.length) return false;
@@ -5384,6 +5442,8 @@ function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): b
     // or cadence; their existing constraint construction still owns admission.
     return hasRecurringTiming(synsem.head.schedule);
   }
+  if (marker.tokens.length === 1 && (marker.tokens[0].original === "," || marker.tokens[0].original === ";") &&
+      administrationMeasure(synsem)) return false;
   if (synsem.head.schedule && !marker.synsem.cont.coordinationMarker ||
       synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
       synsem.head.method?.headClass === "administration") return true;
@@ -5844,6 +5904,10 @@ function preselectCombineDaughters(
       left.synsem.head.dose && left.synsem.head.dose.attachmentClass !== "procedure") return undefined;
   // An independent clause boundary selects an utterance daughter. It cannot be
   // discharged as an ordinary modifier of an administration or safety command.
+  if (left.span.end === right.span.start) {
+    if (right.synsem.head.dose) left = localMeasureArgument(left, right, true);
+    if (left.synsem.head.dose || left.synsem.valence.relativeInterval) right = localMeasureArgument(right, left, false);
+  }
   if (implicitBoundaryBlocksDaughter(left, right) || implicitBoundaryBlocksDaughter(right, left)) return undefined;
   // A later PRN administration head after an actual Then cannot turn the
   // earlier measured course into a PRN procedure. Its utterance link selects
