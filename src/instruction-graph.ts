@@ -3630,6 +3630,21 @@ function selectedRowsUseActionWording(
   return true;
 }
 
+// The graph locale is a default for the whole instruction. A selected
+// argument can supply stronger evidence for the language of its own
+// occurrence. Require both the authored label and a distinct translation.
+function hasTranslatedActionArgument(frame: AdviceFrame, locale: string, language: string): boolean {
+  for (const arg of frame.args) {
+    if (!arg.text || !arg.i18n) continue;
+    const label = localizedValue(arg.i18n, locale);
+    if (!label || label === arg.text) continue;
+    for (const key in arg.i18n) {
+      if (arg.i18n[key] === arg.text && baseLanguageTag(key) !== language) return true;
+    }
+  }
+  return false;
+}
+
 /** The single action/condition/opaque node selection and emission owner. */
 function realizeInstructionGraphInternal(
   graph: CanonicalInstructionGraph,
@@ -3957,7 +3972,9 @@ function realizeInstructionGraphInternal(
       options?.preferSourceText || secondarySource ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
-      (targetLanguage === sourceLanguage || actionLocale === sourceLocale) && sourceTextCoversFrameMeaning(frame)
+      (targetLanguage === sourceLanguage || actionLocale === sourceLocale) && sourceTextCoversFrameMeaning(frame) &&
+      (sourceScopedActions?.has(actionIndex) || hasRegisteredInstructionActionWording(actionLocale, frame.polarity === AdvicePolarity.Negate) ||
+        !hasTranslatedActionArgument(frame, actionLocale, targetLanguage))
       ? trimSemanticText(frame.sourceText)
       : undefined;
     const bindings = rowByAction?.get(actionIndex);
