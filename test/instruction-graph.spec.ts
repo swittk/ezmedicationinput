@@ -6587,8 +6587,8 @@ describe("round75 coordinated Time daughters", () => {
         ["CD", AdviceRelation.After, "after lunch", "หลังอาหารกลางวัน"], afterDinner]],
     ["Rinse mouth 15 mL after breakfast and after dinner", "en", 15, undefined, [afterBreakfast, afterDinner]],
     ["Rinse mouth 15 mL for 30 seconds at 08:00 and 20:00", "en", 15, 30,
-      [["08:00:00", AdviceRelation.On, "at 08:00:00", "เวลา 08:00:00"],
-        ["20:00:00", AdviceRelation.On, "at 20:00:00", "เวลา 20:00:00"]]],
+      [["08:00:00", AdviceRelation.On, "at 8:00 am", "เวลา 08:00"],
+        ["20:00:00", AdviceRelation.On, "8:00 pm", "20:00"]]],
     ["Rinse mouth 15 mL for 30 seconds after breakfast", "en", 15, 30, [afterBreakfast]]
   ] as const)("keeps each typed Time and its nearest relation: %s", (source, sourceLocale, amount, duration, expected) => {
     const parsed = parsePublicSig(source, { locale: sourceLocale });
@@ -6610,6 +6610,10 @@ describe("round75 coordinated Time daughters", () => {
           .split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ")[0];
         for (const [, , english, thai] of expected)
           expect(current.split(locale === "en" ? english : thai), current).toHaveLength(2);
+        if (expected[0][0] === "08:00:00")
+          expect(current).toBe(locale === "en"
+            ? "Rinse mouth 15 mL for 30 seconds at 8:00 am, 8:00 pm."
+            : "บ้วนปาก 15 มิลลิลิตร นาน 30 วินาที เวลา 08:00, 20:00.");
         expect(current).toContain(locale === "en" ? amount + " mL" : amount + " มิลลิลิตร");
         if (duration !== undefined) expect(current).toContain(locale === "en" ? "30 seconds" : "30 วินาที");
       }
