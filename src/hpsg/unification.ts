@@ -3332,6 +3332,21 @@ function unifyClinicalAdjunctsAndCoordination(
     if (coordinationMarker.implicit) closedTemporalDelimiter = coordinationMarker.sourceRange;
     coordinationMarker = undefined;
   }
+  // A fronted start date selects the following administration. Its own
+  // punctuation is neither a second Action nor a pending sequence boundary.
+  const dateJoin = coordinationMarker?.sourceRange;
+  if (dateJoin && coordinationMarker === left.cont.coordinationMarker &&
+      coordinationMarker?.implicit && coordinationMarker.coordination === "conjunction" &&
+      !left.head.method && !left.head.dose && !left.valence.instructionActions?.length &&
+      leftSchedule?.boundsStart && leftSchedule.sourceRanges?.length === 1 &&
+      leftSchedule.sourceRanges[0].end <= dateJoin.start && schedule?.boundsStart === leftSchedule.boundsStart &&
+      right.head.method?.headClass === "administration" && right.head.method.sourceRange &&
+      dateJoin.end <= right.head.method.sourceRange.start &&
+      left.cont.instructionRelationMarkers?.some(marker => marker.implicit && marker.kind === AdviceRelation.Then &&
+        marker.sourceRange.start === dateJoin.start && marker.sourceRange.end === dateJoin.end)) {
+    closedTemporalDelimiter = dateJoin;
+    coordinationMarker = undefined;
+  }
   const cadenceJoin = coordinationMarker?.sourceRange;
   const leftCadenceRanges = leftTemporal?.recurrenceRanges;
   const rightCadenceRanges = rightTemporal?.recurrenceRanges;
