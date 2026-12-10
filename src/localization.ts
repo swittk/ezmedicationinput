@@ -174,6 +174,7 @@ export interface CourseLanguage {
   readonly allSeparator: string;
   readonly anySeparator: string;
   readonly onlyIf: string;
+  readonly otherwise?: string;
   readonly unless: string;
   readonly exceptDates: string;
   readonly exceptWeekdays: string;

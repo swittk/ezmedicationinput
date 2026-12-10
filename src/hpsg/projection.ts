@@ -527,6 +527,8 @@ function projectScopedAdministrationsToState(sign: HpsgSign, state: ParserState)
           target,
           ...(boundWithholdingTargets?.length ? { boundWithholdingTargets } : {}),
           ...(condition.predicateDaughter?.restrictive ? { restrictive: true as const } : {}),
+          ...(condition.predicateDaughter?.alternative && !condition.predicate
+            ? { alternativeCue: true as const } : {}),
           ...(condition.predicate ? { condition: condition.predicate } : {}),
           ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})
         });

@@ -685,6 +685,7 @@ export function administrationDifference(
         left.length === right.length && left.every((relation, index) => {
           const other = right[index];
           return relation.kind === other.kind && relation.restrictive === other.restrictive &&
+            relation.alternativeCue === other.alternativeCue &&
             relation.fromActionIndex === other.fromActionIndex &&
             relation.toActionIndex === other.toActionIndex &&
             equivalent(relation.condition, other.condition, (a, b) => sameInstructionCondition(a, b, state, comparisonPath(state, path, "instructionGraph.condition"))) &&

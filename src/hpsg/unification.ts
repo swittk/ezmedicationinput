@@ -2960,6 +2960,14 @@ function unifyPreChecksAndConditions(
     if (selected) {
       instructionCondition = selected;
       instructionConditionAntecedents = excludeConditionAntecedent(instructionConditionAntecedents, selected.antecedent);
+    } else if (left === opposite && right.valence.instructionCondition === instructionCondition &&
+        !right.head.method && !right.head.dose && !right.head.schedule && !right.valence.instructionActions?.length &&
+        left.head.dose?.actionBinding && left.head.schedule && left.head.method?.headClass === "administration" &&
+        !left.cont.clinicalAdjunct?.condition && !left.valence.prn && !left.valence.instructionConditionAntecedents?.length &&
+        !left.cont.scopedAdministrations?.length && !left.cont.condition && !left.cont.guard) {
+      // The scheduled administration can precede an anaphoric marker without
+      // supplying a predicate. Keep that marker open for a separate directive.
+      instructionCondition = right.valence.instructionCondition;
     } else if (opposite.valence.instructionActions?.length || opposite.head.dose || opposite.head.method) {
       // Otherwise first selects its already completed antecedent. An action
       // cannot be swallowed into that still-open marker and escape its target.

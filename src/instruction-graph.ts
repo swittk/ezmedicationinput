@@ -660,6 +660,7 @@ function conditionRelationsFromHpsgScopes(
         ...(scope.boundWithholdingTargets?.some(bound =>
           bound.start === action.span.start && bound.end === action.span.end) ? { targetBindingComplete: true } : {}),
         ...(scope.restrictive ? { restrictive: true as const } : {}),
+        ...(scope.alternativeCue ? { alternativeCue: true as const } : {}),
         ...(scope.condition ? { condition: scope.condition } : {}),
         ...(scope.conditionTiming ? { conditionTiming: scope.conditionTiming } : {}),
         span: { ...scope.span }
@@ -2503,6 +2504,10 @@ function localizeConditionRelationText(
   const text = selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
     : targetAdapter.joinConditionLead(localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, selectedInlineBody);
   if (!text && !relation.condition) return undefined;
+  if (relation.alternativeCue && relation.kind === AdviceRelation.Unless && !relation.condition &&
+      !relation.conditionTiming && selectedInlineBody === undefined) {
+    return resolveCourseLanguage(targetLocale).otherwise ?? text;
+  }
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
   const sourceLanguage = selectedInlineBody !== undefined ? targetLanguage
     : baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();

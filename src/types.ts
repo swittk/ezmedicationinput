@@ -2228,6 +2228,8 @@ export interface CanonicalInstructionRelation {
   text?: string;
   /** A restrictive condition marker belongs to the relation, not to its symptom. */
   restrictive?: true;
+  /** An authored alternative directive without a resolved clinical predicate. */
+  alternativeCue?: true;
   /** A complete registered predicate selected for this instruction scope. */
   condition?: CanonicalInstructionCondition;
   /** Temporal adjunct of the complete predicate, separate from its action. */
@@ -2427,7 +2429,7 @@ export interface CanonicalSigClause {
   /** Closed HPSG condition ownership, projected into instruction-graph relations. */
   instructionScopes?: Array<{
     kind: AdviceRelation; span: TextRange; target: TextRange;
-    condition?: CanonicalInstructionCondition; conditionTiming?: AdviceArgument; restrictive?: true;
+    condition?: CanonicalInstructionCondition; conditionTiming?: AdviceArgument; restrictive?: true; alternativeCue?: true;
     /** Complete selected medication targets, copied from the governing HPSG condition. */
     boundWithholdingTargets?: TextRange[];
   }>;

@@ -1361,7 +1361,20 @@ export function selectedInstructionCondition(
   sourceText?: (start: number, end: number) => string
 ): HpsgConditionFeature | undefined {
   const daughter = conditionSign.synsem.valence.instructionCondition;
-  if (!daughter?.predicate || targetSign.synsem.valence.instructionCondition) return undefined;
+  if (!daughter || targetSign.synsem.valence.instructionCondition) return undefined;
+  if (!daughter.predicate) {
+    // Outside an antecedent-bearing guard an anaphoric alternative can
+    // govern communication, but it cannot license a medication choice.
+    const prior = conditionSign.synsem, target = targetSign.synsem;
+    const actions = target.valence.instructionActions;
+    if (!daughter.alternative || daughter.antecedent || !prior.head.dose?.actionBinding || !prior.head.schedule ||
+        prior.valence.instructionConditionAntecedents?.length || prior.cont.clinicalAdjunct?.condition ||
+        prior.valence.prn || target.head.dose || target.head.method || target.head.schedule || target.valence.prn ||
+        target.cont.scopedAdministrations?.length || target.cont.clinicalAdjunct || actions?.length !== 1 ||
+        actions[0].predicate.semanticClass !== "communicate" && actions[0].predicate.semanticClass !== "medical_advice" ||
+        actions[0].span.start !== targetSign.tokens[0]?.sourceStart ||
+        actions[0].span.end !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd) return undefined;
+  }
   const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
   const first = members[0], last = members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;

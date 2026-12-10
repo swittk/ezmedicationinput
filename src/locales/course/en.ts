@@ -51,6 +51,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
   allSeparator: " and ",
   anySeparator: " or ",
   onlyIf: "only if",
+  otherwise: "otherwise",
   unless: "unless",
   exceptDates: "except",
   exceptWeekdays: "except ",
