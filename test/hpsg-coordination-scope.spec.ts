@@ -4712,21 +4712,30 @@ describe("selected instruction refinement at HPSG unification", () => {
     "If dizzy, do not take 5 mL at 20:00, and do not take 10 mL at 08:00."
   ])("selects the complete quantified withholding instruction before graph construction: %s", tail => {
     const source = standing + tail;
-    const instructions = parseClauseSign(source)?.synsem.valence.instructions;
-    expect(instructions).toHaveLength(1);
-    expect(instructions![0].text).toBe(tail.slice(0, -1));
-    expect(instructions![0].frames).toHaveLength(2);
-    expect(instructions![0].frames!.map(frame => frame.args.find(arg => arg.quantity)?.quantity))
-      .toEqual([{ value: 5, unit: "mL" }, { value: 10, unit: "mL" }]);
-    expect(instructions![0].frames!.map(frame => source.slice(frame.span.start, frame.span.end)))
-      .toEqual(tail.includes("20:00")
-        ? ["do not take 5 mL at 20:00", "do not take 10 mL at 08:00"]
-        : ["do not take 5 mL", "do not take 10 mL"]);
+    const selected = parseClauseSign(source)!.synsem.cont.utterance!;
+    expect(selected.members).toHaveLength(2);
+    // Each selected member retains the complete coordinated warning.
+    // Check both amounts and their exact local clocks before graph projection.
+    for (const member of selected.members) {
+      const instructions = member.synsem.valence.instructions;
+      expect(instructions).toHaveLength(1);
+      expect(instructions![0].text).toBe(tail.slice(0, -1));
+      expect(instructions![0].frames).toHaveLength(2);
+      expect(instructions![0].frames!.map(frame => frame.args.find(arg => arg.quantity)?.quantity))
+        .toEqual([{ value: 5, unit: "mL" }, { value: 10, unit: "mL" }]);
+      expect(instructions![0].frames!.map(frame => source.slice(frame.span.start, frame.span.end)))
+        .toEqual(tail.includes("20:00")
+          ? ["do not take 5 mL at 20:00", "do not take 10 mL at 08:00"]
+          : ["do not take 5 mL", "do not take 10 mL"]);
+    }
   });
 
   it("keeps the richer selected valence in either merge order without merging distinct or coded occurrences", () => {
     const source = standing + "If dizzy, do not take 5 mL at 20:00, and do not take 10 mL at 08:00.";
-    const rich = parseClauseSign(source)!.synsem.valence.instructions![0];
+    const selected = parseClauseSign(source)!.synsem.cont.utterance!;
+    expect(selected.members).toHaveLength(2);
+    const rich = selected.members[0].synsem.valence.instructions![0];
+    expect(selected.members[1].synsem.valence.instructions![0]).toEqual(rich);
     const action = rich.frames![1];
     const amount = action.args.find(arg => arg.role === AdviceArgumentRole.Amount)!;
     const weak = parseAdditionalInstructions("and do not take 10 mL", {
