@@ -1986,7 +1986,10 @@ function qualifiedInstructionObject(c: ActionArgumentParseContext, start: number
 
 /** The bounded object valence owns the selected referent and its determiner
  * before the graph or a target language realizes the action. */
-function selectDeterminedAdviceObject(c: ActionArgumentParseContext, object: AdviceArgument, start: number, end: number): AdviceArgument {
+function selectDeterminedAdviceObject(
+  c: ActionArgumentParseContext, object: AdviceArgument, start: number, end: number,
+  productOnly = false
+): AdviceArgument {
   const { parts, input, offset, options, actionIndex, argumentStart } = c;
   const actionHead = sourceFor(parts, actionIndex, argumentStart, input);
   let language = getInstructionActionLocaleAdapter(inferMedicationLocale(object.text));
@@ -2001,7 +2004,7 @@ function selectDeterminedAdviceObject(c: ActionArgumentParseContext, object: Adv
   if (!qualifier) return object;
   if (qualifier.productReference) {
     if (!c.definition.applicationVerb || hasAdviceArgumentFacts(object)) return object;
-  } else if (c.definition.semanticClass !== "medical_advice") return object;
+  } else if (productOnly) return object;
   const definition = resolveMedicationInstructionConcept(qualifier.head, options);
   if (qualifier.productReference) {
     if (!definition) {
@@ -2271,7 +2274,8 @@ function refineDefaultDirectObject(
   }
   if (object?.role === AdviceArgumentRole.Object && (c.definition.semanticClass === "medical_advice" ||
       c.definition.applicationVerb && !c.amount?.quantity && !hasAdviceArgumentFacts(object)))
-    object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
+    object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd,
+      c.definition.semanticClass !== "medical_advice");
   if (!finalManner && object?.role === AdviceArgumentRole.Object && !object.conceptId &&
       c.definition.methodBoundMannerConcepts?.length) {
     const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
@@ -2309,7 +2313,7 @@ function refineDefaultDirectObject(
         if (site?.role !== AdviceArgumentRole.Site) continue;
         let material = argumentFromParts(parts, argumentStart, manner.start, input, undefined, options);
         if (material && unresolvedObjectArgument(material))
-          material = selectDeterminedAdviceObject(c, material, argumentStart, manner.start);
+          material = selectDeterminedAdviceObject(c, material, argumentStart, manner.start, true);
         if (material?.role !== AdviceArgumentRole.Material) continue;
         return { object: { ...material, span: rangeFor(parts, argumentStart, manner.start, offset) },
           finalManner: manner.argument, directSite: { ...site, span: rangeFor(parts, index, objectEnd, offset) } };
@@ -3133,7 +3137,7 @@ function quantifiedEntityArgument(
     entity = modifiedMaterial(parts, materialStart, materialEnd, input, options) ?? entity;
   if (!entity && !quantity) return undefined;
   if (application && entity && unresolvedObjectArgument(entity) && materialStart < materialEnd)
-    entity = selectDeterminedAdviceObject(application, entity, materialStart, materialEnd);
+    entity = selectDeterminedAdviceObject(application, entity, materialStart, materialEnd, true);
   const sourceEntityText = entity?.text;
   const result: AdviceArgument = entity ? { ...entity } : {
     role,
