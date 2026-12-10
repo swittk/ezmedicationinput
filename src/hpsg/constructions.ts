@@ -491,7 +491,28 @@ function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
   const leftMarker = left.synsem.cont.coordinationMarker;
   const rightMarker = right.synsem.cont.coordinationMarker;
   if (leftMarker && rightMarker) return false;
-  const range = (leftMarker ?? rightMarker)?.sourceRange;
+  const marker = leftMarker ?? rightMarker, range = marker?.sourceRange;
+  if (range && marker?.coordination === "disjunction") {
+    // Action spans may enclose independently selected temporal daughters. An
+    // OR directly joining two actual weekday operands belongs to that Calendar
+    // nominal; it cannot be discharged as a relation between those Actions.
+    let before: Token | undefined, after: Token | undefined;
+    for (const sign of [left, right]) for (const token of sign.tokens) {
+      if (token.sourceEnd <= range.start && (!before || before.sourceEnd < token.sourceEnd)) before = token;
+      if (range.end <= token.sourceStart && (!after || token.sourceStart < after.sourceStart)) after = token;
+    }
+    if (before && after) {
+      let beforeCalendar = false, afterCalendar = false;
+      for (const sign of [left, right]) for (const value of sign.synsem.valence.temporal?.constraints ?? []) {
+        if (!value.value.dayOfWeek?.length) continue;
+        for (const nominal of value.value.sourceRanges ?? [value.sourceRange]) {
+          if (nominal.start <= before.sourceStart && before.sourceEnd <= nominal.end) beforeCalendar = true;
+          if (nominal.start <= after.sourceStart && after.sourceEnd <= nominal.end) afterCalendar = true;
+        }
+      }
+      if (beforeCalendar && afterCalendar) return false;
+    }
+  }
   return Boolean(range &&
     left.synsem.valence.instructionActions?.some(frame => frame.span.end <= range.start) &&
     right.synsem.valence.instructionActions?.some(frame => frame.span.start >= range.end));
