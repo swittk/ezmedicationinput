@@ -531,7 +531,10 @@ function projectScopedAdministrationsToState(sign: HpsgSign, state: ParserState)
           target,
           ...(boundWithholdingTargets?.length ? { boundWithholdingTargets } : {}),
           ...(condition.predicateDaughter?.restrictive ? { restrictive: true as const } : {}),
-          ...(condition.predicateDaughter?.alternative && !condition.predicate
+          ...(condition.predicateDaughter?.alternative && (!condition.predicate ||
+              condition.predicate.span && condition.predicate.span.end <= condition.sourceStart &&
+              condition.predicateDaughter.sourceStart === condition.sourceStart &&
+              condition.predicateDaughter.sourceEnd === sourceEnd)
             ? { alternativeCue: true as const } : {}),
           ...(condition.predicate ? { condition: condition.predicate } : {}),
           ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})

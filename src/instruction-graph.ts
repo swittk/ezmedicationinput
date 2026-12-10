@@ -2478,6 +2478,12 @@ export function instructionConditionRetainsAuthoredQualifier(
 ): boolean {
   const condition = relation.condition;
   if (!relation.text || !condition) return false;
+  // A bound alternative names its earlier predicate without repeating it.
+  // Only the selected cue itself may yield to the complete translated guard.
+  if (relation.alternativeCue && relation.kind === AdviceRelation.Unless &&
+      !relation.conditionTiming && relation.span && condition.span &&
+      condition.span.end <= relation.span.start &&
+      relation.span.end - relation.span.start === relation.text.length) return false;
   // Only a complete selected predicate can replace the authored body.
   // Incomplete imports and extra qualifications retain the entire phrase.
   if (relation.restrictive && relation.kind === AdviceRelation.If) {

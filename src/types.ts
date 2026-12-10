@@ -2228,7 +2228,8 @@ export interface CanonicalInstructionRelation {
   text?: string;
   /** A restrictive condition marker belongs to the relation, not to its symptom. */
   restrictive?: true;
-  /** An authored alternative directive without a resolved clinical predicate. */
+  /** The selected relation is an alternative cue. Its predicate, if resolved,
+   * comes from a separate antecedent rather than this cue's text. */
   alternativeCue?: true;
   /** A complete registered predicate selected for this instruction scope. */
   condition?: CanonicalInstructionCondition;
