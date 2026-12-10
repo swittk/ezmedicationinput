@@ -501,15 +501,20 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
     ? { kind, sourceRange: relation[0].sourceRange, implicit: true }
     : { kind, sourceRange: relation[0].sourceRange });
 }
-/** An actual punctuation daughter delimits a following selected linker.
- * The explicit connector continues to own the relation and source range. */
-function punctuationDelimitsSelectedLinker(
-  delimiter: HpsgUtterance["pending"], pending: HpsgUtterance["pending"]
-): boolean {
-  if (!delimiter?.implicit || !pending) return false;
-  if (pending.condition) return true;
-  return !pending.implicit && connectiveSigns.get(pending)?.type === "connector-sign" &&
-    delimiter.sourceRange.end <= pending.sourceRange.start;
+/** Punctuation can delimit an explicit linker on either side. The explicit
+ * daughter owns the relation. A following implicit marker must agree with
+ * it and the actual member must still license that delimiter at composition. */
+function punctuatedLinker(
+  left: HpsgUtterance["pending"], right: HpsgUtterance["pending"]
+): HpsgUtterance["pending"] {
+  if (!left || !right) return undefined;
+  if (left.implicit) {
+    if (right.condition) return right;
+    return !right.implicit && connectiveSigns.get(right)?.type === "connector-sign" &&
+      left.sourceRange.end <= right.sourceRange.start ? right : undefined;
+  }
+  return left.kind === right.kind && right.implicit && left.sourceRange.end <= right.sourceRange.start &&
+    implicitCoordinationDelimiter(connectiveSigns.get(right)) ? left : undefined;
 }
 /** A complete measured Event choice can repeat an administration head without
  * introducing another Amount. Its actual Event daughters own every argument;
@@ -566,7 +571,7 @@ function repeatedEventHeadAdjunct(sign: HpsgSign): HpsgSynsem["cont"]["eventSele
 
 /** The two implicit delimiter views must come from the same daughter.
  * A real order relation or explicit conjunction still joins its own heads. */
-function implicitCountDelimiter(sign: HpsgSign | undefined): boolean {
+function implicitCoordinationDelimiter(sign: HpsgSign | undefined): boolean {
   const marker = sign?.synsem.cont.coordinationMarker;
   const links = sign?.synsem.cont.instructionRelationMarkers;
   return Boolean(marker?.implicit && marker.coordination === "conjunction" && marker.sourceRange &&
@@ -670,7 +675,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const clock = connective?.kind === "coordination" && connective.implicit === true && clockFragment(right);
   // A complete maximum occurrence count owns its local delimiter. The
   // selected constraint and schedule share the actual lexical range.
-  const cap = schedule && implicitCountDelimiter(left) && selectedOccurrenceCount(right);
+  const cap = schedule && implicitCoordinationDelimiter(left) && selectedOccurrenceCount(right);
   // A lexical anchor and a phrasal event can both supply a complete
   // schedule dependent. A lexical anchor must cover this very daughter
   // and still be available for attachment to an administration.
@@ -6849,7 +6854,7 @@ function join(
       !next.synsem.head.method && !next.synsem.valence.site) {
     const actions = next.synsem.valence.instructionActions;
     if (connective.implicit && actions?.length === 1 && unmeasuredRepeat(actions[0])) return undefined;
-    if (!actions?.length && !next.synsem.head.schedule && implicitCountDelimiter(connectiveSigns.get(connective))) {
+    if (!actions?.length && !next.synsem.head.schedule && implicitCoordinationDelimiter(connectiveSigns.get(connective))) {
       const sign = memberSigns.get(next)!, span = doseSource(sign);
       if (span && span.start === next.sourceRange.start &&
           (span.end === next.sourceRange.end ||
@@ -8797,8 +8802,9 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       return make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
         left.literalDoseRun, Boolean(left.hasLiteralClock));
     const connective = ac?.connective;
-    if (!b && punctuationDelimitsSelectedLinker(connective, right.pending))
-      return make(right.pending, right.pendingIdentity, right.members, right.rankMode, undefined,
+    const linker = !b && punctuatedLinker(connective, right.pending);
+    if (linker)
+      return make(linker, linker === connective ? left.identity : right.pendingIdentity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock));
     if (connective && (bc ? Boolean(bc.acceptsMarker &
         (8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
@@ -8878,16 +8884,23 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     let connective = marker(left);
     if (connective?.implicit && connective.kind === "independent" && indexedAddition(right))
       connective = selectedConnective(left, { ...connective, kind: "sequence" });
-    // Punctuation delimits the actual following linker; it does not create
-    // another regimen relation before that selected connector closes.
-    if (punctuationDelimitsSelectedLinker(connective, right.synsem.cont.utterance?.pending)) {
-      const body = right.synsem.cont.utterance!, pending = body.pending!;
-      const connector = connectiveSigns.get(pending)!;
-      // Keep both actual boundary daughters available to native adjunct fusion;
-      // the selected link still carries the authored connector's own polarity.
-      const selected = clauseMother(left, connector, connector.synsem, "hpsg.cx.utterance.punctuated-linker");
+    const linker = punctuatedLinker(connective, right.synsem.cont.utterance?.pending);
+    if (linker) {
+      const body = right.synsem.cont.utterance!, connector = connectiveSigns.get(body.pending!)!;
+      if (linker === connective) {
+        // A delimiter after the linker introduces the right member's own
+        // preposed predicate. Its selected target must close that member.
+        const first = body.members[0], s = first.synsem;
+        if (!s.cont.scopeClosed || !s.valence.instructionConditionAntecedents?.some(condition =>
+          condition.clinicalGuard && condition.clinicalCondition && !condition.alternative &&
+          condition.clinicalCondition === s.cont.clinicalAdjunct?.condition &&
+          condition.sourceStart === first.sourceRange.start && condition.sourceEnd <= condition.targetStart &&
+          condition.targetEnd === first.sourceRange.end)) return undefined;
+      }
+      const selected = clauseMother(left, connector, linker === connective ? left.synsem : connector.synsem,
+        "hpsg.cx.utterance.punctuated-linker");
       if (!selected) return undefined;
-      const marked = { ...pending };
+      const marked = { ...linker };
       connectiveSigns.set(marked, selected);
       return makeMother(left, right, { ...body, pending: marked }, context, this.id, acceptMother);
     }
