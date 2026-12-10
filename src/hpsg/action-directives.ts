@@ -1203,7 +1203,10 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
     for (let j = 0; j < from.args.length; j++) {
       const argument = from.args[j];
       if (isConsumedSpan(argument.span, tokens, consumed) && temporalArgument(argument, from) &&
-          argument.span!.start >= selectedActionOrigin(from).span.start && argument.span!.end <= selectedActionOrigin(from).span.end) {
+          (argument.span!.start >= selectedActionOrigin(from).span.start && argument.span!.end <= selectedActionOrigin(from).span.end ||
+            synsem.cont.eventSelections?.some(event => event.owner && current(event.owner) === from &&
+              (event.arguments?.indexOf(argument) ?? -1) >= 0 && event.source.start <= argument.span!.start &&
+              argument.span!.end <= event.source.end))) {
         ownTemporal = true;
         break;
       }
@@ -1254,6 +1257,14 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
       const root = directiveAt(occurrence(first));
       if (!root?.explicit || root.dependent) continue;
       let end = selectedActionOrigin(last).span.end;
+      // The final head can already own a complete Event beyond the lexical
+      // frame. Keep that daughter's actual source in the shared warning.
+      for (const event of synsem.cont.eventSelections ?? []) {
+        if (event.owner && current(event.owner) === last && event.source.end > end &&
+            event.source.end <= last.span.end && event.arguments?.length &&
+            event.arguments.every(arg => last.args.indexOf(arg) >= 0)) end = event.source.end;
+      }
+      const extendedByEvent = end > selectedActionOrigin(last).span.end;
       const terminal = directiveAt(occurrence(last)), tail = terminal?.unresolvedCoordinationTail;
       if (tail?.closed) for (const nominal of terminal?.directObjectCoordinations ?? []) {
         // The completed nominal belongs to this actual current Action even
@@ -1263,6 +1274,19 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
       }
       const range = { start: firstOrigin.span.start, end };
       if (!isConsumedSpan(range, tokens, consumed)) continue;
+      // An Event row is a projection of this group only if this exact
+      // daughter, including all arguments, is already on its selected head.
+      const coveredEventRow = (row: CanonicalAdditionalInstructionExpr) => {
+        if (row.attachment !== "administration" || row.coding || row.i18n) return false;
+        for (const event of synsem.cont.eventSelections ?? []) {
+          if (event.instruction !== row || !event.owner || !event.arguments?.length ||
+              event.source.start < range.start || event.source.end > range.end) continue;
+          const owner = current(event.owner);
+          if (owner && group.indexOf(owner) >= 0 &&
+              event.arguments.every(arg => owner.args.indexOf(arg) >= 0)) return true;
+        }
+        return false;
+      };
       const rowOwned = (row: CanonicalAdditionalInstructionExpr) =>
         Boolean(row.frames?.length && row.frames.every(frame => {
           const selectedFrame = current(frame);
@@ -1272,7 +1296,8 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
       if (instructions) {
         for (let i = 0; i < instructions.length; i++) {
           const row = instructions[i];
-          if (rowOwned(row) && row.frames!.length === group.length) {
+          if (rowOwned(row) && row.frames?.length === group.length &&
+              (!extendedByEvent || row.coding || row.i18n || row.text === sourceText(range.start, range.end))) {
             let exact = true;
             for (let j = 0; j < group.length; j++) if (row.frames![j] !== group[j]) { exact = false; break; }
             if (exact) { alreadyHas = true; break; }
@@ -1293,7 +1318,7 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
       const kept: CanonicalAdditionalInstructionExpr[] = [];
       if (instructions) {
         for (let i = 0; i < instructions.length; i++) {
-          if (!rowOwned(instructions[i])) kept.push(instructions[i]);
+          if (!rowOwned(instructions[i]) && !coveredEventRow(instructions[i])) kept.push(instructions[i]);
         }
       }
       kept.push(row);
