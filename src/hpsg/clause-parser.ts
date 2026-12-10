@@ -1407,7 +1407,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     const spans = table?.admitted.get(key);
     if (table && spans) {
       const a = procedureRun(table, left);
-      if (a && !a.tail) {
+      if (a && (!a.tail || table.shareQualifiedEdges)) {
         const b = procedureRun(table, right);
         if (b && Boolean(a.lastMarker) !== Boolean(b.firstMarker))
           for (const run of spans) if (hasProcedureSpan(a, b, run)) return undefined;

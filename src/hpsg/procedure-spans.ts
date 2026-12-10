@@ -29,7 +29,7 @@ function onlyFields(source: object, ...keys: string[]): boolean {
   return true;
 }
 
-/** Only the right daughter may carry bound instruction Events. Share
+/** Group immutable bound instruction Events by their projection. Share
  * expensive comparisons once per immutable sign. Different row, Method,
  * temporal or Event selections keep their own native projection. */
 function procedureTail(table: ProcedureSpans, sign: HpsgSign): HpsgSign {
@@ -38,7 +38,8 @@ function procedureTail(table: ProcedureSpans, sign: HpsgSign): HpsgSign {
   if (!tails) table.tails.set(sign.span.end, tails = []);
   for (const tail of tails) {
     const b = tail.synsem;
-    if (a.head.method === b.head.method && equalStructuredValues(a.valence.temporal, b.valence.temporal) &&
+    if (a.head.method === b.head.method && equalStructuredValues(a.head.schedule, b.head.schedule) &&
+        equalStructuredValues(a.valence.temporal, b.valence.temporal) &&
         equalStructuredValues(a.valence.instructions, b.valence.instructions) &&
         equalStructuredValues(a.cont.eventSelections, b.cont.eventSelections)) return tail;
   }
@@ -64,7 +65,7 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
       !sign.tokens.length || head.method && (!terminal || head.method.headClass !== "procedure") ||
       (measured ? !onlyFields(head, "dose", "schedule") ||
         !onlyFields(valence, "site", "temporal", "instructions", "instructionActions", "instructionDirectives", "instructionAmounts")
-        : !onlyFields(head, "method") ||
+        : !onlyFields(head, "method", "schedule") ||
           !onlyFields(valence, "instructions", "temporal", "instructionActions", "instructionDirectives")) ||
       !onlyFields(cont, "clauseKind", "instructionRelations", "instructionRelationMarkers", "eventSelections")) return;
   const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
@@ -72,6 +73,15 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
     if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.span.start + i) return;
   for (const marker of markers ?? []) if (marker.kind !== AdviceRelation.Then) return;
   if (!terminal && !measured && (valence.instructions || valence.temporal)) return;
+  // A procedure-local schedule can travel with an instruction when
+  // its source is the very same timing daughter. The Event loop below
+  // still requires its owner and every argument on this exact chain.
+  if (head.schedule && !measured) {
+    const ranges = head.schedule.sourceRanges;
+    if (!table.shareQualifiedEdges || !terminal || head.schedule.attachmentClass !== "procedure" ||
+        ranges?.length !== 1 || !cont.eventSelections?.some(event =>
+          event.source === ranges[0] && event.timing?.schedule.activityTiming?.length)) return;
+  }
   let warning: AdviceFrame | undefined;
   if (!actions?.length) {
     if (sign.type !== "connector-sign" || markers?.length !== 1 || links || directives || terminal ||
@@ -118,7 +128,8 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
           link.sourceRange.start < actions[i - 1].span.end || link.sourceRange.end > action.span.start) return;
     }
     for (const event of cont.eventSelections ?? []) {
-      if (measured && event.source.end > binding.frame.span.start) return;
+      if (measured && event.source.end > binding.frame.span.start &&
+          (event.source.start < binding.frame.span.end || !event.owner || event.owner.span.start < binding.frame.span.end)) return;
       if (!event.owner || event.representation !== "instruction" || actions.indexOf(event.owner) < 0 ||
           !event.arguments?.length || !event.arguments.every(arg => event.owner!.args.indexOf(arg) >= 0)) return;
     }
@@ -145,6 +156,21 @@ function sameMembers(a?: readonly unknown[], b?: readonly unknown[]): boolean {
   return true;
 }
 
+/** Selected arguments travel with their own Action. Discharge a split
+ * only if the admitted sign contains the exact two ordered projections,
+ * with neither a new instruction nor an omitted or reassigned argument. */
+function samePartition(actual: readonly unknown[] | undefined,
+  left: readonly unknown[] | undefined, right: readonly unknown[] | undefined): boolean {
+  const first = left?.length ?? 0, second = right?.length ?? 0;
+  if (!actual || !left && !right) return !actual && !left && !right;
+  if (actual.length !== first + second) return false;
+  for (let i = 0; i < actual.length; i++) {
+    const source = i < first ? left![i] : right![i - first];
+    if (actual[i] !== source && !equalStructuredValues(actual[i], source)) return false;
+  }
+  return true;
+}
+
 /** Match every Action and directive in order, and each already closed
  * edge. The sole new edge is fixed by the intervening actual marker. */
 export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: ProcedureRun): boolean {
@@ -153,23 +179,37 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
     return false;
   if (existing.score !== left.score + right.score + 1 ||
       existing.evidence.length !== left.evidence.length + right.evidence.length + 1 ||
-      a.firstMarker !== run.firstMarker || b.lastMarker !== run.lastMarker || b.tail !== run.tail ||
+      a.firstMarker !== run.firstMarker || b.lastMarker !== run.lastMarker ||
+      (!a.tail && !a.measured && b.tail !== run.tail) ||
       b.warning !== run.warning) return false;
   const s = existing.synsem, l = left.synsem, r = right.synsem;
   if (a.measured) {
-    // A pure, unmeasured continuation cannot replace an actual preparation
-    // amount, destination, or schedule. Require their exact original owners
-    // on the previously admitted chain, including the Site token evidence.
-    if (b.tail || !r.valence.instructionActions?.length || s.head.dose !== l.head.dose ||
-        s.head.schedule !== l.head.schedule ||
-        !sameMembers(s.valence.instructions, l.valence.instructions) ||
-        !sameMembers(s.cont.eventSelections, l.cont.eventSelections) ||
+    // A continuation cannot replace the actual preparation, Destination,
+    // or schedule. Preserve all of their original witnesses.
+    if (!r.valence.instructionActions?.length || s.head.dose !== l.head.dose ||
+        s.head.schedule !== l.head.schedule || r.head.schedule ||
         !sameMembers(s.valence.instructionAmounts, l.valence.instructionAmounts) ||
-        s.valence.temporal !== l.valence.temporal || s.valence.site !== l.valence.site ||
+        s.valence.site !== l.valence.site ||
         !equalStructuredValues(existing.siteTokenIndices, left.siteTokenIndices)) return false;
+    if (!b.tail && (s.valence.temporal !== l.valence.temporal ||
+        !sameMembers(s.valence.instructions, l.valence.instructions) ||
+        !sameMembers(s.cont.eventSelections, l.cont.eventSelections))) return false;
+  }
+  if (a.tail || a.measured && b.tail) {
+    if (!b.tail || a.warning || !a.measured && (!run.tail || l.head.schedule || r.head.schedule || s.head.schedule) ||
+        l.head.method && r.head.method || s.head.method !== (l.head.method ?? r.head.method)) return false;
+    // Disjoint temporal projections may each arrive only on their own
+    // side. Shared or otherwise dependent fields need normal unification.
+    const u = l.valence.temporal, v = r.valence.temporal, w = s.valence.temporal;
+    if (u && !onlyFields(u, "doseRanges") || v && !onlyFields(v, "eventAnchors") ||
+        w && !onlyFields(w, "doseRanges", "eventAnchors") ||
+        !sameMembers(w?.doseRanges, u?.doseRanges) ||
+        !equalStructuredValues(w?.eventAnchors, v?.eventAnchors) ||
+        !samePartition(s.valence.instructions, l.valence.instructions, r.valence.instructions) ||
+        !samePartition(s.cont.eventSelections, l.cont.eventSelections, r.cont.eventSelections)) return false;
   }
   const actions = s.valence.instructionActions!, n = l.valence.instructionActions?.length ?? 0;
-  if (actions.length !== n + (r.valence.instructionActions?.length ?? 0) || s.head.method !== r.head.method) return false;
+  if (actions.length !== n + (r.valence.instructionActions?.length ?? 0) || !a.tail && s.head.method !== r.head.method) return false;
   for (let i = 0; i < actions.length; i++) {
     const child = i < n ? l : r, j = i < n ? i : i - n;
     const other = child.valence.instructionActions![j];
