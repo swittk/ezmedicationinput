@@ -627,6 +627,36 @@ function phaseLocalScheduleAdjunct(sign: HpsgSign): boolean {
     duration.kind === "duration" && !duration.selectedScope && !duration.treatmentOrigin);
 }
 
+/** A closed safety instruction keeps its own predicate across an
+ * independent delimiter. Every consequent must be a current directive
+ * of this daughter. An administration guard still needs its recipient. */
+function scopedSafetyInstruction(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  const scopes = cont.scopedAdministrations, actions = valence.instructionActions;
+  if (!cont.scopeClosed || !scopes?.length || !actions?.length ||
+      head.dose || head.method || head.schedule || valence.prn ||
+      cont.guard || cont.condition || cont.utterance || cont.clinicalAdjunct) return false;
+  const range = sourceRange(sign);
+  for (const { condition, head: target } of scopes) {
+    if (!condition.safety || target.dose || target.method || !condition.frames.length ||
+        condition.sourceStart < range.start || condition.sourceEnd > range.end ||
+        condition.targetStart < range.start || condition.targetEnd > range.end ||
+        condition.frames.some(frame => actions.indexOf(frame) < 0)) return false;
+  }
+  return actions.every(frame => scopes.some(scope => scope.condition.frames.indexOf(frame) >= 0)) &&
+    selectedDirectiveClosure(sign).closed;
+}
+function sharedProhibition(sign: HpsgSign): boolean {
+  const { valence, head, cont } = sign.synsem;
+  const actions = valence.instructionActions, edges = valence.instructionCoordinations;
+  if (!actions || !edges?.length || edges.length + 1 !== actions.length ||
+      head.schedule || valence.prn || cont.condition || cont.guard ||
+      cont.utterance && (cont.utterance.pending || cont.utterance.members.length !== 1)) return false;
+  const occurrences = selectedActionOccurrences(actions);
+  return actions.every(frame => frame.polarity === AdvicePolarity.Negate) &&
+    edges.every(edge => occurrences.current(edge.left) &&
+      occurrences.current(edge.right)?.polaritySource === "shared") && selectedDirectiveClosure(sign).closed;
+}
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
@@ -644,6 +674,11 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   if (connective.implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
   const negative = negativeAdjunct(right);
+  // An overtly coordinated prohibition has already selected both
+  // endpoints and shared their polarity. Its final punctuation supplies
+  // no second medication head to the preceding implicit conjunction.
+  const localSafety = connective.implicit && (scopedSafetyInstruction(right) ||
+    negative && sharedProhibition(right));
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an
   // executable calendar target. Its selected Action owns the whole daughter.
@@ -735,8 +770,8 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     !right.synsem.cont.scopedAdministrations?.length &&
     prn.sourceRange.start === sourceRange(right).start && prn.sourceRange.end === sourceRange(right).end;
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || clock || temporal || indication || limit || (calendarTarget || namedCycle || course || instruction || exclusion || support) && connective.implicit)) ||
-      !negative && !withholding && !calendarTarget && !conditional && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support || !closed(right)) return undefined;
+        (conditional || localSafety || clock || temporal || indication || limit || (calendarTarget || namedCycle || course || instruction || exclusion || support) && connective.implicit)) ||
+      !negative && !localSafety && !withholding && !calendarTarget && !conditional && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
@@ -747,6 +782,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   return { type, programBoundary: boundary, rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
+        : localSafety ? "hpsg.cx.utterance.scoped-safety-instruction"
         : negative ? "hpsg.cx.regimen.trailing-shared-negative-instruction"
         : calendar ? "hpsg.cx.utterance.postposed-calendar-adjunct"
         : clock ? "hpsg.cx.utterance.postposed-clock-adjunct"
@@ -7673,6 +7709,12 @@ function frontedInstructionHead(sign: HpsgSign): boolean {
   return false;
 }
 
+/** An independent directive can own a subsequent marked warning.
+ * Its own guard has already selected all of its consequents. */
+function independentInstructionBody(sign: HpsgSign): boolean {
+  return frontedInstructionHead(sign) || scopedSafetyInstruction(sign) && closed(sign);
+}
+
 /** A marked warning supplies its own independent scope. The preceding
  * instruction can host it without introducing a medication dose. */
 function markedInstructionWarning(sign: HpsgSign): boolean {
@@ -7909,7 +7951,7 @@ function extend(
   const calendarAdjunct = headSide === "left" && unmarkedCalendarAdjunct(adjunct);
   let value = phrase.synsem.cont.utterance ??
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct) &&
-      (administration(phrase) || markedInstructionWarning(adjunct) && frontedInstructionHead(phrase)) ? utterance(phrase) : undefined);
+      (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
   const closure = selectedDirectiveClosure(adjunct), method = adjunct.synsem.head.method;
   // A preceding administration head can select the compound as its actual
@@ -9128,7 +9170,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
     const adjunct = !a && b ? b : a && !b ? a : b && (leftAdministration ||
-      a && markedInstructionWarning(b) && frontedInstructionHead(a)) &&
+      a && markedInstructionWarning(b) && independentInstructionBody(a)) &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;
     if (!adjunct || !adjunctConstraints?.adjunct) return undefined;
@@ -9164,7 +9206,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     { left: administrationDaughter, right: administrationDaughter },
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: terminalInstruction, right: sign => sign.type === "connector-sign" },
-    { left: frontedInstructionHead, right: markedInstructionWarning },
+    { left: independentInstructionBody, right: markedInstructionWarning },
     { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" ||
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) }
   ],
