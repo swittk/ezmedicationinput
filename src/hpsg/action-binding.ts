@@ -1465,6 +1465,25 @@ function coordinatedSiteRange(sign: HpsgSign, expectedOwner?: AdviceFrame): Text
   return undefined;
 }
 
+/** Return the actual trailing Course daughter of this selected Event schedule.
+ * The caller still proves the owner, order of arguments and full token coverage. */
+export function selectedEventCourseRange(synsem: HpsgSynsem, event: HpsgEventSelection): TextRange | undefined {
+  const schedule = synsem.head.schedule, durations = synsem.valence.temporal?.durations;
+  if (!durations?.length || schedule?.duration === undefined || !schedule.durationUnit ||
+      schedule.attachmentClass === "procedure" || event.representation !== "schedule" ||
+      (synsem.cont.eventSelections?.indexOf(event) ?? -1) < 0) return undefined;
+  let range: TextRange | undefined;
+  for (const daughter of durations) {
+    const source = daughter.sourceRange;
+    if (daughter.kind !== "duration" || daughter.phaseOrigin || daughter.treatmentOrigin ||
+        daughter.followsCourse || source.start < event.source.end ||
+        !schedule.sourceRanges?.some(value => value.start === source.start && value.end === source.end)) continue;
+    if (range && range !== source) return undefined;
+    range = source;
+  }
+  return range;
+}
+
 function coordinatedTokensCovered(
   left: readonly HpsgSign["tokens"][number][], connective: readonly HpsgSign["tokens"][number][],
   right: readonly HpsgSign["tokens"][number][], span: TextRange, owners: readonly TextRange[]
@@ -1536,12 +1555,60 @@ function candidateCoordinatedArgument(
     span.start < link.start && link.end < span.end &&
     (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After);
   if (!nominal && !disjunctiveTime && !maybeActivity && !relationChoice) return false;
+  return !argument.quantity && unannotatedCoordinatedArgument(argument);
+}
+
+function unannotatedCoordinatedArgument(argument: AdviceArgument): boolean {
   return !(argument.conceptId || argument.coding || argument.codings?.length || argument.components?.length ||
-    argument.quantity || argument.i18n || argument.medicationReferenceI18n || argument.authoredPhrase ||
+    argument.i18n || argument.medicationReferenceI18n || argument.authoredPhrase ||
     argument.sourceRelationCoding || argument.relationAlternatives?.length || argument.administrationSiteReference ||
     argument.administrationTargetCount !== undefined || argument.sourceId !== undefined || argument.sourceExtensions?.length);
 }
 
+
+/** A shared head can still carry the lexical Duration and open Activity
+ * for one measured Event. Both argument identities must be shared, and the
+ * selected Event, connector and next Event must exhaust the nominal tail. */
+export function sharedEventArguments(
+  left: HpsgSign, right: HpsgSign, connector: HpsgSign
+): readonly AdviceArgument[] | undefined {
+  const first = left.synsem, second = right.synsem, method = first.head.method;
+  const binding = first.head.dose?.actionBinding, other = second.head.dose?.actionBinding;
+  const marker = connector.synsem.cont.coordinationMarker, link = marker?.sourceRange;
+  if (!binding || !other || binding.preparation || other.preparation || other.argument !== binding.argument ||
+      !method || method !== second.head.method || marker?.coordination !== "conjunction" || !link ||
+      first.cont.eventSelections?.length !== 1 || second.cont.eventSelections?.length !== 1) return undefined;
+  const a = first.cont.eventSelections[0], b = second.cont.eventSelections[0];
+  if (a.owner !== binding.frame || b.owner !== other.frame || !a.timing || !b.timing ||
+      a.representation !== "schedule" || b.representation !== "schedule" ||
+      a.daughters.length !== 1 || b.daughters.length !== 1 || a.source.end > link.start || b.source.start < link.end ||
+      !a.daughters[0].nominal.event || !b.daughters[0].nominal.event ||
+      a.daughters[0].unresolved || b.daughters[0].unresolved ||
+      !a.timing.arguments.some(arg => binding.frame.args.indexOf(arg) >= 0) ||
+      !b.timing.arguments.some(arg => other.frame.args.indexOf(arg) >= 0)) return undefined;
+  const head = a.daughters[0], amount = head.quantity;
+  if (!amount || amount.bound || amount.comparator || amount.ranged || !head.relation) return undefined;
+  const args = binding.frame.args;
+  const activity = args.find(arg => arg.role === AdviceArgumentRole.Activity &&
+    arg.relation === head.relation && candidateCoordinatedArgument(arg, false, link, false));
+  if (!activity?.span || other.frame.args.indexOf(activity) < 0 ||
+      left.tokens.find(token => token.index === head.nominal.start)?.sourceStart !== activity.span.start) return undefined;
+  const end = left.tokens.find(token => token.index === amount.next - 1)?.sourceEnd;
+  const duration = args.find(arg => arg.role === AdviceArgumentRole.Duration && arg.relation === head.relation &&
+    arg.span?.start === a.source.start && arg.span.end === end && unannotatedCoordinatedArgument(arg) &&
+    arg.quantity?.value === amount.value && arg.quantity.unit === amount.unit && !arg.quantity.comparator &&
+    !arg.quantity.comparatorElement && !arg.quantity.comparatorExtensions?.length &&
+    !arg.quantity.fieldMetadata && !arg.quantity.range);
+  if (!duration || other.frame.args.indexOf(duration) < 0) return undefined;
+  const ranges = [a.source, link, b.source];
+  if (activity.span.end !== b.source.end) {
+    const course = selectedEventCourseRange(second, b);
+    if (course?.end !== activity.span.end) return undefined;
+    ranges.push(course);
+  }
+  return coordinatedTokensCovered(left.tokens, connector.tokens, right.tokens, activity.span, ranges)
+    ? [duration, activity] : undefined;
+}
 
 /** A selected relation-choice head owns this provisional, untyped Time.
  * Actual nominal arguments and annotated/unknown facts are not discharged. */

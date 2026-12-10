@@ -20,7 +20,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
-import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -756,6 +756,23 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
         : instruction ? "hpsg.cx.utterance.administration-instruction-adjunct"
         : support ? "hpsg.cx.utterance.support-condition-adjunct" : "hpsg.cx.utterance.trailing-shared-limit" };
 }
+/** A marked adjunct and an open conjunction are distinct daughters. An
+ * actual measured Event may license both. The preceding administration
+ * still has to supply its own distinct offset before it can share a Dose. */
+function exclusivelyAdjunct(left: HpsgSign, right: HpsgSign): boolean {
+  if (!selectedClauseAdjunct(left, right)) return false;
+  const events = right.synsem.cont.eventSelections;
+  if (!implicitCoordinationDelimiter(left) || events?.length !== 1 || !eventFragment(right)) return true;
+  const event = events[0];
+  return !event.timing || event.owner !== undefined || event.daughters.length !== 1 ||
+    !event.daughters[0].quantity || !event.daughters[0].nominal.event ||
+    event.start !== right.span.start || event.end !== right.span.end;
+}
+export function markedAdjunctRule(): HpsgPhraseRule<HpsgClauseContext> { return {
+  id: "hpsg.phrase.marked-adjunct",
+  left: "connector-sign",
+  combine: (_context, left, right, accept) => markedClauseAdjunct(left, right, accept)
+}; }
 function markedClauseAdjunct(
   left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
@@ -2430,7 +2447,8 @@ function completeConjunctiveEventHeads(
   const marker = connector.synsem.cont.coordinationMarker, link = marker?.sourceRange;
   if (!method?.sourceRange || method.doseReference || method.headClass === "procedure" || !binding || binding.preparation ||
       !other || other.argument !== binding.argument || second.head.method !== method ||
-      second.valence.instructionActions?.length || marker?.coordination !== "conjunction" || marker.implicit || !link)
+      second.valence.instructionActions?.length || marker?.coordination !== "conjunction" || !link ||
+      marker.implicit && !implicitCoordinationDelimiter(connector))
     return undefined;
   const origin = selectedActionOrigin(binding.administration ?? binding.frame);
   if (selectedActionOrigin(other.administration ?? other.frame) !== origin) return undefined;
@@ -5365,13 +5383,48 @@ function composeUtteranceDaughters(
   // Source order defines the first selected edge, even if other endpoints or
   // duplicate adjacency witnesses are interleaved in the native vector.
   const adjacent = new Array<HpsgUtteranceLink | undefined>(sourceMembers.length);
+  // A completed right edge can discharge provisional arguments carried
+  // by earlier conjuncts. Use their shared Amount and actual argument objects.
+  let discharged: Map<AdviceArgument, Set<AdviceArgument>> | undefined;
   for (const edge of sourceLinks) if (edge.from === edge.to - 1 && edge.to >= 0 &&
-      edge.to < adjacent.length && adjacent[edge.to] === undefined) adjacent[edge.to] = edge;
+      edge.to < adjacent.length && adjacent[edge.to] === undefined) {
+    adjacent[edge.to] = edge;
+    if (!completeSource || edge.kind !== "coordination" || edge.from < 0) continue;
+    const left = sourceMembers[edge.from], right = sourceMembers[edge.to];
+    const amount = left.synsem.head.dose?.actionBinding?.argument;
+    if (!amount || amount !== right.synsem.head.dose?.actionBinding?.argument) continue;
+    const connector = connectiveSigns.get(edge);
+    const args = connector && sharedEventArguments(memberSigns.get(left)!, memberSigns.get(right)!, connector);
+    if (!args) continue;
+    if (!discharged) discharged = new Map();
+    let omitted = discharged.get(amount);
+    if (!omitted) discharged.set(amount, omitted = new Set());
+    for (const argument of args) omitted.add(argument);
+  }
   const procedureIndexes = new Map<HpsgSynsem, ProcedureOccurrences>();
   const members: HpsgUtteranceMember[] = [], mapping = new Array<number>(sourceMembers.length);
   let changed = false, refined = false;
   for (let index = 0; index < sourceMembers.length; index++) {
     let current = sourceMembers[index];
+    if (discharged) {
+      const s = current.synsem, binding = s.head.dose?.actionBinding, method = s.head.method;
+      const omitted = binding && discharged.get(binding.argument), actions = s.valence.instructionActions;
+      if (binding && omitted && method?.sourceRange && actions && actions.indexOf(binding.frame) >= 0) {
+        const owner = binding.frame, removed = owner.args.filter(arg => omitted.has(arg));
+        if (removed.length && owner.args.indexOf(binding.argument) >= 0) {
+          const base = selectActionArguments(owner, removed);
+          const end = base.args.reduce((end, arg) => Math.max(end, arg.span?.end ?? end), method.sourceRange.end);
+          const span = { start: owner.span.start, end };
+          const clear = base.relation && removed.some(arg => arg.relation === base.relation) &&
+            !base.args.some(arg => arg.relation === base.relation);
+          const frame = preserveSelectedActionOrigin(base, { ...base, span, ...(clear ? { relation: undefined } : {}),
+            sourceText: context.deps.sourceText?.(span.start, span.end) ?? owner.sourceText });
+          current = changedMember(current, publishSelectedAdministrationAction(s, method, frame,
+            actions.map(action => action === owner ? frame : action)));
+          refined = true;
+        }
+      }
+    }
     const link = adjacent[index];
     // The right Start can be a later adjunct. Both derivations must respect
     // the same constituent boundary once their actual dated heads close.
@@ -8923,7 +8976,6 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     ownedSourceBound: constraintOwnedSourceBound, familyOwnedSourceBound: literalActionOwnedSourceBound,
     isPending: constraintIsPending,
     scoreIncrement: UTTERANCE_SCORE_INCREMENT, evidenceIncrement: UTTERANCE_EVIDENCE_INCREMENT },
-  seed: (_context, left, right, accept) => markedClauseAdjunct(left, right, accept),
   classify(context, sign, identity, rankFeatureLimit): UtteranceConstraint {
     const connective = marker(sign), isAdministration = administration(sign);
     const general = rankFeatureLimit === 12 || rankFeatureLimit === 6 || rankFeatureLimit === 7;
@@ -9000,7 +9052,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       }
       return active;
     };
-    if (a && b && selectedClauseAdjunct(a, b)) return undefined;
+    if (a && b && exclusivelyAdjunct(a, b)) return undefined;
     if (bc?.terminal && end === context.limit && (!a || ac?.terminalBody))
       return make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
         left.literalDoseRun, Boolean(left.hasLiteralClock));
@@ -9073,8 +9125,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
   ],
   restricted: restrictedUtteranceProduction,
   combine(context, left, right, acceptMother) {
-    const adjunct = markedClauseAdjunct(left, right, acceptMother);
-    if (adjunct) return adjunct;
+    if (exclusivelyAdjunct(left, right)) return undefined;
     if ((left.synsem.cont.utterance || administration(left) || terminalInstruction(left)) &&
         right.type === "connector-sign" && right.span.end === context.limit &&
         (right.synsem.cont.coordinationMarker?.implicit ||

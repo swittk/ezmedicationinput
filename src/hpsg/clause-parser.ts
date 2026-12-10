@@ -85,7 +85,7 @@ import { LexKind } from "../lexer/token-types";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
-import { utterancePhraseRule, selectUtteranceDefaults } from "./utterance";
+import { markedAdjunctRule, utterancePhraseRule, selectUtteranceDefaults } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
  * reading of a distribution marker. Independent temporal adjuncts follow it. */
@@ -1344,7 +1344,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     return result;
   }
 };
-const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [utterancePhraseRule(), UNIFY_ADJACENT,
+const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [markedAdjunctRule(), utterancePhraseRule(), UNIFY_ADJACENT,
   MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, MEASURED_PRODUCT_SITE_RULE,
   CONDITION_FRAGMENT_RULE, PARTIAL_CLAUSE_RULE];
