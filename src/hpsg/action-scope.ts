@@ -2,7 +2,7 @@ import { isRepeatedAdministrationAction } from "../instruction-action-terminolog
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
-import { closesOpaqueDirectiveScope } from "./action-directives";
+import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
@@ -1441,11 +1441,12 @@ export function selectedInstructionCondition(
   const actions = targetSign.synsem.valence.instructionActions ?? [];
   const coordinations = targetSign.synsem.valence.instructionCoordinations;
   const directives = targetSign.synsem.valence.instructionDirectives;
-  // A postfix predicate selects its local command after an actual closed opaque
-  // coordinate and a separately selected comma-conjunction. Reuse the directive
-  // domain boundary; retaining that connective does not widen condition valence.
+  // A later postfix predicate cannot widen over a closed earlier
+  // coordinate. Close it on its own target before coordinating the two.
   if (last.sourceEnd <= daughter.sourceStart && actions.length > 1 &&
-      coordinations?.length && directives?.some(value => value.unresolvedCoordinationTail?.closed)) {
+      coordinations?.length && directives?.length &&
+      (targetSign.synsem.valence.instructionConditionAntecedents?.length ||
+       directives.some(value => value.unresolvedCoordinationTail?.closed))) {
     const occurrences = selectedActionOccurrences(actions);
     const currentDirectives = new Map<AdviceFrame, typeof directives[number]>();
     for (const directive of directives) {
@@ -1456,7 +1457,7 @@ export function selectedInstructionCondition(
       const from = occurrences.current(edge.left), to = occurrences.current(edge.right);
       if (!from || !to) continue;
       const after = currentDirectives.get(to);
-      if (after && closesOpaqueDirectiveScope(edge, currentDirectives.get(from), after,
+      if (after && closesDirectiveScope(edge, currentDirectives.get(from), after,
           targetSign.synsem, targetSign.synsem, targetSign.tokens)) return undefined;
     }
   }

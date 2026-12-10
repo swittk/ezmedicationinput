@@ -770,20 +770,30 @@ function appendImplicitCommaCoordinations(
   return coordinations;
 }
 
-/** A selected opaque coordinate already closes its warning list. A separate
- * comma-plus-conjunction after that exact row coordinates the next command;
- * it does not reopen the closed tail's negative scope. A bare AND/OR and an
- * ordinary known-action list retain the existing shared-directive treatment. */
-export function closesOpaqueDirectiveScope(
+/** A separately selected comma and conjunction can link a new command
+ * after an opaque warning list or an already guarded Action. The same
+ * boundary limits inherited polarity and a later postfix condition. */
+export function closesDirectiveScope(
   edge: HpsgInstructionCoordination, before: HpsgInstructionDirective | undefined,
   after: HpsgInstructionDirective, left: HpsgSynsem, right: HpsgSynsem, tokens: HpsgSign["tokens"]
 ): boolean {
-  const tail = before?.unresolvedCoordinationTail, instruction = tail?.instruction;
-  if (edge.implicit || edge.coordination !== "conjunction" || !tail?.closed || !instruction ||
-      instruction.frames?.length || tail.sourceRange.end > edge.sourceRange.start ||
-      edge.sourceRange.end > after.head.start ||
-      (left.valence.instructions?.indexOf(instruction) ?? -1) < 0 &&
-      (right.valence.instructions?.indexOf(instruction) ?? -1) < 0) return false;
+  if (edge.implicit || edge.coordination !== "conjunction" || !before ||
+      edge.sourceRange.end > after.head.start) return false;
+  const tail = before.unresolvedCoordinationTail, instruction = tail?.instruction;
+  const opaque = tail?.closed && instruction && !instruction.frames?.length &&
+    tail.sourceRange.end <= edge.sourceRange.start &&
+    ((left.valence.instructions?.indexOf(instruction) ?? -1) >= 0 ||
+     (right.valence.instructions?.indexOf(instruction) ?? -1) >= 0);
+  if (!opaque) {
+    if (!left.valence.instructionConditionAntecedents?.length &&
+        !right.valence.instructionConditionAntecedents?.length) return false;
+    const origin = selectedActionOrigin(before.frame);
+    const guarded = (synsem: HpsgSynsem) =>
+      synsem.valence.instructionConditionAntecedents?.some(guard =>
+        before.head.end <= guard.sourceStart && guard.sourceEnd <= edge.sourceRange.start &&
+        guard.frames.some(frame => selectedActionOrigin(frame) === origin));
+    if (!guarded(left) && (left === right || !guarded(right))) return false;
+  }
   let comma = false, conjunction = false;
   for (const token of tokens) {
     if (token.sourceStart < edge.sourceRange.start || token.sourceEnd > edge.sourceRange.end) continue;
@@ -965,7 +975,7 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     if (from.polarity !== AdvicePolarity.Negate) continue;
     const scope = directiveScope.get(fromOrigin);
     if (!scope) continue;
-    if (scope === "directive" && closesOpaqueDirectiveScope(
+    if (scope === "directive" && closesDirectiveScope(
       edge, facts.get(fromOrigin), directive, leftSynsem, rightSynsem, tokens)) continue;
     if (scope === "directive" && edge.implicit && !closed.has(toOrigin)) continue;
     if (scope === "without") {
