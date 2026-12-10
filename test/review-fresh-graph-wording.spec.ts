@@ -1895,3 +1895,71 @@ describe("FULL6250313744 fresh graph semantics and complete wording", () => {
 });
 
 
+
+describe("Independent timing on a supplied conditional instruction", () => {
+  const leading = "If you feel dizzy, call the clinic";
+  const complete = "If you feel dizzy before breakfast, call the clinic";
+  const trailing = "Call the clinic if you feel dizzy";
+  const fixtures = [
+    { id: "I12-before-breakfast-scopes-leading-guard", text: leading, supplied: leading,
+      expected: leading + " (If you feel dizzy before breakfast)" },
+    { id: "I12-complete-timed-translation", text: leading, supplied: complete, expected: complete },
+    { id: "I12-terminal-guard-takes-trailing-time", text: trailing, supplied: trailing,
+      expected: trailing + " before breakfast" }
+  ];
+
+  for (const { id, text, supplied, expected } of fixtures) it(id, () => {
+    const guard = text === trailing ? "if you feel dizzy" : "If you feel dizzy";
+    const call = text === trailing ? "Call the clinic" : "call the clinic";
+    const span = (part: string) => ({ start: text.indexOf(part), end: text.indexOf(part) + part.length });
+    const graph: CanonicalInstructionGraph = {
+      sourceText: text, sourceLocale: "en",
+      actions: [{ force: AdviceForce.Instruction, predicate: { lemma: "call", display: "Call",
+        semanticClass: "communication", i18n: { th: "โทรติดต่อ" } },
+        args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { th: "คลินิก" } }],
+        span: span(call), sourceText: call }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: guard, span: span(guard),
+        condition: { role: AdviceArgumentRole.Condition, text: "dizzy", normalized: "Dizziness",
+          coding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" },
+          i18n: { en: "dizzy", th: "เวียนศีรษะ" }, span: span("dizzy") },
+        conditionTiming: { role: AdviceArgumentRole.Time, text: "breakfast", normalized: "CM",
+          relation: AdviceRelation.Before, i18n: { en: "breakfast", th: "อาหารเช้า" },
+          sourceId: "independent-time", sourceExtensions: [{ url: "urn:clinic:timing-owner", valueString: "retain" }] }
+      }]
+    };
+    const row: FhirDosage = { method: { text: "Take" }, ...doseRow(),
+      additionalInstruction: [{ id: "direct-warning", text,
+        _text: { id: "direct-warning-text", ...translation("en", supplied) } }],
+      extension: [buildInstructionGraphExtension(graph)!] };
+    const native = importCanonicalCourse([row]);
+    const projected = projectCanonicalCourse(native);
+    for (const input of [native, copy([row]), copy(projected.fhirNext)]) {
+      const before = copy(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph).toMatchObject(graph);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toBe("Take 1 tablet once daily at 8:00 am. " + expected + ".");
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th.split("ก่อนอาหารเช้า")).toHaveLength(2);
+      expect(th.split("โทรติดต่อคลินิก")).toHaveLength(2);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      if (supplied === leading) for (const returned of ["", "Complete clinic wording."]) {
+        let calls = 0;
+        const output = formatSig(input, "long", { locale: "en", realizationMode: "normalized", i18n: {
+          formatLong: function provider(this: { formatLong?: unknown }, context) {
+            calls++;
+            expect(arguments).toHaveLength(1);
+            expect(this.formatLong).toBe(provider);
+            expect(context.defaultText).toBe(en);
+            expect(context.formatDefault("long")).toBe(en);
+            expect(context.formatDefault("long")).toBe(en);
+            return returned;
+          }
+        } });
+        expect(output).toBe(returned);
+        expect(calls).toBe(1);
+      }
+      expect(input).toEqual(before);
+    }
+  });
+});
