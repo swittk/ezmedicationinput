@@ -2560,7 +2560,7 @@ export function courseFromR5(
   const currentInstruction = replacementInstruction ?? preservedInstruction;
   const unchangedBaseline = instructionStillMatches && savedInstruction !== undefined && replacementInstruction === undefined;
   const membersCovered = unchangedBaseline && snapshot.sourceAgreement !== false;
-  const headerCovered = membersCovered || unchangedBaseline && snapshot.sourceTextAgreed === true;
+  let headerCovered = membersCovered || unchangedBaseline && snapshot.sourceTextAgreed === true;
   const instructionSource =
     instructionMarker && (!instructionStillMatches ||
       replacementInstruction !== undefined && replacementInstruction !== savedInstruction ||
@@ -2707,8 +2707,14 @@ export function courseFromR5(
   if (currentInstruction !== undefined) header.renderedInstruction = currentInstruction;
   else {
     delete header.renderedInstruction;
-    if (effectiveDosages.length === 1 && effectiveDosages[0].text)
-      header.renderedInstruction = effectiveDosages[0].text;
+    if (effectiveDosages.length === 1 && effectiveDosages[0].text) {
+      const row = effectiveDosages[0];
+      header.renderedInstruction = row.text;
+      // This header is a copy of the single member, not an independent
+      // direction. Its translations also cover the copy on re-export.
+      if (!header._renderedInstruction && row._text && getPrimitiveTranslations(row._text))
+        headerCovered = true;
+    }
   }
   // Whole-course and parser source proofs have already been selected above.
   // A fresh unmarked member's wording remains authored source beside its facts.

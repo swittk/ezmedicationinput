@@ -5331,13 +5331,24 @@ describe("FULL6288888445 course directions and branch scope", () => {
       const wire: Q628888.FhirR6DosageInstruction = fresh({ renderedInstruction: header,
         step: [{ component: [{ text: header, _text: translation(selected) }] }] });
       const before = structuredClone(wire), imported = Q628888.fromFhir(wire, en);
+      const explicit = fresh(Q628888.toFhirR5Dosages(wire));
+      const single = fresh([{ text: header, _text: translation(selected) }]);
+      const lifted = Q628888.importCanonicalCourse(single);
+      const converted = Q628888.projectCanonicalCourse(lifted);
+      const saved = structuredClone([explicit, single, lifted, converted]);
       for (const style of ["short", "long"] as const) {
         for (const text of [Q628888.formatSig(wire, style, en),
           style === "long" ? imported.longText : imported.shortText]) {
           expect(text.split(header)).toHaveLength(2);
           expect(text.split(site)).toHaveLength(selected === site ? 2 : 1);
         }
+        const paired = Q628888.formatSig(explicit, style, en);
+        expect(paired.split(header)).toHaveLength(2);
+        expect(paired.split(site)).toHaveLength(selected === site ? 2 : 1);
+        for (const input of [single, lifted, fresh(converted.fhir), fresh(converted.fhirNext)])
+          expect(Q628888.formatSig(input, style, en)).toBe(selected);
       }
+      expect([explicit, single, lifted, converted]).toStrictEqual(saved);
       expect(wire).toStrictEqual(before);
     }
   });
