@@ -2988,6 +2988,13 @@ export function selectedActionEventsCompatible(
           for (let i = 0, length = eventArguments.length; i < length; i++) {
             if (!(i in eventArguments)) continue;
             const selected = eventArguments[i];
+            // A selected interval and a temporal modifier assign different
+            // relations to the same Activity. Its head's interval valence
+            // already binds that nominal, even for a shared surface form.
+            if (selected.role === "activity" && selected.span?.start === argument.span.start &&
+                selected.span.end === argument.span.end &&
+                relationHasSemanticClass(argument.relation ?? action.relation, "interval") &&
+                relationHasSemanticClass(selected.relation, "temporal")) return false;
             if (selected.role === "time" && selected.authoredPhrase &&
                 selected.span?.end === argument.span.end && selected.span.start <= argument.span.start) return false;
           }

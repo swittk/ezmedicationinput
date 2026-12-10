@@ -1084,9 +1084,14 @@ export function selectEventDaughters(
       }
     }
     if (!isInstruction && owner && selectedActionLocalDuration(owner)) {
-      // An elapsed procedure keeps its local Time unless an actual preceding
-      // cadence of that same head licenses the event as medication timing.
-      if (!daughterHasPrecedingRecurrence(source, ownerOrigin!.span.start, event.source.start) &&
+      // Duration measures the procedure. A calendared Event on the same
+      // selected administration and its own Amount times the administration.
+      // A preparation's Amount cannot license a different head's schedule.
+      const measuredAdministration = event.timing!.schedule.when?.length &&
+        method?.headClass === "administration" && selectedActionOwnsMethod(owner, method) &&
+        binding && !binding.preparation && selectedActionOrigin(binding.frame) === ownerOrigin;
+      if (!measuredAdministration &&
+          !daughterHasPrecedingRecurrence(source, ownerOrigin!.span.start, event.source.start) &&
           !daughterHasPrecedingRecurrence(sibling, ownerOrigin!.span.start, event.source.start)) {
         isInstruction = true;
       }
