@@ -3576,15 +3576,22 @@ function closedMealEvent(event: EventTiming) {
 }
 
 /** Both headed and headless doses retain the actual selected schedule Event. */
-function incompatibleClosedEventTarget(event: EventTiming, member: HpsgUtteranceMember): boolean {
+function incompatibleClosedEventTarget(reference: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
   const { dose, schedule } = member.synsem.head;
   if (!dose || dose.attachmentClass === "procedure" || member.choice || member.daughters?.length ||
       !closed(memberSigns.get(member)!) || schedule?.when?.length !== 1 ||
       schedule.timeOfDay?.length || schedule.activityTiming?.length || schedule.eventAlternatives?.length ||
       schedule.clockWindow || schedule.eventWindow || schedule.offset !== undefined ||
       schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return false;
-  const target = closedMealEvent(event), actual = closedMealEvent(schedule.when[0]);
-  if (!target || !actual || target.nominal === actual.nominal && target.relation === actual.relation) return false;
+  const event = schedule.when[0], range = reference.clockRanges?.[0];
+  const target = closedMealEvent(reference.when![0]), actual = closedMealEvent(event);
+  if (range) {
+    // Named dayparts are disjoint only if their registered domains do not
+    // overlap. This also preserves the overlap across midnight.
+    const stated = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+    if (!stated || reference.when!.indexOf(event) >= 0 ||
+        clockHourInRange(stated.startHour, range) || clockHourInRange(range.startHour, stated)) return false;
+  } else if (!target || !actual || target.nominal === actual.nominal && target.relation === actual.relation) return false;
   const binding = dose.actionBinding, owner = binding && selectedActionOrigin(binding.administration ?? binding.frame);
   const selected = member.synsem.cont.eventSelections?.filter(value => value.representation === "schedule" &&
     (owner ? value.owner && selectedActionOrigin(value.owner) === owner : !value.owner));
@@ -3593,8 +3600,11 @@ function incompatibleClosedEventTarget(event: EventTiming, member: HpsgUtterance
         value.timing?.schedule.when?.length !== 1 || value.timing.schedule.when[0] !== schedule.when![0] ||
         !schedule.sourceRanges?.some(range => range.start === value.source.start && range.end === value.source.end)) return false;
     const daughter = value.daughters[0];
-    return !daughter.quantity && daughter.nominal.event?.timing === actual.nominal &&
-      (daughter.relation ?? daughter.argumentRelation) === actual.relation;
+    const relation = daughter.relation ?? daughter.argumentRelation;
+    if (range) return Boolean(binding && value.owner === (binding.administration ?? binding.frame) &&
+      !daughter.quantity && daughter.nominal.event?.timing === event &&
+      (!relation || relation === AdviceRelation.In || relation === AdviceRelation.On));
+    return !daughter.quantity && daughter.nominal.event?.timing === actual!.nominal && relation === actual!.relation;
   }));
 }
 
@@ -3605,16 +3615,19 @@ function closeIncompatibleEventTargets(value: HpsgUtterance): HpsgUtterance {
   let members: HpsgUtteranceMember[] | undefined;
   for (const scope of value.adjuncts ?? []) {
     const clinical = pendingConditionalTarget(scope.synsem), target = clinical?.conditionTarget;
-    if (!clinical || !target || scope.alternativeGroup || scope.boundaryPending || target.when?.length !== 1 ||
+    if (!clinical || !target?.when?.length || scope.alternativeGroup || scope.boundaryPending ||
+        (target.clockRanges?.length ? !singleClockTargetDomain(target) || scope.synsem.cont.eventSelections?.length ||
+          clinical.withholding!.frames.some(frame => frame.args.some(argument => argument.role === AdviceArgumentRole.Time))
+          : target.when.length !== 1) ||
         target.members || target.site || target.dose || target.quantifier || target.hasUnconsumedSource ||
         target.durationBounded || target.allocationUnresolved || target.condition ||
-        target.timeOfDay?.length || target.clockRanges?.length || target.excludedDates?.length ||
+        target.timeOfDay?.length || target.excludedDates?.length ||
         target.excludedWeekdays?.length || target.offset !== undefined ||
         target.offsetMin !== undefined || target.offsetMax !== undefined ||
         !target.sourceActionRanges?.length || !target.sourceActionRanges.every(range =>
           clinical.withholding!.frames.some(frame => frame.span.start === range.start && frame.span.end === range.end)) ||
         !value.members.every((member, index) => index < scope.from || index > scope.to ||
-          incompatibleClosedEventTarget(target.when![0], member))) continue;
+          incompatibleClosedEventTarget(target, member))) continue;
     for (let index = scope.from; index <= scope.to; index++) {
       const item = (members ?? value.members)[index], prior = item.synsem.cont.clinicalAdjunct;
       const pending = prior?.conditionTarget;

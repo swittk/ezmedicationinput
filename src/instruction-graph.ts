@@ -2669,7 +2669,9 @@ function missingGuardMeasurement(
   }
   // The bound cue points back to the positive test. Appending that test
   // to the alternative would put it on the opposite instruction.
-  if (relation.targetBindingComplete && boundAlternativeCue(relation) && condition.text &&
+  // This dependency belongs to the cue and predicate. A procedural
+  // consequent has no medication nominal to bind.
+  if (boundAlternativeCue(relation) && condition.text &&
       measurementConditionWordingCovered(condition, wordingLocale, condition.text)) return undefined;
   if (body && measurementConditionWordingCovered(condition, wordingLocale, body)) return undefined;
   return getInstructionActionLocaleAdapter(targetLocale).renderConditionMeasurement?.(

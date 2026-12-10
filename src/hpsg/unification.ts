@@ -2006,25 +2006,35 @@ function mergeConditionAntecedents(
   return result;
 }
 
-/** A completed preposed condition owns its delimiter. The clinical
- * consequent retains its selected Then without opening another sequence. */
-function preposedConditionRelationContent(
+/** A closed predicate owns its local delimiter. A fronted predicate may
+ * additionally select an explicit Then on its actual consequent. */
+function conditionRelationContent(
   conditionSign: HpsgSign, targetSign: HpsgSign, mother: HpsgSynsem
 ): ReturnType<typeof mergeInstructionRelationContent> | undefined {
   const predicate = conditionSign.synsem.valence.instructionCondition;
   const condition = conditionSign.synsem.cont.condition;
-  if (!predicate || predicate.alternative || !condition || condition.sourceStart !== predicate.sourceStart ||
-      condition.sourceEnd > condition.targetStart) return undefined;
+  if (!predicate || predicate.alternative || !condition || condition.sourceStart !== predicate.sourceStart)
+    return undefined;
+  const fronted = condition.sourceEnd <= condition.targetStart;
+  // An implicit coordination between a withholding head and its postfix
+  // predicate has a second, sequential view. Discharge only this very marker
+  // when the selected predicate and target have closed together.
+  const paired = conditionSign.synsem.cont.coordinationMarker;
+  if (!fronted && (!paired?.implicit || !paired.sourceRange ||
+      paired.sourceRange.start < condition.targetEnd || paired.sourceRange.end > condition.sourceStart ||
+      !pendingConditionalTarget(mother))) return undefined;
   const delimiter = conditionSign.synsem.cont.instructionRelationMarkers?.find(marker =>
-    marker.implicit && marker.kind === AdviceRelation.Then && marker.sourceRange.start === predicate.sourceEnd &&
-    marker.sourceRange.end === condition.sourceEnd && conditionSign.tokens.some(token =>
+    marker.implicit && marker.kind === AdviceRelation.Then && (fronted
+      ? marker.sourceRange.start === predicate.sourceEnd && marker.sourceRange.end === condition.sourceEnd
+      : marker.sourceRange.start === paired!.sourceRange!.start &&
+        marker.sourceRange.end === paired!.sourceRange!.end) && conditionSign.tokens.some(token =>
       token.kind === LexKind.Separator && token.original === "," &&
       token.sourceStart === marker.sourceRange.start && token.sourceEnd === marker.sourceRange.end &&
       conditionSign.consumedTokenIndices.indexOf(token.index) >= 0));
-  const consequent = mother.valence.instructionConditionAntecedents?.find(daughter =>
+  const consequent = fronted ? mother.valence.instructionConditionAntecedents?.find(daughter =>
     daughter.clinicalGuard && daughter.consequentMarker && daughter.clinicalCondition === predicate.clinicalCondition &&
     daughter.sourceStart === condition.sourceStart && daughter.targetStart === condition.targetStart &&
-    daughter.targetEnd === condition.targetEnd)?.consequentMarker;
+    daughter.targetEnd === condition.targetEnd)?.consequentMarker : undefined;
   if (!delimiter && !consequent) return undefined;
   const inherited = mergeInstructionRelationContent(conditionSign.synsem, targetSign.synsem);
   const remaining = inherited.instructionRelationMarkers?.filter(marker => marker !== delimiter && marker !== consequent);
@@ -5273,10 +5283,16 @@ function pendingWholeMedicationCalendarTarget(synsem: HpsgSynsem): boolean {
         range.start === action.span.start && range.end === action.span.end))));
 }
 
-export function pendingConditionalTarget(synsem: HpsgSynsem): HpsgClinicalAdjunctFeature | undefined {
+/** An open alternative may still take its following consequent. Its
+ * withholding antecedent must select a preceding recipient through the
+ * utterance, even before that consequent closes. */
+export function pendingConditionalTarget(
+  synsem: HpsgSynsem, precedingRecipient = false
+): HpsgClinicalAdjunctFeature | undefined {
   const value = synsem.cont.clinicalAdjunct;
+  const predicate = synsem.valence.instructionCondition;
   return (!synsem.head.dose || synsem.head.dose.attachmentClass === "procedure") &&
-    !synsem.valence.instructionCondition && !synsem.nonlocal?.scopeRequirements?.length &&
+    (!predicate || precedingRecipient && predicate.alternative) && !synsem.nonlocal?.scopeRequirements?.length &&
     value?.condition && value.conditionTarget && value.withholding?.frames.length ? value : undefined;
 }
 
@@ -5931,7 +5947,7 @@ function preselectCombineDaughters(
 ): PreselectedCombineDaughters | undefined {
   if ((pendingConditionalTarget(left.synsem) || pendingWholeMedicationCalendarTarget(left.synsem)) &&
       right.synsem.head.dose && right.synsem.head.dose.attachmentClass !== "procedure" ||
-      (pendingConditionalTarget(right.synsem) || pendingWholeMedicationCalendarTarget(right.synsem)) &&
+      (pendingConditionalTarget(right.synsem, true) || pendingWholeMedicationCalendarTarget(right.synsem)) &&
       left.synsem.head.dose && left.synsem.head.dose.attachmentClass !== "procedure") return undefined;
   // An independent clause boundary selects an utterance daughter. It cannot be
   // discharged as an ordinary modifier of an administration or safety command.
@@ -6236,7 +6252,7 @@ function finalizeCombinedSynsem(
   // that immutable content when daughter selection left both relation lists
   // unchanged; specialized constructions still compose from their daughters.
   let inheritedRelations = operation === "scope"
-    ? preposedConditionRelationContent(nonHead, target, synsem)
+    ? conditionRelationContent(nonHead, target, synsem)
     : operation === "unify" &&
     selectedConstruction.motherType !== "site-coordination-phrase" &&
     selectedLeft.cont.instructionRelations === left.synsem.cont.instructionRelations &&
