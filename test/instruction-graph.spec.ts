@@ -10050,7 +10050,8 @@ describe("registered qualitative material continuations", () => {
       const before = structuredClone(input);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(preview).toContain(material);
+        const label = locale === "th" && material === "warm water" ? "น้ำอุ่น" : material;
+        expect(preview.split(label)).toHaveLength(2);
         expect(preview).toContain("08:00");
         expect(preview).toContain("30");
         expect(preview).not.toMatch(/then warm|in the morning|จากนั้นอุ่น/u);
@@ -15501,7 +15502,8 @@ describe("selected quantified preparation nominal ownership", () => {
       expect(actions.some(frame => frame.predicate.lemma === "warm")).toBe(false);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain(fixture.material);
+        const label = locale === "th" && fixture.material === "warm water" ? "น้ำอุ่น" : fixture.material;
+        expect(text.split(label)).toHaveLength(2);
         expect(text.match(/15/g)).toHaveLength(1);
       }
       const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
