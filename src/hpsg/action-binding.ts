@@ -1523,11 +1523,20 @@ export function selectCoordinatedAdministrationComplements(
   };
 }
 
+/** One actual unresolved instruction owns the final authored source of its daughter. */
+function sourceFinalOpaqueInstruction(synsem: HpsgSynsem, sourceEnd: number | undefined) {
+  return sourceEnd === undefined ? undefined : synsem.valence.instructions?.find(value =>
+    !value.frames?.length && !value.coding && value.attachment === "administration" &&
+    value.evidence?.length === 1 && value.evidence[0].clinicalKind === "unresolved" &&
+    value.evidence[0].lexicalCategory === "instruction" && value.evidence[0].spans.length === 1 &&
+    value.evidence[0].spans[0].end === sourceEnd);
+}
+
 /** An actual closed event completes the exact opaque instruction constituent
  * that selected its prefix. No action meaning or coding is inferred. */
 export function opaqueInstructionDaughters(
   left: HpsgSign, right: HpsgSign, sourceText?: (start: number, end: number) => string
-): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned?: CanonicalSourceSpan } | undefined {
+): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned?: CanonicalSourceSpan } | null | undefined {
   // The selected opaque row owns a bare lexical head before its actual comma.
   // That unselected head cannot keep an Amount on the comma's other side.
   const ls = left.synsem, rs = right.synsem, dose = rs.head.dose, binding = dose?.actionBinding;
@@ -1668,10 +1677,7 @@ export function opaqueInstructionDaughters(
     const events = right.synsem.cont.eventSelections;
     if (!event && events?.length === 1 && !events[0].owner) event = events[0];
     const last = left.tokens[left.tokens.length - 1];
-    const row = left.synsem.valence.instructions?.find(value => !value.frames?.length && !value.coding &&
-      value.attachment === "administration" && value.evidence?.length === 1 &&
-      value.evidence[0].clinicalKind === "unresolved" && value.evidence[0].lexicalCategory === "instruction" &&
-      value.evidence[0].spans.length === 1 && value.evidence[0].spans[0].end === last?.sourceEnd);
+    const row = sourceFinalOpaqueInstruction(left.synsem, last?.sourceEnd);
     const range = row?.evidence?.[0].spans[0];
     if (row && range && event && !event.owner) {
       opaque = { instruction: row, sourceRange: { start: range.start, end: event.source.end } };
@@ -1692,9 +1698,13 @@ export function opaqueInstructionDaughters(
       markers?.some(marker => marker.sourceRange.start === token.sourceStart && marker.sourceRange.end === token.sourceEnd) ||
       coordination?.sourceRange?.start === token.sourceStart && coordination.sourceRange.end === token.sourceEnd);
   if (!first || !last || event.source.start !== first.sourceStart ||
-      event.source.end !== last.sourceEnd && !trailingMarker ||
       event.source.end !== opaque.sourceRange.end || opaque.sourceRange.start >= event.source.start)
     return undefined;
+  // This actual unresolved body selects the adjacent Event. If unrelated
+  // qualifiers joined that Event first, this mother cannot discharge the
+  // body and leave its complement available to a later medication head.
+  // The ordinary grouping completes the body before those qualifiers join.
+  if (event.source.end !== last.sourceEnd && !trailingMarker) return sourceOwned ? null : undefined;
   const opaqueRow = opaque.instruction;
   if (!left.synsem.valence.instructions || left.synsem.valence.instructions.indexOf(opaqueRow) < 0) return undefined;
   const text = sourceText(opaque.sourceRange.start, opaque.sourceRange.end);

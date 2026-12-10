@@ -5037,8 +5037,10 @@ function prepareComplexCombineDaughters(
   const operation = selectedConstruction.construction.operation;
   const opaque = left.synsem.valence.opaqueInstruction || right.synsem.valence.opaqueInstruction ||
       left.synsem.valence.instructionActions?.length || right.synsem.valence.instructionActions?.length ||
-      left.synsem.valence.instructions?.length && right.synsem.head.dose?.actionBinding
+      left.synsem.valence.instructions?.length &&
+        (right.synsem.head.dose?.actionBinding || right.synsem.cont.eventSelections?.length)
     ? opaqueInstructionDaughters(left, right, context.sourceText) : undefined;
+  if (opaque === null) return undefined;
   const refinement = opaque ? Object.assign({}, opaque, { refined: false as const, qualifiedDaypartTokens: undefined })
     : hasScheduleRefinementOperands(left.synsem, right.synsem)
       ? scheduleRefinementSynsems(left, right, context)
@@ -5151,8 +5153,10 @@ function prepareCombineDaughters(
     return prepareComplexCombineDaughters(left, right, selectedConstruction, leftHeads, requiresPreparationUse, context);
   }
   const hasActions = Boolean(ls.valence.instructionActions?.length || rs.valence.instructionActions?.length);
-  const opaque = hasActions || ls.valence.instructions?.length && rs.head.dose?.actionBinding
+  const opaque = hasActions || ls.valence.instructions?.length &&
+      (rs.head.dose?.actionBinding || rs.cont.eventSelections?.length)
     ? opaqueInstructionDaughters(left, right, context.sourceText) : undefined;
+  if (opaque === null) return undefined;
   const eventLeft = opaque?.left ?? ls;
   const eventRight = opaque?.right ?? rs;
   const hasEvents = Boolean(eventLeft.cont.eventSelections?.length || eventRight.cont.eventSelections?.length);

@@ -1215,17 +1215,23 @@ function workflowInstructionAt(
     }
     if (ownsTokens) return undefined;
   }
+  const hasPendingEvent = eventComplementCandidatesAt(context, cursor).length > 0;
   const sign = lexicalSign({
     type: "instruction-sign",
     rule: "hpsg.lex.patientInstruction.workflow",
-    lexicalCategory: "workflow",
+    lexicalCategory: hasPendingEvent ? "instruction" : "workflow",
     tokens: [...consumed, ...bodyTokens],
     synsem: {
       head: {},
-      // This licensed body has no complete local native Action daughter.
-      // Keep its authored meaning whole. Lexical candidates inside that body
-      // are alternatives, not conjuncts and not evidence of source coverage.
-      valence: { patientInstruction: { text } },
+      // A pending native Event completes this unresolved body through the
+      // shared opaque instruction owner. Its lexical prefix is instruction
+      // evidence, not a second complete workflow beside the closed body.
+      // Complete workflow text retains its existing patient-instruction owner.
+      valence: hasPendingEvent ? { instructions: [{ text, frames: [], attachment: "administration",
+        evidence: [{ rule: "hpsg.lex.patientInstruction.workflow", lexicalCategory: "instruction",
+          clinicalKind: "unresolved", spans: [{ start: bodyTokens[0].sourceStart,
+            end: bodyTokens[bodyTokens.length - 1].sourceEnd, text }] }]
+      }] } : { patientInstruction: { text } },
       cont: { clauseKind: "administration" }
     },
     score: 12 + bodyTokens.length
