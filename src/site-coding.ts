@@ -71,7 +71,6 @@ function runSiteCodingResolutionSync(
     }
   }
 
-  const authored = resolution !== undefined;
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
   if (!resolution && defaultDefinition) {
     // A typed ellipsis may already select the complete registered nominal while
@@ -84,8 +83,9 @@ function runSiteCodingResolutionSync(
 
   if (resolution) {
     applySiteDefinition(internal, resolution);
-    if (authored && internal.siteCoding?.i18n)
-      internal.siteSource = selection || customDefinition ? "selection" : "resolver";
+    // An explicit choice pins a supplied display. Dictionary and resolver
+    // defaults continue to follow the ordinary translation export option.
+    if (selection && internal.siteCoding?.i18n) internal.siteSource = "selection";
   } else {
     internal.siteCoding = undefined;
   }
@@ -150,7 +150,6 @@ async function runSiteCodingResolutionAsync(
     }
   }
 
-  const authored = resolution !== undefined;
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
   if (!resolution && defaultDefinition) {
     // A typed ellipsis may already select the complete registered nominal while
@@ -163,8 +162,9 @@ async function runSiteCodingResolutionAsync(
 
   if (resolution) {
     applySiteDefinition(internal, resolution);
-    if (authored && internal.siteCoding?.i18n)
-      internal.siteSource = selection || customDefinition ? "selection" : "resolver";
+    // An explicit choice pins a supplied display. Dictionary and resolver
+    // defaults continue to follow the ordinary translation export option.
+    if (selection && internal.siteCoding?.i18n) internal.siteSource = "selection";
   } else {
     internal.siteCoding = undefined;
   }

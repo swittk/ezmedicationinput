@@ -1682,7 +1682,7 @@ export function serializeCanonicalContext(
       // Retain a caller-selected label on the selected Coding itself. It
       // need not describe independent modifiers in the whole site text.
       coding: buildSiteCodingArray(siteCoding, options, siteCoding === clause.site.coding &&
-        (clause.site.source === "selection" || clause.site.source === "resolver")),
+        clause.site.source === "selection"),
       extension: siteExtensions.length ? siteExtensions : undefined
     };
   }
