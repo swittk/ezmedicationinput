@@ -5142,12 +5142,12 @@ describe("shared guard and explicit onset ownership", () => {
 
 describe("selected withholding occurrence realization", () => {
   it.each([
-    { source: "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever", kind: "state", needle: "fever", stateName: "having fever", expected: 1, water: true },
-    { source: "1 tab po PC PRN constipation, do not take if you have a fever", kind: "state", needle: "fever", stateName: "you have a fever", expected: 1 },
-    { source: "1 tab po daily, do not take if rash develops", kind: "state", needle: "rash", stateName: "rash develops", expected: 1 },
-    { source: "1 tab po daily, hold if systolic BP below 90", kind: "measurement", needle: "sbp", expected: 1 },
-    { source: "1 tab po daily, do not take on Sunday", kind: "calendar", needle: "sunday", expected: 1 },
-    { source: "1 tab po daily, do not take if fever; call clinic if fever", kind: "state", needle: "fever", expected: 2, callback: true }
+    { source: "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever", label: "Take 1 tablet orally after meals as needed for constipation unless fever. Take with plenty of water.", kind: "state", needle: "fever", stateName: "having fever", expected: 1, water: true },
+    { source: "1 tab po PC PRN constipation, do not take if you have a fever", label: "Take 1 tablet orally after meals as needed for constipation unless fever.", kind: "state", needle: "fever", stateName: "you have a fever", expected: 1 },
+    { source: "1 tab po daily, do not take if rash develops", label: "Take 1 tablet orally once daily unless rash.", kind: "state", needle: "rash", stateName: "rash develops", expected: 1 },
+    { source: "1 tab po daily, hold if systolic BP below 90", label: "Take 1 tablet orally once daily unless SBP < 90.", kind: "measurement", needle: "sbp", expected: 1 },
+    { source: "1 tab po daily, do not take on Sunday", label: "Take 1 tablet orally once daily except Sunday.", kind: "calendar", needle: "sunday", expected: 1 },
+    { source: "1 tab po daily, do not take if fever; call clinic if fever", label: "Take 1 tablet orally once daily unless fever. Call clinic if fever.", kind: "state", needle: "fever", expected: 2, callback: true }
   ])("realizes one selected withholding occurrence: $source", fixture => {
     const parsed = parsePublicSig(fixture.source);
     const inputs = [parsed.meta.canonical.course!,
@@ -5160,7 +5160,10 @@ describe("selected withholding occurrence realization", () => {
       const en = formatSig(input, "long", { locale: "en" });
       const th = formatSig(input, "long", { locale: "th" });
       expect.soft(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect.soft(administration.text).toBe(fixture.source);
+      // The original instruction and the generated dosage label have separate owners.
+      expect.soft(course.instruction).toBe(fixture.source);
+      expect.soft(administration.text).toBe(fixture.label);
+      expect.soft(en).toBe(fixture.label);
       expect.soft(administration.syntax?.instructionGraph?.sourceText).toBe(fixture.source);
       expect.soft(en.toLowerCase().split(fixture.needle).length - 1).toBe(fixture.expected);
       expect.soft(en.toLowerCase()).not.toContain("do not take");
