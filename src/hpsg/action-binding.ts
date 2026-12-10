@@ -2616,6 +2616,27 @@ function completeBoundEvent(
     ? event : { ...event, owner: frame, instruction: undefined };
   const instruction = event.instruction;
   if (!event.arguments?.length || instruction?.attachment !== "administration") return event;
+  const provisionalTake = !instruction.coding && !instruction.i18n && original &&
+    original.force === AdviceForce.Instruction && original.authoredOccurrenceId === undefined &&
+    original.predicate.lemma === "take" && original.predicate.semanticClass === "administration" &&
+    intrinsicActionDirective(original) === undefined && intrinsicActionDirective(frame) !== undefined &&
+    frame.predicate.lemma !== "take";
+  // The opaque WITH argument of an explicit warning completes its direct
+  // Object. Its provisional administration row has no separate imperative.
+  if (provisionalTake && !ownerInstruction && frame.force === AdviceForce.Warning &&
+      event.kind === "complement" && event.representation === "instruction" && !event.timing &&
+      event.daughters.length === 1 && event.daughters[0].relation === AdviceRelation.With &&
+      event.daughters[0].nominal.kind === "opaque" && event.arguments.length === 1) {
+    const directive = intrinsicActionDirective(frame), argument = event.arguments[0];
+    if (directive?.explicit && directive.safetyScopeTarget && frame.args.length === 2 &&
+        frame.args[0].role === AdviceArgumentRole.Object && !frame.args[0].relation &&
+        frame.args[1] === argument && argument.role === AdviceArgumentRole.Object &&
+        argument.relation === AdviceRelation.With && frame.span.start < event.source.start &&
+        frame.span.end === event.source.end && frame.sourceText) {
+      return { ...event, owner: frame, instruction: { ...instruction,
+        text: frame.sourceText, frames: [frame], attachment: "independent" } };
+    }
+  }
   const local: AdviceFrame = {
     ...frame,
     args: event.arguments.slice(),
@@ -2628,15 +2649,9 @@ function completeBoundEvent(
   // Once its actual Action selects it, the same local view supplies its fallback
   // wording, including administration heads such as Apply. Authored, coded and
   // localized rows retain authority.
-  const provisionalTake = !instruction.coding && !instruction.i18n && original &&
-    original.force === AdviceForce.Instruction && original.authoredOccurrenceId === undefined &&
-    original.predicate.lemma === "take" && original.predicate.semanticClass === "administration" &&
-    intrinsicActionDirective(original) === undefined && intrinsicActionDirective(frame) !== undefined &&
-    frame.predicate.lemma !== "take" &&
-    event.arguments.every(argument => argument.role === AdviceArgumentRole.Substance ||
-      argument.role === AdviceArgumentRole.Material);
   const selectedInstruction = { ...instruction, frames: [local] };
-  if (provisionalTake) {
+  if (provisionalTake && event.arguments.every(argument => argument.role === AdviceArgumentRole.Substance ||
+      argument.role === AdviceArgumentRole.Material)) {
     const text = realizeSelectedInstructionAction(local, "en");
     if (text) selectedInstruction.text = text;
   }
