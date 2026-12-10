@@ -5,7 +5,7 @@ import { parseClauseSign } from "../src/parser";
 describe("selected direct nominal", () => {
   it.each([
     ["Inject 10 units daily; rotate injection sites and wash hands", "rotate", "object", "injection sites"],
-    ["Use 1 drop OU BID; shake the bottle well", "shake", "container", "the bottle well"]
+    ["Use 1 drop OU BID; shake the bottle well", "shake", "container", "the bottle"]
   ])("retains the entire object once in %s", (source, lemma, role, text) => {
     const { valence } = parseClauseSign(source).synsem;
     const action = valence.instructionActions!.find(frame => frame.predicate.lemma === lemma)!;
@@ -20,7 +20,8 @@ describe("selected direct nominal", () => {
         expect(en).toBe("Inject 10 U once daily. Rotate sites and wash hands.");
         expect(th).toBe("ฉีดครั้งละ 10 ยูนิต วันละครั้ง. สลับตำแหน่ง และ ล้างมือ.");
       } else {
-        expect(en).toBe("Use 1 drop twice daily in each eye. Shake the bottle well.");
+        expect(action.args).toContainEqual(expect.objectContaining({ role: "manner", text: "well" }));
+        expect(en).toBe("Use 1 drop twice daily in each eye. Shake bottle thoroughly.");
         expect(th.match(/เขย่า/gu)).toHaveLength(1);
         expect(th).not.toMatch(/[.]\s*the bottle well/iu);
       }
