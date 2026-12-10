@@ -318,9 +318,20 @@ export function requiresSharedNegativeCoordination(
     const action = actions?.length ? selectedActionOccurrences(actions).current(directive.frame) : undefined;
     if (action) { after = directive; to = action; }
   }
-  if (!before?.explicit || before.dependent || before.complementRelation ||
-      from?.polarity !== AdvicePolarity.Negate || !after || after.explicit ||
-      !to || to.polarity === AdvicePolarity.Negate) return false;
+  if (!before || !from || before.dependent || before.complementRelation ||
+      !after || after.explicit || !to || to.polarity === AdvicePolarity.Negate) return false;
+  // A bare middle head in a selected warning list may still await the OR
+  // daughter. Its actual implicit edges must reach one explicit prohibition.
+  // A separately measured, guarded or timed administration is independent.
+  if (!before.explicit) {
+    if (coordination !== "disjunction" || after.dependent || after.complementRelation || to.modality ||
+        right.head.dose || right.head.schedule || right.valence.prn ||
+        right.cont.scopedAdministrations?.length || right.cont.clinicalAdjunct) return false;
+    const owner = implicitWarningOwner(from, left.valence.instructionActions ?? [],
+      left.valence.instructionDirectives ?? [], left.valence.instructionCoordinations ?? []);
+    return Boolean(owner && owner.directive.head.start >= leftSource.start);
+  }
+  if (from.polarity !== AdvicePolarity.Negate) return false;
   if (coordination === "disjunction") return true;
   if (from.args.length || before.head.end !== leftSource.end || before.unresolvedCoordinationTail ||
       after.dependent || to.modality || right.head.dose || right.valence.prn ||

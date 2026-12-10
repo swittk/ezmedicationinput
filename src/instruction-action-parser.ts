@@ -2150,6 +2150,16 @@ function resolveDefaultDirectObjectTimeOrSlot(
     : undefined;
   const timeEnd = localDurationStart !== undefined && index < localDurationStart
     ? localDurationStart : objectEnd;
+  // A measured administration can select a complete recurring Event.
+  // Keep its quantifier with Time, outside the direct nominal and Amount.
+  // Whole registered Objects and dose slots have already closed above.
+  if (!referenceTime && amountSpan && index >= argumentStart + 2 &&
+      amountSpan.end === offset + parts[index - 2].sourceEnd &&
+      definitionCanRepresentPrimaryAdministration(c.definition)) {
+    const recurring = recurringEventTime(parts, index - 1, timeEnd, input, offset, options);
+    if (recurring) return { matched: true, objectEnd: index - 1,
+      selectedMeasuredDoseSlot: false, typedLocalTimes: recurring };
+  }
   const times = referenceTime?.role === AdviceArgumentRole.Time
     ? [{ ...referenceTime, span: rangeFor(parts, index, objectEnd, offset) }]
     : timeArgumentsFromParts(parts, index, timeEnd, input, offset,
@@ -2464,8 +2474,12 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // untyped copy must not turn a recognized qualified quantity into opaque text.
   const amountOnly = object?.role === AdviceArgumentRole.Object && c.amount?.quantity &&
     (object.text === c.amount.text || c.amount.span &&
-      c.amount.span.start === offset + parts[argumentStart]?.sourceStart &&
-      c.amount.span.end === offset + parts[objectEnd - 1]?.sourceEnd);
+      c.amount.span.end === offset + parts[objectEnd - 1]?.sourceEnd &&
+      (c.amount.span.start === offset + parts[argumentStart]?.sourceStart ||
+       // A per-dose connector introduces the Amount. It is not an Object.
+       !object.conceptId && !object.coding && !object.components?.length &&
+       key(parts[argumentStart]) === "per-dose" && argumentStart + 1 < objectEnd &&
+       c.amount.span.start === offset + parts[argumentStart + 1].sourceStart));
   const args = parsedArgs(amountOnly ? undefined : object, finalManner);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;

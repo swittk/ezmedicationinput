@@ -1,6 +1,7 @@
 import { LETTER_OR_NUMBER } from "./unicode-patterns";
 import { selectedActionSiteRelation, frameRelationNamesTemporalArgument } from "./hpsg/action-complements";
 import { equalStructuredValues } from "./stable-structure";
+import { recurringEventLabels } from "./locale-realization";
 import { selectedActionOrigin } from "./hpsg/action-binding";
 import { objectValues } from "./utils/object";
 import {
@@ -723,6 +724,15 @@ export function frameWithCanonicalPrimaryContext(
       const event = ownsEvent ? argumentEventTiming(arg) : undefined;
       const relatedEvent = event ? relatedArgumentEventTiming(frame, arg, event) : undefined;
       const currentEvent = relatedEvent !== undefined && (schedule?.when?.indexOf(relatedEvent) ?? -1) >= 0;
+      // A quantified Event and its daily period are realized together by
+      // the primary schedule. Only the directly owned, complete translation
+      // can be omitted from this display copy. Keep provider wording and
+      // independently governed Times on their own Action.
+      const scheduledPhrase = currentEvent && relatedEvent === arg.normalized &&
+        schedule?.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day &&
+        arg.authoredPhrase && !arg.relation && !inheritedFrameTimeRelation(frame) &&
+        !arg.quantity && !arg.sourceId && !arg.sourceExtensions?.length &&
+        arg.i18n && equalStructuredValues(arg.i18n, recurringEventLabels(arg.normalized));
       // A newly added structured clock does not take ownership of an
       // independent graph time. Identical clocks need only one display.
       const directClock = selectedDirectClock(frame, arg);
@@ -734,7 +744,7 @@ export function frameWithCanonicalPrimaryContext(
       // A prepared-use Immediate selected as local is absent from the standing
       // event list. Its action argument remains visible beside that schedule.
       if (directClock && (ownsClocks || mirrorsClock) || relatedEvent !== undefined &&
-          schedule?.when?.length && (currentEvent ? hasOffset || schedule.when.length > 1
+          schedule?.when?.length && (currentEvent ? hasOffset || schedule.when.length > 1 || scheduledPhrase
             : relatedEvent !== EventTiming.Immediate)) {
         changed = true;
         if (frameRelationNamesTemporalArgument(frame, arg)) removedFrameTime = true;
