@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { AdviceArgumentRole, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
+  projectCanonicalCourse, toFhirR5Dosages } from "../src";
+import { canonicalToFhir } from "../src/fhir";
+
+const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 3 };
+describe("textual maximum ownership", () => {
+  it.each([
+    ["max 3-5 doses", "count", "dosage"],
+    ["max 3–5 times", "count", "dosage"],
+    ["max 3 to 5 doses in 24 hours", "count", "period"],
+    ["max 3-5 times in 24 hours", "count", "period"],
+    ["max 3-5 times per week", "count", "period"],
+    ["max 3 to 5 times a day", "count", "period"],
+    ["max 3-5 doses/day", "count", "period"],
+    ["max 3-5 tablets per day", "quantity", "period"],
+    ["max 3-5 tablets / 1 night", "quantity", "period"],
+    ["max 3-5 tabules / 8 hours", "quantity", "period"],
+    ["max 3-5 zorbix", "quantity", "dosage"],
+    ["max daily 3-5 tablets", "quantity", "period"],
+    ["ไม่เกิน 3-5 ครั้ง ต่อวัน", "count", "period"]
+  ])("keeps %s without picking either endpoint", (text, valueAsText, scope) => {
+    const source = (text.startsWith("ไม่") ? "กิน 1 เม็ด ทุก 6 ชั่วโมง " : "1 tab q6h ") + text;
+    const p = parseSig(source, { unitMap: { tabules: "tab" } });
+    const c = p.meta.canonical.clauses[0];
+    expect(p.meta.canonical.clauses).toHaveLength(1);
+    expect(c.dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(c.dose?.range).toBeUndefined();
+    expect(c.additionalInstructions).toHaveLength(1);
+    expect(c.additionalInstructions?.[0]).toMatchObject({ text, attachment: "administration",
+      textualMaximum: { valueAsText, scope }, evidence: [{ spans: [{ text }] }] });
+    expect(c.additionalInstructions?.[0].unresolvedMaximum).toBeUndefined();
+    expect(p.fhirNext.renderedInstruction).toBe(source);
+    const native = p.meta.canonical.course!;
+    const projected = projectCanonicalCourse(native);
+    for (const view of [native, canonicalToFhir(c), p.fhir[0], p.fhir, toFhirR5Dosages(p.fhir, p.course), p.fhirNext, projected.fhir, projected.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(view)), before = JSON.stringify(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.safety?.requiresReview).toBe(true);
+      expect(member.limits).toHaveLength(1);
+      expect(member.limits?.[0]).toMatchObject({ text, valueAsText, scope });
+      expect(member.limits?.[0]?.count).toBeUndefined();
+      expect(member.limits?.[0]?.amount).toBeUndefined();
+      expect(member.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(member.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-01T00:00:00+00:00",
+        "2026-12-01T06:00:00+00:00", "2026-12-01T12:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 12, unit: "tab", quantityKind: "maximum",
+          explanation: expect.stringContaining("retained but not evaluated") });
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase().split(text.toLowerCase())).toHaveLength(2);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("keeps the count noun with the maximum instead of creating an end date", () => {
+    const p = parseSig("Take 1 tablet up to 3-5 times daily");
+    expect(p.meta.canonical.clauses[0].schedule?.boundsEnd).toBeUndefined();
+    for (const input of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.limits?.[0]).toMatchObject({ text: "up to 3-5 times daily", valueAsText: "count" });
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: "d" })).toThrow();
+    }
+  });
+  it("retains the numeric API for an exact count in a civil window", () => {
+    const text = "maximum 3 doses in any day";
+    const p = parseSig("Take 1 tablet every 6 hours for 3 days, " + text);
+    const row = p.meta.canonical.clauses[0].additionalInstructions?.find(r => r.text === text);
+    expect(row?.textualMaximum).toBeUndefined();
+    const maximum = row!.unresolvedMaximum!;
+    const count: number = maximum.count;
+    const scope: "period" | "administration" = maximum.scope;
+    expect({ count, scope }).toEqual({ count: 3, scope: "period" });
+    for (const v of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const m = importCanonicalCourse(JSON.parse(JSON.stringify(v))).stages[0].administrations[0];
+      expect(m.limits).toContainEqual(expect.objectContaining({ count, scope, text }));
+      expect(m.limits?.[0].valueAsText).toBeUndefined();
+      expect(m.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+    }
+  });
+
+  it("protects the independent prohibition and the entire Activity maximum", () => {
+    const limit = "max 3-5 doses in 24 hours";
+    const source = "Take 1 tablet before surgery " + limit + ". Do not drive.";
+    const p = parseSig(source);
+    expect(p.meta.canonical.clauses).toHaveLength(1);
+    const c = p.meta.canonical.clauses[0];
+    expect(c.dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(c.schedule?.treatmentStartOffsetDays).toBeUndefined();
+    expect(c.schedule?.administrationOffsetMinutes).toBeUndefined();
+    expect(c.instructionGraph?.actions).toHaveLength(2);
+    expect(c.instructionGraph?.actions[0].args).toContainEqual(expect.objectContaining({
+      role: "activity", relation: "before", text: "surgery", span: { start: 21, end: 28 }
+    }));
+    expect(c.instructionGraph?.actions[1]).toMatchObject({ predicate: { lemma: "drive" }, polarity: "negate" });
+    const row = c.additionalInstructions?.find(r => r.text === limit);
+    expect(row).toMatchObject({ attachment: "administration", textualMaximum: { scope: "period", valueAsText: "count" },
+      evidence: [{ spans: [{ text: limit, start: 29, end: 54 }] }] });
+    for (const v of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const x = JSON.parse(JSON.stringify(v)), before = JSON.stringify(x);
+      const member = importCanonicalCourse(x).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.limits).toHaveLength(1);
+      expect(member.limits?.[0]).toMatchObject({ text: limit, scope: "period", valueAsText: "count" });
+      expect(member.limits?.[0]?.count).toBeUndefined();
+      expect(member.safety?.requiresReview).toBe(true);
+      expect(nextDueDoses(x, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: x, durationValue: 3, durationUnit: "d" }))
+        .toThrow(/executable frequency/u);
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(x, "long", { locale, realizationMode: "normalized" });
+        expect(label.split(limit)).toHaveLength(2);
+        expect(label).toContain(locale === "en" ? "Do not drive" : "ห้ามขับรถ");
+      }
+      expect(JSON.stringify(x)).toBe(before);
+    }
+  });
+
+  it("respects the declared end of a provider Activity beside a range maximum", () => {
+    const activity = "care review", maximum = "max 3-5 doses in 24 hours", whole = activity + " " + maximum;
+    for (const text of [activity, whole]) {
+      const p = parseSig("Take 1 tablet before " + whole, { instructionConceptMap: {
+        [text]: { code: "care-review", display: text, role: AdviceArgumentRole.Activity }
+      } });
+      const c = p.meta.canonical.clauses[0];
+      expect(c.dose).toMatchObject({ value: 1, unit: "tab" });
+      expect(c.schedule?.activityTiming).toMatchObject([{ relation: "before", activity: { text } }]);
+      const row = c.additionalInstructions?.find(r => r.textualMaximum);
+      if (text === whole) expect(row).toBeUndefined();
+      else expect(row).toMatchObject({ text: maximum, textualMaximum: { valueAsText: "count", scope: "period" } });
+    }
+  });
+
+  it("retains a comparative episode range with an open Activity", () => {
+    const p = parseSig("Take 1 tablet after urination up to 3-5 times");
+    const c = p.meta.canonical.clauses[0];
+    expect(c.dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(c.schedule?.countMax).toBeUndefined();
+    expect(c.additionalInstructions?.find(r => r.textualMaximum)).toBeUndefined();
+    expect(c.instructionGraph?.actions[0].args).toContainEqual(expect.objectContaining({
+      role: "activity", relation: "after", text: "urination up to 3-5 times"
+    }));
+  });
+});
