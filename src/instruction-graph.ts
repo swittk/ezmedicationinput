@@ -3242,6 +3242,7 @@ function collectGraphInstructionOwnership(
   locale: string
 ): InstructionAdviceBinding[] {
   let context: InstructionAdviceAssociationContext | undefined;
+  let opaqueRows: Map<string, number> | undefined;
   return instructions.map((instruction, rowIndex) => {
     const { actionIndices, codingProved, definition, wordingDefinition, stockWording, associationGraph } =
       associateInstructionAdvice(context ??= { graph, locale, source }, instruction);
@@ -3255,6 +3256,26 @@ function collectGraphInstructionOwnership(
       alreadyRendered: rendered.indexOf(instruction) >= 0
     };
     completeInstructionAdviceWordingBinding(graph, binding, source, locale);
+    // A repeated literal has no unique substring match. The graph already
+    // owns its exact spans. Account for each verbatim row at most once;
+    // unmatched or translated rows still supply their own wording.
+    const text = instruction.text;
+    if (!binding.range && !actionIndices.length && !instruction.frames?.length &&
+        !instruction.coding && text && graph.opaqueSpans?.length && !localizedValue(instruction.i18n, locale) &&
+        !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks()) {
+      if (!opaqueRows) {
+        opaqueRows = new Map();
+        for (const span of graph.opaqueSpans) {
+          if (graph.sourceText.slice(span.start, span.end) === span.text)
+            opaqueRows.set(span.text, (opaqueRows.get(span.text) ?? 0) + 1);
+        }
+      }
+      const count = opaqueRows.get(text);
+      if (count) {
+        binding.graphOwnsWording = true;
+        opaqueRows.set(text, count - 1);
+      }
+    }
     return binding;
   });
 }
@@ -3509,7 +3530,7 @@ export function realizeInstructionGraph(
     includeWarnings?: boolean;
     onlyWarnings?: boolean;
     /** Internal course display shares original occurrences, never graph equality. */
-    displayedWarnings?: Set<string>;
+    displayedWarnings?: Set<string> & { readonly authoredSource?: string };
     omitCanonicalAdministration?: CanonicalSigClause;
     /** The selected primary action already realized with its full arguments.
      * Identity remains valid even when imported source wording is absent. */
@@ -3790,6 +3811,7 @@ function realizeInstructionGraphInternal(
     conditionRelation?: CanonicalInstructionRelation;
     emittedGuard?: CanonicalInstructionRelation;
     sharedGuardContinuation?: true;
+    opaqueOccurrence?: string;
     postposedCondition?: true;
     warning?: boolean;
     sourceReplayed?: boolean;
@@ -4173,11 +4195,17 @@ function realizeInstructionGraphInternal(
   if (!options?.onlyWarnings) {
     for (const opaque of graph.opaqueSpans ?? []) {
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
+      // Only a complete source occurrence in the agreed course can
+      // be shared. A local fragment or a supplied row remains independent.
+      const opaqueOccurrence = options?.displayedWarnings?.authoredSource === graph.sourceText &&
+        graph.sourceText.slice(opaque.start, opaque.end) === opaque.text &&
+        !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks()
+        ? "opaque:" + opaque.start + ":" + opaque.end : undefined;
       if (!directRanges?.length) {
         const text = opaque.text.trim();
         if (text) {
           coveredRanges?.push(opaque);
-          nodes.push({ start: opaque.start, end: opaque.end, text, understood: false });
+          nodes.push({ start: opaque.start, end: opaque.end, text, understood: false, opaqueOccurrence });
         }
         continue;
       }
@@ -4185,7 +4213,8 @@ function realizeInstructionGraphInternal(
         const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end);
         if (fragment) {
           coveredRanges?.push(fragment);
-          nodes.push({ start: fragment.start, end: fragment.end, text: fragment.text, understood: false });
+          nodes.push({ start: fragment.start, end: fragment.end, text: fragment.text, understood: false,
+            opaqueOccurrence: fragment.start === opaque.start && fragment.end === opaque.end ? opaqueOccurrence : undefined });
         }
       }
     }
@@ -4299,6 +4328,8 @@ function realizeInstructionGraphInternal(
     let node = nodes[nodeIndex];
     const ownerIndex = node.actionIndex ?? node.conditionTargetActionIndex;
     const owner = ownerIndex === undefined ? undefined : graph.actions[ownerIndex];
+    const opaqueOccurrence = node.opaqueOccurrence;
+    if (opaqueOccurrence && options?.displayedWarnings?.has(opaqueOccurrence)) continue;
     if (node.conditionTargetActionIndex !== undefined && owner && node.end <= owner.span.start &&
         nodes[nodeIndex + 1]?.conditionTargetActionIndex === ownerIndex &&
         nodes[nodeIndex + 1].end <= owner.span.start) {
@@ -4491,6 +4522,7 @@ function realizeInstructionGraphInternal(
     // Record actual emitted actions after condition/node selection. A complete
     // authored row can realize several actions; each keeps its own source ID.
     if (options?.displayedWarnings) {
+      if (opaqueOccurrence) options.displayedWarnings.add(opaqueOccurrence);
       if (node.actionIndex !== undefined)
         recordDisplayedAdvice(options.displayedWarnings, graph, node.actionIndex);
       const row = node.rowIndex === undefined ? undefined : preview?.bindings[node.rowIndex];

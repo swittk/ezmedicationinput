@@ -1653,7 +1653,13 @@ export function formatCanonicalCourse(
     (oneOrCourse.instruction || oneOrCourse.provenance?.format === "syntax") &&
     (oneOrCourse.stages.length > 1 || oneOrCourse.stages.some(stage => stage.administrations.length > 1)) &&
     !oneOrCourse.stages.some(stage => stage.administrations.some(member => member.choice))
-    ? new Set<string>() : undefined;
+    ? Object.assign(new Set<string>(), {
+      // Opaque offsets are comparable only in this original document.
+      // A parser preview can omit its header but retains the source graph.
+      authoredSource: oneOrCourse.provenance?.sourceTextAgreed !== true ? undefined
+        : oneOrCourse.instruction ?? (oneOrCourse.provenance.format === "syntax"
+        ? oneOrCourse.stages[0]?.administrations[0]?.syntax?.instructionGraph?.sourceText : undefined)
+    }) : undefined;
   const { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins } = previewCourseWindows(oneOrCourse, groups);
   // In an ordinary sequence the transition already states phase order.
   // Standalone policies and explicit windows retain their complete headings.
