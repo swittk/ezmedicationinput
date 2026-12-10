@@ -63,7 +63,7 @@ export function selectedMethodScopePair(
   for (let i = 0; i < actions.length; i++) {
     const frame = actions[i];
     const origin = selectedActionOrigin(frame);
-    if (selectedActionOwnsMethod(origin, method)) {
+    if (selectedActionOwnsMethod(frame, method)) {
       action = frame;
       actionOrigin = origin;
       break;
@@ -194,8 +194,8 @@ export function selectedMethodScopePair(
       }
     }
   }
-  if ((b0 && selectedActionOwnsMethod(selectedActionOrigin(b0.administration ?? b0.frame), method)) ||
-      (b1 && selectedActionOwnsMethod(selectedActionOrigin(b1.administration ?? b1.frame), method)))
+  if ((b0 && selectedActionOwnsMethod(b0.administration ?? b0.frame, method)) ||
+      (b1 && selectedActionOwnsMethod(b1.administration ?? b1.frame, method)))
     return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
   // An actual affirmative administration keeps its method even when a
   // different selected procedure owns the only measured Amount.
@@ -710,14 +710,14 @@ export function bindTreatmentSiteDaughters(
       preparationHeads: [...(site.preparationHeads ?? []), ...continuing] } } }, right: rightSynsem };
   }
   const application = rightSynsem.valence.instructionActions?.find(action =>
-    selectedActionOwnsMethod(selectedActionOrigin(action), method));
+    selectedActionOwnsMethod(action, method));
   if (!application || application.polarity === AdvicePolarity.Negate ||
       application.args.some(argument => argument.role === AdviceArgumentRole.Site)) return undefined;
   // An intervening selected head is a separate daughter, not an implicit bridge.
   if (leftSynsem.valence.instructionActions?.some(action =>
       selectedActionOrigin(action) !== origin && action.span.start >= origin.span.end &&
       !site.preparationHeads?.some(head => selectedActionOrigin(head) === selectedActionOrigin(action)))) return undefined;
-  const localMethod = leftSynsem.head.method && selectedActionOwnsMethod(origin, leftSynsem.head.method)
+  const localMethod = leftSynsem.head.method && selectedActionOwnsMethod(site.actionOwner, leftSynsem.head.method)
     ? { ...leftSynsem.head.method, headClass: "procedure" as const } : leftSynsem.head.method;
   return { left: { ...leftSynsem, head: { ...leftSynsem.head, method: localMethod },
     valence: { ...leftSynsem.valence, site: { ...site, administrationOwner: application,
@@ -916,7 +916,7 @@ export function selectEventDaughters(
         if (!availableAdministration) isInstruction = true;
       } else if (scope.argument?.role === AdviceArgumentRole.Activity &&
           method?.procedureHead && !method.doseReference &&
-          selectedActionOwnsMethod(ownerOrigin!, method) &&
+          selectedActionOwnsMethod(owner, method) &&
           !(binding && selectedActionOrigin(binding.administration ?? binding.frame) === ownerOrigin)) {
         let hasAmount = false;
         for (let i = 0; i < owner.args.length; i++) {
@@ -935,7 +935,7 @@ export function selectEventDaughters(
     if (!isInstruction && owner && localArgument?.role === AdviceArgumentRole.Time &&
         localArgument.relation === AdviceRelation.In && localArgument.span && !localArgument.quantity &&
         method?.procedureHead && !method.doseReference && !dose &&
-        selectedActionOwnsMethod(ownerOrigin!, method) &&
+        selectedActionOwnsMethod(owner, method) &&
         event.daughters.length === 1 && !event.daughters[0].quantity) {
       let selectedTime = false;
       for (let i = 0; i < event.timing!.arguments.length; i++) {
@@ -1267,7 +1267,7 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
     return Boolean(schedule.frequency !== undefined || schedule.period !== undefined ||
       schedule.timeOfDay?.length || schedule.when?.length || schedule.activityTiming?.length);
   if (!method || method.headClass === "procedure" || frames.length > 1 ||
-      frames.length && !selectedActionOwnsMethod(selectedActionOrigin(frames[0]), method)) return false;
+      frames.length && !selectedActionOwnsMethod(frames[0], method)) return false;
   // The selected medication-reference head remains an administration target;
   // its actual Object is still owned by that same positive head.
   const reference = method.doseReference;

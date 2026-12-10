@@ -1671,7 +1671,7 @@ function inheritHead(
   // a different administration. Preserve that actual head and its local target.
   const binding = targetSynsem.head.dose?.actionBinding;
   if (binding && source.head.method && !selectedActionOwnsMethod(
-      selectedActionOrigin(binding.administration ?? binding.frame), source.head.method)) return target;
+      binding.administration ?? binding.frame, source.head.method)) return target;
   const amount = targetSynsem.head.dose ?? source.head.dose;
   // An inherited anonymous Amount retains the actual selected lexical source
   // used by native administration endpoints; the new cadence stays local.
@@ -3278,8 +3278,10 @@ function selectedProcedureMother(
   synsem: HpsgSynsem, index: ProcedureOccurrences, constraint: ProcedureMotherConstraints
 ): boolean {
   const dose = synsem.head.dose, method = synsem.head.method, amount = constraint.amount;
+  const methodOwner = constraint.methodOwner && method?.actionOwner
+    ? selectedActionOccurrences(index.actions).current(constraint.methodOwner) : constraint.methodOwner;
   if (constraint.absentDose && dose || constraint.methodOwner &&
-      (!method || !selectedActionOwnsMethod(constraint.methodOwner, method))) return false;
+      (!method || !methodOwner || !selectedActionOwnsMethod(methodOwner, method))) return false;
   if (amount) {
     const binding = dose?.actionBinding;
     if (!dose || amount.exact && dose !== amount.value ||
@@ -3292,7 +3294,7 @@ function selectedProcedureMother(
     const site = synsem.valence.site;
     if (!site?.actionOwner || !site.administrationOwner ||
         selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(constraint.site.owner) ||
-        !selectedActionOwnsMethod(selectedActionOrigin(site.administrationOwner), constraint.site.administration)) return false;
+        !selectedActionOwnsMethod(site.administrationOwner, constraint.site.administration)) return false;
   }
   for (const required of constraint.arguments ?? []) {
     if (required.attachment && selectedActionAttachment(required.action, dose, method) !== required.attachment ||
@@ -3329,9 +3331,10 @@ function selectedProcedureRecipient(
     alternatives.push({ recipient: left, site: { owner: site.actionOwner, administration: method } });
   const preparation = site?.actionOwner;
   if (priorMethod?.procedureHead && method?.applicationVerb && preparation && binding &&
-      !hasProcedureTiming(preparation) && selectedActionOwnsMethod(selectedActionOrigin(preparation), priorMethod)) {
-    const after = selectedActionOrigin(binding.administration ?? binding.frame);
-    if (selectedActionOwnsMethod(after, method)) {
+      !hasProcedureTiming(preparation) && selectedActionOwnsMethod(preparation, priorMethod)) {
+    const afterOwner = binding.administration ?? binding.frame;
+    const after = selectedActionOrigin(afterOwner);
+    if (selectedActionOwnsMethod(afterOwner, method)) {
       const rightSequences: HpsgInstructionRelation[] = [];
       if (coordinated) for (const relation of rightIndex.then) {
         if (relation.implicit || !relation.from.action || !relation.to.action ||
@@ -3343,7 +3346,7 @@ function selectedProcedureRecipient(
       if (!coordinated || rightSequences.length) {
         const prior = coordinated ? new Set([...leftIndex.origins, ...rightIndex.origins]) : leftIndex.origins;
         alternatives.push({ recipient: left, amount: { value: b.head.dose!, argument: binding.argument, owner: after },
-          methodOwner: after, arguments: [{ action: preparation, attachment: "procedure" }],
+          methodOwner: afterOwner, arguments: [{ action: preparation, attachment: "procedure" }],
           endpoint: { to: after, sourceRange: link.sourceRange,
             preparation: { seed: preparation, prior, left: leftIndex.origins,
               right: coordinated ? rightIndex.origins : undefined, then: rightSequences } } });
@@ -3387,7 +3390,7 @@ function selectedUndosedProcedure(
   if (link.kind === "sequence") {
     const preparation = a.valence.site?.actionOwner, priorMethod = a.head.method, method = b.head.method;
     if (a.head.schedule || !preparation || !priorMethod?.procedureHead || !method?.applicationVerb ||
-        hasProcedureTiming(preparation) || !selectedActionOwnsMethod(selectedActionOrigin(preparation), priorMethod)) return undefined;
+        hasProcedureTiming(preparation) || !selectedActionOwnsMethod(preparation, priorMethod)) return undefined;
     const application = selectedMethodAction(rightIndex.actions, method);
     const amount = application?.args.find(argument => argument.role === AdviceArgumentRole.Amount &&
       !argument.quantity && Boolean(argument.conceptId || argument.coding?.code));
@@ -3934,7 +3937,7 @@ function fuseTimedMembers(
     ? sameFields(a.head.method, b.head.method, METHOD_SOURCE)
     : !method || method.headClass !== "procedure" && administrationHeadCompatible(omitted, headed) &&
       (!omittedBinding || selectedActionOwnsMethod(
-        selectedActionOrigin(omittedBinding.administration ?? omittedBinding.frame), method));
+        omittedBinding.administration ?? omittedBinding.frame, method));
   const from = doseSource(memberSigns.get(left)!), to = doseSource(memberSigns.get(right)!);
   // A selected conditional branch retains its authored administrations.
   // An actual shared Amount can still govern multiple coordinated Times.
