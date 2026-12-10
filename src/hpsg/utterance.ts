@@ -1073,12 +1073,14 @@ function makeMother(
     score };
 }
 const CADENCE = ["frequency", "frequencyMax", "period", "periodMax", "periodUnit", "timingCode"] as const;
+const MONTHLY_CADENCE = [...CADENCE, "weekdayOrdinal", "dayOfWeek", "dayOfMonth"] as const;
 const COURSE = ["duration", "durationMax", "durationComparator",
   "durationUnit", "durationMaxUnit", "boundsStart", "boundsEnd"] as const;
 const TIME = ["when", "timeOfDay", "offset", "offsetMin", "offsetMax", "activityTiming", "clockWindow", "eventAlternatives"] as const;
 const CONTINUATION_TIME = [...TIME, "eventWindow"] as const;
 const CADENCE_VALUES = ["frequency", "frequencyMax", "period", "periodMax", "periodUnit"] as const;
-type SharedScheduleKey = typeof CADENCE[number] | typeof COURSE[number] | typeof CONTINUATION_TIME[number];
+const NEXT_ORIGIN = ["phaseStartReference", "treatmentStartOffsetDays"] as const;
+type SharedScheduleKey = typeof NEXT_ORIGIN[number] | typeof MONTHLY_CADENCE[number] | typeof COURSE[number] | typeof CONTINUATION_TIME[number];
 function hasScheduleKeys(schedule: HpsgScheduleFeature | undefined, keys: readonly SharedScheduleKey[]): boolean {
   return Boolean(schedule && keys.some(key => schedule[key] !== undefined));
 }
@@ -1368,8 +1370,19 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
       }
       // A bare successor has no temporal valence to continue. Its own selected
       // Schedule can license cadence inheritance after local adjuncts close.
+      // A treatment index changes the start of an otherwise unqualified
+      // continuation. Keep the selected monthly positions with their period.
+      // The predecessor's resolved boundsStart belongs to its own course.
+      const prior = donor.synsem.head.schedule;
+      const monthly = indexedPhase && prior && (prior.dayOfMonth?.length ||
+        prior.weekdayOrdinal !== undefined && prior.dayOfWeek?.length) &&
+        !target.choice && !donor.choice && target.synsem.head.dose && donor.synsem.head.dose &&
+        !hasScheduleKeys(schedule, CONTINUATION_TIME) && !hasAnchors(schedule) &&
+        !target.synsem.valence.temporal?.independentCadence && !schedule?.cycleDayConstraint &&
+        !schedule?.repeatCycle && !schedule?.calendarEvents?.length &&
+        !members.some(peer => peer !== donor && peer.phase === donor.phase);
       let selected = delayedPoint || localClock || !target.synsem.head.schedule || target.synsem.valence.prn?.enabled
-        ? target : shareSchedule(target, donor, CADENCE, context);
+        ? target : shareSchedule(target, donor, monthly ? MONTHLY_CADENCE : CADENCE, context);
       if (unboundedPoint(selected) && (selected.synsem.valence.relativeInterval ||
           selected.synsem.head.schedule?.relativeAdministrationInterval))
         selected = selectOrderedPoints(selected, 1, link, context);
@@ -1620,9 +1633,16 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
       // without that onset still cannot donate Time to an implicit continuation.
       const recurringAfterDay = donor.synsem.valence.temporal?.singleDayOnset &&
         temporal?.independentFrequency && sameImplicitDailyCount;
+      // A monthly selector inherited from this very donor belongs to its
+      // cadence. It does not fill the position of the donor's actual Clock.
+      const monthly = temporal?.independentPhaseOrigin && !temporal.independentCadence &&
+        !schedule?.calendarEvents?.length && (source.dayOfMonth?.length &&
+          source.dayOfMonth === schedule?.dayOfMonth ||
+          source.weekdayOrdinal !== undefined && source.dayOfWeek?.length &&
+          source.dayOfWeek === schedule?.dayOfWeek && source.weekdayOrdinal === schedule.weekdayOrdinal);
       if (target.choice || !reference && !temporal?.independentPhaseOrigin && !temporal?.independentFrequency ||
           singleOccurrence && !reference && !recurringAfterDay ||
-          hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule)) continue;
+          hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule) && !monthly) continue;
       if (temporal?.independentFrequency) {
         let sameCadence = true;
         if (!sameImplicitDailyCount) for (const key of CADENCE_VALUES)
@@ -2206,13 +2226,71 @@ function recurringAmount(synsem: HpsgSynsem, amount: TextRange, end: number): bo
     if (amount.end <= range.start && range.end <= end) return true;
   return false;
 }
+/** A lexical treatment index starts its own constituent. An onset relative
+ * to another occurrence (NEXT) has a different, still open origin. */
+function frontedTreatmentIndex(sign: HpsgSign): TextRange | undefined {
+  const temporal = sign.synsem.valence.temporal, schedule = sign.synsem.head.schedule;
+  if (!temporal?.independentPhaseOrigin || temporal.dayOnset ||
+      schedule?.phaseStartReference !== "treatment-day-start" ||
+      !schedule.treatmentStartOffsetDays || schedule.treatmentStartOffsetDays < 0) return undefined;
+  // Compound schedules pool their Course and Clock ranges. Only the
+  // actual phase-origin proof can place this index at the left edge.
+  const first = sign.tokens[0];
+  for (const evidence of sign.evidence) {
+    if (evidence.tokenIndices[0] !== first.index ||
+        (evidence.scheduleFields?.indexOf("phaseStartReference") ?? -1) < 0) continue;
+    const end = evidence.tokenIndices[evidence.tokenIndices.length - 1];
+    for (const token of sign.tokens) if (token.index === end)
+      for (const range of schedule.sourceRanges ?? [])
+        if (range.start === first.sourceStart && range.end === token.sourceEnd) return range;
+  }
+  return undefined;
+}
+/** Without a connector, the independent index must precede a second
+ * overt measured administration. Its Amount cannot complete the first. */
+function indexedAdministrationPair(first: HpsgSign, second: HpsgSign): boolean {
+  const index = frontedTreatmentIndex(second);
+  if (!index || index.start < sourceRange(first).end) return false;
+  for (const sign of [first, second]) {
+    const { head, valence, cont } = sign.synsem;
+    const method = head.method, binding = head.dose?.actionBinding;
+    if (!method?.sourceRange || method.headClass !== "administration" ||
+        !binding?.argument.span || valence.prn || cont.condition || cont.guard || cont.regimenAdjustment ||
+        binding.frame.polarity === AdvicePolarity.Negate || !selectedActionOwnsMethod(binding.frame, method) ||
+        (valence.instructionActions?.indexOf(binding.frame) ?? -1) < 0 ||
+        binding.frame.args.indexOf(binding.argument) < 0 || method.sourceRange.end > binding.argument.span.start ||
+        sign === second && index.end > method.sourceRange.start) return false;
+  }
+  return true;
+}
+/** The provisional Object may cover exactly the prior Amount and the
+ * following index. Both now have selected owners on opposite sides. */
+function selectIndexedPredecessor(prior: HpsgUtteranceMember, next: HpsgUtteranceMember,
+  context: HpsgClauseContext): HpsgUtteranceMember {
+  const s = prior.synsem, binding = s.head.dose?.actionBinding, head = binding?.frame;
+  if (!binding?.argument.span || !head || head.args.length !== 2 ||
+      s.valence.instructionActions?.length !== 1 || s.valence.instructionActions[0] !== head ||
+      head.args.indexOf(binding.argument) < 0 || binding.argument.span.end !== prior.sourceRange.end ||
+      head.span.end <= prior.sourceRange.end) return prior;
+  const index = frontedTreatmentIndex(memberSigns.get(next)!);
+  const object = head.args[0] === binding.argument ? head.args[1] : head.args[0];
+  if (!index || object.role !== AdviceArgumentRole.Object || object.coding || object.relation ||
+      object.span?.start !== binding.argument.span.start || object.span.end !== index.end ||
+      head.span.end !== index.end) return prior;
+  const base = selectActionArguments(head, [object]);
+  const span = { start: head.span.start, end: binding.argument.span.end };
+  const frame = preserveSelectedActionOrigin(base, { ...base, span,
+    sourceText: context.state.input.slice(span.start, span.end) });
+  return changedMember(prior, publishSelectedAdministrationAction(s, s.head.method, frame, [frame]));
+}
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
   const first = a ? memberSigns.get(a)! : left, second = b ? memberSigns.get(b)! : right;
   const from = doseSource(first), to = doseSource(second);
   if (!from || !to || from.end > to.start) return false;
-  if (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) {
+  if ((!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
+      !indexedAdministrationPair(first, second)) {
     if (!independentlyTargetedCadence(first) || !independentlyTargetedCadence(second)) return false;
     const firstTarget = first.synsem.valence.site!.coding!, secondTarget = second.synsem.valence.site!.coding!;
     // Distinct selected recipient nominals establish this unmarked boundary.
@@ -5717,6 +5795,41 @@ function closeSinglePointNextDay(value: HpsgUtterance): HpsgUtterance {
     members: [prior, changedMember(next, next.synsem, undefined, next.phase + 1)] };
 }
 
+/** A postposed NEXT-day index can govern the following elliptical
+ * Amount under the same selected Method. Share only the day: each measured
+ * daughter keeps its Clock and closes its own single-day count. */
+function shareNextDayOrigin(value: HpsgUtterance, first: number, context: HpsgClauseContext):
+    HpsgUtteranceMember | undefined {
+  const donor = value.members[first], target = value.members[first + 1];
+  if (!target || donor.phase !== target.phase || donor.choice || target.choice) return undefined;
+  const a = donor.synsem, b = target.synsem, temporal = a.valence.temporal;
+  const onset = temporal?.dayOnset, next = b.valence.temporal;
+  if (!onset || onset.event || !temporal.singleDayOnset || temporal.independentPhaseOrigin ||
+      a.head.schedule?.phaseStartReference !== "treatment-day-start" ||
+      a.head.schedule.treatmentStartOffsetDays !== 1 || !a.head.dose || !a.head.method ||
+      b.head.method !== a.head.method || !b.head.dose || b.head.dose.actionBinding ||
+      next?.dayOnset || next?.independentPhaseOrigin || next?.independentCadence ||
+      b.valence.relativeInterval || b.cont.guard || b.cont.condition || b.cont.regimenAdjustment ||
+      !unboundedPoint(target) || b.head.schedule?.phaseStartReference ||
+      b.head.schedule?.treatmentStartOffsetDays !== undefined ||
+      b.head.schedule?.administrationDuration !== undefined || b.head.schedule?.cycleDayConstraint)
+    return undefined;
+  const prior = temporal.clocks, clocks = next?.clocks, amounts = next?.doseRanges;
+  if (prior?.length !== 1 || prior[0].selectedScope !== "administration" ||
+      prior[0].sourceRange.end > onset.sourceRange.start || onset.sourceRange.end !== donor.sourceRange.end ||
+      amounts?.length !== 1 || amounts[0].start !== target.sourceRange.start ||
+      clocks?.length !== 1 || clocks[0].selectedScope !== "administration" ||
+      amounts[0].end > clocks[0].sourceRange.start || clocks[0].sourceRange.end !== target.sourceRange.end ||
+      !b.head.schedule?.timeOfDay?.length || b.head.schedule.when?.length) return undefined;
+  const edge = value.links.find(link => link.from === first && link.to === first + 1);
+  const marker = edge && connectiveSigns.get(edge)?.synsem.cont.coordinationMarker;
+  if (!edge || edge.kind !== "coordination" || edge.condition || edge.phaseBoundary ||
+      marker?.coordination !== "conjunction" || marker.implicit) return undefined;
+  const selected = shareSchedule(target, donor, NEXT_ORIGIN, context);
+  if (selected === target) return undefined;
+  return changedMember(selected, { ...selected.synsem, valence: { ...selected.synsem.valence,
+    temporal: { ...next, dayOnset: onset, singleDayOnset: true } } });
+}
 /** Relative day valence binds after all authored adjuncts of the actual
  * complete utterance are present, including later NEXT daughters. */
 function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
@@ -5728,6 +5841,8 @@ function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseCo
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const phase = members[link.to].phase;
     const civilGroup = initialDayClockGroup(value, link);
+    const shared = shareNextDayOrigin(value, link.to, context);
+    if (shared) { members[link.to + 1] = shared; changed = true; }
     for (let index = 0; index < members.length; index++) {
       if (civilGroup && index === link.to) continue;
       if (members[index].phase !== phase || !compatibleSequenceBranch(members[index], members[link.from])) continue;
@@ -6437,6 +6552,8 @@ function join(
   }
   let predecessor = a.members[a.members.length - 1];
   let successor = civilPhase ?? b.members[0];
+  if (indexedStart && !connectiveSigns.has(connective))
+    predecessor = selectIndexedPredecessor(predecessor, successor, context);
   const connector = connectiveSigns.get(connective);
   if (connector && nextDayFragment(memberSigns.get(successor)!)) {
     if (condition || connective.implicit || b.members.length !== 1 || b.links.length ||
@@ -6891,6 +7008,9 @@ function applyExtendPendingRight(
     s.head.schedule?.relativeAdministrationInterval &&
     interval.sourceRange.end <= pending.sourceRange.start);
   const frontedInterval = frontedSchedule;
+  const index = pending.kind === "coordination" && pending.implicit &&
+    scheduleAdjunct(adjunct) && frontedTreatmentIndex(adjunct);
+  if (index && index.end <= pending.sourceRange.start) frontedSchedule = true;
   if (!frontedSchedule && pending.kind === "coordination" && pending.implicit &&
       scheduleAdjunct(adjunct) && s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit) {
     const durs = s.valence.temporal?.durations;
@@ -6919,7 +7039,8 @@ function applyExtendPendingRight(
     ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
     ? "hpsg.cx.utterance.fronted-instruction-delimiter" : frontedSchedule
       ? frontedInterval ? "hpsg.cx.utterance.fronted-relative-interval-delimiter"
-        : "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
+        : index ? "hpsg.cx.utterance.fronted-treatment-index-delimiter"
+          : "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
   if (!marked) return undefined;
   const nextMembers = value.members.slice();
   nextMembers[0] = changedMember(prior, marked.synsem, marked);
@@ -8125,7 +8246,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const s = sign.synsem;
     const frontedPendingRight = general && Boolean(
       frontedAdministrationInstruction(sign) ||
-      scheduleAdjunct(sign) && (s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
+      scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) ||
+        s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
         s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
       completeAffirmedPreparation(sign) || terminalInstruction(sign)
@@ -8214,7 +8336,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         undefined, right.pending.kind === "coordination" ? joinedLiteralDoseRun(left, right) : undefined,
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
     if (leftAdministration && rightAdministration &&
-        (!ac || ac.independentlyTimedAmount) && (!bc || bc.independentlyTimedAmount) &&
+        ((!ac || ac.independentlyTimedAmount) && (!bc || bc.independentlyTimedAmount) ||
+          a && b && frontedTreatmentIndex(b)) &&
         (a && b ? juxtaposed(a, b) : true))
       // Native juxtaposition is implicit coordination. The literal fragment
       // excludes pause, sequence and phase-origin producers, so two known
