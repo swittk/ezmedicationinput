@@ -51,3 +51,51 @@ describe("fractional nominal complements", () => {
     }
   });
 });
+
+describe("singular partitive complements", () => {
+  it.each([
+    ["half of one tablet", 0.5], ["half of 1 tablet", 0.5], ["half of one whole tablet", 0.5],
+    ["a quarter of one tablet", 0.25], ["three quarters of one tablet", 0.75],
+    ["1/2 of one tablet", 0.5], ["half of 1 tabule", 0.5]
+  ] as const)("binds the entire measured nominal in %s", (phrase, value) => {
+    const source = "Take " + phrase + " daily.", options = { unitMap: { tabule: "tab" } };
+    const clause = parseSig(source, options).meta.canonical.clauses[0];
+    expect(clause.evidence.filter(item => item.lexicalCategory === "dose").flatMap(item => item.spans)
+      .map(span => span.text)).toEqual([phrase]);
+    for (const input of views(source, options)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value, unit: "tab" });
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 3 * value, unit: "tab", quantityKind: "scheduled" });
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(String(value));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("preserves a local indication on an unregistered partitive while the daily tablet stays scheduled", () => {
+    const note = "half of one glass of water if needed";
+    for (const input of views("Take 1 tablet daily and " + note + ".")) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].asNeeded).not.toBe(true);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 3, unit: "tab", quantityKind: "scheduled" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(note);
+    }
+  });
+
+  it("leaves a PRN successor unmeasured when the two actual amounts disagree", () => {
+    const source = "Take 1 tablet at 08:00 and half of one tablet at 20:00 for 7 days then as needed.";
+    for (const input of views(source)) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, 0.5, undefined]);
+      expect(rows.map(row => !!row.asNeeded)).toEqual([false, false, true]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 10.5, unit: "tab" });
+      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 14, durationUnit: "d" })).toThrow();
+    }
+  });
+});
