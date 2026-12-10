@@ -42,6 +42,7 @@ import {
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_SEQUENCE_MARKERS,
+  sequenceConnectorEnd,
   ACTION_DIRECTIVE_PREFIXES,
   ACTION_DIRECTIVE_SUBJECTS,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
@@ -2179,7 +2180,13 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const ordinary = CONNECTORS.has(lower) || ACTION_COORDINATION_CONNECTORS.has(lower) ||
       isPunctuation(lower) || eventRelation || compactList || boundaryPunctuation;
-    if (!ordinary && !phrases.length) return [];
+    // The registered phrasal sequencers license the same typed relation as
+    // THEN. Keep any shorter independent lexical reading for the chart.
+    const sequenceEnd = !ACTION_SEQUENCE_MARKERS.has(lower)
+      ? sequenceConnectorEnd(context.tokens, start) : undefined;
+    const sequenceTokens = sequenceEnd !== undefined && sequenceEnd <= context.limit
+      ? tokensAvailable(context, start, sequenceEnd - start) : undefined;
+    if (!ordinary && !phrases.length && !sequenceTokens) return [];
     const following = boundaryPunctuation
       ? (quantityTokenAvailable(context, start + 1) ? context.tokens[start + 1] : undefined)
       : undefined;
@@ -2220,6 +2227,15 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       synsem,
       score: 0
     })] : [];
+    if (sequenceTokens) {
+      const selected = emptySynsem();
+      selected.cont.instructionRelationMarkers = [{
+        kind: getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation"),
+        sourceRange: { start: token.sourceStart, end: sequenceTokens[sequenceTokens.length - 1].sourceEnd }
+      }];
+      signs.push(lexicalSign({ type: "connector-sign", rule: "hpsg.lex.connector",
+        tokens: sequenceTokens, synsem: selected, score: 0 }));
+    }
     for (const phrase of phrases) {
       const selected = emptySynsem();
       selected.cont.coordinationMarker = { coordination: phrase.coordination,

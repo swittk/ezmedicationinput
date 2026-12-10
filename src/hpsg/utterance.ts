@@ -5431,7 +5431,17 @@ function join(
     !hasAnchors(nextSchedule) && !hasScheduleKeys(nextSchedule, CONTINUATION_TIME) &&
     priorSchedule && (priorSchedule.duration !== undefined || priorSchedule.durationMax !== undefined ||
       priorSchedule.boundsEnd !== undefined);
-  if ((civilPhase || pauseBoundary || followingCourse || adjustmentOrigin || onsetContinuation) && connective.kind !== "sequence") {
+  // A selected treatment-relative onset preceding the Amount starts that
+  // administration's phase, even when it also specifies its own clocks.
+  const indexedStart = connective.kind !== "alternative" && !connective.condition &&
+    nextSchedule?.phaseStartReference === "treatment-day-start" &&
+    nextSchedule.treatmentStartOffsetDays !== undefined && nextSchedule.treatmentStartOffsetDays > 0 &&
+    next.synsem.valence.temporal?.independentPhaseOrigin && !next.synsem.valence.temporal.dayOnset &&
+    !prior.choice && !next.choice && prior.synsem.head.dose && next.synsem.head.dose && amount &&
+    prior.synsem.head.dose.attachmentClass !== "procedure" && next.synsem.head.dose.attachmentClass !== "procedure" &&
+    nextSchedule.sourceRanges?.some(range => range.start === next.sourceRange.start &&
+      connective.sourceRange.end <= range.start && range.end <= amount.start);
+  if ((civilPhase || pauseBoundary || followingCourse || adjustmentOrigin || onsetContinuation || indexedStart) && connective.kind !== "sequence") {
     const source = connectiveSigns.get(connective);
     connective = Object.assign({}, connective, { kind: "sequence" as const });
     if (source) connectiveSigns.set(connective, source);
