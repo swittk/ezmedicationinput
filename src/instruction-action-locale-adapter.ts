@@ -282,6 +282,25 @@ export function getInstructionActionLocaleAdapter(locale: string): InstructionAc
   return ADAPTERS.get(key)??ADAPTERS.get("en")!;
 }
 
+/** The selected object can retain its source article while its lexical
+ * translation names the bare head. Test only the built-in lexical witness,
+ * without invoking a recognition callback again during formatting. */
+export function articleSelectsInstructionObject(
+  locale: string, text: string, predicate: string, label: string
+): boolean {
+  const selected = NATIVE_ADAPTERS.get(locale)?.qualifiedObjectNominal?.(text, predicate);
+  return !!selected && !selected.productReference && selected.head === label &&
+    (selected.determiner === "definite" || selected.determiner === "indefinite");
+}
+
+export function hasRegisteredConditionWording(locale: string): boolean {
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  const stock = NATIVE_ADAPTERS.get(adapter.locale);
+  return !stock || adapter.joinConditionLead !== stock.joinConditionLead ||
+    adapter.parseConditionPersistence !== stock.parseConditionPersistence ||
+    adapter.renderConditionBody !== stock.renderConditionBody;
+}
+
 /** Only the effective action renderer can supply its own composite wording.
  * Recognition hooks and providers for other languages leave it unchanged. */
 export function hasRegisteredInstructionActionWording(locale: string, negated: boolean): boolean {

@@ -34,6 +34,8 @@ import {
   getInstructionActionLocaleAdapter,
   hasRegisteredInstructionActionCallbacks,
   hasRegisteredInstructionActionWording,
+  hasRegisteredConditionWording,
+  articleSelectsInstructionObject,
   instructionArgumentNeedsAuthoredDirections,
   instructionSiteRelation,
   instructionFrameMaterialRelation,
@@ -51,6 +53,7 @@ import {
 import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
+  getAdviceRelationDefinition,
   getAdviceRelationSurfaceForms,
   localizeAdviceRelation,
   relationHasGrammarFeature,
@@ -2676,6 +2679,27 @@ function guardIncludesTiming(
   return conditionWordingCoversTime(wording, timing, locale);
 }
 
+// A relation can carry a different language from the graph default.
+// Require the exact registered lead and the entire selected predicate.
+// Keep measured, coordinated and independently qualified wording intact.
+function selectedConditionLanguage(
+  relation: SelectedInstructionCondition, label: string, locale: string, language: string
+): string | undefined {
+  const atom = relation.condition, extent = relation.span;
+  if (!extent || !atom || "operator" in atom || !atom.span || !atom.text || atom.measurement ||
+      relation.conditionTiming || relation.restrictive || relation.alternativeCue ||
+      atom.span.start <= extent.start || atom.span.end > extent.end ||
+      label.slice(atom.span.start - extent.start) !== atom.text) return;
+  const lead = label.slice(0, atom.span.start - extent.start).trim().toLowerCase();
+  const labels = getAdviceRelationDefinition(relation.kind)?.realization;
+  if (!lead || !labels || localizedValue(labels, locale)?.toLowerCase() === lead ||
+      hasRegisteredConditionWording(locale) || hasRegisteredAdviceWording(locale)) return;
+  for (const key in labels) {
+    if (baseLanguageTag(key) !== language && localizedValue(labels, key)?.toLowerCase() === lead &&
+        !hasRegisteredConditionWording(key)) return key;
+  }
+}
+
 function localizeConditionRelationText(
   relation: SelectedInstructionCondition,
   sourceLocale: string,
@@ -3002,6 +3026,14 @@ function instructionGraphCondition(
           ? realizeCodedCondition(condition, targetLocale) : selected;
         break;
       }
+    }
+  }
+  if (!sourceReplayed && selectedInlineBody === undefined && relation.text && relation.condition &&
+      conditionHasRequestedWording(relation.condition, targetLocale)) {
+    const targetLanguage = baseLanguageTag(targetLocale);
+    if (targetLanguage && targetLanguage === baseLanguageTag(sourceLocale) &&
+        hasTranslatedActionArgument(target, targetLocale, targetLanguage)) {
+      sourceLocale = selectedConditionLanguage(relation, trimSemanticText(relation.text), targetLocale, targetLanguage) ?? sourceLocale;
     }
   }
   const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale, selectedInlineBody);
@@ -3639,7 +3671,10 @@ function hasTranslatedActionArgument(frame: AdviceFrame, locale: string, languag
     const label = localizedValue(arg.i18n, locale);
     if (!label || label === arg.text) continue;
     for (const key in arg.i18n) {
-      if (arg.i18n[key] === arg.text && baseLanguageTag(key) !== language) return true;
+      const source = arg.i18n[key];
+      if (!source || baseLanguageTag(key) === language) continue;
+      if (source === arg.text || arg.normalized === source &&
+          articleSelectsInstructionObject(key, arg.text, frame.predicate.lemma, source)) return true;
     }
   }
   return false;
