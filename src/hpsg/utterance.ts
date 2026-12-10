@@ -7632,8 +7632,13 @@ function selectedDoseEventBetween(member: HpsgUtteranceMember, from: number, to:
 function postposedAdjunctHasLocalTiming(
   prior: HpsgUtteranceMember, adjacent: HpsgUtteranceMember, adjunct: HpsgSign, context: HpsgClauseContext
 ): boolean {
-  const predicate = adjunct.synsem.valence.instructionCondition, prn = adjunct.synsem.valence.prn;
-  const localPrn = prn?.enabled && prn.sourceRange && !adjunct.synsem.head.schedule;
+  const predicate = adjunct.synsem.valence.instructionCondition;
+  // An indication may be selected directly or by a conditional daughter.
+  // Its own time adjunct cannot reopen a preceding independent cadence.
+  const prn = adjunct.synsem.valence.prn ?? (predicate?.clinicalGuard ? undefined : predicate?.prnReading);
+  const localPrn = prn?.enabled && prn.sourceRange;
+  const attachedPrn = adjacent.synsem.valence.prn;
+  const localEvent = attachedPrn?.enabled && attachedPrn.sourceRange && hasAnchors(adjunct.synsem.head.schedule);
   const clinicalPredicate = predicate?.predicate && predicate.clinicalGuard && predicate.clinicalCondition;
   // The explicit repeat owns the postfix guard even when the Amount is
   // elliptical. A preposed guard still scopes over the coordination.
@@ -7645,7 +7650,7 @@ function postposedAdjunctHasLocalTiming(
   const earlier = prior.synsem.valence.prn;
   const timed = earlier?.enabled && earlier.sourceRange && (hasAnchors(adjunct.synsem.head.schedule) ||
     hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE));
-  if (!timed && !localPrn && !clinicalPredicate) return false;
+  if (!timed && !localPrn && !localEvent && !clinicalPredicate) return false;
   const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(adjacent)!);
   if (!first || !last || first.end > last.start) return false;
   if (prior.choice && (timed || localPrn) && last.end <= sourceRange(adjunct).start) {
@@ -7657,13 +7662,14 @@ function postposedAdjunctHasLocalTiming(
             prior.synsem.head.schedule?.sourceRanges?.some(local)) return true;
     }
   }
-  if (!localPrn && !clinicalPredicate) return false;
+  if (!localPrn && !localEvent && !clinicalPredicate) return false;
   const priorTemporal = prior.synsem.valence.temporal, adjacentTemporal = adjacent.synsem.valence.temporal;
   const priorRecurrence = priorTemporal?.recurrenceRanges?.some(range =>
     first.end <= range.start && range.end <= last.start);
   // PRN retains its existing recurrence ownership. A conditional predicate
   // also selects an actual independently authored administration Clock.
-  if (localPrn && priorRecurrence && last.end <= prn.sourceRange!.start) return true;
+  if (priorRecurrence && (localPrn && last.end <= prn.sourceRange!.start ||
+      localEvent && last.end <= attachedPrn.sourceRange!.start)) return true;
   if (!clinicalPredicate) return false;
   const priorClock = priorTemporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
     first.end <= clock.sourceRange.start && clock.sourceRange.end <= last.start);
