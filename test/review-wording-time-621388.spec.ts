@@ -33,8 +33,11 @@ describe("FULL621388 measured Time and selected wording precedence", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).not.toContain("the " + english);
       expect(en).toMatch(/\b(?:both|bilateral)\s+eyes\b/iu);
+      // The target retains its authored text; the registered Thai
+      // translation remains selected even after either FHIR round trip.
+      expect(member.target?.text).toBe("ตาคู่");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toContain(input === parsed.meta.canonical.course ? "ตาทั้งสองข้าง" : "ตาคู่");
+        .toContain("ตาทั้งสองข้าง");
       expect(course.instruction).toBe(source);
       expect(nextDueDoses(input, query)).toEqual([]); expect(input).toStrictEqual(before);
     }
