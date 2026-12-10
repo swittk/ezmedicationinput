@@ -1,6 +1,6 @@
 import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
 import type { CanonicalBoundary } from "../../canonical/course";
-import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
+import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { compoundAdviceNominalSpanLimit, resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../../advice";
 import { coordinatedTypedArgumentFromParts, definitionCanRepresentPrimaryAdministration } from "../../instruction-action-parser";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
@@ -1082,11 +1082,22 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
   if (count?.unresolved || count?.schedule.period !== undefined && count.schedule.periodUnit) return count.end;
   const descriptor = timingAbbreviationAt(context.tokens[start], lower);
   if (descriptor?.period !== undefined && descriptor.periodUnit || WORD_FREQUENCIES[lower]) return start + 1;
-  const interval = EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start);
+  const every = EVERY_INTERVAL_TOKENS.has(lower);
+  const interval = every ? separatedIntervalAt(context, start) : compactCadenceAt(context, start);
   const alternate = alternateEventCadenceAt(context, start);
   const end = alternate && (!interval || alternate.end > interval.end) ? alternate.end : interval?.end;
+  if (every) {
+    // The same complete MealState that owns the chart span also owns
+    // lookahead before a following condition, within this caller's limit.
+    const qualified = qualifiedMealStateNominalEnd(context.tokens, start + 1, context.options);
+    if (qualified !== undefined && (end === undefined || qualified > end)) {
+      for (let index = start + 1; index < qualified; index++)
+        if (!quantityTokenAvailable(context, index)) return end;
+      return qualified;
+    }
+  }
   if (end !== undefined) return end;
-  const event = EVERY_INTERVAL_TOKENS.has(lower) ? eventTimingNominalAt(context, start + 1) : undefined;
+  const event = every ? eventTimingNominalAt(context, start + 1) : undefined;
   return event ? start + 1 + event.event.length : undefined;
 }
 
@@ -4704,13 +4715,8 @@ export function recognizeCycles(
     if (!periodValue && !countMatch && !lead && !namedLead && !namedTail) continue;
     const sourceText = input.slice(match.index, end);
     pattern.lastIndex = Math.max(pattern.lastIndex, end);
-    const days: number[] = [], seen = new Set<number>();
-    let error: string | undefined;
-    for (const part of list.match(dayParts || /\d{1,3}(?:\s*[-–]\s*\d{1,3})?/gu) ?? []) {
-      const [first, last = first] = (part.match(/\d{1,3}/gu) ?? []).map(Number);
-      if (first < 1 || last < first || last > 366) { error = 'invalid-cycle-day-range'; break; }
-      for (let d = first; d <= last; d++) if (!seen.has(d)) { seen.add(d); days.push(d); }
-    }
+    const days: number[] = [];
+    let error = appendCycleDays(days, list, dayParts);
     const cycles = count ? Number(count) : 1, periodDays = periodValue ? Number(periodValue) : undefined;
     if (!days.length || cycles < 1 || cycles > 100 || cycles * days.length > 10000) error ??= 'invalid-cycle-size';
     if (periodDays !== undefined && (periodDays < 1 || days.some(d => d > periodDays))) error ??= 'day-outside-cycle';

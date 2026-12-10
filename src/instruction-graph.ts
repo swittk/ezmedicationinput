@@ -2589,8 +2589,11 @@ function realizeAction(
       // prove that the typed amount is already visible to the reader.
       const objectDisplay = normalizedInstructionSurface(objectText ?? "");
       const amountDisplay = normalizedInstructionSurface(amount ?? "");
-      if (amountDisplay && (" " + objectDisplay + " ").includes(" " + amountDisplay + " ") ||
-          objectDisplay === normalizedInstructionSurface(objectArg.text)) amount = undefined;
+      // An unchanged nominal can repeat an independent amount as part of
+      // its concentration. Only the selected occurrence proves overlap.
+      const unchanged = objectDisplay === normalizedInstructionSurface(objectArg.text);
+      if (unchanged ? Boolean(objectArg.span && amountArg?.span) || objectDisplay === amountDisplay
+          : amountDisplay && (" " + objectDisplay + " ").includes(" " + amountDisplay + " ")) amount = undefined;
       else if (amount && objectText && amountArg?.quantity?.unit) {
         const objectUnit = normalizeUnit(objectText);
         if (objectUnit && objectUnit === normalizeUnit(amountArg.quantity.unit)) objectText = undefined;
@@ -3437,11 +3440,27 @@ export interface InstructionGraphPrimaryCondition {
   sourceLocale?: string;
 }
 
+function inlineConditionLeafAgrees(
+  argument: AdviceArgument, node: AdviceArgument, inheritedRelation: AdviceRelation
+): boolean {
+  if (normalizedInstructionSurface(argument.text) !== normalizedInstructionSurface(node.text)) return false;
+  if ((argument.relation ?? inheritedRelation) !== (node.relation ?? inheritedRelation)) return false;
+  for (const key of ["normalized", "conceptId", "coding", "codings",
+    "administrationTargetCount", "components", "quantity", "i18n"] as const) {
+    if (argument[key] !== undefined && !equalStructuredValues(argument[key], node[key])) return false;
+  }
+  return true;
+}
+
 function inlineConditionRelationCoversArgument(
   relation: CanonicalInstructionRelation, argument: AdviceArgument, kind: AdviceRelation | undefined
 ): boolean {
-  return kind !== undefined && relation.kind === kind &&
-    conditionRelationBody(relation.text ?? "", kind) === argument.text.trim();
+  if (kind === undefined || relation.kind !== kind) return false;
+  if (relation.text?.trim()) return conditionRelationBody(relation.text, kind) === argument.text.trim();
+  const condition = relation.condition;
+  return argument.role === AdviceArgumentRole.Condition && condition !== undefined &&
+    !("operator" in condition) && !condition.measurement && !condition.aspect &&
+    inlineConditionLeafAgrees(argument, condition, kind);
 }
 
 /** Copy the complete authored group, including its connector, without assigning
@@ -3493,18 +3512,7 @@ function selectedConditionCoversInlineGroup(
     if ("operator" in node) return node.operands.length > 0 && node.operands.every(covers);
     for (let index = 0; index < group.length; index++) {
       if (matched.has(index)) continue;
-      const argument = group[index];
-      if (normalizedInstructionSurface(argument.text) !== normalizedInstructionSurface(node.text)) continue;
-      if ((argument.relation ?? inheritedRelation) !== (node.relation ?? inheritedRelation)) continue;
-      let agrees = true;
-      for (const key of ["normalized", "conceptId", "coding", "codings",
-        "administrationTargetCount", "components", "quantity", "i18n"] as const) {
-        if (argument[key] !== undefined && !equalStructuredValues(argument[key], node[key])) {
-          agrees = false;
-          break;
-        }
-      }
-      if (!agrees) continue;
+      if (!inlineConditionLeafAgrees(group[index], node, inheritedRelation)) continue;
       matched.add(index);
       return true;
     }

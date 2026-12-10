@@ -1,4 +1,4 @@
-import { DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
+import { COMPOUND_DOSE_UNITS, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasEventScheduleAnchor, hasRecurringSchedule } from "../hpsg/projection";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type CanonicalSigClause } from "../types";
@@ -616,7 +616,14 @@ export const CONSTRUCTIONS: readonly Construction[] = [
   { id: 'regimen.dose-continuation', priority: 700, relation: 'coordination',
     semanticLicense: 'dose-continuation', constraints: [
     coordinationOrSequence, conjunctionOrSequence,
-    constraint('right.explicit-or-inherited-unit', hasContinuationDoseUnit),
+    // The isolated lexical unit scan cannot recognize a measure licensed
+    // only by its site complement. Require both selected measures and sites.
+    constraint('right.explicit-or-inherited-unit', f => hasContinuationDoseUnit(f) ||
+      f.site.kind === 'coordination' && f.connectorKind === 'conjunction' &&
+      f.left.complete && f.right.complete && f.left.hasTargets && f.right.hasTargets &&
+      targetSetsDiffer(f.left.targets, f.right.targets) &&
+      !!f.right.clause.dose?.unit && f.left.clause.dose?.unit === f.right.clause.dose.unit &&
+      COMPOUND_DOSE_UNITS.some(entry => entry.requiresSiteContext && entry.unit === f.right.clause.dose?.unit)),
     constraint('left.has-explicit-or-inherited-dose', f => f.left.hasDose ||
       f.site.kind === 'sequence' && f.inheritedAdministration && f.left.complete && f.left.hasSchedule),
     constraint('right.hasDose', f => f.right.hasDose), constraint('right.not-after-first-administration', f => !f.rightAfterFirstAdministration),

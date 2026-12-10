@@ -1,10 +1,11 @@
 import { getDoseUnitKind } from "./unit-lexicon";
+import { BODY_SITE_ATTRIBUTIVE_LATERALITY } from "./hpsg/lexical-classes";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { adviceLocaleAdapterRevision } from "./advice-locale-adapter";
 import { instructionActionLocaleAdapterRevision, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
-import { composeBodySiteNominalModifiers, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
+import { composeBodySiteNominalModifiers, lookupBodySiteDefinition, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
-import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
+import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
 import { buildSnomedBodySiteLateralityPostcoordinationCode, parseSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -237,15 +238,50 @@ export function registeredBilateralBodySiteDefinition(
     : undefined;
 }
 
+/** Only a complete registered unilateral nominal establishes an uncoded head.
+ * An opaque custom definition or a differently scoped site stays independent. */
+export function uncodedLateralSiteHead(
+  site: CanonicalSiteExpr, configured?: Record<string, BodySiteDefinition>
+): string | undefined {
+  if (site.coding || site.source !== "text" || !site.text ||
+      site.restrictions?.length || site.administrationTargetCount) return undefined;
+  const key = normalizeBodySiteKey(site.text);
+  const side = splitBodySiteLaterality(key);
+  if (!side || side.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return undefined;
+  const spatial = site.spatialRelation;
+  if (spatial) {
+    // A registered attributive side can also be projected as a partitive.
+    // Only its exact uncoded decomposition restates this same nominal.
+    if (spatial.sourceText !== site.text || spatial.targetText !== side.baseText ||
+        spatial.relationText !== BODY_SITE_ATTRIBUTIVE_LATERALITY.get(key.slice(0, key.indexOf(" "))) ||
+        spatial.relationCoding || spatial.targetCoding || spatial.targetConcept ||
+        spatial.relationSource || spatial.targetSource || spatial.relationTextSource ||
+        spatial.targetTextSource || spatial.sourceTextSource || spatial.retainedExtension) return undefined;
+  }
+  const selected = DEFAULT_BODY_SITE_SNOMED[key], head = DEFAULT_BODY_SITE_SNOMED[side.baseText];
+  return selected?.text === key && !selected.coding && head?.text === side.baseText &&
+    !lookupBodySiteDefinition(configured, key) && !lookupBodySiteDefinition(configured, side.baseText)
+    ? side.baseText : undefined;
+}
+
 /** A coordinated lateral daughter inherits the already selected anatomical head.
  * Prefer the registered unilateral code, then the same postcoordination as
  * the bilateral splitter. The inherited anatomy must resolve; source stays local. */
 export function lateralBodySiteDefinition(
   site: CanonicalSiteExpr, lateralityCode: string
 ): BodySiteDefinition | undefined {
-  if (site.spatialRelation || site.restrictions?.length) return undefined;
+  if ((site.coding && site.spatialRelation) || site.restrictions?.length) return undefined;
   const identity = bodySiteSelectionIdentity(site);
-  if (!identity) return undefined;
+  if (!identity) {
+    const head = uncodedLateralSiteHead(site);
+    if (!head || lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return undefined;
+    const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
+    if (!side) return undefined;
+    const key = side.textPrefix + " " + head;
+    const target = DEFAULT_BODY_SITE_SNOMED[key];
+    return key !== normalizeBodySiteKey(site.text!) && target?.text === key && !target.coding
+      ? target : undefined;
+  }
   const code = UNILATERAL_SITE_CODES.get(identity.siteCode + "\0" + lateralityCode) ??
     buildSnomedBodySiteLateralityPostcoordinationCode(identity.siteCode, lateralityCode);
   const coding = { system: SNOMED_SYSTEM, code };
@@ -417,6 +453,10 @@ export function bodySiteTextWithInheritedLaterality(
       codingSystemWithSnomedDefault(resolved.coding) !== SNOMED_SYSTEM ||
       !(resolved.coding.code === selectedIdentity.siteCode ||
         refinesBodySite(resolved.coding.code, selectedIdentity.siteCode)))) return text;
+  // A recognized whole label for an unrelated anatomy cannot inherit this
+  // side, even if the supplied generic Coding itself is compatible.
+  if (!selectedIdentity && resolved?.coding?.code && resolved.coding.code !== coding.code &&
+      !refinesBodySite(resolved.coding.code, coding.code) && !refinesBodySite(coding.code, resolved.coding.code)) return text;
   const codedText = !selectedIdentity && getBodySiteText(coding);
   if (codedText && splitBodySiteLaterality(codedText)) return text;
   const sourceBase = DEFAULT_BODY_SITE_SNOMED[inherited.baseText]?.coding;

@@ -968,7 +968,11 @@ function guardPredicateConstituent(
         return GUARD_NEGATED_PREDICATE.combine(context, negator, complement);
       }
     }
-    const guard = selectedGuard ?? medicationConditionAtomLexeme(text, context.lexicon);
+    let guard = selectedGuard ?? medicationConditionAtomLexeme(text, context.lexicon);
+    // Whole coordination cannot itself be one observation. Apply the
+    // existing observation rule to its bounded, unselected daughters.
+    if ((from !== start || to !== end) && !selected && !selectedGuard && !guard.licensesBareIf)
+      guard = measurementObservationDuration(context, members, from, to) ?? guard;
     // Intrinsic predicate wording belongs to the guard daughter in either scope.
     if (guard.expression?.kind === "predicate" &&
         (guard.expression.value.kind === "state" || guard.expression.value.kind === "text")) {

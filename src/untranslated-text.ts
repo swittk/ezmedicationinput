@@ -80,6 +80,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     definition = method ?? manner;
     complete = Boolean(method || manner && isStockAdditionalInstructionWording(text ?? coding?.display, manner));
   } else if (kind === "route") {
+    if (!text && missingCompanionWording(value._text, locale)) return true;
     const label = text ?? coding?.display?.trim();
     // An untranslated display companion may qualify even a known route.
     if (!label && missingCompanionWording(coding?._display, locale) &&
@@ -163,8 +164,9 @@ function untranslatedUnit(unit: string | undefined, locale: string,
 
 function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
   const text = (measure?.unit ?? measure?.code)?.trim();
-  if (!text || suppliedTranslation(locale,
-      (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit)) return false;
+  const companion = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
+  if (!text) return Boolean(missingCompanionWording(companion, locale));
+  if (suppliedTranslation(locale, companion)) return false;
   return untranslatedDurationEndpoint(measure, locale);
 }
 
@@ -342,7 +344,10 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
   const context = display && !instructionConceptDefinitionForWording(display, coding) &&
       !suppliedTranslation(locale, coding?._display, coding?.i18n)
     ? { ...boundary.contextCode, text: display } : boundary.contextCode;
-  if (untranslatedWording(context, locale, "concept", undefined, undefined, coding)) return true;
+  // An authored full Coding display can be registered without being an input alias.
+  const registered = context?.text && instructionConceptDefinitionForWording(context.text.trim(), coding);
+  if (!(registered && registeredTranslation(locale, registered.i18n)) &&
+      untranslatedWording(context, locale, "concept", undefined, undefined, coding)) return true;
   const reference = boundary.contextReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
   const contextSuppliesLabel = boundary.contextCode?.text?.trim() ||
     boundary.contextCode?.coding?.some(coding => coding.display?.trim() || coding.code?.trim());

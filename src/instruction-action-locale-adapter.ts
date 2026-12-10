@@ -2,10 +2,11 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA,
+  ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA,
   normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
+import { hasDayOfWeekMeaning } from "./lexer/meaning";
 import { pushTextToken } from "./lexer/lex";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
 import { listMedicationSurfaceSegmenters } from "./lexer/surface-segmenter";
@@ -563,10 +564,19 @@ export function instructionDirectivePrefixCoversSource(
   });
 }
 
-/** A complete distributive weekday qualifies an anchor without supplying an offset. */
+/** Accept only an entire distributive list of selected weekday atoms. */
 function suppliedWeekdayQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
-  return start + 2 === limit && EVERY_INTERVAL_TOKENS_DATA.has(lead) &&
-    WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[start + 1]));
+  if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) return false;
+  for (let cursor = start + 1; cursor < limit;) {
+    const day = tokens[cursor++];
+    if (!hasDayOfWeekMeaning(day) && !WEEKDAY_ARGUMENTS.has(normalizeTokenLower(day))) return false;
+    if (cursor === limit) return true;
+    const comma = tokens[cursor].original === ",";
+    if (comma) cursor++;
+    if (cursor < limit && ACTION_COORDINATION_CONNECTORS.has(normalizeTokenLower(tokens[cursor]))) cursor++;
+    else if (!comma) return false;
+  }
+  return false;
 }
 
 /** A registered event can retain its authored qualifiers. A point-time lead
@@ -1873,6 +1883,14 @@ export function applyBodySiteNominalModifiersThai(
 const TH_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "th",
   bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
+  bodySiteLaterality(text, laterality) {
+    // Apply the registered suffix only to a known Thai nominal. A supplied
+    // complete phrase remains authoritative even beside a broader Coding.
+    const nominal = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)];
+    if (!nominal?.coding || nominal.i18n?.th !== text) return text;
+    const suffix = BODY_SITE_LATERALITIES.find(side => side.textPrefix === laterality)?.localeSuffixes.th[0];
+    return suffix && !text.endsWith(suffix) ? text + suffix : text;
+  },
   composeAttributiveSite: (head, qualifiers) => `${head}ที่${qualifiers.join("และ")}`,
   bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation, symptomTranslation }) {
     const predicate = restriction.predicate;

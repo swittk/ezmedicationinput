@@ -798,7 +798,11 @@ describe("FULL622901 complete timing and successor owners", () => {
           expect(option).toContain(locale === "en" ? "breakfast" : "อาหารเช้า");
           expect(option).toContain(locale === "en" ? "dinner" : "อาหารเย็น");
         }
-        expect(alternatives[0]).toMatch(locale === "en" ? /\bwith\b/iu : /พร้อม|ระหว่าง/u);
+        expect(alternatives[0]).toMatch(locale === "en"
+          ? /\bwith\s+breakfast(?:\s+and\s+(?:with\s+)?|[.;]\s*Take\s+1\s+tablet\s+(?:orally\s+)?with\s+)dinner\b/iu
+          : /(?:พร้อม|ระหว่าง)(?:กับ)?อาหารเช้า\s*(?:และ|[;,])\s*(?:รับประทานครั้งละ\s*1\s*เม็ด\s*)?(?:(?:พร้อม|ระหว่าง)(?:กับ)?)?อาหารเย็น/u);
+        expect(alternatives[0]).not.toMatch(locale === "en"
+          ? /\b(?:not|no|omit|skip|except|without|avoid)\b|n['’]t\b/iu : /ไม่|งด|ห้าม|เว้น/u);
         expect(alternatives[0]).not.toMatch(locale === "en" ? /\b(?:before|after)\b/iu : /ก่อน|หลัง/u);
         const choicePrefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
         for (const option of alternatives) {
@@ -829,7 +833,16 @@ describe("FULL622901 complete timing and successor owners", () => {
         const alternatives = q622901Alternatives(formatSig(input, "long", { locale, realizationMode: "normalized" }), locale);
         expect(alternatives).toHaveLength(2);
         for (const option of alternatives) {
-          expect(option).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
+          expect(option).toMatch(locale === "en"
+            ? /\bInstill\s+1\s+drop\b[^.;\n]*\bleft eye\b/iu : /หยอดตาซ้าย\s*ครั้งละ\s*1\s*หยด/u);
+          expect(option).not.toMatch(locale === "en"
+            ? /\b(?:unless|if|except|omit|skip|withhold)\b[^.;\n]*\bleft eye\b/iu
+            : /(?:เว้นแต่|ถ้า|หาก|งด)[^.;\n]*ตาซ้าย/u);
+          expect(option.match(locale === "en" ? /\bunless\b/giu : /เว้นแต่/gu)).toHaveLength(1);
+          const left = option.match(locale === "en"
+            ? /left eye(?:(?!right eye|[.;\n]).)*/iu : /ตาซ้าย(?:(?!ตาขวา|[.;\n]).)*/u)?.[0];
+          expect(left).not.toMatch(locale === "en" ? /\b(?:unless|if|except|omit|skip|pain)\b/iu
+            : /เว้นแต่|ถ้า|หาก|งด|ปวดตา/u);
           expect(option).toMatch(locale === "en"
             ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu
             : /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา/u);

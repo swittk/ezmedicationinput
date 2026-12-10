@@ -16,6 +16,7 @@ import {
 } from '../lexer/meaning';
 import { LexKind, type LexToken } from '../lexer/token-types';
 import { EVENT_TIMING_TOKENS } from '../maps';
+import { uncodedLateralSiteHead } from '../body-site-target';
 import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, parseClockToken } from '../hpsg/rule-context';
 import { explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
 import { unownedDoseLexicalEnd, isPreparedMedicationUse } from '../hpsg/procedural-context';
@@ -429,6 +430,10 @@ function hasSiteCoordinationCue(
   ));
 }
 
+function inheritedSiteKey(site: CanonicalSiteExpr): string {
+  return site.coding?.code ? ":site:" + site.coding.code : ":site-text:" + site.text;
+}
+
 /** Per-input cache: no global results, no mutation of parser state, no cross-option reuse. */
 class EvidenceContext {
   private readonly cache = new Map<string, ProbeSummary>();
@@ -449,7 +454,7 @@ class EvidenceContext {
     while (end > start && /[\s,;]/u.test(this.input[end - 1])) end--;
     const sourceKey = `${start}:${end}`;
     const key = sourceKey + (inheritedAdministration ? ":administration" : "") +
-      (inheritedSite ? ":site:" + inheritedSite.coding?.code : "");
+      (inheritedSite ? inheritedSiteKey(inheritedSite) : "");
     const cached = this.cacheEnabled ? this.cache.get(key) : undefined;
     if (cached) { this.metrics.probeCacheHits++; return cached; }
     const probeSource = this.input.slice(start, end);
@@ -556,7 +561,7 @@ class EvidenceContext {
       }
     }
     const key = sourceKey + (inheritedAdministration ? ":administration" : "") +
-      (inheritedSite ? ":site:" + inheritedSite.coding?.code : "");
+      (inheritedSite ? inheritedSiteKey(inheritedSite) : "");
     const state = this.parsedStates.get(key);
     if (state && state.input === text) {
       this.parsedStates.delete(key);
@@ -1604,9 +1609,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             if (lateralTarget) {
               const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite));
               const anatomy = left.clause.site;
-              if (left.complete && left.hasDose && anatomy?.coding?.code) {
+              const uncodedHead = anatomy && !anatomy.coding
+                ? uncodedLateralSiteHead(anatomy, options?.siteCodeMap) : undefined;
+              if (left.complete && left.hasDose && anatomy && (anatomy.coding?.code || uncodedHead)) {
                 const contextual = evidence.probe(rightStart, end, undefined, anatomy);
-                if (contextual.complete && contextual.hasDose && contextual.clause.site?.coding?.code) {
+                const target = contextual.clause.site;
+                if (contextual.complete && contextual.hasDose && target && (uncodedHead
+                    ? uncodedLateralSiteHead(target, options?.siteCodeMap) === uncodedHead && target.text !== anatomy.text
+                    : target.coding?.code)) {
                   inheritedSiteProbe = { probe: contextual, site: anatomy };
                   return rightValue = contextual;
                 }

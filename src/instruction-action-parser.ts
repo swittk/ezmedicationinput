@@ -344,16 +344,18 @@ export function actionMatchAt(
     endExclusive - index);
   for (let length = maxSpan; length >= 1; length -= 1) {
     const candidates = actionPhraseCandidates(parts, index, length);
-    const selected = options?.instructionActionMap
-      ? resolveMedicationInstructionActionCandidates(candidates, options.instructionActionMap, afterSequence) : undefined;
-    if (selected) {
-      candidates[0] = selected.surface;
-      candidates.length = 1;
-    }
-    for (const candidate of candidates) {
-      const lexical = selected?.definition ?? (afterSequence && !options?.instructionActionMap
-        ? resolveMedicationInstructionSequenceAction(candidate) ?? resolveMedicationInstructionAction(candidate)
-        : resolveMedicationInstructionAction(candidate));
+    const map = options?.instructionActionMap;
+    let selected = map ? resolveMedicationInstructionActionCandidates(candidates, map, afterSequence) : undefined;
+    for (let i = 0; i < candidates.length; i++) {
+      // Try an earlier stock candidate before a later configured spelling.
+      // Only a rejected configured match needs the remaining alias lookup.
+      if (i && map && selected?.surface === candidates[i - 1])
+        selected = resolveMedicationInstructionActionCandidates(candidates.slice(i), map, afterSequence);
+      const candidate = candidates[i];
+      const lexical = selected?.surface === candidate ? selected.definition
+        : afterSequence && !map
+          ? resolveMedicationInstructionSequenceAction(candidate) ?? resolveMedicationInstructionAction(candidate)
+          : resolveMedicationInstructionAction(candidate);
       const joined = length === 1 && lexical?.supportVerb && current
         ? resolveCompoundMedicationMethod(current, next, options, productComplement) : undefined;
       const definition = joined ?? lexical;

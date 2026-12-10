@@ -284,7 +284,9 @@ describe("FULL623425 selected timing ownership", () => {
       } else {
         expect(th).toContain("If dizziness after breakfast"); expect(th.match(/breakfast/gu)).toHaveLength(1);
       }
-      expect(nextDueDoses(input, { ...query, limit: 2 })).toHaveLength(2);
+      expect(nextDueDoses(input, { ...query, limit: 2, eventClock: { CM: "08:00" },
+        frequencyDefaults: { byFrequency: { "freq:1/d": ["11:00"] } }
+      })).toStrictEqual(["2027-01-04T11:00:00+00:00", "2027-01-05T11:00:00+00:00"]);
       expect(input).toStrictEqual(before);
     }
     expect(row).toStrictEqual(saved);
@@ -311,7 +313,9 @@ describe("FULL623425 selected timing ownership", () => {
         const thCondition = th.match(/(?:ถ้า|หาก|เมื่อ)([^.!?;]*?)(?=(?:[,，]\s*)?(?:ให้)?(?:โทร|ติดต่อ)|[.!?;]|$)/u)?.[1];
         expect(thCondition).toContain("เวียนศีรษะ");
         expect(thCondition).toContain("30 นาทีหลัง" + thAnchor);
-        expect(nextDueDoses(input, { ...query, limit: 2 })).toHaveLength(2);
+        expect(nextDueDoses(input, { ...query, limit: 2, eventClock: { CM: "08:00" },
+          frequencyDefaults: { byFrequency: { "freq:1/d": ["11:00"] } }
+        })).toStrictEqual(["2027-01-04T11:00:00+00:00", "2027-01-05T11:00:00+00:00"]);
         expect(input).toStrictEqual(before);
       }
       expect(row).toStrictEqual(saved);

@@ -505,7 +505,7 @@ export function resolveMedicationInstructionActionCandidates(
         sequence = { index, configuredSurface, input };
       }
       if ((!ordinary || index < ordinary.index) && customDefinitionMatchesSurface(configuredSurface, input, target)) {
-        if (!includeSequence)
+        if (!includeSequence && index === 0)
           return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
         ordinary = { index, configuredSurface, input };
       }

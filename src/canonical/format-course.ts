@@ -388,19 +388,21 @@ function boundaryEventText(
   }
   // A translation of the whole boundary is independent of any live
   // displacement. Only an event label may fill the event argument.
-  const whole = boundary.anchor === "coded-event"
+  const whole = boundary.anchor === "coded-event" || boundary.anchor === "resource-reference"
     ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
     : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
     const code = coding.code?.trim();
     if (code) { context = code; break; }
   }
+  const referenceLabel = !context && boundary.contextReference
+    ? getPrimitiveTranslation((boundary.contextReference as { _display?: FhirR6PrimitiveElement })._display, locale)
+    : undefined;
   const event = boundary.anchor === "treatment-start" ? cycleStart ?? words.treatmentStart
     : boundary.anchor === "treatment-day-start" ? words.treatmentDayStart
     : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
     : boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase
-    : context ??
-    getPrimitiveTranslation((boundary.contextReference as { _display?: FhirR6PrimitiveElement } | undefined)?._display, locale) ??
+    : context ?? referenceLabel ??
     boundary.contextReference?.display ?? boundary.contextReference?.reference ??
     boundary.contextReference?.identifier?.value ?? boundary.contextDefinition ?? boundary.contextPath;
   const quantity = boundary.displacement;
@@ -420,6 +422,7 @@ function boundaryEventText(
     if (position) return whole + " (" + position + ")";
     // With no position to carry the event, retain a separately selected
     // translation of that event beside the whole boundary wording.
+    if (referenceLabel) return referenceLabel === whole ? whole : referenceLabel + " (" + whole + ")";
     const selected = localizedValue(boundary.contextCode?.i18n, locale) ??
       getPrimitiveTranslation(selectedCoding?._display, locale) ?? localizedValue(selectedCoding?.i18n, locale);
     return selected && context && context !== whole ? context + " (" + whole + ")" : whole;
@@ -629,8 +632,14 @@ export function formatCourseChoices<T>(
   }
   return joinMembers(hasSharedGroups ? groupMembers(output) : output.map(item => item.text));
 }
-type PreviewChoiceGroups = Map<string, { branches: Set<string>; stages: Set<number>;
-  sharedGroup?: string; mixedSharedGroups?: boolean }>;
+type PreviewChoiceDomain = {
+  branches: Set<string>;
+  nested?: Map<string, Map<string, PreviewChoiceDomain>>;
+};
+type PreviewChoiceGroups = Map<string, PreviewChoiceDomain & {
+  stages: Set<number>; sharedGroup?: string; mixedSharedGroups?: boolean;
+  parent?: string; mixedParents?: boolean;
+}>;
 /** Branch labels are stable across stage headings. The choice is made once
  * for the course, while each stage retains its own timing and dose wording. */
 type PreviewSharedGroup = {
@@ -678,14 +687,32 @@ function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewShar
           }
         }
       }
+      let parent: string | undefined, siblings: Map<string, PreviewChoiceDomain> | undefined;
       for (let selected = choice; selected; selected = selected.nested) {
         let group = groups.get(selected.groupId);
         if (!group) groups.set(selected.groupId, group = {
-          branches: new Set(), stages: new Set(), sharedGroup: shared?.groupId
+          branches: new Set(), stages: new Set(), sharedGroup: shared?.groupId, parent
         });
-        else if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
+        else {
+          if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
+          if (group.parent !== parent) group.mixedParents = true;
+        }
         group.branches.add(selected.branchId);
         group.stages.add(index);
+        // Keep global labels, but index eligible descendants by the actual
+        // parent path. Only nested choices need additional branch sets.
+        let domain: PreviewChoiceDomain = group;
+        if (siblings) {
+          domain = siblings.get(selected.groupId) ?? { branches: new Set<string>() };
+          siblings.set(selected.groupId, domain);
+          domain.branches.add(selected.branchId);
+        }
+        if (selected.nested) {
+          const nested: NonNullable<PreviewChoiceDomain["nested"]> = domain.nested ??= new Map();
+          siblings = nested.get(selected.branchId);
+          if (!siblings) nested.set(selected.branchId, siblings = new Map());
+          parent = selected.groupId;
+        }
       }
     }
   }
@@ -700,10 +727,9 @@ function previewStageCanDisappear(
   type Choice = CanonicalAdministration["choice"];
   // A branch covers a stage only if its nested choices also cover it.
   // Visit the authored choice tree; do not enumerate selection combinations.
-  const covers = (choices: readonly Choice[]): boolean => {
+  const covers = (choices: readonly Choice[], eligible?: Map<string, PreviewChoiceDomain>): boolean => {
     const present = new Map<string, Map<string, Choice[]>>();
-    for (let choice of choices) {
-      while (choice && choice.groupId === selectedGroup) choice = choice.nested;
+    for (const choice of choices) {
       if (!choice) return true;
       let branches = present.get(choice.groupId);
       if (!branches) present.set(choice.groupId, branches = new Map());
@@ -712,10 +738,16 @@ function previewStageCanDisappear(
       nested.push(choice.nested);
     }
     for (const [group, branches] of present) {
-      if (branches.size !== groups.get(group)!.branches.size) continue;
+      const all = groups.get(group)!;
+      // A group reachable under independent parents may gain branches
+      // outside this path. Fall back to its global union in that case.
+      const domain = all.mixedParents ? undefined : eligible ? eligible.get(group)
+        : all.parent === undefined ? all : undefined;
+      const required = group === selectedGroup ? 1 : (domain ?? all).branches.size;
+      if (branches.size !== required) continue;
       let complete = true;
-      for (const nested of branches.values()) {
-        if (!covers(nested)) { complete = false; break; }
+      for (const [branch, nested] of branches) {
+        if (!covers(nested, domain?.nested?.get(branch))) { complete = false; break; }
       }
       if (complete) return true;
     }
@@ -1150,7 +1182,7 @@ function formatCanonicalBaseNative(
     words = env.words;
   const selectedText = getPrimitiveTranslation(
     a.provenance?.data._text as FhirR6PrimitiveElement | undefined, env.locale) ?? a.text;
-  const headerOwnsDirections = authored?.headerRendered && authored.text === a.text;
+  const headerOwnsDirections = authored?.headerRendered && (authored.displayText ?? authored.text) === selectedText;
   const authoredDirectionsOnly = !headerOwnsDirections && sourceOnlyAdministrationText(source, selectedText);
   if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
   const authoredText = authoredDirectionsOnly ? selectedText : undefined;

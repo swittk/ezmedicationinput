@@ -12087,6 +12087,12 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
           const due = ["01", "02", "03", "04", "05", "06"].map(day => "2027-01-" + day + "T" + time + "+00:00");
           expect(release626347.nextDueDoses(input, structuredClone(query))).toStrictEqual(due);
           if (expected.position === "HS") {
+            const earlier = { ...structuredClone(query), eventClock: { ...query.eventClock, HS: "21:00" } };
+            const explicit = fixture.id === "O02-bedtime-clock";
+            const expectedTimes = explicit ? due : due.map(value => value.replace("T22:", "T21:"));
+            expect(release626347.nextDueDoses(input, earlier)).toStrictEqual(expectedTimes);
+            expect(release626347.calculateTotalUnits({ ...earlier, dosage: input, durationValue: 4, durationUnit: "d" }))
+              .toMatchObject({ totalUnits: 4, unit: expected.dose.unit, quantityKind: "scheduled" });
             const detailed = release626347.nextDueDosesDetailed(input, structuredClone(query));
             expect(detailed.map(dose => dose.time)).toStrictEqual(due);
             const origins = fixture.id === "O02-bedtime-clock"

@@ -965,6 +965,10 @@ describe("authored headers and safety wording coverage", () => {
         expect(th).toContain("ในขั้นตอนนี้: หากเกินขีดจำกัด: " + (translated ? "ติดต่อคลินิก" : "Contact the clinic"));
         expect(en.split("Contact the clinic")).toHaveLength(2);
         expect(th.split(translated ? "ติดต่อคลินิก" : "Contact the clinic")).toHaveLength(2);
+      } else {
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).not.toMatch(/Across this course:|Within this stage:/u);
+        expect(th).not.toMatch(/ตลอดแผนการใช้ยานี้:|ในขั้นตอนนี้:/u);
       }
       expect(JSON.stringify(input)).toBe(before);
     }

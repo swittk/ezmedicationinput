@@ -13,7 +13,8 @@ import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructi
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept, instructionConceptDefinitionForWording, normalizeConceptSurface, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
-import { medicationConditionLexicalFeatures } from "./medication-condition";
+import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "./medication-condition";
+import { hasStockNamedCycleFrames } from "./advice-locale-adapter";
 import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-graph-ownership";
 
@@ -784,6 +785,55 @@ export function selectedCycleDayOneWording(
     retainedText: definitionText ? translated === undefined ? label : undefined : sourceText };
 }
 
+/** A cycle source can combine an ordinal, a cap and the separately rendered
+ * day-one definition. Require complete coverage by the same typed facts.
+ * In particular, a matched prefix cannot license dropping a trailing condition. */
+function coveredNamedCycleSource(
+  cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>,
+  locale: string, named: NonNullable<ReturnType<typeof getMedicationInstructionConcept>>,
+  source: string, rendered: string
+): boolean {
+  let rest = source.replace(/[.。]$/u, "").trim();
+  if (rest === rendered.replace(/[.。]$/u, "").trim()) return true;
+  const lexicon = medicationConditionLexicalFeatures(locale).calendar.cycle;
+  if (!hasStockNamedCycleFrames(lexicon)) return false;
+  const definition = cycle.dayOneSourceText?.trim();
+  let ordinal = false, cap = false, dayOne = false;
+  while (rest) {
+    let consumed = 0;
+    if (!dayOne && definition && rest.startsWith(definition)) {
+      consumed = definition.length;
+      dayOne = true;
+    }
+    if (!consumed && !cap && cycle.maxTreatmentDays !== undefined) {
+      for (const maximum of namedCycleTreatmentMaxima(rest, lexicon)) {
+        if (maximum.start === 0 && maximum.days === cycle.maxTreatmentDays &&
+            resolveMedicationInstructionConcept(maximum.conceptId) === named) {
+          consumed = maximum.end;
+          cap = true;
+        }
+        break;
+      }
+    }
+    if (!consumed && !ordinal && (cycle.days.length || cycle.startDay !== undefined)) {
+      const match = new RegExp("^(?:" + lexicon.frame + ")", "iu").exec(rest);
+      const selected = match && lexicon.identifyNamedCycle?.(match[0]);
+      if (!match || !selected || resolveMedicationInstructionConcept(selected.conceptId) !== named ||
+          match[3] !== undefined && Number(match[3]) !== cycle.periodDays) return false;
+      const days: number[] = [];
+      if (appendCycleDays(days, match[2], lexicon.dayPart && new RegExp(lexicon.dayPart, "giu")) ||
+          !days.length) return false;
+      if (selected.startsOnDay && days.length === 1 ? days[0] !== cycle.startDay :
+          days.length !== cycle.days.length || days.some((day, i) => day !== cycle.days[i])) return false;
+      consumed = match[0].length;
+      ordinal = true;
+    }
+    if (!consumed || consumed < rest.length && !/\s/u.test(rest[consumed])) return false;
+    rest = rest.slice(consumed).trim();
+  }
+  return true;
+}
+
 /** Keep the complete source qualifier separate from the translated day-one
  * definition; the audit uses precisely the qualifier selected for rendering. */
 export function selectedCycleQualifierWording(
@@ -808,6 +858,11 @@ export function selectedCycleQualifierWording(
       qualifier = namedTiming(label, days, cycle.startDay, cycle.maxTreatmentDays);
       if (qualifier && (cycle.periodDays !== undefined || cycle.cycles !== undefined || cycle.anchor))
         qualifier += "; " + words.unresolvedCycleTiming("", cycle.periodDays, cycle.cycles, cycle.anchor);
+      // This source is a field on the live cycle modifier, independent of
+      // whether a retained instruction header is eligible for replay.
+      const source = cycle.sourceText.trim();
+      if (qualifier && source && !coveredNamedCycleSource(cycle, locale, named, source, qualifier))
+        return { text: qualifier + "; " + source, retainedText: source };
     }
     if (!qualifier && !sourceQualifier)
       qualifier = words.unresolvedCycleTiming(days, cycle.periodDays, cycle.cycles, cycle.anchor);

@@ -357,7 +357,8 @@ function sameSelectedStateWording(
 ): boolean {
   // A modeled condition may store the same finding separately or in the
   // selected wording. Compare that wording itself, not duplicate storage.
-  if (state?.policy.unknownContent === "exact") return equalStructuredValues(a.wording, b.wording);
+  if (state?.policy.unknownContent === "exact")
+    return a.text === b.text && equalStructuredValues(a.wording, b.wording);
   if (state?.policy.unknownContent !== "indeterminate") return true;
   const left = a.wording?.text ?? a.name, right = b.wording?.text ?? b.name;
   if (left === right || left === a.name && right === b.name) return true;
@@ -385,13 +386,15 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
   state?: ComparisonState, path = "condition"): boolean {
   return equivalent(left, right, (a, b) => {
     switch (a.kind) {
-      case "measurement": return b.kind === a.kind && a.name === b.name && a.operation === b.operation &&
-        // Only the selected text can retain a qualifier such as posture.
-        (state?.policy.unknownContent !== "exact" || a.text === b.text) &&
-        // The named predicate owns its scale when both use the same authored unit
-        // (including an omitted unit). No dose-unit or strength inference is needed.
-        (a.unit === b.unit ? a.value === b.value :
-          sameMeasure({ value: a.value, unit: a.unit }, { value: b.value, unit: b.unit }, state, path));
+      case "measurement": {
+        if (b.kind !== a.kind || a.name !== b.name || a.operation !== b.operation) return false;
+        // Compare known facts first. Uncertain wording cannot hide a different cutoff.
+        if (a.unit === b.unit ? a.value !== b.value :
+            !sameMeasure({ value: a.value, unit: a.unit }, { value: b.value, unit: b.unit }, state, path)) return false;
+        if (a.text === b.text || !state || state.policy.unknownContent === "ignore") return true;
+        // The selected text may be the only record of posture or other context.
+        return state.policy.unknownContent !== "exact" && uncertain(state, path, a, b, "uncompared-modifier");
+      }
       case "state": {
         if (b.kind !== a.kind || b.expected !== a.expected || a.wording?.aspect !== b.wording?.aspect) return false;
         // A wording code does not replace the observation key of a state predicate.

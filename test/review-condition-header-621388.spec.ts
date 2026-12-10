@@ -222,7 +222,9 @@ describe("FULL621621 counted events and complete temporal ownership", () => {
       expect(course.stages[0].start).toMatchObject({
         anchor: "treatment-day-start", displacement: { value: 1, unit: "d" }
       });
-      expect(preview(input, "en")).not.toContain("for 1 day");
+      const english = preview(input, "en");
+      expect(english).not.toContain("for 1 day");
+      expect(english).toContain("until " + end);
       expect(() => nextDueDoses(input, eventQuery)).toThrow(/requires a treatment-start offset/);
       expect(() => calculateTotalUnits({ dosage: input, ...eventQuery,
         durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toThrow(/requires a treatment-start offset/);

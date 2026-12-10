@@ -377,7 +377,10 @@ describe("independent supplied wording and primitive annotations", () => {
     }] }] };
     for (const input of wireViews(source)) {
       const before = JSON.stringify(input);
-      for (const text of previews(input, "en")) expect(text).toContain("Clinic pain wording");
+      for (const text of previews(input, "en")) {
+        expect(text).toContain("Clinic pain wording");
+        expect(text).not.toContain("Pain (finding)");
+      }
       expect(JSON.stringify(input)).toBe(before);
     }
   });

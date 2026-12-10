@@ -152,6 +152,19 @@ export function medicationGuardLeadLexeme(source: string, licensedConsequent = f
 
 }
 
+/** One ordinal expansion for the schedule recognizer and complete display coverage. */
+export function appendCycleDays(
+  days: number[], list: string, dayParts: RegExp | "" | undefined
+): string | undefined {
+  const seen = new Set<number>();
+  for (const part of list.match(dayParts || /\d{1,3}(?:\s*[-–]\s*\d{1,3})?/gu) ?? []) {
+    const [first, last = first] = (part.match(/\d{1,3}/gu) ?? []).map(Number);
+    if (first < 1 || last < first || last > 366) { return 'invalid-cycle-day-range'; }
+    for (let d = first; d <= last; d++) if (!seen.has(d)) { seen.add(d); days.push(d); }
+  }
+  return undefined;
+}
+
 /** The cycle schedule and adjacent guards use the same provider-owned cap span. */
 export function* namedCycleTreatmentMaxima(
   source: string, cycle: MedicationConditionLexicalFeatures["calendar"]["cycle"], start = 0, end = source.length

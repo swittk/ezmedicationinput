@@ -1033,10 +1033,18 @@ function tryNumericSlashToken(
         // The previous operand can already have proved a registered suffix
         // ending at this divider. Keep the source spelling for the full pass.
         const suffix = precedingSuffix?.tokens[precedingSuffix.tokens.length - 1];
-        const precedingClock = operand === 0
+        const prior = preceding[preceding.length - 1];
+        let precedingClock = operand === 0
           ? suffix && suffix.sourceStart === token.sourceStart && suffix.sourceEnd === token.sourceEnd
-            ? precedingSuffix : parseClockToken(preceding[preceding.length - 1], clockToken)
+            ? precedingSuffix : parseClockToken(prior, clockToken)
           : undefined;
+        if (!precedingClock && operand === 0 && prior?.kind === LexKind.Number) {
+          // The preceding head already has absolute coordinates. Limit the
+          // provider to its registered suffix ending exactly at this slash.
+          const joined = clockWithFollowingSuffix(prior, 0, surfaces, index, input, locale);
+          if (joined && joined.tokens[joined.tokens.length - 1].sourceEnd === token.sourceEnd)
+            precedingClock = joined;
+        }
         if (precedingClock && precedingClock.tokens.length > 1) {
           clock = precedingClock;
           adjacentMeridiem = leadingMeridiem = true;

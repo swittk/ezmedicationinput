@@ -830,8 +830,20 @@ export function scopeSequentialPhaseSemantics(
       timingCode: shared?.timingCode, dayOfWeek: shared?.dayOfWeek,
       dayOfMonth: shared?.dayOfMonth, weekdayOrdinal: shared?.weekdayOrdinal
     };
+    // A selective hold can split only one alternative. Each resulting
+    // frequency is its local daily share. Count one complete alternative
+    // plus the independent positions, never both sides of the choice.
+    const projectedDaily = completeProjectedChoice && sameAlternativeAnchorCount && alternativeAnchorCount > 0 &&
+      schedules.every(schedule => schedule?.period === 1 && schedule.periodUnit === "d" &&
+        schedule.periodMax === undefined && schedule.frequencyMax === undefined &&
+        schedule.frequencyWithinDay === undefined && schedule.timingCode === undefined &&
+        schedule.frequency === (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) &&
+        schedule.frequency > 0);
+    if (projectedDaily)
+      cadence.frequency = alternativeAnchorCount + (recurringAnchors?.length ?? 0) + (donorTimes?.length ?? 0);
     const cadenceKeys = Object.keys(cadence) as (keyof typeof cadence)[];
     const sharedCadence = schedules.every(schedule => cadenceKeys.every(key =>
+      key === "frequency" && projectedDaily ? true :
       key === "dayOfWeek" && schedule?.dayOfWeek !== undefined && cadence.dayOfWeek !== undefined
         ? sameSet(schedule.dayOfWeek, cadence.dayOfWeek)
         : equalStructuredValues(schedule?.[key], cadence[key])));

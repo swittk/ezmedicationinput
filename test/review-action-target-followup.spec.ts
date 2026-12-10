@@ -1213,7 +1213,9 @@ describe("FULL625273 measured reference cadence punctuation", () => {
         .toMatchObject({ totalUnits: 10, unit: "mL" });
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toMatch(locale === "en" ? /30\s+seconds/iu : /30\s*วินาที/u);
+        expect(text).toMatch(locale === "en"
+          ? /\bswish\b(?:(?![.;]|\btak(?:e|ing)\b|\bspit\b).)*?\bfor\s+(?<![\d.])30\s+seconds\b/iu
+          : /กลั้วปาก(?:(?![.;]|รับประทาน|บ้วนทิ้ง).)*?นาน\s*(?<![\d.])30\s*วินาที/u);
         expect(text).toMatch(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
         if (locale === "en") {
           expect(text).not.toMatch(/\bbefore\b/iu);

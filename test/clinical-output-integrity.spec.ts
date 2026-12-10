@@ -168,8 +168,8 @@ describe("clinical output meaning and wording", () => {
             expect.soft(formatSig(input, "long", { locale, realizationMode: "normalized" }))
               .toMatch(new RegExp("(?<![\\d.])100\\s+" + unit + "\\s*/\\s*1\\s*(?:h(?:ours?)?|ชั่วโมง)(?![A-Za-z])", "u"));
           if (kind === "rateRange")
-            expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
-              .toContain("100–150 " + unit);
+            expect(ratePreview).toMatch(unit === "mL"
+              ? /(?<![\d.,])100–150 mL\b/u : /(?<![\d.,])100–150 milliliters\b/u);
           expect(hasUntranslatedText(input, locale)).toBe(locale === "th" && unit === "milliliters");
         }
         expect(JSON.stringify(input)).toBe(saved);
