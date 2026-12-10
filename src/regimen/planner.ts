@@ -1743,8 +1743,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 if (administration.complete && administration.hasDose) full = administration;
               }
             }
+            // An isolated registered phrase can be advice-only. Its complete
+            // administration must own the same prefix as a schedule choice.
+            const schedule = full.clause.schedule;
+            const frontedChoice = full.method && full.hasDose && (schedule?.eventAlternatives?.length ?? 0) > 1 &&
+              prefix.complete && !prefix.method && !prefix.hasDose &&
+              prefix.clause.additionalInstructions?.length === 1 &&
+              prefix.clause.additionalInstructions[0].frames?.length === 0 &&
+              schedule?.evidence?.some(item => item.scheduleFields && item.scheduleFields.indexOf('eventAlternatives') >= 0 &&
+                item.spans.some(span => full.start + span.start === prefix.start && full.start + span.end === prefix.end));
             if (full.complete && full.hasHead &&
-                (fronted || full.conditionStarts.some(offset => offset < site.start))) {
+                (fronted || frontedChoice || full.conditionStarts.some(offset => offset < site.start))) {
               proposals.push(keep('regimen.fronted-adjunct', 850, 'whole.completeWithFrontedAdjunct', true));
             } else proposals.push({ action: 'split', rule: 'regimen.comma-administration-head', priority: 250, relation: 'independent',
               evidence: [{ feature: 'right.headLexeme', value: lexeme(right) }] });

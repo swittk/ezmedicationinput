@@ -14883,6 +14883,8 @@ function n6ReviewInputs(fixture: N6ReviewFixture) {
   if (fixture.r6) {
     const wire = n6ReviewFresh(fixture.r6), before = structuredClone(wire);
     const native = n6ReviewImportCourse(wire), r5 = n6ReviewToR5(wire);
+    if (fixture.scenario === "coding-display-translation")
+      expect(r5[0].additionalInstruction).toStrictEqual([fixture.expected.wholeInstruction]);
     expect(wire).toStrictEqual(before);
     return [native, n6ReviewFresh(r5), n6ReviewFresh(wire)];
   }
@@ -14961,7 +14963,7 @@ describe("FULL626347 Review selected Time and condition wording", () => {
         expect(en.match(/\bbreakfast\b/giu)).toHaveLength(1);
       } else if (fixture.scenario === "coding-display-translation") {
         expect(member.additionalInstructions).toStrictEqual([fixture.expected.wholeInstruction]);
-        expect(n6ReviewToR5(input)[0].additionalInstruction).toStrictEqual([fixture.expected.wholeInstruction]);
+        expect(n6ReviewProjectCourse(course).fhir[0].additionalInstruction).toStrictEqual([fixture.expected.wholeInstruction]);
         expect(th).toContain(fixture.expected.thaiContains!);
         expect(n6ReviewUntranslated(input, "th")).toBe(fixture.expected.thaiAudit);
         if (fixture.id === "B20-display-translation") expect(th).not.toContain("30 minutes before bedtime");

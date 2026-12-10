@@ -1322,7 +1322,8 @@ export function expandRegimenAdjustmentPhases(
                 ...option, count: undefined,
                 when: option.when!.filter(event => event !== replacedAlternativeEvents![index])
               }))
-            }, `event-count:${donorIndex + 1}`, selectedAdministrationTargetIndex(donor.primaryClause))
+            }, `event-count:${donorIndex + 1}`, selectedAdministrationTargetIndex(donor.primaryClause),
+              projectedReplacements)
             : undefined;
           for (const projection of continuedOptions ?? [undefined]) {
             // Empty options contribute no unaffected administration; surviving

@@ -1097,7 +1097,8 @@ function formatCanonicalBaseNative(
   authored?: AuthoredDirectionsState,
   deferredDirections?: { text?: string; current?: string },
   sharedCountAlreadyDisplayed = false,
-  sharedInstructions?: { alreadyRendered: boolean; rendered: boolean }
+  sharedInstructions?: { alreadyRendered: boolean; rendered: boolean },
+  primaryRateLabelled = false
 ): string {
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
@@ -1169,7 +1170,10 @@ function formatCanonicalBaseNative(
   // role wording still qualifies that same administration.
   const primaryRole = primaryAmount?.role;
   const orderedRole = primaryRole?.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
-  const selectedRoleText = suppliedAmountRoleWording(primaryRole, env.locale);
+  // A rendered rate already carries a companion-only qualifier in its label.
+  // Ordered Codings still need the independent wording in primary directions.
+  const selectedRoleText = primaryRateLabelled && !orderedRole
+    ? undefined : suppliedAmountRoleWording(primaryRole, env.locale);
   const primaryRoleText = orderedRole
     ? independentAmountRoleText(primaryRole, orderedRole, selectedRoleText) : selectedRoleText;
   if (primaryRoleText) ranges.push(primaryRoleText);
@@ -1486,6 +1490,8 @@ export function formatCanonicalCourse(
   }
   if (
     sourceReplayAllowed && oneOrCourse.instruction &&
+    // An R5 carrier can retain a header and a separate course safety action.
+    (oneOrCourse.stages.length !== 0 || !courseAction) &&
     (options === undefined ||
       options.realizationMode === "roundtrip" ||
       (oneOrCourse.stages.length === 0 && !courseHasClinicalFacts(oneOrCourse) && !courseAction) ||
@@ -1811,9 +1817,11 @@ export function formatCanonicalCourse(
               expressions.push(words.endsWithinPeriod(offset, periodContext));
             }
           }
+          let primaryRateLabelled = false;
           for (let amountIndex = 0; amountIndex < (component.amounts?.length ?? 0); amountIndex++) {
             const amount = component.amounts![amountIndex];
-            // A selected primary amount's role is already in its primary directions.
+            const beforeRate = expressions.length;
+            // A selected ordered amount's independent wording belongs in primary directions.
             const roleAlreadyCovered = amountIndex === 0 && primaryAdministrationAmount(component) === amount;
             // Native R6 Quantity comparators are absent from R5 SimpleQuantity.
             // Keep their actual amount visible in source-less R6 suggestions,
@@ -1860,6 +1868,7 @@ export function formatCanonicalCourse(
             }
             const rateRange = amount.rateRange && rateRangePreview(amount.rateRange, environment.locale);
             if (rateRange) expressions.push(amountLabel(amount, "rateRange", words, environment.locale, roleAlreadyCovered) + rateRange);
+            if (roleAlreadyCovered && expressions.length > beforeRate) primaryRateLabelled = true;
             if (amount.expression)
               expressions.push((hasAmountRole(amount.role) ? amountLabel(amount, "dose", words, environment.locale, roleAlreadyCovered) : "") +
                 unevaluatedExpressionText(amount.expression, "dose", words, environment.locale));
@@ -1899,7 +1908,8 @@ export function formatCanonicalCourse(
             authored,
             deferredDirections,
             (sharedLabel !== undefined || sharedCountAlreadyDisplayed) && !customFormatter,
-            instructionDisplay
+            instructionDisplay,
+            primaryRateLabelled
           );
           if (instructionView && instructionDisplay?.rendered) sharedInstructions!.push(instructionView);
           let body = joinGeneratedClauses([recognized, ...expressions].filter(Boolean));

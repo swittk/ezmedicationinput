@@ -38,6 +38,7 @@ import {
   hasRelativeActivityRealization,
   realizeTimeArgument,
   conditionWordingCoversTime,
+  selectedConditionTimeWording,
   realizeDurationArgument,
   realizeMedicationMeasurement,
   localizedWeekdayArgument,
@@ -3657,9 +3658,11 @@ function instructionGraphCondition(
           if (!completeAspect) selectedInlineBody = realizeCodedCondition({ ...condition,
             i18n: { ...condition.i18n, [targetLocale]: selected } }, targetLocale);
         }
-        if (selectedInlineBody !== undefined && relation.conditionTiming)
-          selectedInlineBodyCoversTiming = conditionWordingCoversTime(
-            selectedInlineBody, relation.conditionTiming, targetLocale);
+        if (selectedInlineBody !== undefined && relation.conditionTiming) {
+          const covered = selectedConditionTimeWording(selectedInlineBody, relation.conditionTiming, targetLocale, true);
+          selectedInlineBodyCoversTiming = covered !== undefined;
+          if (covered !== undefined) selectedInlineBody = covered;
+        }
         break;
       }
     }

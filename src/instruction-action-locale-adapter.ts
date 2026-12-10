@@ -765,6 +765,13 @@ function selectedTimeAnchorEnd(
 export function conditionWordingCoversTime(
   wording: string, selected: AdviceArgument, locale: string
 ): boolean {
+  return selectedConditionTimeWording(wording, selected, locale, false) !== undefined;
+}
+
+/** Return covered wording, optionally completing a selected inline label's final measured anchor. */
+export function selectedConditionTimeWording(
+  wording: string, selected: AdviceArgument, locale: string, completeInline: boolean
+): string | undefined {
   const context = suppliedTimeContext(wording, locale);
   const { tokens, limit } = context;
   const supplied = localizedValue(selected.i18n, locale);
@@ -777,6 +784,7 @@ export function conditionWordingCoversTime(
   let completeTypedSource = selectedTimeAnchorEnd(
     ownContext, ownedWording, ownStart, selected, ownLocale, false) === ownContext.limit;
   let measuredSourceCoversTime = false;
+  let measuredPrefixEnd: number | undefined;
   if (selected.quantity) {
     const duration = clinicalDurationAt(ownContext, 0, true);
     if (duration && suppliedTimeDurationMatches(duration, selected.quantity)) {
@@ -785,6 +793,8 @@ export function conditionWordingCoversTime(
         ? selectedTimeAnchorEnd(ownContext, ownedWording, duration.end + 1, selected, ownLocale, false)
         : undefined;
       measuredSourceCoversTime = anchorEnd !== undefined;
+      if (completeInline && supplied !== undefined && anchorEnd !== undefined && anchorEnd < ownContext.limit)
+        measuredPrefixEnd = ownContext.tokens[anchorEnd - 1].sourceEnd;
       completeTypedSource ||= duration.end === ownContext.limit || anchorEnd === ownContext.limit;
     }
     const relative = eventRelativeTimeAt(ownContext, 0);
@@ -797,6 +807,12 @@ export function conditionWordingCoversTime(
   if (!completeTypedSource) {
     // A normalized anchor cannot erase its independently retained qualifier.
     // An authoritative selected phrase can still own that whole wording.
+    // A selected label may already end in the exact duration, relation and
+    // anchor of its qualified translation. Only that proved suffix can be
+    // completed; an independent audit must still reject the partial label.
+    const partialStart = measuredPrefixEnd && tokens[limit - 1]?.sourceEnd === wording.length &&
+        wording.endsWith(ownedWording.slice(0, measuredPrefixEnd))
+      ? wording.length - measuredPrefixEnd : undefined;
     let retained = false;
     for (let index = 0; index < limit && !retained; index++) {
       const token = tokens[index], leadingNumber = ownContext.tokens[0];
@@ -807,7 +823,8 @@ export function conditionWordingCoversTime(
           leadingNumber?.kind === LexKind.Number && leadingNumber.sourceStart === 0) {
         const numericStart = token.sourceEnd! - leadingNumber.sourceEnd!;
         if (numericStart > start &&
-            wording.slice(numericStart, numericStart + ownedWording.length) === ownedWording) {
+            (numericStart === partialStart ||
+             wording.slice(numericStart, numericStart + ownedWording.length) === ownedWording)) {
           const prefix = wording.slice(start, numericStart);
           // A preceding numeral, decimal, comparator or non-provider identifier
           // belongs to a larger expression; it cannot donate this Time boundary.
@@ -824,6 +841,9 @@ export function conditionWordingCoversTime(
           }
         }
       }
+      if (start === partialStart && (start > token.sourceStart! || !index ||
+          tokens[index - 1].sourceEnd! < start || tokens[index - 1].kind === LexKind.Word))
+        return wording.slice(0, start) + ownedWording;
       const end = start + ownedWording.length;
       if (!ownedWording || wording.slice(start, end) !== ownedWording) continue;
       for (let last = index; last < limit; last++) {
@@ -831,28 +851,28 @@ export function conditionWordingCoversTime(
         if (tokens[last].sourceEnd! > end) break;
       }
     }
-    if (!retained) return false;
+    if (!retained) return undefined;
     // The whole qualified phrase is already present. Its own typed measure,
     // relation and anchor do not depend on the adjoining condition's tokens.
-    if (measuredSourceCoversTime) return true;
+    if (measuredSourceCoversTime) return wording;
   }
   for (let index = 0; index < limit; index++) {
     if (selected.quantity) {
       const duration = clinicalDurationAt(context, index, true);
       if (duration && duration.end < limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
           resolveActionRelationSurface(normalizeTokenLower(tokens[duration.end])) === selected.relation &&
-          selectedTimeAnchorEnd(context, wording, duration.end + 1, selected, locale, true) !== undefined) return true;
+          selectedTimeAnchorEnd(context, wording, duration.end + 1, selected, locale, true) !== undefined) return wording;
       const relative = eventRelativeTimeAt(context, index);
       if (relative && relative.timing === selected.normalized && relative.relation === selected.relation &&
-          suppliedTimeDurationMatches(relative.duration, selected.quantity)) return true;
+          suppliedTimeDurationMatches(relative.duration, selected.quantity)) return wording;
       continue;
     }
     const start = selected.relation
       ? resolveActionRelationSurface(normalizeTokenLower(tokens[index])) === selected.relation ? index + 1 : undefined
       : index;
-    if (start !== undefined && selectedTimeAnchorEnd(context, wording, start, selected, locale, true) !== undefined) return true;
+    if (start !== undefined && selectedTimeAnchorEnd(context, wording, start, selected, locale, true) !== undefined) return wording;
   }
-  return false;
+  return undefined;
 }
 
 /** The stock direct-Time renderers cover complete anchors, not qualified source labels. */

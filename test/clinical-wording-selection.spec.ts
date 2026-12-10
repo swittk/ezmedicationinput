@@ -737,14 +737,15 @@ describe("FULL626717 selected primitive wording and boundary labels", () => {
         expect(Object.prototype.hasOwnProperty.call(projected.step![0].component![0], "text"))
           .toBe(Object.prototype.hasOwnProperty.call(original, "text"));
       } else {
-        const expectedLabel = fixture.id === "B11-first-scalar-display-control" ? "Catheter removal"
-          : fixture.id === "B11-whole-context-translation-control" ? "การถอดสายสวนปัสสาวะ" : "การถอดสายสวน";
+        // A plain display on the first Coding cannot mask the supplied Thai
+        // event label. A whole concept translation still takes precedence.
+        const expectedLabel = fixture.id === "B11-whole-context-translation-control"
+          ? "การถอดสายสวนปัสสาวะ" : "การถอดสายสวน";
         expect(actual.short).toBe("ต้องตรวจสอบช่วงเวลา: ตั้งแต่" + expectedLabel +
           "เป็นต้นไป: 1 เม็ด วันละครั้ง 08:00");
         expect(actual.long).toBe("ต้องตรวจสอบช่วงเวลา: ตั้งแต่" + expectedLabel +
           "เป็นต้นไป: รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00.");
-        expect(Release626717.hasUntranslatedText(input, "th"))
-          .toBe(fixture.id === "B11-first-scalar-display-control");
+        expect(Release626717.hasUntranslatedText(input, "th")).toBe(false);
         expect(Release626717.projectCanonicalCourse(course).fhirNext.step![0].start)
           .toStrictEqual(fixture.r6!.step![0].start);
         expect(() => Release626717.nextDueDoses(input, release626717Query))

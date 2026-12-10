@@ -1366,7 +1366,8 @@ describe("FULL626347 elapsed procedure clock ownership", () => {
             "2027-01-02T07:00:00+00:00", "2027-01-02T19:00:00+00:00"]]
         ]) {
           const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
-            timeZone: "UTC", limit: 4, frequencyDefaults: { byFrequency: { "freq:2/d": clocks } } };
+            timeZone: "UTC", limit: 4,
+            frequencyDefaults: { byCode: { BID: clocks }, byFrequency: { "freq:2/d": clocks } } };
           expect(nextDueDoses(input, options)).toStrictEqual(expected);
           const detailed = nextDueDosesDetailed(input, options);
           expect(detailed.map(dose => dose.time)).toStrictEqual(expected);
