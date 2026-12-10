@@ -6914,7 +6914,10 @@ function frontedCivilPhaseInterval(
       connective.sourceRange.end > next.sourceRange.start) return undefined;
   const selected = selectedRelativePhaseInterval(next.synsem);
   if (selected) {
-    if (selected.daughter.relation !== AdviceRelation.After ||
+    // An explicit sequence can supply the treatment origin of a fronted
+    // IN interval. Its placement alone cannot turn coordination into a phase.
+    if (selected.daughter.relation !== AdviceRelation.After &&
+          !(selected.daughter.relation === AdviceRelation.In && connective.kind === "sequence") ||
         selected.daughter.sourceRange.start !== next.sourceRange.start ||
         selected.daughter.sourceRange.end > amount.start) return undefined;
     return bindCivilPhaseInterval(next, selected, "treatment-start");
