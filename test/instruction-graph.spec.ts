@@ -13191,9 +13191,10 @@ describe("complete coordinated directive temporal and modal scope", () => {
       expect.soft(en.match(/for 30 minutes/gu)).toHaveLength(fixture.count);
       expect.soft(th.match(/เป็นเวลา\s*30 นาที/gu)).toHaveLength(fixture.count);
       expect.soft(th).not.toContain("for 30 minutes");
-      const enPrefix = fixture.modality === AdviceModality.Should ? /Should not/gu
-        : fixture.modality === AdviceModality.Must ? /Must not/gu
-          : fixture.modality === AdviceModality.Can ? /Cannot/gu : /Do not/gu;
+      // A second complete prohibition after a semicolon uses English continuation case.
+      const enPrefix = fixture.modality === AdviceModality.Should ? /(?:Should not|; should not)/gu
+        : fixture.modality === AdviceModality.Must ? /(?:Must not|; must not)/gu
+          : fixture.modality === AdviceModality.Can ? /Cannot/gu : /(?:Do not|; do not)/gu;
       const thPrefix = fixture.modality === AdviceModality.Should ? /ไม่ควร/gu
         : fixture.modality === AdviceModality.Must ? /ห้าม/gu
           : fixture.modality === AdviceModality.Can ? /ไม่สามารถ/gu : /ห้าม/gu;
