@@ -2382,8 +2382,12 @@ function formatLongThai(
         (temporalQualifiers ??= new Map()).set(instruction, covered ? "" : temporal.text);
         continue;
       }
-      const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
-      if (qualifier) integratedQualifiers.set(instruction, qualifier);
+      // An instruction-only clause has no administration verb on which to
+      // realize the qualifier. Its selected Action owns the full wording.
+      if (hasCanonicalAdministration) {
+        const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
+        if (qualifier) integratedQualifiers.set(instruction, qualifier);
+      }
     }
   }
   const modalVerb = applyThaiAdministrationModality(baseVerb, clause);

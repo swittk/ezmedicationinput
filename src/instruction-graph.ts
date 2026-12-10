@@ -543,12 +543,16 @@ export function buildInstructionCoverage(
   };
 }
 
+function hasSelectedNominalHead(arg: AdviceArgument): boolean {
+  return Boolean(arg.i18n && arg.components?.some(component => component.role === "head"));
+}
+
 function actionAddsPrimaryObjectMeaning(frame: AdviceFrame, options?: ParseOptions): boolean {
   return frame.args.some((arg) => {
     if (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) return false;
     // The selected nominal's identity is not represented by the method alone.
     // The existing canonical coverage owner still removes represented arguments.
-    if (arg.conceptId || arg.coding?.code || arg.codings?.length) return true;
+    if (arg.conceptId || arg.coding?.code || arg.codings?.length || hasSelectedNominalHead(arg)) return true;
     if (!getInstructionActionLocaleAdapter(inferMedicationLocale(arg.text)).hasContrastiveNominal?.(arg.text)) return false;
     const normalized = normalizeActionSurface(arg.normalized ?? arg.text);
     const words = normalized.split(/\s+/).filter(Boolean);
@@ -2176,7 +2180,7 @@ export function realizeRichPrimaryWithCanonicalDose(
     // A selected known measured nominal already realizes this same amount
     // once, including its provider label. Rewriting it would discard that label.
     !frame.args.some(arg => (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
-      arg.conceptId !== undefined && quantityCoveredByDose(arg, clause.dose) &&
+      (arg.conceptId !== undefined || hasSelectedNominalHead(arg)) && quantityCoveredByDose(arg, clause.dose) &&
       argumentContainsAmountOccurrence(arg, sourceAmount)) &&
     (realizer === "default" || realizer === "relation-duration"));
   if (sourceAmount && (conflictingAmount || normalizeAmount))

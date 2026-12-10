@@ -85,7 +85,8 @@ export interface BodySiteRestrictionRealizationInput {
   symptomTranslation?: string;
 }
 
-type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive";
+type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive" |
+  "another" | "other" | "different" | "proximal";
 
 export interface InstructionActionLocaleAdapter {
   locale: string;
@@ -94,7 +95,7 @@ export interface InstructionActionLocaleAdapter {
   /** Select a registered noun under a local determiner. A lexical action
    * compound can already contain the noun at the end of its matched head. */
   qualifiedObjectNominal?(source: string, actionHead: string): {
-    head: string; determiner: InstructionObjectDeterminer; incorporatedHeadLength?: number;
+    head: string; determiner: InstructionObjectDeterminer; productReference?: boolean; incorporatedHeadLength?: number;
   } | undefined;
   realizeObjectDeterminer?(head: string, determiner: InstructionObjectDeterminer): string;
   /** License a direction qualifier as a separate complement of the action. */
@@ -336,7 +337,12 @@ export function instructionActionDefinitionForRealization(frame: AdviceFrame): M
 export function instructionSiteRelation(
   input: InstructionActionRealizationInput, site?: AdviceArgument
 ): string | undefined {
-  const relation = selectedActionSiteRelation(input.frame, site);
+  // A direct target following the product has no authored preposition.
+  // Supply the locale's default link only for the selected application Site.
+  const relation = selectedActionSiteRelation(input.frame, site) ??
+    (site?.role === AdviceArgumentRole.Site && !site.relation && input.material &&
+      instructionActionDefinitionForRealization(input.frame)?.applicationVerb
+      ? getUniqueAdviceRelationByGrammarFeature("defaultSiteRelation") : undefined);
   return relation ? localizeAdviceRelation(relation, input.locale) ?? relation : undefined;
 }
 
@@ -1501,6 +1507,12 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (/^as\s+directed$/iu.test(source)) return "bare";
   },
   qualifiedObjectNominal(source) {
+    const selected = /^(another|the other|this|a different|different)\s+(.+)$/iu.exec(source);
+    if (selected) {
+      const word = selected[1].toLowerCase();
+      return { head: selected[2], productReference: true, determiner: word === "another" ? "another" :
+        word === "this" ? "proximal" : word === "the other" ? "other" : "different" };
+    }
     const match = /^(your|the|an?|that)\s+(.+)$/iu.exec(source);
     if (!match) return undefined;
     const word = match[1].toLowerCase();
@@ -1508,6 +1520,10 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       word === "that" ? "distal" : word === "the" ? "definite" : "indefinite" };
   },
   realizeObjectDeterminer(head, determiner) {
+    if (determiner === "another") return "another " + head;
+    if (determiner === "other") return "the other " + head;
+    if (determiner === "different") return "a different " + head;
+    if (determiner === "proximal") return "this " + head;
     if (determiner === "restrictive") return `only ${head}`;
     // A site-reference label may already carry its default definite article.
     if (determiner === "distal") return `that ${head.replace(/^(?:the|an?)\s+/iu, "")}`;
@@ -1734,6 +1750,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     if (source === "ตามคำแนะนำ") return "bare";
   },
   qualifiedObjectNominal(source, actionHead) {
+    const selected = /^(.+?)\s*(อีกตัว|ชนิดอื่น|นี้)$/u.exec(source);
+    if (selected) return { head: selected[1].trim(), productReference: true, determiner:
+      selected[2] === "นี้" ? "proximal" : selected[2] === "ชนิดอื่น" ? "different" : "another" };
     const distal = /^(.+?)\s*นั้น$/u.exec(source);
     if (distal) return { head: distal[1].trim(), determiner: "distal" };
     const match = /^(.*?)\s*ของ\s*คุณ$/u.exec(source);
@@ -1743,6 +1762,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return actionHead.endsWith(head) ? { head, determiner: "addressee", incorporatedHeadLength: head.length } : undefined;
   },
   realizeObjectDeterminer(head, determiner) {
+    if (determiner === "another" || determiner === "other") return head + "อีกตัว";
+    if (determiner === "different") return head + "ชนิดอื่น";
+    if (determiner === "proximal") return head + "นี้";
     if (determiner === "restrictive") return `เฉพาะ${head}`;
     return determiner === "distal" ? `${head}นั้น` : determiner === "addressee" ? `${head}ของคุณ` : head;
   },

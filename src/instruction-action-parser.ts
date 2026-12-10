@@ -1996,7 +1996,30 @@ function selectDeterminedAdviceObject(c: ActionArgumentParseContext, object: Adv
     }
   }
   if (!qualifier) return object;
+  if (qualifier.productReference) {
+    if (!c.definition.applicationVerb || hasAdviceArgumentFacts(object)) return object;
+  } else if (c.definition.semanticClass !== "medical_advice") return object;
   const definition = resolveMedicationInstructionConcept(qualifier.head, options);
+  if (qualifier.productReference) {
+    if (!definition) {
+      // A selected determiner can introduce an unknown product name. Keep
+      // the exact name as an uncoded Object, never as a guessed material.
+      if (c.amount?.quantity) return object;
+      return { ...object, normalized: object.text, i18n: { [language.locale]: object.text },
+        components: [{ role: "head", text: qualifier.head }], span: rangeFor(parts, start, end, offset) };
+    }
+    if (definition.role !== AdviceArgumentRole.Material && definition.role !== AdviceArgumentRole.Theme) return object;
+    const noun = argumentFromConceptDefinition(definition, qualifier.head);
+    const i18n = composeLocalizedRecords([noun.i18n], ([head], target) =>
+      getInstructionActionLocaleAdapter(target).realizeObjectDeterminer?.(head, qualifier.determiner));
+    if (!i18n) return object;
+    i18n[language.locale] = object.text;
+    // The product class is the head, not the identity of this separately
+    // selected product. A second application must retain the determiner.
+    return { ...object, role: definition.role, normalized: i18n.en ?? object.text, i18n,
+      components: [{ role: "head", text: noun.text, coding: noun.coding }],
+      span: rangeFor(parts, start, end, offset) };
+  }
   const referent = definition?.role === AdviceArgumentRole.Object ||
     definition?.role === AdviceArgumentRole.Site && definition.administrationSiteReference;
   // The declared Site valence can select a registered anatomical head under
@@ -2194,7 +2217,7 @@ function refineDefaultDirectObject(
   objectEnd: number,
   selectedDoseSlot: MedicationDoseSlotEventSelection | undefined,
   selectedMeasuredDoseSlot: boolean
-): { object: AdviceArgument | undefined; finalManner: AdviceArgument | undefined } {
+): { object: AdviceArgument | undefined; finalManner: AdviceArgument | undefined; directSite?: AdviceArgument } {
   const { parts, argumentStart, input, offset, options } = c;
   if (object && unresolvedObjectArgument(object) && c.polarity !== AdvicePolarity.Negate &&
       c.definition.administrationMethod && !c.definition.procedural) {
@@ -2227,7 +2250,8 @@ function refineDefaultDirectObject(
       span: rangeFor(parts, argumentStart, objectEnd, offset)
     };
   }
-  if (c.definition.semanticClass === "medical_advice" && object?.role === AdviceArgumentRole.Object)
+  if (object?.role === AdviceArgumentRole.Object && (c.definition.semanticClass === "medical_advice" ||
+      c.definition.applicationVerb && !c.amount?.quantity && !hasAdviceArgumentFacts(object)))
     object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
   if (!finalManner && object?.role === AdviceArgumentRole.Object && !object.conceptId &&
       c.definition.methodBoundMannerConcepts?.length) {
@@ -2254,12 +2278,26 @@ function refineDefaultDirectObject(
     }
   }
   if (!finalManner && object?.role === AdviceArgumentRole.Object && !object.conceptId &&
-      !object.coding?.code && c.definition.applicationVerb) {
-    // An unmeasured registered presentation can qualify a complete material
-    // nominal. Keep both typed daughters; do not infer a length or reuse another
-    // manner's clinical code. Exact whole provider nominals were selected above.
-    for (let index = argumentStart + 1; index < objectEnd - 1; index += 1) {
-      if (!DOSE_UNIT_CONNECTORS.has(key(parts[index]))) continue;
+      !object.coding?.code && c.definition.applicationVerb && !c.amount?.quantity) {
+    for (let index = argumentStart + 1; index < objectEnd; index += 1) {
+      if (!DOSE_UNIT_CONNECTORS.has(key(parts[index]))) {
+        // A selected product may precede a Manner and its adjacent Site.
+        // All three daughters must be complete, without an implicit quantity.
+        if (index === argumentStart + 1 || c.relIndex >= 0) continue;
+        const manner = terminalMannerArgument(parts, argumentStart + 1, index, input, offset, options);
+        if (!manner) continue;
+        const site = argumentFromParts(parts, index, objectEnd, input, undefined, options);
+        if (site?.role !== AdviceArgumentRole.Site) continue;
+        let material = argumentFromParts(parts, argumentStart, manner.start, input, undefined, options);
+        if (material && unresolvedObjectArgument(material))
+          material = selectDeterminedAdviceObject(c, material, argumentStart, manner.start);
+        if (material?.role !== AdviceArgumentRole.Material) continue;
+        return { object: { ...material, span: rangeFor(parts, argumentStart, manner.start, offset) },
+          finalManner: manner.argument, directSite: { ...site, span: rangeFor(parts, index, objectEnd, offset) } };
+      }
+      // A registered presentation can qualify a complete material nominal
+      // without implying a length. Prefer a complete provider nominal above.
+      if (index + 1 === objectEnd) continue;
       const manner = terminalMannerArgument(parts, argumentStart, index, input, offset, options);
       if (!manner || manner.start !== argumentStart || !manner.argument.conceptId) continue;
       const material = argumentFromParts(parts, index + 1, objectEnd, input, undefined, options);
@@ -2279,7 +2317,7 @@ function refineDefaultDirectObject(
         amount.span.end <= offset + parts[objectEnd - 1].sourceEnd ? amount : undefined;
       object = quantifiedEntityArgument(
         parts, argumentStart, objectEnd, input, offset, object.role, options, object, selectedAmount,
-        c.definition.applicationVerb && c.definition.definesDose) ?? object;
+        c.definition.applicationVerb && c.definition.definesDose ? c : undefined) ?? object;
     }
     // Ingest advice already admits qualified fluid nominals. Reuse that
     // lexical owner without inventing a dose unit for an authored container.
@@ -2446,7 +2484,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     }
   }
   const selectedManner = terminalMannerArgument(parts, argumentStart, objectEnd, input, offset, options);
-  let finalManner = selectedManner?.argument;
+  let finalManner = selectedManner?.argument, directSite: AdviceArgument | undefined;
   if (selectedManner) objectEnd = selectedManner.start;
   let typedLocalTimes: AdviceArgument[] | undefined;
   // An adjacent selected Duration closes its own nominal. Its quantity cannot
@@ -2488,6 +2526,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const refined = refineDefaultDirectObject(c, object, finalManner, objectEnd, selectedDoseSlot, selectedMeasuredDoseSlot);
     object = refined.object;
     finalManner = refined.finalManner;
+    directSite = refined.directSite;
   }
   // The direct nominal constructor owns these selected source bounds,
   // including an unclassified single Object. Publish them before a governed
@@ -2506,7 +2545,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
        !object.conceptId && !object.coding && !object.components?.length &&
        key(parts[argumentStart]) === "per-dose" && argumentStart + 1 < objectEnd &&
        c.amount.span.start === offset + parts[argumentStart + 1].sourceStart));
-  const args = parsedArgs(amountOnly ? undefined : object, finalManner);
+  const args = parsedArgs(amountOnly ? undefined : object, finalManner, directSite);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;
   if (typedLocalTimes && duration && !measuredEventOffset &&
@@ -3020,7 +3059,7 @@ function quantifiedEntityArgument(
   options?: ParseOptions,
   selectedNominal?: AdviceArgument,
   selectedQuantity?: AdviceArgument,
-  application?: boolean
+  application?: ActionArgumentParseContext
 ): AdviceArgument | undefined {
   if (end <= start) return undefined;
   const quantity = selectedQuantity ?? parseQuantityArgument(parts, start, end, input, offset, options);
@@ -3069,6 +3108,8 @@ function quantifiedEntityArgument(
       materialEnd === materialStart + 2 && !entity?.conceptId && !entity?.coding && !entity?.components?.length)
     entity = modifiedMaterial(parts, materialStart, materialEnd, input, options) ?? entity;
   if (!entity && !quantity) return undefined;
+  if (application && entity && unresolvedObjectArgument(entity) && materialStart < materialEnd)
+    entity = selectDeterminedAdviceObject(application, entity, materialStart, materialEnd);
   const sourceEntityText = entity?.text;
   const result: AdviceArgument = entity ? { ...entity } : {
     role,
