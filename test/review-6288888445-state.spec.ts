@@ -53,6 +53,15 @@ describe("FULL6288888445 independently supplied R6 conditions", () => {
 
   it("B06 compares a Thai translation independently of neighboring named fields", () => {
     const a = source(5, "kg", "Dizziness", "first"), b = source(5, "kg", "Dizziness");
+    for (const input of [a, b]) {
+      const member = review628034.importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({
+        kind: "all", conditions: [
+          { kind: "measurement", name: "weight" },
+          { kind: "state", name: "dizziness", wording: { i18n: { th: "เวียนศีรษะ" } } }
+        ]
+      });
+    }
     expect(review628034.compareDosages(a, b, { mode: "structural" }).status).toBe("different");
     check(a, b, clinical, "equivalent");
   });
