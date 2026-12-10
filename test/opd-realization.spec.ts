@@ -520,9 +520,15 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
     expect(action?.predicate.lemma).toBe("aim-away-from");
     expect(action?.args).toContainEqual(expect.objectContaining({
       role: "site",
-      coding: expect.objectContaining({ code: "68426009" })
+      coding: expect.objectContaining({ code: "68426009" }),
+      i18n: expect.objectContaining({ en: "the nasal septum" })
     }));
-    expect(parsed.longText).toContain("aim away from the nasal septum");
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.dose).toMatchObject({ value: 2, unit: "spray", allocation: "per-target" });
+    expect(clause.site).toMatchObject({ coding: { code: "244506005" }, administrationTargetCount: 2 });
+    expect(parsed.longText).toBe("spray 2 sprays in each nostril daily aim away from septum");
+    expect(formatSig(parsed.fhir, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("aim away from the nasal septum");
     expect(formatSig(parsed.fhir, "long", { locale: "th" })).toContain("เล็งออกจากผนังกั้นจมูก");
   });
 
