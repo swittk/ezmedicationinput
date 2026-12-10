@@ -84,3 +84,21 @@ it("keeps two local opaque conditions on their own actions", () => {
   expect(graph.relations?.filter(r => r.kind === "if").map(r => [r.toActionIndex, r.text]))
     .toEqual([[0, "If mild"], [1, "if severe"]]);
 });
+
+it.each([
+  ["If the wound is wet, do not shake", "shake", "the wound is wet"],
+  ["If the dressings are wet, do not shake", "shake", "the dressings are wet"],
+  ["If the skin is dry, wash hands", "wash", "the skin is dry"],
+  ["If irritated, wet the gauze", "moisten", "irritated"]
+])("keeps state complements distinct from actual directives: %s", (source, lemma, predicate) => {
+  const value = parseSig(source, { locale: "en" });
+  for (const graph of [value.meta.canonical.clauses[0].instructionGraph!,
+    parseInstructionGraphExtension(value.fhir[0].extension)!,
+    fromFhir(JSON.parse(JSON.stringify(value.fhirNext)), { locale: "en" }).meta.canonical.clauses[0].instructionGraph!]) {
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual([lemma]);
+    if (lemma === "shake") expect(graph.actions[0].polarity).toBe("negate");
+    expect(graph.relations?.find(edge => edge.kind === "if")).toMatchObject({
+      toActionIndex: 0, condition: { text: predicate }
+    });
+  }
+});
