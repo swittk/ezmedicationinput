@@ -878,7 +878,9 @@ function formatSite(
   let resolvedSite = text ? resolveBodySitePhrase(text) : undefined;
   const codingTranslation = localizedValue(clause.site?.coding?.i18n, locale);
   const authoredTranslation = localizedValue(clause.site?.i18n, locale) ??
-    (!text ? codingTranslation : undefined);
+    (codingTranslation && clause.site?.coding &&
+      (!text || text === clause.site.coding.display?.trim() ||
+        text === getBodySiteText(clause.site.coding, { postcoordination: false })) ? codingTranslation : undefined);
   const spatial = clause.site?.spatialRelation;
   const renderedSpatialSite = renderSpatialSiteEnglish(spatial, grammar, locale);
   const targetText = renderedSpatialSite?.targetText;
@@ -1351,7 +1353,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     integratedThinLayer ? "a thin layer" :
     (options?.realizationMode === "roundtrip" || !preparationSuppliesDose) && !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
   );
-  const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale,
+  const renderedSite = formatSite(clause, grammar, directSiteObject, words, options?.i18n?.locale ?? options?.locale ?? locale,
     Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options));
   const sitePart = renderedSite?.text;
   const roundTrip = options?.realizationMode === "roundtrip";

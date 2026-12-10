@@ -1307,12 +1307,12 @@ function selectCanonicalSiteCoding(
 
 function buildSiteCodingArray(
   siteCoding: CanonicalSite["coding"] | undefined,
-  options?: FhirProjectionOptions
+  options?: FhirProjectionOptions, selectedDisplay = false
 ): CodeableConceptCoding[] | undefined {
   if (!siteCoding?.code) {
     return undefined;
   }
-  const displayElement = options?.includeTranslationExtensions
+  const displayElement = options?.includeTranslationExtensions || selectedDisplay
     ? buildTranslationPrimitiveElement(siteCoding.i18n)
     : undefined;
   return [
@@ -1679,7 +1679,10 @@ export function serializeCanonicalContext(
     dosage.site = {
       text: clause.site?.text,
       ...(siteTextElement ? { _text: siteTextElement } : {}),
-      coding: buildSiteCodingArray(siteCoding, options),
+      // Retain a caller-selected label on the selected Coding itself. It
+      // need not describe independent modifiers in the whole site text.
+      coding: buildSiteCodingArray(siteCoding, options, siteCoding === clause.site.coding &&
+        (clause.site.source === "selection" || clause.site.source === "resolver")),
       extension: siteExtensions.length ? siteExtensions : undefined
     };
   }

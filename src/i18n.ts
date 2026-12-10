@@ -1626,7 +1626,7 @@ type ThaiRenderedSiteMeaning = {
 
 function formatSiteThai(
   clause: CanonicalSigClause, grammar: ThaiRouteGrammar, words: CourseLanguage,
-  perTarget: string | undefined, wording?: ThaiRenderedSiteMeaning, explicitPair = false
+  perTarget: string | undefined, wordingLocale: string, wording?: ThaiRenderedSiteMeaning, explicitPair = false
 ): string | undefined {
   const text = clause.site?.text?.trim() || clause.site?.coding?.display?.trim();
   const lower = text?.toLowerCase();
@@ -1664,7 +1664,8 @@ function formatSiteThai(
   // the spatial relation itself, rather than an independent primary nominal.
   const renderedMeaning: ThaiRenderedSiteMeaning | undefined = wording ??
     (count !== undefined && count > 1 && clause.site?.spatialRelation ? {} : undefined);
-  const authoredTranslation = clause.site?.i18n?.th ?? clause.site?.coding?.i18n?.th;
+  const authoredTranslation = localizedValue(clause.site?.i18n, wordingLocale) ??
+    localizedValue(clause.site?.coding?.i18n, wordingLocale);
   const selectedLaterality = text ? splitBodySiteLaterality(resolvedSite?.canonical ?? normalizeBodySiteKey(text)) : undefined;
   const baseTranslation = selectedLaterality
     ? THAI_SITE_DEFINITION_TRANSLATIONS[selectedLaterality.baseText] ?? THAI_SITE_TRANSLATIONS[selectedLaterality.baseText]
@@ -2203,7 +2204,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   } else if (clause.route?.text) {
     parts.push(clause.route.text);
   }
-  const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), words, perTargetSiteThai(clause)) : undefined;
+  const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), words, perTargetSiteThai(clause), requestedLocale) : undefined;
   if (site) parts.push(site);
   const timing = describeFrequencyThai(schedule, words);
   const previewCode = schedule.timingCode && timingPreviewCadenceCode(schedule.timingCode, schedule);
@@ -2394,7 +2395,7 @@ function formatLongThai(
   const explicitPair = Boolean(explicitDosePart) && distributedPerTarget && usesExplicitPairedSiteWording(options);
   const siteWording: ThaiRenderedSiteMeaning | undefined =
     explicitPair || clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;
-  const sitePart = formatSiteThai(clause, grammar, words, perTargetSite, siteWording, explicitPair);
+  const sitePart = formatSiteThai(clause, grammar, words, perTargetSite, conditionLocale, siteWording, explicitPair);
   const usesGenericMedicationObject = (options?.realizationMode === "roundtrip" || !preparationSuppliesDose) && shouldUseGenericMedicationObjectThai(
     clause,
     baseVerb,

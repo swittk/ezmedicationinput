@@ -26,11 +26,11 @@ import {
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { selectPreferredSiteCoding } from "../body-site-spatial";
 import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
-import type { RouteCode } from "../types";
+import type { FhirR6Coding, RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
-import { getPrimitiveTranslation } from "../fhir-translations";
+import { getPrimitiveTranslation, getPrimitiveTranslations } from "../fhir-translations";
 import { administrationTechniqueFromCodings } from "../administration-technique";
 
 const quantity = (
@@ -838,7 +838,16 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     result.site=!changedCode&&base?.site?Object.assign({},base.site):{};
     result.site.text=text;
     result.site.administrationTargetCount=a.targetCount;
-    if(targetCode?.code)result.site.coding=Object.assign({},targetCode,{code:targetCode.code});
+    if (targetCode?.code) {
+      // Display translations belong to this live coding, not to the whole
+      // site or an earlier version of the same anatomic concept.
+      const coding: FhirR6Coding & { code: string } = Object.assign({}, targetCode, { code: targetCode.code });
+      if (coding._display) {
+        const display = getPrimitiveTranslations(coding._display, coding.i18n);
+        if (display) coding.i18n = display;
+      }
+      result.site.coding = coding;
+    }
   }else if(siteReferenceText)result.site={
     text:siteReferenceText,
     administrationTargetCount:a.targetCount
