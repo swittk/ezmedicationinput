@@ -3736,10 +3736,42 @@ function realizeInstructionGraphInternal(
     const target = conditionTargets.get(relation.toActionIndex);
     if (!target || (!relation.text && !relation.condition) || relation.span &&
         !inRequestedPosition(relation.span.start, relation.span.end, relation.toActionIndex)) continue;
-    if (rowByAction?.get(relation.toActionIndex)?.some(binding => directRowCoversRelation!(binding, relation))) {
-      coveredRanges?.push(relation.span!);
-      coveredConditions?.add(relation);
-      continue;
+    const direct = rowByAction?.get(relation.toActionIndex)?.find(binding => directRowCoversRelation!(binding, relation));
+    if (direct) {
+      const timing = relation.conditionTiming;
+      const separate = timing && (!timing.span || timing.span.start < relation.span!.start ||
+        timing.span.end > relation.span!.end);
+      // The row owns this condition's source span. A separate Time still
+      // modifies the guard. Only the rendered row of this one actual target
+      // can discharge it here. Shared rows retain ordinary relation scope.
+      const node = separate && direct.actionIndices.length === 1
+        ? nodes.find(item => item.rowIndex === direct.rowIndex && item.actionIndex === relation.toActionIndex)
+        : undefined;
+      if (!separate || node) {
+        if (timing && node) {
+          const guard = instructionGraphCondition({ ...relation, conditionTiming: undefined },
+            target, sourceLocale, locale)?.text;
+          const time = realizeTimeArgument({ locale, selectedTime: timing,
+            timeRelation: timing.relation, time: translatedArgument(timing, locale) });
+          if (guard && time) {
+            const ending = normalizedInstructionSurface(time);
+            const full = normalizedInstructionSurface(guard).endsWith(" " + ending)
+              ? guard : joinLocalizedTokens(locale, [guard, time]);
+            const row = " " + normalizedInstructionSurface(node.text) + " ";
+            if (row.indexOf(" " + normalizedInstructionSurface(full) + " ") < 0) {
+              // Preserve supplied wording verbatim. A trailing Time can
+              // modify only an actual terminal guard, never the intervening
+              // instruction in a preposed conditional.
+              const terminal = relation.span!.end === node.end && relation.span!.start >= target.span.end &&
+                row.endsWith(" " + normalizedInstructionSurface(guard) + " ");
+              node.text = joinLocalizedTokens(locale, [node.text, terminal ? time : "(" + full + ")"]);
+            }
+          }
+        }
+        coveredRanges?.push(relation.span!);
+        coveredConditions?.add(relation);
+        continue;
+      }
     }
     const mayReplayCondition = target.sourceText && (!relation.span ||
       target.span.start <= relation.span.start && relation.span.end <= target.span.end);
