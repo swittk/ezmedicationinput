@@ -668,10 +668,15 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const course = continuationCourseAdjunct(right);
   // An already closed administration instruction selects its local delimiter
   // without supplying a numeric limit or another administration Amount.
-  const instruction = !limit && !calendar && !course && schedule &&
-    right.synsem.head.schedule?.attachmentClass === "administration" &&
-    Boolean(right.synsem.valence.instructions?.length) &&
-    right.synsem.valence.instructions!.every(item => item.attachment === "administration" && !item.frames?.length);
+  const rows = right.synsem.valence.instructions;
+  const source = !schedule && !right.synsem.head.method && !right.synsem.head.dose && !actions?.length &&
+    rows?.length === 1 && rows[0].evidence?.length === 1 && rows[0].evidence[0].spans?.length === 1
+    ? rows[0].evidence[0].spans[0] : undefined;
+  const instruction = !limit && !calendar && !course &&
+    (schedule && right.synsem.head.schedule?.attachmentClass === "administration" ||
+      source && source.start === right.tokens[0]?.sourceStart &&
+        source.end === right.tokens[right.tokens.length - 1]?.sourceEnd) &&
+    rows?.length && rows.every(item => item.attachment === "administration" && !item.frames?.length);
   const clock = connective?.kind === "coordination" && connective.implicit === true && clockFragment(right);
   // A complete maximum occurrence count owns its local delimiter. The
   // selected constraint and schedule share the actual lexical range.

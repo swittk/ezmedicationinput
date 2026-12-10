@@ -964,6 +964,27 @@ function completeReferencePrn(context: HpsgClauseContext, head: HpsgSign): HpsgS
   return results.length ? results : undefined;
 }
 
+/** An unknown locative Object modifying an existing material has no
+ * independent Site or Method license. The complete source remains one
+ * instruction until that argument has a lexical witness. Direct objects,
+ * measured heads and declared argument parsers retain their own valence. */
+function unresolvedMaterialQualifier(
+  frame: AdviceFrame, definition: ReturnType<typeof frameActionDefinition>
+): boolean {
+  if (!definition?.procedural || definition.argumentParser && definition.argumentParser !== "default") return false;
+  let material = false, qualifier = false;
+  for (const argument of frame.args) {
+    if (argument.role === AdviceArgumentRole.Amount && argument.quantity) return false;
+    if (!argument.relation && (argument.role === AdviceArgumentRole.Theme ||
+        argument.role === AdviceArgumentRole.Object)) material = true;
+    if (argument.role === AdviceArgumentRole.Object && argument.span &&
+        relationHasSemanticClass(argument.relation, "locative") && !argument.conceptId &&
+        !argument.quantity && !argument.coding && !argument.codings?.length && !argument.components?.length &&
+        !argument.i18n && !argument.relationAlternatives?.length && !argument.sourceRelationCoding) qualifier = true;
+  }
+  return material && qualifier;
+}
+
 function matchProceduralActionAt(
   context: HpsgClauseContext,
   start: number,
@@ -1019,6 +1040,15 @@ function matchProceduralActionAt(
       const frame = selectedFrames[frameIndex];
       if (frame.span.start !== startToken.sourceStart) continue;
       const head = actionMatchAt(context.tokens, frameStart, context.options);
+      const definition = frameActionDefinition(frame, context.options);
+      if (unresolvedMaterialQualifier(frame, definition)) {
+        const members = frameTokens(context, frame);
+        if (members.length && members[0].sourceStart === frame.span.start &&
+            members[members.length - 1].sourceEnd === frame.span.end &&
+            !members.some(token => context.state.consumed.has(token.index)))
+          signs.push(opaqueSourceInstruction(context, members, context.tokens.slice(start, frameStart)));
+        continue;
+      }
       // The actual procedural head can compose its selected Amount, Duration
       // and schedule daughters even when its full instruction is discontinuous.
       // This does not invent a canonical administration method for that action.
@@ -1051,7 +1081,7 @@ function matchProceduralActionAt(
       // binds the referenced head; the bare method alternative stays available.
       const referenceComplement = frame.args.some(argument => isFirstAdministrationReference(argument) ||
         argument.role === AdviceArgumentRole.Activity && argument.conceptId === "medication-administration");
-      const preposedProcedure = frameActionDefinition(frame, context.options)?.procedural &&
+      const preposedProcedure = definition?.procedural &&
         preposedActionDaughters(frame)?.complements.some(argument => argument.role === AdviceArgumentRole.Activity);
       const procedural = isProceduralInstructionFrame(context, frame);
       const directNominal = frame.args.some(isDirectInstructionNominal);
@@ -1175,6 +1205,27 @@ function matchProceduralActionAt(
       let tokens = directiveFrames.length === 1 ? frameTokens(context, frame)
         : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
+      // A coordinated unresolved material cannot be an independent
+      // affirmative instruction under the preceding explicit prohibition.
+      // Keep each complete reading of its actual connector and operand.
+      if (frame.polarity === AdvicePolarity.Negate && directiveHead?.explicit) {
+        const boundary = tokens[tokens.length - 1].index + 1;
+        for (const marker of OPAQUE_COORDINATION_RULE.match(context, boundary)) {
+          const link = marker.synsem.cont.coordinationMarker;
+          if (!link || link.implicit) continue;
+          const next = context.tokens[marker.span.end];
+          if (!next) continue;
+          for (const candidate of selectedFrames) {
+            if (candidate.span.start !== next.sourceStart || candidate.polarity || candidate.modality ||
+                !unresolvedMaterialQualifier(candidate, frameActionDefinition(candidate, context.options))) continue;
+            const tail = frameTokens(context, candidate);
+            if (!tail.length || tail[0] !== next || tail[tail.length - 1].sourceEnd !== candidate.span.end ||
+                tail.some(token => context.state.consumed.has(token.index))) continue;
+            signs.push(opaqueSourceInstruction(context, tokens.concat(marker.tokens, tail),
+              context.tokens.slice(start, frameStart)));
+          }
+        }
+      }
       if (frame.polarity === AdvicePolarity.Negate && directiveFrames.length === 1 && directiveHead?.explicit &&
           NEGATIVE_COORDINATION_MARKERS.has(normalizeTokenLower(tokens[tokens.length - 1]))) {
         // Multiple lexical readings of this same head can intervene in the
@@ -1184,7 +1235,7 @@ function matchProceduralActionAt(
         if (first) for (const next of selectedFrames) {
           if (next.span.start !== first.sourceStart) continue;
           const tail = negativeCoordinateTail(context, frame, tokens, next);
-          if (tail) signs.push(opaqueNegativeInstruction(context, tokens.concat(tail), context.tokens.slice(start, frameStart)));
+          if (tail) signs.push(opaqueSourceInstruction(context, tokens.concat(tail), context.tokens.slice(start, frameStart)));
         }
         if (signs.length > previous) continue;
       }
@@ -2380,7 +2431,7 @@ function negativeCoordinateTail(context: HpsgClauseContext, first: AdviceFrame,
   return tail;
 }
 
-function opaqueNegativeInstruction(context: HpsgClauseContext, tokens: Token[], separators: Token[]): HpsgSign {
+function opaqueSourceInstruction(context: HpsgClauseContext, tokens: Token[], separators: Token[]): HpsgSign {
   const range = rangeFromTokens(tokens)!;
   const text = context.state.input.slice(range.start, range.end);
   const instruction: CanonicalAdditionalInstructionExpr = { text, frames: [], attachment: "administration",
@@ -2414,7 +2465,7 @@ function opaqueNegativeDirective(
     const nominal = context.state.input.slice(token.sourceStart, range.end);
     if (resolveMedicationInstructionConcept(nominal, context.options) ||
         resolveMedicationInstructionConcept(context.tokens.slice(unknown, end).map(normalizeTokenLower).join(" "), context.options)) continue;
-    return opaqueNegativeInstruction(context, tokens, separators);
+    return opaqueSourceInstruction(context, tokens, separators);
   }
   return undefined;
 }
