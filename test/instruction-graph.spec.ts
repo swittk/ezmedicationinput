@@ -10909,6 +10909,24 @@ describe("review6c supported instruction owners", () => {
     expect(realizeInstructionAction(frame, "th")).toBe("ล้างใบหน้าด้วยมือ");
   });
 
+  it.each(["Oral rinse", "Oral wash", "Clinic wash"])(
+    "keeps the explicit Route of a configured measured head and excludes the suffix verb hint (%s)", surface => {
+      const options: ParseOptions = { instructionActionMap: { [surface.toLowerCase()]: {
+        ...getMedicationInstructionAction("rinse")!, code: "rinse", display: "Rinse", aliases: [],
+        coding: { system: "urn:clinic:actions", code: "oral-rinse", display: "Rinse" },
+        definesDose: true, acceptsAmount: true
+      } } };
+      const source = surface + " 5 mL";
+      const sign = parseClauseSign(source, options)!;
+      const binding = sign.synsem.head.dose?.actionBinding;
+      expect(sign.synsem.valence.instructionActions).toContain(binding?.frame);
+      expect(binding?.frame.predicate.codings?.[0]?.code).toBe("oral-rinse");
+      const parsed = parsePublicSig(source, options);
+      expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(parsed.fhir[0].route?.coding?.[0]?.code).toBe(surface === "Clinic wash" ? undefined : "26643006");
+    }
+  );
+
   it.each(["Oral rinse", "Rinse"])("retains selected custom action Coding before a stock display: %s", surface => {
     const options: ParseOptions = { instructionActionMap: { "oral rinse": {
       ...getMedicationInstructionAction("rinse")!, code: "rinse", display: "Rinse", aliases: [],
