@@ -1154,7 +1154,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const amount = c.amount ? (c.theme ? " (" + c.amount + ")" : " " + c.amount) : "";
       const site = c.theme && c.site ? " to " + c.site : "";
       return c.label + (object ? " " + object : "") + amount + site +
-        (time ? " " + time : "");
+        (c.duration ? " " + realizeDurationArgument(c, "for ") : "") + (time ? " " + time : "");
     }
     case "separable-object-relation": {
       const object = c.theme ?? c.site;
@@ -1343,7 +1343,8 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const time = realizeTimeArgument(c);
       const amount = c.amount ? " " + c.amount : "";
       const site = c.theme && c.site ? "บริเวณ" + c.site : "";
-      return c.label + (object ?? "") + amount + site + (time ?? "");
+      return c.label + (object ?? "") + amount + site +
+        (c.duration ? " " + realizeDurationArgument(c, "") : "") + (time ?? "");
     }
     case "separable-object-relation": {
       const object = c.theme ?? c.site;

@@ -1,4 +1,4 @@
-import { argumentEventTiming } from "../../instruction-graph-ownership";
+import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
 import { intrinsicActionDirective, preserveSelectedActionOrigin } from "../action-binding";
 import { actionMatchAt } from "../../instruction-action-parser";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
@@ -513,7 +513,8 @@ function selectMedicationWithholdingFrame(
         frame.args.every(member => member === argument ||
           member.role === AdviceArgumentRole.Time || member.role === AdviceArgumentRole.Duration ||
           member.role === AdviceArgumentRole.Site && Boolean(member.coding?.code)) &&
-        frame.args.some(member => member.role === AdviceArgumentRole.Time && argumentEventTiming(member))) {
+        frame.args.some(member => member.role === AdviceArgumentRole.Time &&
+          (argumentEventTiming(member) || selectedDirectClock(frame, member)))) {
       selectedReference = { argument, labels: referenceLabels };
       return true;
     }

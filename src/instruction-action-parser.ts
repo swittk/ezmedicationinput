@@ -3125,6 +3125,7 @@ function trailingTimeArgument(
 const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options, c.relIndex, c.relation, c.offset);
   let completeMeasuredTime = false;
+  let elapsed: AdviceArgument | undefined;
   if (time && !time.argument.quantity && c.duration?.span) {
     const measuredRelationIndex = partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset);
     const relationToken = measuredRelationIndex === undefined ? undefined : c.parts[measuredRelationIndex];
@@ -3135,11 +3136,15 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         (measuredRelation === AdviceRelation.Before || measuredRelation === AdviceRelation.After) &&
         c.parts.slice(measuredRelationIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part))) &&
         (time.argument.conceptId || event) && start !== undefined && start >= c.argumentStart) {
-      // The existing complete Duration owns its range connector. Its following
-      // governor attaches the whole measurement to this complete Time daughter.
-      const text = sourceFor(c.parts, start, c.segmentEnd, c.input);
-      const span = rangeFor(c.parts, start, c.segmentEnd, c.offset);
-      time = { start, argument: c.duration.quantity
+      // An already governed Duration is a separate argument. Only an unbound
+      // measure can become the displacement of the following Time.
+      elapsed = c.duration.relation ? c.duration : undefined;
+      const valueStart = elapsed ? time.start : start;
+      const text = sourceFor(c.parts, valueStart, c.segmentEnd, c.input);
+      const span = rangeFor(c.parts, valueStart, c.segmentEnd, c.offset);
+      time = { start, argument: elapsed
+        ? { ...time.argument, relation: measuredRelation, span }
+        : c.duration.quantity
         ? { ...time.argument, relation: measuredRelation, quantity: c.duration.quantity,
             ...(event ? { normalized: event.normalized } : {}), text, span }
         // Advice quantities have one unit. A mixed-unit range retains its whole
@@ -3173,7 +3178,7 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     !object.coding && !object.codings?.length && !object.i18n && c.amount?.quantity && c.amount.span &&
     c.amount.span.start === c.offset + c.parts[c.argumentStart]?.sourceStart &&
     c.amount.span.end === c.offset + c.parts[objectEnd - 1]?.sourceEnd;
-  return { args: parsedArgs(amountOnly ? undefined : object,
+  return { args: parsedArgs(amountOnly ? undefined : object, elapsed,
     time && timeRelation ? { ...time.argument, relation: c.relation } : time?.argument
   ), ...(completeMeasuredTime ? {
     ...(c.relIndex >= time!.start && c.offset + c.parts[c.relIndex].sourceEnd <= c.duration!.span!.end
