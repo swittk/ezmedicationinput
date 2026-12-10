@@ -1885,7 +1885,14 @@ function partitionedTimeAntecedent(
       if (!peer.choice || peer.choice.branchId !== eventChoiceBranch(branch) || peer.choice.nested ||
           peer.choice.groupId !== eventChoiceGroup(event) ||
           peer.synsem.head.dose !== source.head.dose || peer.synsem.valence.temporal?.clocks !== clocks ||
-          (peer.synsem.cont.eventSelections?.indexOf(event) ?? -1) < 0 ||
+          // A branch may have discharged the shared phrase into its own
+          // daughters. Require the actual source, governor and selected
+          // daughters of this occurrence, never just the same event code.
+          !peer.synsem.cont.eventSelections?.some(part => part === event ||
+            part.source === event.source && part.owner === event.owner && part.representation === "schedule" &&
+            part.daughters.length && part.daughters.every(daughter => event.daughters.indexOf(daughter) >= 0) &&
+            part.timing?.anchors?.length && part.timing.anchors.every(anchor =>
+              (event.timing?.anchors?.indexOf(anchor) ?? -1) >= 0)) ||
           !selected?.when?.length || selected.timeOfDay?.length ||
           selected.offset !== option.offset || selected.offsetMin !== option.offsetMin ||
           selected.offsetMax !== option.offsetMax || selected.frequency !== selected.when.length ||
@@ -3454,21 +3461,27 @@ function coordinatedEventClockPositions(
   return positions.length > 1 ? positions : undefined;
 }
 
-/** A selective attachment separates an independent Clock from one Event
- * option. The authored cadence counts the Clock positions plus any ONE
- * selected alternative. Prove that equation before projecting either side. */
+/** A selective attachment separates independently selected positions from
+ * a choice. The daily cadence counts those positions and any one branch.
+ * Prove their ownership and that equation before projecting either side. */
 function splitEventCadence(source: HpsgSynsem, event: HpsgEventSelection): boolean {
   const schedule = source.head.schedule, binding = source.head.dose?.actionBinding;
-  const clocks = schedule?.timeOfDay, options = schedule?.eventAlternatives;
+  const clocks = schedule?.timeOfDay ?? [], fixed = schedule?.when ?? [], options = schedule?.eventAlternatives;
+  const positions = clocks.length + fixed.length;
   if (!binding || !event.owner || event.owner !== (binding.administration ?? binding.frame) ||
       (source.valence.instructionActions?.indexOf(event.owner) ?? -1) < 0 ||
-      !schedule || !clocks?.length || !options?.length || !schedule.frequency ||
+      !schedule || !positions || !options?.length || !schedule.frequency ||
       schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
       schedule.frequencyMax !== undefined || schedule.periodMax !== undefined || schedule.frequencyWithinDay ||
-      schedule.when?.length || schedule.activityTiming?.length || schedule.clockWindow || schedule.eventWindow)
+      schedule.activityTiming?.length || schedule.clockWindow || schedule.eventWindow)
     return false;
-  const actual = source.valence.temporal?.clocks;
-  if (!actual) return false;
+  const actual = source.valence.temporal?.clocks ?? [];
+  for (let index = 0; index < fixed.length; index++) {
+    const value = fixed[index];
+    if (fixed.indexOf(value) !== index || !source.cont.eventSelections?.some(other =>
+        other !== event && other.representation === "schedule" && other.owner === event.owner &&
+        other.timing?.anchors?.some(anchor => anchor.event === value))) return false;
+  }
   for (let index = 0; index < clocks.length; index++) {
     const value = clocks[index];
     if (clocks.indexOf(value) !== index || !actual.some(clock => clock.selectedScope === "administration" &&
@@ -3476,11 +3489,11 @@ function splitEventCadence(source: HpsgSynsem, event: HpsgEventSelection): boole
   }
   for (const option of options) {
     const events = option.when;
-    if (!events?.length || option.count !== undefined || events.length + clocks.length !== schedule.frequency)
+    if (!events?.length || option.count !== undefined || events.length + positions !== schedule.frequency)
       return false;
     for (let index = 0; index < events.length; index++) {
       const value = events[index];
-      if (events.indexOf(value) !== index || !closedMealEvent(value) ||
+      if (events.indexOf(value) !== index || fixed.indexOf(value) >= 0 || !closedMealEvent(value) ||
           !event.timing?.anchors?.some(anchor => anchor.event === value)) return false;
     }
   }
@@ -3507,7 +3520,8 @@ function refineEventCalendarMembers(
         adjustment.synsem.head.dose.unit === item.synsem.head.dose.unit &&
         administrationHeadCompatible(adjustment.synsem, item.synsem) &&
         adjustmentSchedule?.when?.length === 1 && !adjustmentSchedule.timeOfDay?.length &&
-        schedule?.eventAlternatives?.some(option => option.when?.some(event => event === adjustmentSchedule.when![0])));
+        (schedule?.when?.some(value => value === adjustmentSchedule.when![0]) ||
+          schedule?.eventAlternatives?.some(option => option.when?.some(event => event === adjustmentSchedule.when![0]))));
     const event = adjustmentChoice && schedule?.eventAlternatives?.length && !item.choice
       ? item.synsem.cont.eventSelections?.find(selected => selected.representation === "schedule" &&
           selected.timing?.schedule.eventAlternatives === schedule.eventAlternatives) : undefined;
@@ -3542,7 +3556,7 @@ function refineEventCalendarMembers(
       for (const projection of projections ?? [{ schedule: schedule!, alternativeIndex: undefined }]) {
         const current = { ...schedule, ...projection.schedule };
         if (partition) {
-          current.frequency = projection.alternativeIndex === undefined ? current.timeOfDay!.length : current.when!.length;
+          current.frequency = (current.timeOfDay?.length ?? 0) + (current.when?.length ?? 0);
           // A whole-regimen timing code cannot label a single projected share.
           delete current.timingCode;
         }
@@ -3566,20 +3580,28 @@ function refineEventCalendarMembers(
           }
           let selected = schedule === current ? parent : changedMember(parent, { ...parent.synsem,
             head: { ...parent.synsem.head, schedule } });
-          if (event && projection.alternativeIndex !== undefined && schedule.when?.length) {
-          const projected = adjustmentEventProjection(selected, event, schedule.when, context);
-          if (projected) {
+          if (event && schedule.when?.length &&
+              (projection.alternativeIndex !== undefined || partition && item.synsem.head.schedule?.when?.length)) {
+            // The complete application retains the authored source. Each
+            // projected administration selects only its own Event daughters.
             const temporal = selected.synsem.valence.temporal;
-            const eventAnchors = temporal?.eventAnchors?.filter(anchor =>
-              !event.timing?.anchors?.some(previous => previous === anchor) ||
-              projected.timing?.anchors?.some(current => current === anchor));
+            const when = schedule.when;
+            const eventAnchors = temporal?.eventAnchors?.filter(anchor => when.indexOf(anchor.event) >= 0);
+            const eventSelections: HpsgEventSelection[] = [];
+            for (const current of selected.synsem.cont.eventSelections!) {
+              if (current.representation !== "schedule" || current.owner !== event.owner ||
+                  !current.timing?.anchors?.length) {
+                eventSelections.push(current);
+                continue;
+              }
+              if (!current.timing?.anchors?.some(anchor => when.indexOf(anchor.event) >= 0)) continue;
+              eventSelections.push(adjustmentEventProjection(selected, current, when, context) ?? current);
+            }
             const synsem: HpsgSynsem = { ...selected.synsem,
               valence: { ...selected.synsem.valence, ...(temporal ? { temporal: { ...temporal, eventAnchors } } : {}) },
-              cont: { ...selected.synsem.cont,
-                eventSelections: selected.synsem.cont.eventSelections!.map(current => current === event ? projected : current) } };
+              cont: { ...selected.synsem.cont, eventSelections } };
             selected = changedMember(selected, selectRetainedEventArguments(item.synsem, synsem, context));
           }
-        }
         if (allowance) selected = selectAllowance(selected, parent, allowance);
           if (members.length > first[first.length - 1]) links.push({
             from: members.length - 1, to: members.length,
@@ -5911,7 +5933,11 @@ function adjustmentEventProjection(
     ? event.alternativeDaughters.findIndex((_, index) => prior.choice!.branchId === eventChoiceBranch(index)) : -1;
   if (event.alternativeDaughters && branchIndex < 0) return undefined;
   const branch = branchIndex < 0 ? event.daughters : event.alternativeDaughters![branchIndex];
-  const schedule = branchIndex < 0 ? event.timing.schedule : event.timing.schedule.eventAlternatives?.[branchIndex];
+  const options = event.timing.schedule.eventAlternatives;
+  const schedule = branchIndex >= 0 ? options?.[branchIndex]
+    : options && prior.choice?.groupId === eventChoiceGroup(event)
+      ? options.find((_, index) => prior.choice!.branchId === eventChoiceBranch(index))
+      : event.timing.schedule;
   if (!schedule) return undefined;
   const daughters = branch.filter(daughter => {
     const nominal = daughter.nominal.event?.timing;
@@ -5931,6 +5957,11 @@ function adjustmentEventProjection(
     const atNominal = (value: AdviceArgument) => value.role === AdviceArgumentRole.Time &&
       value.span?.start === start && value.span.end === end;
     const argument = event.owner.args.find(atNominal) ?? event.timing.arguments.find(atNominal);
+    // A single shared phrase is source evidence for the disjunction.
+    // Neither individual option owns that entire phrase as its argument.
+    if (!argument && options && event.timing.arguments.length === 1 &&
+        event.timing.arguments[0].authoredPhrase && event.timing.arguments[0].span?.start === event.source.start &&
+        event.timing.arguments[0].span.end === event.source.end) continue;
     if (!argument) return undefined;
     const relation = daughter.relation as AdviceRelation | undefined ??
       daughter.argumentRelation ?? daughter.nominal.argument?.relation;
