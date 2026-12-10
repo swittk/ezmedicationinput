@@ -15290,6 +15290,25 @@ describe("opaque warning endpoints before independent coordination", () => {
 });
 
 describe("opaque procedural nominal qualifications", () => {
+  it("keeps a complete opaque material instruction local before the next administration", () => {
+    const advice = "Discard product on marked shelf within 7 days after opening";
+    const source = `Take 1 tablet BID; ${advice}; then take 2 tablets each morning`;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      expect(stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(stages[1].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.split(advice)).toHaveLength(2);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it.each([
     { primary: "รับประทาน 5 มล. วันละ 2 ครั้ง", instruction: "ทิ้งยาที่เหลือภายใน 7 วันหลังเปิดขวด", value: 5, unit: "mL", total: 20, separator: " " },
     { primary: "Take 1 tablet BID", instruction: "Discard product on marked shelf within 7 days after opening", value: 1, unit: "tab", total: 4 },
