@@ -1555,11 +1555,27 @@ function countedEventContinuation(donor: HpsgUtteranceMember, target: HpsgUttera
  * retains the antecedent while later authored recurrence or single-day onset
  * can still select the successor's own temporal valence. */
 function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
-  if (value.pending || !value.links.some(link => link.kind === "sequence")) return value;
+  if (value.pending) return value;
   let members = value.members;
   let changed: HpsgUtteranceMember[] | undefined;
   for (const link of value.links) {
-    if (link.kind !== "sequence") continue;
+    if (link.kind !== "sequence") {
+      // An independent administration can select its own onset before
+      // its overt head. Close that point after local adjuncts compose.
+      // No timing or quantity crosses the independent boundary.
+      if (link.kind === "independent" && link.phaseBoundary) {
+        const item = members[link.to], { head, valence } = item.synsem;
+        const interval = valence.relativeInterval, method = head.method;
+        if (interval && head.dose && method?.headClass === "administration" && method.sourceRange &&
+            interval.sourceRange.start === item.sourceRange.start && interval.sourceRange.end <= method.sourceRange.start &&
+            head.schedule?.administrationOffsetMinutes !== undefined && !hasAnchors(head.schedule) &&
+            !valence.temporal?.independentPhaseOrigin && unboundedPoint(item)) {
+          if (!changed) { changed = members.slice(); members = changed; }
+          changed[link.to] = selectOrderedPoints(item, 1, link, context);
+        }
+      }
+      continue;
+    }
     const donor = members[link.from], phase = members[link.to].phase;
     for (let index = link.to; index < members.length; index++) {
       const target = members[index];
