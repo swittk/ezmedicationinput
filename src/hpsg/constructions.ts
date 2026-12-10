@@ -915,20 +915,30 @@ function guardMeasurementNominal(
   const markerStart = from + marker.start;
   const markerIndex = members.findIndex(token => token.sourceStart === markerStart);
   if (markerIndex <= 0 || marker.end > numeric![1].length) return undefined;
-  const head = actionMatchAt(members, 0, context.options, false, undefined, false, false, markerIndex);
+  return finiteGuardAdministration(context, members, 0, markerIndex, from + marker.end);
+}
+
+/** A finite head and its own Amount before another guard are an administration
+ * operand. Keep the actual selected tokens for both leading and sequenced heads. */
+function finiteGuardAdministration(
+  context: GuardConstituentContext, members: Token[], start: number, markerIndex: number, markerEnd: number
+): NonNullable<HpsgGuardFeature["nominalComplements"]>[number] | undefined {
+  if (start >= markerIndex) return undefined;
+  const markerStart = members[markerIndex].sourceStart;
+  const head = actionMatchAt(members, start, context.options, false, undefined, false, false, markerIndex);
   const definition = head?.definition;
   if (!head || head.separableParticleIndex !== undefined || !definition?.acceptsAmount ||
       !(definition.primaryAdministrationHead || definition.definesDose && definition.administrationMethod)) return undefined;
-  const headTokens = members.slice(0, head.length);
+  const headTokens = members.slice(start, start + head.length);
   const surface = headTokens.map(key).join(" ");
   if ((definition.activityAliases?.indexOf(surface) ?? -1) >= 0) return undefined;
-  const amount = medicationAmountAt({ tokens: members, options: context.options, limit: markerIndex }, head.length);
+  const amount = medicationAmountAt({ tokens: members, options: context.options, limit: markerIndex }, start + head.length);
   if (!amount?.unit || amount.end > markerIndex) return undefined;
-  const amountTokens = members.slice(head.length, amount.end);
+  const amountTokens = members.slice(start + head.length, amount.end);
   if (!amountTokens.length || amountTokens[amountTokens.length - 1].sourceEnd > markerStart) return undefined;
   return { category: "finite-administration", head: { lexeme: head, tokens: headTokens },
     amount: { lexeme: amount, tokens: amountTokens },
-    marker: { start: markerStart, end: from + marker.end } };
+    marker: { start: markerStart, end: markerEnd } };
 }
 
 /** An intrinsic medication operand must cover the complete atom. A quantity
@@ -1021,15 +1031,19 @@ function guardPredicateConstituent(
         if (following && guardFinalPredicateScope(following, context.lexicon, context.options) !== "unresolved") {
           if (preceding && guardFinalPredicateScope(preceding, context.lexicon, context.options) !== "unresolved")
             return undefined;
-          // A complete predicate followed by a delimited Amount/Clock and a
-          // second guard is not one measurement variable. Reuse the ordinary
-          // typed operand; marker-shaped words inside an unresolved or
-          // registered nominal still keep their own lexical interpretation.
+          // A completed predicate can precede a separate timed Amount or an
+          // explicit sequence with a finite administration. Neither operand
+          // belongs to the name of the following measurement.
           const markerIndex = members.findIndex(token => token.sourceStart === prefixEnd);
           for (let index = 1; index < markerIndex; index++) {
-            const delimiter = conditionDelimiterSourceStart(members[index]);
-            if (delimiter === undefined ||
-                !completeGuardMedicationOperand(members.slice(index + 1, markerIndex), context.options)) continue;
+            const token = members[index];
+            const sequence = ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(token));
+            const delimiter = sequence ? token.sourceStart : conditionDelimiterSourceStart(token);
+            if (delimiter === undefined) continue;
+            if (sequence) {
+              const next = finiteGuardAdministration(context, members, index + 1, markerIndex, from + marker.end);
+              if (next?.amount.lexeme.end !== markerIndex) continue;
+            } else if (!completeGuardMedicationOperand(members.slice(index + 1, markerIndex), context.options)) continue;
             const previous = atom(from, delimiter)?.synsem.cont.guard?.expression;
             if (previous && guardFinalPredicateScope(previous, context.lexicon, context.options) !== "unresolved")
               return undefined;

@@ -1796,10 +1796,10 @@ function mergeConditionAntecedents(
   return result;
 }
 
-/** A completed preposed condition owns its actual comma delimiter. The
- * delimiter is no longer an open sequence marker between action events. */
+/** A completed preposed condition owns its delimiter. The clinical
+ * consequent retains its selected Then without opening another sequence. */
 function preposedConditionRelationContent(
-  conditionSign: HpsgSign, targetSign: HpsgSign
+  conditionSign: HpsgSign, targetSign: HpsgSign, mother: HpsgSynsem
 ): ReturnType<typeof mergeInstructionRelationContent> | undefined {
   const predicate = conditionSign.synsem.valence.instructionCondition;
   const condition = conditionSign.synsem.cont.condition;
@@ -1811,9 +1811,13 @@ function preposedConditionRelationContent(
       token.kind === LexKind.Separator && token.original === "," &&
       token.sourceStart === marker.sourceRange.start && token.sourceEnd === marker.sourceRange.end &&
       conditionSign.consumedTokenIndices.indexOf(token.index) >= 0));
-  if (!delimiter) return undefined;
+  const consequent = mother.valence.instructionConditionAntecedents?.find(daughter =>
+    daughter.clinicalGuard && daughter.consequentMarker && daughter.clinicalCondition === predicate.clinicalCondition &&
+    daughter.sourceStart === condition.sourceStart && daughter.targetStart === condition.targetStart &&
+    daughter.targetEnd === condition.targetEnd)?.consequentMarker;
+  if (!delimiter && !consequent) return undefined;
   const inherited = mergeInstructionRelationContent(conditionSign.synsem, targetSign.synsem);
-  const remaining = inherited.instructionRelationMarkers?.filter(marker => marker !== delimiter);
+  const remaining = inherited.instructionRelationMarkers?.filter(marker => marker !== delimiter && marker !== consequent);
   return { ...inherited, instructionRelationMarkers: remaining?.length ? remaining : undefined };
 }
 
@@ -5458,7 +5462,7 @@ function finalizeCombinedSynsem(
   // that immutable content when daughter selection left both relation lists
   // unchanged; specialized constructions still compose from their daughters.
   let inheritedRelations = operation === "scope"
-    ? preposedConditionRelationContent(nonHead, target)
+    ? preposedConditionRelationContent(nonHead, target, synsem)
     : operation === "unify" &&
     selectedConstruction.motherType !== "site-coordination-phrase" &&
     selectedLeft.cont.instructionRelations === left.synsem.cont.instructionRelations &&
