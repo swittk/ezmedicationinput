@@ -2557,7 +2557,10 @@ describe("registered clinical notification advice", () => {
       expect(getDosageCondition(rows[0])).toBeUndefined();
       expect(rows[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
       expect(getTimingClocks(rows[0].timing?.repeat)).toEqual(["07:00:00", "12:00:00", "18:00:00"]);
-      expect(rows[0].timing?.repeat?.when).toEqual(["AC"]);
+      // The three fixed clocks own the occurrences. Their meal qualifier
+      // remains bilingual advice, with no additional scheduled Event.
+      expect(rows[0].timing?.repeat?.when).toBeUndefined();
+      expect(rows[0].additionalInstruction).toMatchObject([{ text: "before food" }]);
       const clockQuery = {
         orderedAt: "2027-01-01T00:00:00+07:00", from: "2027-01-01T00:00:00+07:00", timeZone: "Asia/Bangkok"
       };
@@ -2578,10 +2581,41 @@ describe("registered clinical notification advice", () => {
         expect.objectContaining({ role: "object", conceptId: "doctor", text: "แพทย์" })
       ]));
       const english = formatSig(rows[0], "long", { locale: "en" }).toLowerCase();
+      expect(english.split("before food")).toHaveLength(2);
       expect(english).toContain("notify doctor");
       expect(english).toContain("nausea");
       expect(english).not.toContain("give");
-      expect(formatSig(rows[0], "long", { locale: "th" })).toContain("หากคลื่นไส้ให้แจ้งแพทย์");
+      const thai = formatSig(rows[0], "long", { locale: "th" });
+      expect(thai.split("ก่อนอาหาร")).toHaveLength(2);
+      expect(thai).toContain("หากคลื่นไส้ให้แจ้งแพทย์");
+    }
+  });
+  it("keeps the before-meal qualifier and conditional food advice with one scheduled dose", () => {
+    const source = "1 tab PO at 07:00,12:00,18:00 x7d; รับประทานก่อนอาหาร หากคลื่นไส้ให้รับประทานพร้อมอาหาร";
+    const parsed = parseSig(source);
+    const strict = toFhirR5Dosages(parsed.fhirNext);
+    for (const dosage of [parsed.fhir, parsed.fhirNext, strict, toDosageDetails(strict)]) {
+      const rows = Array.isArray(dosage) ? dosage : dosage.step.flatMap(step => step.component);
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      expect(row.doseAndRate?.[0].doseQuantity?.value).toBe(1);
+      expect(row.asNeeded).not.toBe(true);
+      expect(getDosageCondition(row)).toBeUndefined();
+      expect(getTimingClocks(row.timing?.repeat)).toEqual(["07:00:00", "12:00:00", "18:00:00"]);
+      expect(row.timing?.repeat?.when).toBeUndefined();
+      const graph = parseInstructionGraphExtension(row.extension);
+      expect(graph?.actions).toMatchObject([{
+        predicate: { lemma: "take" }, args: [{ role: "time", relation: "with", text: "อาหาร" }]
+      }]);
+      expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0, text: "หากคลื่นไส้" }]);
+      const english = formatSig(row, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(english.split("before food")).toHaveLength(2);
+      expect(english.split("take with food")).toHaveLength(2);
+      expect(english).toContain("if nausea, take with food");
+      const thai = formatSig(row, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai.split("ก่อนอาหาร")).toHaveLength(2);
+      expect(thai.split("รับประทานพร้อมอาหาร")).toHaveLength(2);
+      expect(thai).toContain("หากคลื่นไส้ให้รับประทานพร้อมอาหาร");
     }
   });
 });
