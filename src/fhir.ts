@@ -536,6 +536,16 @@ export function getTimingEvents(timing: Pick<FhirTiming, "event"> | undefined): 
   return events ?? source as string[];
 }
 
+/** Editing a valued additional clock in core replaces its time, while the
+ * event still names an independent position. Metadata alone owns no time. */
+export function canQualifyCoreClock(
+  repeat: Pick<FhirR6TimingRepeat, "timeOfDay" | "when" | "extension">
+): boolean {
+  return Boolean(repeat.timeOfDay?.some(value => value !== null)) &&
+    !(repeat.when?.length && repeat.extension?.some(item =>
+      item.url === TIMING_ADDITIONAL_CLOCK_EXTENSION_URL && typeof item.valueTime === "string"));
+}
+
 /** Core clock values take priority over the bridge. Null primitive positions
  * carry metadata only; an explicitly empty clock array remains an empty field. */
 export function getTimingClocks(
@@ -587,6 +597,18 @@ export function projectTimingClocks<T extends Pick<FhirR6TimingRepeat, "timeOfDa
   // Keep their annotations in place and use the established clock carrier.
   const eventAnchored = Boolean(repeat.when?.length || repeat._when?.some(Boolean));
   const mixed = eventAnchored && Boolean(clocks?.length || repeat._timeOfDay?.some(Boolean));
+  // A companion beyond the authored core values still owns a primitive
+  // position. Align the wire arrays without adding a clinical clock.
+  const clockMetadata = repeat._timeOfDay;
+  if (!mixed && clocks?.length && sourceClocks?.length === clocks.length && clockMetadata) {
+    for (let index = clockMetadata.length - 1; index >= clocks.length; index--) {
+      if (!clockMetadata[index]) continue;
+      clocks = clocks.slice();
+      while (clocks.length <= index) clocks.push(null);
+      restorePositions = true;
+      break;
+    }
+  }
   if (!mixed && !repeat.extension?.length)
     return restorePositions ? { ...repeat, timeOfDay: clocks } : repeat;
   let markers: FhirR6Extension[] | undefined;
@@ -2623,7 +2645,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     // Keep the fresh schedule literal free of ES6 spread descriptor copies.
     if (frequencyWithinDay) clause.schedule.frequencyWithinDay = frequencyWithinDay;
     const events = clause.schedule.when;
-    if (clocks?.length === 1 && repeat?.timeOfDay?.some(value => value !== null)) {
+    if (clocks?.length === 1 && repeat && canQualifyCoreClock(repeat)) {
       const qualifiers = events ? undefined :
         repeat.extension?.filter(item => item.url === TIMING_CLOCK_QUALIFIER_EXTENSION_URL && item.valueCode !== undefined);
       const qualifier = events ? events.length === 1 ? events[0] : undefined :

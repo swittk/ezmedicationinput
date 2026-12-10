@@ -106,7 +106,7 @@ import {
   independentGraphWarningAdvice,
   serializeCanonicalSchedule,
   canUseCoreTimingOffset,
-  getTimingClocks,
+  canQualifyCoreClock, getTimingClocks,
   getTimingEvents, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL, TIMING_CLOCK_QUALIFIER_EXTENSION_URL,
   projectTimingClocks,
   deserializeCanonicalContext,
@@ -458,7 +458,7 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
     // additional-clock extension instead represents an independent position.
     const anchors = out.recurrence.anchors;
     const qualifier = anchors ? anchors.length === 1 ? anchors[0] : undefined : annotations?.clockQualifier;
-    if (qualifier && r.timeOfDay?.some(value => value !== null) && canQualifyDailyClock(out.recurrence, qualifier)) {
+    if (qualifier && canQualifyCoreClock(r) && canQualifyDailyClock(out.recurrence, qualifier)) {
       out.recurrence.clockQualifier = qualifier;
       if (!anchors) out.recurrence.anchors = [qualifier];
     }
