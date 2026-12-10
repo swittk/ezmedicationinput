@@ -5153,8 +5153,27 @@ function blockedByOpenScopedAdministration(
   const tokens = left.tokens.concat(right.tokens);
   for (const scope of synsem.cont.scopedAdministrations!) {
     const condition = scope.condition;
-    if (scope.head.dose || condition.sourceEnd > condition.targetStart ||
-        condition.relation !== AdviceRelation.If && condition.relation !== AdviceRelation.Unless) continue;
+    if (scope.head.dose || condition.sourceEnd > condition.targetStart) continue;
+    if (condition.relation === AdviceRelation.When) {
+      // A fronted WHEN cannot end at the first half of one prohibition.
+      // Require the selected OR and its actual shared negative endpoints.
+      // Ordinary AND, new directives and independently guarded choices
+      // retain their existing admission.
+      if (coordination?.coordination !== "disjunction" || coordination.implicit ||
+          !coordination.sourceRange || !synsem.valence.instructionActions?.length) continue;
+      const edge = synsem.valence.instructionCoordinations?.find(value =>
+        value.sourceRange === coordination.sourceRange && value.coordination === "disjunction" && !value.implicit);
+      if (!edge) continue;
+      const occurrences = selectedActionOccurrences(synsem.valence.instructionActions);
+      const from = occurrences.current(edge.left), to = occurrences.current(edge.right);
+      if (from?.polarity === AdvicePolarity.Negate && to?.polarity === AdvicePolarity.Negate &&
+          to.polaritySource === "shared" && condition.frames.some(frame => occurrences.current(frame) === from) &&
+          !condition.frames.some(frame => occurrences.current(frame) === to) &&
+          !right.synsem.cont.scopedAdministrations?.some(other =>
+            other.condition.frames.some(frame => occurrences.current(frame) === to))) return true;
+      continue;
+    }
+    if (condition.relation !== AdviceRelation.If && condition.relation !== AdviceRelation.Unless) continue;
     const owns = (frame: AdviceFrame) => condition.frames.some(selected =>
       selectedActionOrigin(selected) === selectedActionOrigin(frame));
     const marker = coordination?.sourceRange;

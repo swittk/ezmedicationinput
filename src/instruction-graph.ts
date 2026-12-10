@@ -4287,8 +4287,11 @@ function realizeInstructionGraphInternal(
             completeSharedNegativeRow = kind === "disjunction" &&
               ownerIndex === previous.actionIndex + 1 &&
               left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
-              right.polaritySource === "shared" && previous.completeAction === true && node.completeAction === true &&
-              !node.sharedGuardContinuation;
+              right.polaritySource === "shared" && previous.completeAction === true && node.completeAction === true;
+            // One authored guard governs both complete prohibitions. Reuse
+            // its coordinated sibling separator and continuation below.
+            if (completeSharedNegativeRow && node.sharedGuardContinuation && previous.emittedGuard &&
+                !explicitAlternatives?.has(previous.actionIndex + ":" + ownerIndex)) actionConnector = undefined;
           }
         }
         if (actionConnector) {
