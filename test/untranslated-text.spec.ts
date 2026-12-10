@@ -893,15 +893,17 @@ describe("authored headers and safety wording coverage", () => {
         expect(text).toMatch(locale === "th" ? /2 หยด/u : /2 drop/u);
         expect(text).toContain(locale === "th" ? "ตาซ้าย" : "left eye");
         expect(text).toContain(locale === "th" ? "ตาขวา" : "right eye");
-        const directions = text.split(/[.;,]/u);
+        const directions = text.split(/;|[.,](?!\d)/u);
         const leftDirections = directions.filter(part => part.includes(locale === "th" ? "ตาซ้าย" : "left eye"));
         const rightDirections = directions.filter(part => part.includes(locale === "th" ? "ตาขวา" : "right eye"));
         expect(leftDirections).toHaveLength(1);
         expect(rightDirections).toHaveLength(1);
-        expect(leftDirections[0]).toMatch(locale === "th" ? /\b1\s*หยด/u : /\b1\s+drops?\b/iu);
-        expect(leftDirections[0]).not.toMatch(locale === "th" ? /\b2\s*หยด/u : /\b2\s+drops?\b/iu);
-        expect(rightDirections[0]).toMatch(locale === "th" ? /\b2\s*หยด/u : /\b2\s+drops?\b/iu);
-        expect(rightDirections[0]).not.toMatch(locale === "th" ? /\b1\s*หยด/u : /\b1\s+drops?\b/iu);
+        const dropAmounts = (direction: string) => Array.from(direction.matchAll(locale === "th"
+          ? /(?<![\d.,])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*หยด/gu
+          : /(?<![\d.,])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s+drops?\b/giu),
+        match => Number(match[1]));
+        expect(dropAmounts(leftDirections[0])).toStrictEqual([1]);
+        expect(dropAmounts(rightDirections[0])).toStrictEqual([2]);
       }
     }
     expect(hasUntranslatedText(directR5, "th")).toBe(false);

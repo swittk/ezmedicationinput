@@ -1362,6 +1362,7 @@ describe("FULL6267172150 provider and continuation ownership", () => {
               { time: "2027-01-02T22:00:00+00:00", amount: 1 },
               { time: "2027-01-03T" + clock + ":00+00:00", amount: breakfastAmount }
             ]);
+            expect(transition.map(dose => dose.source?.stageIndex)).toEqual([0, 0, 0, 1, 1]);
           }
           expect(nextDueDosesDetailed(input, options).map(dose => ({
             time: dose.time, amount: dose.administration.amounts[0].quantity?.value
@@ -1421,5 +1422,75 @@ describe("FULL6267172150 provider and continuation ownership", () => {
     } finally {
       q626717.registerMedicationLexerLocalePack(previous);
     }
+  });
+});
+
+describe("FULL6274849664 retained daily positions after a restricted replacement", () => {
+  const cases = [
+    {
+      id: "I10 restricted replacement partitions the explicit twice-daily positions",
+      source: "Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast at 10 pm for 7 days, then increase only the after-breakfast dose to 2 tablets for 7 days",
+      explicit: true
+    },
+    {
+      id: "I10 unchanged bedtime control preserves the original selected positions",
+      source: "Take 1 tablet 30 minutes before or 1 hour after breakfast at bedtime for 7 days, then increase only the after-breakfast dose to 2 tablets for 7 days",
+      explicit: false
+    }
+  ];
+  for (const fixture of cases) it(fixture.id, () => {
+    const parsed = parseSig(fixture.source), original = structuredClone(parsed);
+    for (const input of q626717Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const first = course.stages[0].administrations, next = course.stages[1].administrations;
+      expect(first).toHaveLength(3);
+      expect(next).toHaveLength(3);
+      const originalChoices = first.filter(member => member.choice);
+      expect(originalChoices).toHaveLength(2);
+      expect(next.filter(member => member.choice).map(member => member.choice))
+        .toEqual(originalChoices.map(member => member.choice));
+      for (const members of [first, next]) {
+        for (const [anchor, offset] of [["ACM", 30], ["PCM", 60]] as const) {
+          const selected = members.find(member => member.schedule?.recurrence?.anchors?.[0] === anchor)!;
+          expect(selected.choice).toBeDefined();
+          expect(selected.schedule?.recurrence?.offset).toBe(offset);
+          expect(selected.amounts[0].quantity).toMatchObject({
+            value: members === next && anchor === "PCM" ? 2 : 1, unit: "tab"
+          });
+        }
+        expect(members.find(member => !member.choice)!.amounts[0].quantity)
+          .toMatchObject({ value: 1, unit: "tab" });
+        if (fixture.explicit) for (const member of members)
+          expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      }
+      const options = {"from":"2027-01-10T00:00:00Z","orderedAt":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":4,"eventClock":{"CM":"08:00","HS":"22:00"}};
+      const savedOptions = structuredClone(options);
+      const unresolved = expect.objectContaining({ code: "alternative-choice-required" });
+      expect(() => q626717.nextDueDoses(input, options)).toThrowError(unresolved);
+      expect(() => nextDueDosesDetailed(input, options)).toThrowError(unresolved);
+      expect(() => calculateTotalUnits({ dosage: input, ...options,
+        durationValue: 2, durationUnit: q626717.FhirPeriodUnit.Day })).toThrowError(unresolved);
+      for (const [index, clock] of ["07:30", "09:00"].entries()) {
+        const choice = originalChoices[index].choice!;
+        const selected = { ...options, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const saved = structuredClone(selected);
+        const times = ["2027-01-10T" + clock + ":00+00:00", "2027-01-10T22:00:00+00:00",
+          "2027-01-11T" + clock + ":00+00:00", "2027-01-11T22:00:00+00:00"];
+        expect(q626717.nextDueDoses(input, selected)).toStrictEqual(times);
+        expect(nextDueDosesDetailed(input, selected).map(dose => ({
+          time: dose.time, value: dose.administration.amounts[0].quantity?.value
+        }))).toStrictEqual(times.map((time, position) => ({
+          time, value: index === 1 && position % 2 === 0 ? 2 : 1
+        })));
+        expect(calculateTotalUnits({ dosage: input, ...selected,
+          durationValue: 2, durationUnit: q626717.FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: index === 1 ? 6 : 4, unit: "tab" });
+        expect(selected).toStrictEqual(saved);
+      }
+      expect(options).toStrictEqual(savedOptions);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(original);
   });
 });

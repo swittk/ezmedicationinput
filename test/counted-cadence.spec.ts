@@ -930,7 +930,9 @@ describe("FULL6267172150 complete numeric course ownership", () => {
     for (const input of q626717Views(parsed)) {
       const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
-      expect(member.predicate).toBeDefined();
+      expect(member.predicate).toMatchObject({
+        kind: "text", text: "temperature is over 38 C for 1 and a half days"
+      });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("1 and a half days");
       expect(input).toStrictEqual(before);
     }

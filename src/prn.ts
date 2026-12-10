@@ -215,13 +215,13 @@ export function resolveLocatedPrnWording(
   const adapter = getInstructionActionLocaleAdapter(locale);
   const separator = localeRealizationProfile(locale).tokenSeparator;
   const source = normalizeSymptomKey(text);
-  const stateText = (value: string): string => {
-    for (const prefix of medicationConditionLexicalFeatures(locale).stateLeads)
+  const stateText = (value: string, lexicon = medicationConditionLexicalFeatures(locale)): string => {
+    for (const prefix of lexicon.stateLeads)
       value = value.replace(prefix, "").trim();
     return value;
   };
   const symptom = (head: string): SymptomDefinition | undefined => {
-    const definition = resolveSymptomDefinition(head) ?? resolveSymptomDefinition(stateText(head));
+    const definition = resolveWholePrnSymptom(head);
     return definition?.coding?.code && definition.coding.code === focusCode &&
       (definition.coding.system ?? SNOMED_SYSTEM) === focusSystem ? definition : undefined;
   };
@@ -252,7 +252,8 @@ export function resolveLocatedPrnWording(
     return knownTarget && targetMatches(knownTarget) && translatedTarget &&
       normalizeSymptomKey(translatedTarget) === withoutBodySiteNominalArticles(value) ? knownTarget : undefined;
   };
-  const result = (head: string, site: ResolvedBodySitePhrase, spatial = site.spatialRelation): LocatedPrnWording | undefined => {
+  const result = (head: string, site: ResolvedBodySitePhrase, spatial = site.spatialRelation,
+    coversHead = true): LocatedPrnWording | undefined => {
     if (opaqueHeadOnly) {
       // Explicit pairing can supply an unknown name, not remove wording around
       // a recognized symptom. Keep this constraint at the existing head owner.
@@ -272,20 +273,24 @@ export function resolveLocatedPrnWording(
     const covers = !supplied || Boolean(spatial && suppliedTargetCoding?.code &&
       relationKey(spatial.relationText) === relationKey(supplied.relationText) &&
       bodySiteWordingIncludesTarget(site.displayText, suppliedTargetCoding, site.coding ?? spatial.targetCoding));
-    return { symptom: symptom(head), site, spatialRelation: spatial, coversSpatialRelation: covers };
+    return { symptom: coversHead ? symptom(head) : undefined, site, spatialRelation: spatial, coversSpatialRelation: covers };
   };
   const entry = DEFAULT_SYMPTOM_ENTRIES.find(value =>
     value.definition.coding?.code === focusCode &&
     (value.definition.coding?.system ?? SNOMED_SYSTEM) === focusSystem);
   if (entry) {
-    const predicate = stateText(source);
+    const lexicon = medicationConditionLexicalFeatures(locale);
+    const predicate = stateText(source, lexicon);
     for (const term of entry.terms) {
       const key = normalizeSymptomKey(term);
       for (const first of [true, false]) {
         const rest = remainder(predicate, key, first);
         if (!rest) continue;
         const site = location(rest);
-        if (site) return result(key, site);
+        // State leads can identify the finding without covering an onset.
+        // Keep the resolved anatomy even when the whole head must stay authored.
+        if (site) return result(key, site, site.spatialRelation, source === predicate ||
+          medicationConditionStateWordingCovered(source, predicate, lexicon));
       }
     }
   }

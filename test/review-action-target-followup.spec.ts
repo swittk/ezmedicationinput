@@ -1359,17 +1359,22 @@ describe("FULL626347 elapsed procedure clock ownership", () => {
           expect(en).toContain("before " + time);
           expect(th.replace(/\s+/g, "")).toContain("ก่อน" + time);
         }
-        const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
-          timeZone: "UTC", limit: 4, frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
-        const expected = ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
-          "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"];
-        expect(nextDueDoses(input, options)).toStrictEqual(expected);
-        const detailed = nextDueDosesDetailed(input, options);
-        expect(detailed.map(dose => dose.time)).toStrictEqual(expected);
-        for (const dose of detailed)
-          expect(dose.administration.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
-          .toStrictEqual({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
+        for (const [clocks, expected] of [
+          [["08:00", "20:00"], ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+            "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]],
+          [["07:00", "19:00"], ["2027-01-01T07:00:00+00:00", "2027-01-01T19:00:00+00:00",
+            "2027-01-02T07:00:00+00:00", "2027-01-02T19:00:00+00:00"]]
+        ]) {
+          const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+            timeZone: "UTC", limit: 4, frequencyDefaults: { byFrequency: { "freq:2/d": clocks } } };
+          expect(nextDueDoses(input, options)).toStrictEqual(expected);
+          const detailed = nextDueDosesDetailed(input, options);
+          expect(detailed.map(dose => dose.time)).toStrictEqual(expected);
+          for (const dose of detailed)
+            expect(dose.administration.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toStrictEqual({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
+        }
         expect(course.instruction).toBe(row.source);
         expect(input).toStrictEqual(before);
       }

@@ -2,7 +2,7 @@ import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext }
 import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { compoundAdviceNominalSpanLimit, resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../../advice";
-import { coordinatedTypedArgumentFromParts } from "../../instruction-action-parser";
+import { coordinatedTypedArgumentFromParts, definitionCanRepresentPrimaryAdministration } from "../../instruction-action-parser";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
@@ -1664,7 +1664,8 @@ function qualifiedEventAdviceForwardAt(
             } } : {}) };
         }
         const span = { start: last.sourceStart, end: context.tokens[completeEnd - 1].sourceEnd };
-        const frame = getProceduralFrames(context).find(candidate =>
+        const frames = getProceduralFrames(context);
+        const frame = frames.find(candidate =>
           candidate.span.start <= span.start && span.end <= candidate.span.end);
         const action = frame && frameActionDefinition(frame, context.options);
         // Both relations select the same complete event daughter. The advice
@@ -1676,17 +1677,28 @@ function qualifiedEventAdviceForwardAt(
         const registered = !frame || action
           ? resolveRegisteredAdditionalInstruction(
               context.state.input.slice(span.start, span.end), span, action, eventAlternative) : undefined;
-        if (registered?.frames.length === 0)
+        if (registered?.frames.length === 0) {
+          const trailing = index > 0 && !/^[.!?;]$/u.test(context.tokens[index - 1].original);
+          // A fronted pair can be inside its selected frame or immediately
+          // precede it. A sentence boundary or an unrelated procedure cannot
+          // donate a schedule to an otherwise neutral advice phrase.
+          const following = executable && !trailing && completeEnd < context.limit
+            ? frame ?? frames.find(candidate => candidate.span.start >= span.end) : undefined;
+          const fronted = following && following.span.end > span.end &&
+            (following === frame || /^[\s,:]*$/u.test(context.state.input.slice(span.end, following.span.start))) &&
+            following.polarity !== AdvicePolarity.Negate &&
+            definitionCanRepresentPrimaryAdministration(
+              following === frame ? action : frameActionDefinition(following, context.options)) &&
+            sourceRangeAttachmentClass(context, following.span.start, following.span.end) === "administration";
           return { start: index, end: completeEnd, alternative: true,
-            // A separate advice sentence retains its neutral registered
-            // meaning; an integrated event daughter also owns its choices.
-            ...(executable && index > 0 && !/^[.!?;]$/u.test(context.tokens[index - 1].original)
+            ...(executable && (trailing || fronted)
               ? { eventAlternatives: [{ when: left.timings }, { when: right.timings }] } : {}),
             registeredInstruction: {
-            ...registered,
-            evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
-              spans: [{ ...span, text: context.state.input.slice(span.start, span.end) }] }]
-          } };
+              ...registered,
+              evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
+                spans: [{ ...span, text: context.state.input.slice(span.start, span.end) }] }]
+            } };
+        }
         // Preserve the complete authored alternative when relation extents
         // differ; only shared unqualified daughters supply executable choices.
         if (!registered)

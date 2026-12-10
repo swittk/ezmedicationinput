@@ -8391,6 +8391,9 @@ describe("FULL625273 selected wording and residual annotations", () => {
           const marker = projection.fhirNext.step![0].component![0].timing!.repeat!.extension!
             .find(extension => extension.url === expected.marker.url);
           expect(marker).toStrictEqual(expected.marker);
+          const r5Marker = projection.fhir[0].timing!.repeat!.extension!
+            .find(extension => extension.url === expected.marker.url);
+          expect(r5Marker).toStrictEqual(expected.marker);
           expect(other).toStrictEqual(otherBefore);
           expect(options).toStrictEqual(optionsBefore);
         } else if (expected.kind === "until") {

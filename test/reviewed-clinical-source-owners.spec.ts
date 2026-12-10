@@ -966,7 +966,7 @@ describe("FULL6271593562 complete minor clinical owners", () => {
       expect(members).toHaveLength(1);
       expect(members[0].amounts[0].quantity).toMatchObject(fixture.expected.amount);
       const rate = members[0].amounts[0].rate;
-      expect(rate).toBeDefined();
+      expect(rate).toMatchObject(fixture.expected.rate);
       expect(rate?.value).toBe(fixture.expected.numericRate === null ? undefined : fixture.expected.numericRate);
       const text = review627159BApi.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(text).toContain(fixture.expected.selectedUnit);
@@ -1205,6 +1205,274 @@ describe("FULL6271593562 complete minor clinical owners", () => {
         expect(text).toContain(fixture.expected.wholeSiteTranslation);
         expect(text.split(fixture.expected.wholeSiteTranslation).length - 1).toBe(1);
       }
+    });
+  });
+});
+
+import * as review627484Api from "../src";
+
+describe("FULL6274849664 Review clinical owners", () => {
+  type Input = Parameters<typeof review627484Api.importCanonicalCourse>[0];
+  type Course = ReturnType<typeof review627484Api.importCanonicalCourse>;
+  type Member = Course["stages"][number]["administrations"][number];
+  type Fixture = Record<string, any>;
+
+  // Independent operands and clinical expectations. Wire projections are serialized
+  // and read back, so in-memory parser metadata cannot satisfy the wire assertions.
+  const fixtures: Fixture[] = [
+    {"id":"I01-left","finding":"I01","r6":{"step":[{"component":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"condition":[{"text":"itching on skin at left knee","extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic","extension":[{"url":"predicate","extension":[{"url":"kind","valueCode":"state"},{"url":"name","valueString":"itching on skin at left knee"},{"url":"text","valueString":"itching on skin at left knee"},{"url":"expected","valueBoolean":true},{"url":"finding","valueCoding":{"system":"http://snomed.info/sct","code":"418363000:363698007=181469002"}},{"url":"wording","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching on skin at left knee"},{"url":"coding","valueCoding":{"system":"http://snomed.info/sct","code":"418363000:363698007=181469002"}}]}]}]}]}]}]}]},"expected":{"predicate":{"kind":"state","name":"itching on skin at left knee","text":"itching on skin at left knee","expected":true,"finding":{"system":"http://snomed.info/sct","code":"418363000:363698007=181469002"}},"leftComparison":"equivalent","dose":{"value":1,"unit":"tab"},"daily":true}},
+    {"id":"I01-right","finding":"I01","r6":{"step":[{"component":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"condition":[{"text":"itching on skin at right knee","extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic","extension":[{"url":"predicate","extension":[{"url":"kind","valueCode":"state"},{"url":"name","valueString":"itching on skin at right knee"},{"url":"text","valueString":"itching on skin at right knee"},{"url":"expected","valueBoolean":true},{"url":"finding","valueCoding":{"system":"http://snomed.info/sct","code":"418363000:363698007=181469002"}},{"url":"wording","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching on skin at right knee"},{"url":"coding","valueCoding":{"system":"http://snomed.info/sct","code":"418363000:363698007=181469002"}}]}]}]}]}]}]}]},"expected":{"predicate":{"kind":"state","name":"itching on skin at right knee","text":"itching on skin at right knee","expected":true,"finding":{"system":"http://snomed.info/sct","code":"418363000:363698007=181469002"}},"leftComparison":"different","dose":{"value":1,"unit":"tab"},"daily":true}},
+    {"id":"I01-left-alias","finding":"I01","r6":{"step":[{"component":[{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"condition":[{"text":"itch on skin at left knee","extension":[{"url":"urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic","extension":[{"url":"predicate","extension":[{"url":"kind","valueCode":"state"},{"url":"name","valueString":"itch on skin at left knee"},{"url":"text","valueString":"itch on skin at left knee"},{"url":"expected","valueBoolean":true},{"url":"finding","valueCoding":{"system":"http://snomed.info/sct","code":"418363000:363698007=181469002"}},{"url":"wording","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itch on skin at left knee"},{"url":"coding","valueCoding":{"system":"http://snomed.info/sct","code":"418363000:363698007=181469002"}}]}]}]}]}]}]}]},"expected":{"predicate":{"kind":"state","name":"itch on skin at left knee","text":"itch on skin at left knee","expected":true,"finding":{"system":"http://snomed.info/sct","code":"418363000:363698007=181469002"}},"leftComparison":"equivalent","dose":{"value":1,"unit":"tab"},"daily":true}},
+    {"id":"I06-right","finding":"I06","source":"หยอดตาซ้าย 1 หยด และขวา 2 หยด","options":{"locale":"th"},"expected":{"amounts":[{"value":1,"unit":"drop"},{"value":2,"unit":"drop"}],"siteCodes":["1290031003","1290032005"],"conjunction":true,"noAuthoredFrequencyOrClock":true}},
+    {"id":"I06-left","finding":"I06","source":"หยอดตาขวา 1 หยด และซ้าย 2 หยด","options":{"locale":"th"},"expected":{"amounts":[{"value":1,"unit":"drop"},{"value":2,"unit":"drop"}],"siteCodes":["1290032005","1290031003"],"conjunction":true,"noAuthoredFrequencyOrClock":true}},
+    {"id":"I06-explicit","finding":"I06","source":"หยอดตาซ้าย 1 หยด และตาขวา 2 หยด","options":{"locale":"th"},"expected":{"amounts":[{"value":1,"unit":"drop"},{"value":2,"unit":"drop"}],"siteCodes":["1290031003","1290032005"],"conjunction":true,"noAuthoredFrequencyOrClock":true}},
+    {"id":"I06-side-phrase","finding":"I06","source":"หยอดตาซ้าย 1 หยด และข้าง ขวา 2 หยด","options":{"locale":"th"},"expected":{"amounts":[{"value":1,"unit":"drop"},{"value":2,"unit":"drop"}],"siteCodes":["1290031003","1290032005"],"conjunction":true,"noAuthoredFrequencyOrClock":true}},
+    {"id":"I07-material-time-water","finding":"I07","source":"Sprinkle the granules in applesauce before breakfast with water","expected":{"action":"sprinkle","object":"the granules","material":{"role":"material","text":"applesauce","relation":"in"},"time":{"role":"time","text":"breakfast","normalized":"CM","relation":"before"},"water":{"role":"substance","text":"water","relation":"with","coding":{"code":"11713004"}},"noMedicationAmount":true}},
+    {"id":"I07-time-first","finding":"I07","source":"Sprinkle the granules before breakfast in applesauce with water","expected":{"action":"sprinkle","object":"the granules","material":{"role":"material","text":"applesauce","relation":"in"},"time":{"role":"time","text":"breakfast","normalized":"CM","relation":"before"},"water":{"role":"substance","text":"water","relation":"with","coding":{"code":"11713004"}},"noMedicationAmount":true}},
+    {"id":"I07-single","finding":"I07","source":"Sprinkle the granules in applesauce","expected":{"action":"sprinkle","object":"the granules","material":{"role":"material","text":"applesauce","relation":"in"},"time":null,"water":null,"noMedicationAmount":true}},
+    {"id":"I07-selected-whole","finding":"I07","source":"Sprinkle the granules in applesauce before breakfast with water","options":{"instructionConceptMap":{"applesauce before breakfast with water":{"code":"whole-mixture","display":"applesauce before breakfast with water","role":"material","i18n":{"en":"applesauce before breakfast with water"}}}},"expected":{"action":"sprinkle","object":"the granules","material":{"role":"material","text":"applesauce before breakfast with water","relation":"in","conceptId":"whole-mixture"},"time":null,"water":null,"noMedicationAmount":true}},
+    {"id":"B01-thai-short","finding":"B01","source":"Take 1 tablet daily if ความดันตัวล่าง < 60 mmHg","expected":{"name":"dbp","kind":"measurement","operation":"lt","value":60,"unit":"mmHg","text":"ความดันตัวล่าง < 60 mmHg","outcomes":[{"observed":{"dbp":55},"value":true},{"observed":{"dbp":60},"value":false},{"observed":{"dbp":65},"value":false},{"observed":{"sbp":55},"unknown":true},{"observed":{"dbp":65,"ความดันตัวล่าง":55},"value":false}]}},
+    {"id":"B01-thai-long","finding":"B01","source":"Take 1 tablet daily if ความดันโลหิตตัวล่าง < 60 mmHg","expected":{"name":"dbp","kind":"measurement","operation":"lt","value":60,"unit":"mmHg","text":"ความดันโลหิตตัวล่าง < 60 mmHg","outcomes":[{"observed":{"dbp":55},"value":true},{"observed":{"dbp":60},"value":false},{"observed":{"dbp":65},"value":false},{"observed":{"sbp":55},"unknown":true},{"observed":{"dbp":65,"ความดันโลหิตตัวล่าง":55},"value":false}]}},
+    {"id":"B01-english","finding":"B01","source":"Take 1 tablet daily if diastolic BP < 60 mmHg","expected":{"name":"dbp","kind":"measurement","operation":"lt","value":60,"unit":"mmHg","text":"diastolic BP < 60 mmHg","outcomes":[{"observed":{"dbp":55},"value":true},{"observed":{"dbp":60},"value":false},{"observed":{"dbp":65},"value":false},{"observed":{"sbp":55},"unknown":true},{"observed":{"dbp":65,"diastolic BP":55},"value":false}]}},
+    {"id":"B01-systolic","finding":"B01","source":"Take 1 tablet daily if ความดันตัวบน < 60 mmHg","expected":{"name":"sbp","kind":"measurement","operation":"lt","value":60,"unit":"mmHg","text":"ความดันตัวบน < 60 mmHg","outcomes":[{"observed":{"sbp":55},"value":true},{"observed":{"sbp":60},"value":false},{"observed":{"sbp":65},"value":false},{"observed":{"dbp":55},"unknown":true},{"observed":{"sbp":65,"ความดันตัวบน":55},"value":false}]}},
+    {"id":"B02-fronted","finding":"B02","source":"With or after meals, take 1 tablet daily","expected":{"integrated":true,"branches":[{"anchor":"C","time":"08:00"},{"anchor":"PC","time":"09:00"}],"quantity":{"value":1,"unit":"tab"},"daily":true,"noAuthoredClock":true,"quantityForTwoDays":{"totalUnits":2,"unit":"tab"},"unselectedError":"alternative-choice-required"}},
+    {"id":"B02-postfix","finding":"B02","source":"Take 1 tablet daily with or after meals","expected":{"integrated":true,"branches":[{"anchor":"C","time":"08:00"},{"anchor":"PC","time":"09:00"}],"quantity":{"value":1,"unit":"tab"},"daily":true,"noAuthoredClock":true,"quantityForTwoDays":{"totalUnits":2,"unit":"tab"},"unselectedError":"alternative-choice-required"}},
+    {"id":"B02-front-separate","finding":"B02","source":"With or after meals. Take 1 tablet daily","expected":{"integrated":false,"branches":[],"quantity":{"value":1,"unit":"tab"},"daily":true,"noAuthoredClock":true,"oneUnanchoredAdministration":true}},
+    {"id":"B02-post-separate","finding":"B02","source":"Take 1 tablet daily. With or after food","expected":{"integrated":false,"branches":[],"quantity":{"value":1,"unit":"tab"},"daily":true,"noAuthoredClock":true,"oneUnanchoredAdministration":true}},
+    {"id":"B03-ellipsis","finding":"B03","source":"Apply 2 g to left arm and right 1 g daily","expected":{"amounts":[{"value":2,"unit":"g"},{"value":1,"unit":"g"}],"siteCodes":["53120007:272741003=7771000","53120007:272741003=24028007"],"conjunction":true,"daily":true}},
+    {"id":"B03-explicit","finding":"B03","source":"Apply 2 g to left arm and 1 g to right arm daily","expected":{"amounts":[{"value":2,"unit":"g"},{"value":1,"unit":"g"}],"siteCodes":["53120007:272741003=7771000","53120007:272741003=24028007"],"conjunction":true,"daily":true}},
+    {"id":"B04-double","finding":"B04","source":"Take 1 tablet daily only when rash or itching  persists","expected":{"kind":"any","inherited":{"kind":"state","name":"rash persists","expected":true,"text":"rash"},"selectedAspect":"persists","observed":{"rash persists":true},"result":true,"bareObserved":{"rash":true},"bareResult":"undefined","quantity":{"value":1,"unit":"tab"},"daily":true}},
+    {"id":"B04-single","finding":"B04","source":"Take 1 tablet daily only when rash or itching persists","expected":{"kind":"any","inherited":{"kind":"state","name":"rash persists","expected":true,"text":"rash"},"selectedAspect":"persists","observed":{"rash persists":true},"result":true,"bareObserved":{"rash":true},"bareResult":"undefined","quantity":{"value":1,"unit":"tab"},"daily":true}},
+    {"id":"B05-and","finding":"B05","source":"Sprinkle the granules with milk and with water","expected":{"action":"sprinkle","object":"the granules","relation":"with","connector":"and","milk":{"system":"http://snomed.info/sct","code":"70813002"},"water":{"system":"http://snomed.info/sct","code":"11713004"},"noMedicationAmount":true}},
+    {"id":"B05-custom","finding":"B05","source":"Sprinkle the granules with milk and with water","options":{"instructionConceptMap":{"milk":{"code":"milk-local","display":"milk","role":"substance","coding":{"system":"urn:test:vehicle","code":"milk"},"i18n":{"en":"milk","th":"นม"}}}},"expected":{"action":"sprinkle","object":"the granules","relation":"with","connector":"and","milk":{"system":"urn:test:vehicle","code":"milk"},"water":{"system":"http://snomed.info/sct","code":"11713004"},"noMedicationAmount":true}},
+    {"id":"B05-or","finding":"B05","source":"Sprinkle the granules with milk or with water","expected":{"action":"sprinkle","object":"the granules","relation":"with","connector":"or","milk":{"system":"http://snomed.info/sct","code":"70813002"},"water":{"system":"http://snomed.info/sct","code":"11713004"},"noMedicationAmount":true}},
+    {"id":"B05-unconnected","finding":"B05","source":"Sprinkle the granules with milk with water","expected":{"action":"sprinkle","object":"the granules","relation":"with","connector":null,"milk":{"system":"http://snomed.info/sct","code":"70813002"},"water":{"system":"http://snomed.info/sct","code":"11713004"},"noMedicationAmount":true}},
+    {"id":"B10-onset","finding":"B10","r5":{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"asNeeded":true,"asNeededFor":[{"text":"patient develops itching at left knee","coding":[{"system":"http://snomed.info/sct","code":"418363000:363698007=82169009"}]}]},"expected":{"text":"patient develops itching at left knee","coding":{"system":"http://snomed.info/sct","code":"418363000:363698007=82169009"},"plainComparison":"not-equivalent","thaiMustRetain":"patient develops itching at left knee","untranslatedThai":true,"quantity":{"value":1,"unit":"tab"}}},
+    {"id":"B10-plain","finding":"B10","r5":{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"asNeeded":true,"asNeededFor":[{"text":"itching at left knee","coding":[{"system":"http://snomed.info/sct","code":"418363000:363698007=82169009"}]}]},"expected":{"text":"itching at left knee","coding":{"system":"http://snomed.info/sct","code":"418363000:363698007=82169009"},"plainComparison":"equivalent","quantity":{"value":1,"unit":"tab"}}},
+    {"id":"B10-alias","finding":"B10","r5":{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"asNeeded":true,"asNeededFor":[{"text":"itch at left knee","coding":[{"system":"http://snomed.info/sct","code":"418363000:363698007=82169009"}]}]},"expected":{"text":"itch at left knee","coding":{"system":"http://snomed.info/sct","code":"418363000:363698007=82169009"},"plainComparison":"equivalent","quantity":{"value":1,"unit":"tab"}}},
+    {"id":"B10-presence","finding":"B10","r5":{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"asNeeded":true,"asNeededFor":[{"text":"patient has itching at left knee","coding":[{"system":"http://snomed.info/sct","code":"418363000:363698007=82169009"}]}]},"expected":{"text":"patient has itching at left knee","coding":{"system":"http://snomed.info/sct","code":"418363000:363698007=82169009"},"plainComparison":"equivalent","quantity":{"value":1,"unit":"tab"}}},
+    {"id":"B10-supplied-onset","finding":"B10","r5":{"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"asNeeded":true,"asNeededFor":[{"text":"patient develops itching at left knee","coding":[{"system":"http://snomed.info/sct","code":"418363000:363698007=82169009"}],"_text":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"เริ่มมีอาการคันบริเวณเข่าซ้าย"}]}]}}]},"expected":{"text":"patient develops itching at left knee","coding":{"system":"http://snomed.info/sct","code":"418363000:363698007=82169009"},"plainComparison":null,"thaiMustRetain":"เริ่มมีอาการคันบริเวณเข่าซ้าย","quantity":{"value":1,"unit":"tab"}}}
+  ];
+  const query = {"from":"2027-01-01T00:00:00Z","orderedAt":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":4,"eventClock":{"C":"08:00","PC":"09:00","CM":"08:00","HS":"22:00"}};
+  const daily = { frequency: 1, period: 1, periodUnit: "d" };
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+  function views(fixture: Fixture): Input[] {
+    if (fixture.source) {
+      const parsed = fixture.options
+        ? review627484Api.parseSig(fixture.source, fixture.options)
+        : review627484Api.parseSig(fixture.source);
+      const original = structuredClone(parsed);
+      const inputs = [parsed.meta.canonical.course!,
+        fresh(review627484Api.toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
+      expect(parsed).toStrictEqual(original);
+      return inputs;
+    }
+    const wire = fresh(fixture.r6 ?? fixture.r5), original = structuredClone(wire);
+    const native = review627484Api.importCanonicalCourse(wire);
+    const inputs = fixture.r6
+      ? [native, fresh(review627484Api.toFhirR5Dosages(wire)), fresh(wire)]
+      : [native, fresh(wire), fresh(review627484Api.projectCanonicalCourse(native).fhirNext)];
+    expect(wire).toStrictEqual(original);
+    return inputs;
+  }
+
+  function each(finding: string, check: (
+    fixture: Fixture, input: Input, members: Member[], form: number, family: Map<string, Input[]>
+  ) => void): void {
+    const selected = fixtures.filter(fixture => fixture.finding === finding);
+    expect(selected.length).toBeGreaterThan(0);
+    const originals = structuredClone(selected);
+    const family = new Map(selected.map(fixture => [fixture.id, views(fixture)] as const));
+    const saved = structuredClone(family);
+    for (const fixture of selected) {
+      const inputs = family.get(fixture.id)!;
+      expect(inputs).toHaveLength(3);
+      for (const [form, input] of inputs.entries()) {
+        const course = review627484Api.importCanonicalCourse(input), before = structuredClone(course);
+        const members: Member[] = [];
+        for (const stage of course.stages) members.push(...stage.administrations);
+        check(fixture, input, members, form, family);
+        expect(course).toStrictEqual(before);
+      }
+    }
+    expect(family).toStrictEqual(saved);
+    expect(selected).toStrictEqual(originals);
+  }
+
+  function compareBoth(left: Input, right: Input, expected: string): void {
+    for (const [a, b] of [[left, right], [right, left]]) {
+      const result = review627484Api.compareDosages(a, b, { mode: "clinical" });
+      if (expected === "not-equivalent") expect(result.status).not.toBe("equivalent");
+      else expect(result.status).toBe(expected);
+    }
+  }
+
+  it("I01 compares resolved left and right knee qualifiers under one skin finding", () => {
+    each("I01", (fixture, input, members, form, family) => {
+      const expected = fixture.expected;
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toMatchObject(expected.predicate);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject(expected.dose);
+      expect(members[0].schedule?.recurrence).toMatchObject(daily);
+      compareBoth(family.get("I01-left")![form], input, expected.leftComparison);
+    });
+  });
+
+  function checkPairedSites(fixture: Fixture, _input: Input, members: Member[]): void {
+    const expected = fixture.expected;
+    expect(members).toHaveLength(2);
+    expect(members.map(member => member.amounts?.[0]?.quantity)).toMatchObject(expected.amounts);
+    for (const [index, member] of members.entries()) {
+      expect(member.target?.coding).toContainEqual(expect.objectContaining({
+        system: "http://snomed.info/sct", code: expected.siteCodes[index]
+      }));
+      expect(member.choice).toBeUndefined();
+      if (expected.noAuthoredFrequencyOrClock) {
+        expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+        expect(member.schedule?.recurrence?.clocks?.length ?? 0).toBe(0);
+      }
+    }
+    if (expected.daily) expect(members.map(member => member.schedule?.recurrence))
+      .toContainEqual(expect.objectContaining(daily));
+  }
+
+  it("I06 binds both Thai bare eye sides to their corresponding drop quantities", () => {
+    each("I06", checkPairedSites);
+  });
+
+  function sprinkle(fixture: Fixture, members: Member[]) {
+    expect(members).toHaveLength(1);
+    const graph = members[0].syntax!.instructionGraph!;
+    expect(graph.sourceText).toBe(fixture.source);
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual([fixture.expected.action]);
+    expect(members[0].amounts?.length ?? 0).toBe(0);
+    const args = graph.actions[0].args;
+    expect(args[0]).toMatchObject({ role: "object", text: fixture.expected.object });
+    return args.slice(1);
+  }
+
+  it("I07 retains selected material and Time beside the later water complement", () => {
+    each("I07", (fixture, _input, members) => {
+      const args = sprinkle(fixture, members);
+      const expected = [fixture.expected.material, fixture.expected.time, fixture.expected.water].filter(Boolean);
+      expected.sort((a, b) => fixture.source.indexOf(a.text) - fixture.source.indexOf(b.text));
+      expect(args).toHaveLength(expected.length);
+      for (const [index, part] of expected.entries()) {
+        const start = fixture.source.indexOf(part.text);
+        expect(args[index]).toMatchObject({ ...part, span: { start, end: start + part.text.length } });
+      }
+    });
+  });
+
+  it("B01 evaluates the Thai lower pressure names as strict diastolic thresholds", () => {
+    each("B01", (fixture, _input, members) => {
+      const { outcomes, ...expected } = fixture.expected;
+      expect(members).toHaveLength(1);
+      const predicate = members[0].predicate!;
+      expect(predicate).toMatchObject(expected);
+      for (const outcome of outcomes) {
+        expect(review627484Api.evaluateMedicationCondition(predicate, outcome.observed))
+          .toBe(outcome.unknown ? undefined : outcome.value);
+      }
+    });
+  });
+
+  it("B02 keeps fronted meal choices executable only within their administration", () => {
+    const originalQuery = structuredClone(query);
+    each("B02", (fixture, input, members) => {
+      const expected = fixture.expected;
+      expect(members).toHaveLength(expected.integrated ? 2 : 1);
+      for (const member of members) {
+        expect(member.amounts?.[0]?.quantity).toMatchObject(expected.quantity);
+        expect(member.schedule?.recurrence?.clocks?.length ?? 0).toBe(0);
+      }
+      if (!expected.integrated) {
+        expect(members[0].choice).toBeUndefined();
+        expect(members[0].schedule?.recurrence).toMatchObject(daily);
+        expect(members[0].schedule?.recurrence?.anchors?.length ?? 0).toBe(0);
+        return;
+      }
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+      let refusal: unknown;
+      try { review627484Api.nextDueDosesDetailed(input, query); } catch (error) { refusal = error; }
+      expect(refusal).toMatchObject({ code: expected.unselectedError });
+      for (const [index, member] of members.entries()) {
+        const branch = expected.branches[index], choice = member.choice!;
+        expect(member.schedule?.recurrence?.anchors).toEqual([branch.anchor]);
+        const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const original = structuredClone(options);
+        expect(review627484Api.nextDueDosesDetailed(input, options).map(dose => dose.time))
+          .toEqual([1, 2, 3, 4].map(day => "2027-01-0" + day + "T" + branch.time + ":00+00:00"));
+        expect(review627484Api.calculateTotalUnits({ dosage: input, ...options,
+          durationValue: 2, durationUnit: review627484Api.FhirPeriodUnit.Day }))
+          .toMatchObject(expected.quantityForTwoDays);
+        expect(options).toStrictEqual(original);
+      }
+    });
+    expect(query).toStrictEqual(originalQuery);
+  });
+
+  it("B03 preserves postcoordinated arms and distinct gram amounts under ellipsis", () => {
+    each("B03", checkPairedSites);
+  });
+
+  it("B04 keeps the inherited observation key stable across repeated spaces", () => {
+    each("B04", (fixture, _input, members) => {
+      const expected = fixture.expected;
+      expect(members).toHaveLength(1);
+      const predicate = members[0].predicate!;
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject(expected.quantity);
+      expect(members[0].schedule?.recurrence).toMatchObject(daily);
+      expect(predicate).toMatchObject({ kind: expected.kind, conditions: [
+        { ...expected.inherited, wording: { aspect: expected.selectedAspect } },
+        { kind: "state", wording: { aspect: expected.selectedAspect } }
+      ] });
+      expect(review627484Api.evaluateMedicationCondition(predicate, expected.observed)).toBe(expected.result);
+      expect(review627484Api.evaluateMedicationCondition(predicate, expected.bareObserved)).toBeUndefined();
+    });
+  });
+
+  it("B05 preserves repeated vehicle coordination and independent unconnected complements", () => {
+    each("B05", (fixture, _input, members) => {
+      const expected = fixture.expected, args = sprinkle(fixture, members);
+      expect(members[0].schedule?.recurrence).toBeUndefined();
+      const relation = expected.relation, role = "substance";
+      if (!expected.connector) {
+        expect(args).toMatchObject([
+          { role, relation, text: "milk", coding: expected.milk },
+          { role, relation, text: "water", coding: expected.water }
+        ]);
+        return;
+      }
+      const start = fixture.source.indexOf("milk");
+      expect(args).toHaveLength(1);
+      expect(args[0]).toMatchObject({ role, relation, text: fixture.source.slice(start),
+        span: { start, end: fixture.source.length }, components: [
+          { role: "head", text: "milk", coding: expected.milk },
+          { role: "qualifier", text: expected.connector },
+          { role: "head", text: "water", coding: expected.water }
+        ] });
+    });
+  });
+
+  it("B10 retains complete located onset wording and distinguishes registered presence labels", () => {
+    each("B10", (fixture, input, members, form, family) => {
+      const expected = fixture.expected;
+      expect(members).toHaveLength(1);
+      const member = members[0], prn = member.syntax?.prn;
+      expect(member.asNeeded).toBe(true);
+      expect(member.amounts?.[0]?.quantity).toMatchObject(expected.quantity);
+      expect(prn?.reasons?.[0] ?? prn?.reason).toMatchObject({ text: expected.text, coding: expected.coding });
+      if (expected.plainComparison) {
+        compareBoth(family.get("B10-plain")![form], input, expected.plainComparison);
+      }
+      if (expected.thaiMustRetain) {
+        expect(review627484Api.formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain(expected.thaiMustRetain);
+      }
+      if (expected.untranslatedThai) expect(review627484Api.hasUntranslatedText(input, "th")).toBe(true);
     });
   });
 });

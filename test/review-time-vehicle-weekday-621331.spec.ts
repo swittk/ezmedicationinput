@@ -300,6 +300,12 @@ describe("FULL623425 selected timing ownership", () => {
         expect(en).toContain("30 minutes after " + enAnchor); expect(en).not.toMatch(/\bCM\b/u);
         expect(th).toContain("30 นาทีหลัง" + thAnchor); expect(th).not.toMatch(/\bCM\b/u);
         expect(en.split(enAnchor)).toHaveLength(2); expect(th.split(thAnchor)).toHaveLength(2);
+        const enCondition = en.match(/\bif\s+([^.!?;]*?)(?=,\s*(?:then\s+)?call\b|[.!?;]|$)/iu)?.[1];
+        expect(enCondition).toMatch(/\bdizz(?:iness|y)\b/iu);
+        expect(enCondition).toContain("30 minutes after " + enAnchor);
+        const thCondition = th.match(/(?:ถ้า|หาก|เมื่อ)([^.!?;]*?)(?=(?:[,，]\s*)?(?:ให้)?(?:โทร|ติดต่อ)|[.!?;]|$)/u)?.[1];
+        expect(thCondition).toContain("เวียนศีรษะ");
+        expect(thCondition).toContain("30 นาทีหลัง" + thAnchor);
         expect(nextDueDoses(input, { ...query, limit: 2 })).toHaveLength(2);
         expect(input).toStrictEqual(before);
       }

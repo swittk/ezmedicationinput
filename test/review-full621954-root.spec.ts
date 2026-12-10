@@ -4739,6 +4739,13 @@ describe("FULL626717 typed observation comparison and retained annotations", () 
         expect(differences).toContainEqual(expect.objectContaining({
           path: "stages[0].administrations[0].condition[0].extension", reason: "unknown-content"
         }));
+        const projected = Release626717.projectCanonicalCourse(Release626717.importCanonicalCourse(input));
+        const originalCondition = fixture.r6!.step![0].component![0].condition![0];
+        const exportedCondition = projected.fhirNext.step![0].component![0].condition![0];
+        const originalNote = originalCondition.extension!.find(extension => extension.id === "independent-condition-note");
+        expect(originalNote).toBeDefined();
+        expect(exportedCondition.extension?.find(extension => extension.id === "independent-condition-note"))
+          .toStrictEqual(originalNote);
       }
       expect({ input, other }).toStrictEqual(before);
     }

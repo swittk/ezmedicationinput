@@ -199,6 +199,13 @@ function isGovernedTemporalInstructionText(
     resolveMedicationInstructionConcept(source.slice(boundary).trim()) === concept);
 }
 
+/** Sentence punctuation does not make a whole selected Time label a different
+ * phrase. Internal punctuation and every lexical qualifier remain significant. */
+function sameCompleteTemporalInstructionLabel(text: string, display: string): boolean {
+  const selected = text.trim().replace(/[.!?。]+$/u, "").trim();
+  return Boolean(selected) && selected === display.trim().replace(/[.!?。]+$/u, "").trim();
+}
+
 /** A registered Time qualifier joins the administration's existing timing
  * phrase. Unknown authored instructions retain their separate source row. */
 export function localizedTemporalInstruction(
@@ -209,7 +216,8 @@ export function localizedTemporalInstruction(
   const concept = getMedicationInstructionConcept(coding.code, coding.system);
   if (concept?.role !== AdviceArgumentRole.Time) return undefined;
   const selectedWording = localizedValue(instruction.i18n, locale) ??
-    (instruction.text === undefined || instruction.text === coding.display
+    (instruction.text === undefined || instruction.text === coding.display ||
+      coding.display !== undefined && sameCompleteTemporalInstructionLabel(instruction.text, coding.display)
       ? localizedValue(coding.i18n, locale) : undefined);
   const suppliedText = instruction.text ?? coding.display;
   // A concept identifies the time head, not every authored qualification.

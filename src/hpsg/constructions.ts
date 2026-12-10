@@ -1267,6 +1267,8 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression): HpsgGuardExpr
     const selection = member.kind === "predicate" &&
       !(member.value.kind === "state" && !member.value.expected) ? member.instruction : undefined;
     if (index === parts.length - 1 && selection?.closingAspect) {
+      // Only the inherited key is synthesized. A joined suffix stays joined.
+      const suffix = selection.closingAspectSuffix!.replace(/\s+/gu, " ");
       for (let prior = trailingNominalStart; prior < index; prior++) {
         const nominal = parts[prior];
         if (nominal.kind !== "predicate" || !nominal.instruction) continue;
@@ -1274,7 +1276,7 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression): HpsgGuardExpr
         // as its wording. Raw predicate text and source extents stay authored.
         parts[prior] = { ...nominal,
           value: nominal.value.kind === "state" ? { ...nominal.value,
-            name: (nominal.value.name + selection.closingAspectSuffix!).toLowerCase() } : nominal.value,
+            name: (nominal.value.name + suffix).toLowerCase() } : nominal.value,
           instruction: { ...nominal.instruction,
             condition: withInstructionConditionAspect(nominal.instruction.condition, selection.closingAspect) } };
         changed = true;

@@ -32,6 +32,8 @@
     "ความดันโลหิตตัวบน": "sbp",
     "diastolic blood pressure": "dbp",
     "diastolic bp": "dbp",
+    "ความดันตัวล่าง": "dbp",
+    "ความดันโลหิตตัวล่าง": "dbp",
     "น้ำตาล": "glucose",
     "ระดับน้ำตาล": "glucose",
     "น้ำตาลในเลือด": "glucose"

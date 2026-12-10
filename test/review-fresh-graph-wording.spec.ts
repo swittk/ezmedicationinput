@@ -12429,6 +12429,7 @@ const review625815Fixtures = [
     "เวียนศีรษะ",
     "30 นาทีหลังอาหารเช้าพร้อมนม"
     ],
+    "breakfastOccurrences": 1,
     "selectedQualifiedTimeOccurrences": 1,
     "conditionText": "dizzy"
     },
@@ -14922,10 +14923,14 @@ describe("FULL626347 Review selected Time and condition wording", () => {
           expect(text).toMatch(/15\s*นาที/u);
           expect(text).toMatch(/15\s*นาที\s*ก่อน\s*(?:0?8\s*(?:น\.|นาฬิกา)|08:00(?::00)?)(?![\d:])/u);
         } else {
-          expect(text).toMatch(/\bbefore\s+08:00\b/iu);
-          expect(text).toMatch(fixture.expected.minutes === 30
-            ? /(?:30\s+minutes?|(?:0\.5|1\s*\/\s*2|half(?:\s+an?)?)\s+hours?)/iu
-            : /15\s+minutes?/iu);
+          const callTiming = text.match(/\bcall\s+the\s+clinic\s+(.+?)(?=[.!?](?:\s|$)|$)/iu)?.[1].trim();
+          expect(callTiming).toBeDefined();
+          const qualifier = fixture.expected.retainedQualifier;
+          const durationAndClock = qualifier && callTiming?.endsWith(" " + qualifier)
+            ? callTiming.slice(0, -qualifier.length).trim() : callTiming;
+          expect(durationAndClock).toMatch(fixture.expected.minutes === 30
+            ? /^(?:30\s+minutes?|(?:0\.5|1\s*\/\s*2|half(?:\s+an?)?)\s+hours?)\s+before\s+08:00$/iu
+            : /^15\s+minutes?\s+before\s+08:00$/iu);
         }
         if (fixture.expected.retainedQualifier)
           expect(text.split(fixture.expected.retainedQualifier)).toHaveLength(2);
@@ -14955,6 +14960,8 @@ describe("FULL626347 Review selected Time and condition wording", () => {
         expect(en.toLowerCase()).toContain(fixture.expected.retainedEnglish!);
         expect(en.match(/\bbreakfast\b/giu)).toHaveLength(1);
       } else if (fixture.scenario === "coding-display-translation") {
+        expect(member.additionalInstructions).toStrictEqual([fixture.expected.wholeInstruction]);
+        expect(n6ReviewToR5(input)[0].additionalInstruction).toStrictEqual([fixture.expected.wholeInstruction]);
         expect(th).toContain(fixture.expected.thaiContains!);
         expect(n6ReviewUntranslated(input, "th")).toBe(fixture.expected.thaiAudit);
         if (fixture.id === "B20-display-translation") expect(th).not.toContain("30 minutes before bedtime");
@@ -15149,5 +15156,126 @@ describe("ES6 provider word-character Time boundaries", () => {
       registerMedicationSurfaceSegmenter(saved);
     }
     expect(selected).toStrictEqual(savedSelected);
+  });
+});
+
+
+// FULL6274849664: graph-owned findings and direct-row Time remain separate facts.
+import * as ReleaseGraph627484 from "../src";
+import { realizeClauseInstructions as release627484RealizeClauseInstructions } from "../src/instruction-graph";
+type ReleaseGraph627484Fixture = {
+  id: string; finding: string; kind: string;
+  r5: ReleaseGraph627484.FhirDosage; graph: ReleaseGraph627484.CanonicalInstructionGraph;
+  options: ReleaseGraph627484.FormatOptions; callbackDefaults?: boolean;
+  expected: { contains: string[]; absent?: string[]; once?: string[]; ordinaryQuery: boolean;
+    condition?: ReleaseGraph627484.CanonicalInstructionCondition; selectedRows?: string[]; english?: string;
+    timeTarget?: number | null; secondLabel?: string };
+};
+const release627484Graphs: ReleaseGraph627484Fixture[] = JSON.parse("[{\"id\":\"I08-known-code-only\",\"finding\":\"I08\",\"kind\":\"coded-condition\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"role\":\"condition\",\"text\":\"\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}]}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"เวียนศีรษะ\"],\"absent\":[],\"condition\":{\"role\":\"condition\",\"text\":\"\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}]},\"ordinaryQuery\":true},\"callbackDefaults\":true},{\"id\":\"I08-unknown-code-control\",\"finding\":\"I08\",\"kind\":\"coded-condition\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"role\":\"condition\",\"text\":\"\",\"coding\":{\"system\":\"urn:clinic:unknown-finding\",\"code\":\"clinic-unknown\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}]}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[],\"absent\":[\"เวียนศีรษะ\"],\"condition\":{\"role\":\"condition\",\"text\":\"\",\"coding\":{\"system\":\"urn:clinic:unknown-finding\",\"code\":\"clinic-unknown\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}]},\"ordinaryQuery\":true}},{\"id\":\"I08-qualified-source-control\",\"finding\":\"I08\",\"kind\":\"coded-condition\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"role\":\"condition\",\"text\":\"dizziness while standing\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}]}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"dizziness while standing\"],\"absent\":[],\"condition\":{\"role\":\"condition\",\"text\":\"dizziness while standing\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}]},\"ordinaryQuery\":true}},{\"id\":\"I08-selected-qualified-control\",\"finding\":\"I08\",\"kind\":\"coded-condition\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"role\":\"condition\",\"text\":\"dizziness while standing\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}],\"i18n\":{\"th\":\"คลินิกระบุอาการเวียนหัวขณะยืน\"}}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"คลินิกระบุอาการเวียนหัวขณะยืน\"],\"absent\":[],\"condition\":{\"role\":\"condition\",\"text\":\"dizziness while standing\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}],\"i18n\":{\"th\":\"คลินิกระบุอาการเวียนหัวขณะยืน\"}},\"ordinaryQuery\":true}},{\"id\":\"I09-independent-time\",\"finding\":\"I09\",\"kind\":\"direct-condition-time\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"additionalInstruction\":[{\"id\":\"direct-warning\",\"text\":\"Do not drive if dizzy\",\"_text\":{\"id\":\"direct-warning-text\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"ห้ามขับรถถ้าเวียนศีรษะ\"}]}]}}]},\"graph\":{\"sourceText\":\"Do not drive if dizzy\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"warning\",\"polarity\":\"negate\",\"predicate\":{\"lemma\":\"drive\",\"display\":\"Drive\",\"semanticClass\":\"activity\",\"i18n\":{\"th\":\"ขับรถ\"}},\"args\":[],\"span\":{\"start\":0,\"end\":12},\"sourceText\":\"Do not drive\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"text\":\"if dizzy\",\"span\":{\"start\":13,\"end\":21},\"condition\":{\"role\":\"condition\",\"text\":\"dizzy\",\"normalized\":\"Dizziness\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\",\"display\":\"Dizziness\"},\"i18n\":{\"en\":\"dizzy\",\"th\":\"เวียนศีรษะ\"},\"span\":{\"start\":16,\"end\":21}},\"conditionTiming\":{\"role\":\"time\",\"text\":\"breakfast\",\"normalized\":\"CM\",\"relation\":\"after\",\"i18n\":{\"en\":\"breakfast\",\"th\":\"อาหารเช้า\"},\"sourceId\":\"independent-time\",\"sourceExtensions\":[{\"url\":\"urn:clinic:timing-owner\",\"valueString\":\"retain\"}]}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"ห้ามขับรถถ้าเวียนศีรษะ\",\"หลังอาหารเช้า\"],\"once\":[\"ห้ามขับรถถ้าเวียนศีรษะ\",\"อาหารเช้า\"],\"absent\":[],\"ordinaryQuery\":true,\"selectedRows\":[\"ห้ามขับรถถ้าเวียนศีรษะ\"],\"timeTarget\":0},\"callbackDefaults\":true},{\"id\":\"I09-complete-timed-row\",\"finding\":\"I09\",\"kind\":\"direct-condition-time\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"additionalInstruction\":[{\"id\":\"direct-warning\",\"text\":\"Do not drive if dizzy\",\"_text\":{\"id\":\"direct-warning-text\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"ห้ามขับรถถ้าเวียนศีรษะหลังอาหารเช้า\"}]}]}}]},\"graph\":{\"sourceText\":\"Do not drive if dizzy\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"warning\",\"polarity\":\"negate\",\"predicate\":{\"lemma\":\"drive\",\"display\":\"Drive\",\"semanticClass\":\"activity\",\"i18n\":{\"th\":\"ขับรถ\"}},\"args\":[],\"span\":{\"start\":0,\"end\":12},\"sourceText\":\"Do not drive\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"text\":\"if dizzy\",\"span\":{\"start\":13,\"end\":21},\"condition\":{\"role\":\"condition\",\"text\":\"dizzy\",\"normalized\":\"Dizziness\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\",\"display\":\"Dizziness\"},\"i18n\":{\"en\":\"dizzy\",\"th\":\"เวียนศีรษะ\"},\"span\":{\"start\":16,\"end\":21}},\"conditionTiming\":{\"role\":\"time\",\"text\":\"breakfast\",\"normalized\":\"CM\",\"relation\":\"after\",\"i18n\":{\"en\":\"breakfast\",\"th\":\"อาหารเช้า\"},\"sourceId\":\"independent-time\",\"sourceExtensions\":[{\"url\":\"urn:clinic:timing-owner\",\"valueString\":\"retain\"}]}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"ห้ามขับรถถ้าเวียนศีรษะหลังอาหารเช้า\",\"หลังอาหารเช้า\"],\"once\":[\"ห้ามขับรถถ้าเวียนศีรษะ\",\"อาหารเช้า\"],\"absent\":[],\"ordinaryQuery\":true,\"selectedRows\":[\"ห้ามขับรถถ้าเวียนศีรษะหลังอาหารเช้า\"],\"timeTarget\":0}},{\"id\":\"I09-no-time-control\",\"finding\":\"I09\",\"kind\":\"direct-condition-time\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"additionalInstruction\":[{\"id\":\"direct-warning\",\"text\":\"Do not drive if dizzy\",\"_text\":{\"id\":\"direct-warning-text\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"ห้ามขับรถถ้าเวียนศีรษะ\"}]}]}}]},\"graph\":{\"sourceText\":\"Do not drive if dizzy\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"warning\",\"polarity\":\"negate\",\"predicate\":{\"lemma\":\"drive\",\"display\":\"Drive\",\"semanticClass\":\"activity\",\"i18n\":{\"th\":\"ขับรถ\"}},\"args\":[],\"span\":{\"start\":0,\"end\":12},\"sourceText\":\"Do not drive\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"text\":\"if dizzy\",\"span\":{\"start\":13,\"end\":21},\"condition\":{\"role\":\"condition\",\"text\":\"dizzy\",\"normalized\":\"Dizziness\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\",\"display\":\"Dizziness\"},\"i18n\":{\"en\":\"dizzy\",\"th\":\"เวียนศีรษะ\"},\"span\":{\"start\":16,\"end\":21}}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"ห้ามขับรถถ้าเวียนศีรษะ\"],\"once\":[\"ห้ามขับรถถ้าเวียนศีรษะ\"],\"absent\":[\"อาหารเช้า\"],\"ordinaryQuery\":true,\"selectedRows\":[\"ห้ามขับรถถ้าเวียนศีรษะ\"],\"timeTarget\":null}},{\"id\":\"I09-measured-time\",\"finding\":\"I09\",\"kind\":\"direct-condition-time\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"additionalInstruction\":[{\"id\":\"direct-warning\",\"text\":\"Do not drive if dizzy\",\"_text\":{\"id\":\"direct-warning-text\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"ห้ามขับรถถ้าเวียนศีรษะ\"}]}]}}]},\"graph\":{\"sourceText\":\"Do not drive if dizzy\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"warning\",\"polarity\":\"negate\",\"predicate\":{\"lemma\":\"drive\",\"display\":\"Drive\",\"semanticClass\":\"activity\",\"i18n\":{\"th\":\"ขับรถ\"}},\"args\":[],\"span\":{\"start\":0,\"end\":12},\"sourceText\":\"Do not drive\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"text\":\"if dizzy\",\"span\":{\"start\":13,\"end\":21},\"condition\":{\"role\":\"condition\",\"text\":\"dizzy\",\"normalized\":\"Dizziness\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\",\"display\":\"Dizziness\"},\"i18n\":{\"en\":\"dizzy\",\"th\":\"เวียนศีรษะ\"},\"span\":{\"start\":16,\"end\":21}},\"conditionTiming\":{\"role\":\"activity\",\"text\":\"breakfast\",\"normalized\":\"CM\",\"relation\":\"after\",\"i18n\":{\"en\":\"breakfast\",\"th\":\"อาหารเช้า\"},\"sourceId\":\"independent-time\",\"sourceExtensions\":[{\"url\":\"urn:clinic:timing-owner\",\"valueString\":\"retain\"}],\"quantity\":{\"value\":30,\"unit\":\"min\"}}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"ห้ามขับรถถ้าเวียนศีรษะ\",\"หลังอาหารเช้า\",\"30 นาที\"],\"once\":[\"ห้ามขับรถถ้าเวียนศีรษะ\",\"อาหารเช้า\"],\"absent\":[],\"ordinaryQuery\":true,\"selectedRows\":[\"ห้ามขับรถถ้าเวียนศีรษะ\"],\"timeTarget\":0}},{\"id\":\"I09-other-action-time\",\"finding\":\"I09\",\"kind\":\"direct-condition-time\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"additionalInstruction\":[{\"id\":\"direct-warning\",\"text\":\"Do not drive if dizzy\",\"_text\":{\"id\":\"direct-warning-text\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"ห้ามขับรถถ้าเวียนศีรษะ\"}]}]}},{\"id\":\"second-direct-row\",\"text\":\"Call the clinic if pain\",\"_text\":{\"id\":\"second-direct-text\",\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"โทรคลินิกถ้าปวด\"}]}]}}]},\"graph\":{\"sourceText\":\"Do not drive if dizzy. Call the clinic if pain\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"warning\",\"polarity\":\"negate\",\"predicate\":{\"lemma\":\"drive\",\"display\":\"Drive\",\"semanticClass\":\"activity\",\"i18n\":{\"th\":\"ขับรถ\"}},\"args\":[],\"span\":{\"start\":0,\"end\":12},\"sourceText\":\"Do not drive\"},{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":23,\"end\":38},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"text\":\"if dizzy\",\"span\":{\"start\":13,\"end\":21},\"condition\":{\"role\":\"condition\",\"text\":\"dizzy\",\"normalized\":\"Dizziness\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\",\"display\":\"Dizziness\"},\"i18n\":{\"en\":\"dizzy\",\"th\":\"เวียนศีรษะ\"},\"span\":{\"start\":16,\"end\":21}}},{\"kind\":\"if\",\"toActionIndex\":1,\"text\":\"if pain\",\"span\":{\"start\":39,\"end\":46},\"condition\":{\"role\":\"condition\",\"text\":\"pain\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"22253000\",\"display\":\"Pain\"},\"i18n\":{\"en\":\"pain\",\"th\":\"ปวด\"}},\"conditionTiming\":{\"role\":\"time\",\"text\":\"breakfast\",\"normalized\":\"CM\",\"relation\":\"after\",\"i18n\":{\"en\":\"breakfast\",\"th\":\"อาหารเช้า\"},\"sourceId\":\"independent-time\",\"sourceExtensions\":[{\"url\":\"urn:clinic:timing-owner\",\"valueString\":\"retain\"}]}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"ห้ามขับรถถ้าเวียนศีรษะ\",\"หลังอาหารเช้า\",\"โทรคลินิกถ้าปวด\"],\"once\":[\"ห้ามขับรถถ้าเวียนศีรษะ\",\"อาหารเช้า\"],\"absent\":[],\"ordinaryQuery\":true,\"selectedRows\":[\"ห้ามขับรถถ้าเวียนศีรษะ\",\"โทรคลินิกถ้าปวด\"],\"timeTarget\":1,\"secondLabel\":\"โทรคลินิกถ้าปวด\"}},{\"id\":\"I08-negative-code-only\",\"finding\":\"I08\",\"kind\":\"coded-condition\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"operator\":\"not\",\"operands\":[{\"role\":\"condition\",\"text\":\"\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}]}]}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"ไม่ (เวียนศีรษะ)\"],\"absent\":[],\"condition\":{\"operator\":\"not\",\"operands\":[{\"role\":\"condition\",\"text\":\"\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}]}]},\"ordinaryQuery\":true,\"english\":\"not (dizziness)\"}},{\"id\":\"I08-persists-code-only\",\"finding\":\"I08\",\"kind\":\"coded-condition\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"role\":\"condition\",\"text\":\"\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}],\"aspect\":\"persists\"}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"ยังเวียนศีรษะ\"],\"absent\":[],\"condition\":{\"role\":\"condition\",\"text\":\"\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}],\"aspect\":\"persists\"},\"ordinaryQuery\":true,\"english\":\"dizziness persists\"}},{\"id\":\"I08-worsens-code-only\",\"finding\":\"I08\",\"kind\":\"coded-condition\",\"r5\":{\"method\":{\"text\":\"Take\"},\"timing\":{\"repeat\":{\"frequency\":1,\"period\":1,\"periodUnit\":\"d\",\"timeOfDay\":[\"08:00:00\"]}},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}]},\"graph\":{\"sourceText\":\"Call the clinic\",\"sourceLocale\":\"en\",\"actions\":[{\"force\":\"instruction\",\"predicate\":{\"lemma\":\"call\",\"display\":\"Call\",\"semanticClass\":\"communication\",\"i18n\":{\"th\":\"โทรติดต่อ\"}},\"args\":[{\"role\":\"object\",\"text\":\"the clinic\",\"i18n\":{\"th\":\"คลินิก\"}}],\"span\":{\"start\":0,\"end\":15},\"sourceText\":\"Call the clinic\"}],\"relations\":[{\"kind\":\"if\",\"toActionIndex\":0,\"condition\":{\"role\":\"condition\",\"text\":\"\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}],\"aspect\":\"worsens\"}}]},\"options\":{\"locale\":\"th\",\"realizationMode\":\"normalized\"},\"expected\":{\"contains\":[\"เวียนศีรษะมากขึ้น\"],\"absent\":[],\"condition\":{\"role\":\"condition\",\"text\":\"\",\"coding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"404640003\"},\"sourceId\":\"condition-owner\",\"sourceExtensions\":[{\"url\":\"urn:clinic:condition-note\",\"valueString\":\"retain\"}],\"aspect\":\"worsens\"},\"ordinaryQuery\":true,\"english\":\"dizziness worsens\"}}]");
+const release627484GraphQuery = {"orderedAt":"2027-01-01T00:00:00Z","from":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":2} as const;
+function release627484GraphViews(fixture: ReleaseGraph627484Fixture) {
+  const row = structuredClone(fixture.r5);
+  row.extension = [...(row.extension ?? []), ReleaseGraph627484.buildInstructionGraphExtension(
+    structuredClone(fixture.graph))!];
+  const original = structuredClone(row);
+  const native = ReleaseGraph627484.importCanonicalCourse([row]);
+  const projected = ReleaseGraph627484.projectCanonicalCourse(native);
+  expect(row).toStrictEqual(original);
+  return [
+    { form: "native", input: native },
+    { form: "R5", input: structuredClone(projected.fhir) },
+    { form: "R6", input: structuredClone(projected.fhirNext) }
+  ];
+}
+describe("FULL6274849664 Release direct condition and finding ownership", () => {
+  for (const fixture of release627484Graphs) it(fixture.id, () => {
+    const originalFixture = structuredClone(fixture);
+    for (const { input } of release627484GraphViews(fixture)) {
+      const before = structuredClone(input), options = structuredClone(fixture.options);
+      const course = ReleaseGraph627484.importCanonicalCourse(input), savedCourse = structuredClone(course);
+      const member = course.stages[0].administrations[0], clause = member.syntax!;
+      const graph = clause.instructionGraph!;
+      expect(graph.sourceText).toBe(fixture.graph.sourceText);
+      expect(graph.actions).toMatchObject(fixture.graph.actions);
+      expect(graph.relations).toMatchObject(fixture.graph.relations!);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"]
+      });
+      const texts = {
+        short: ReleaseGraph627484.formatSig(input, "short", options),
+        long: ReleaseGraph627484.formatSig(input, "long", options)
+      };
+      // Advice is a long-preview owner. The short administration keeps its own
+      // dose and clock, independent of these procedural conditions.
+      expect(texts.short).toContain("1");
+      expect(texts.short).toContain("08:00");
+      for (const part of fixture.expected.contains) expect(texts.long).toContain(part);
+      for (const part of fixture.expected.absent ?? []) expect(texts.long).not.toContain(part);
+      for (const part of fixture.expected.once ?? []) expect(texts.long.split(part).length - 1).toBe(1);
+      if (fixture.expected.english || fixture.id === "I08-known-code-only") {
+        const english = ReleaseGraph627484.formatSig(input, "long", { ...options, locale: "en" });
+        expect(english.toLowerCase()).toContain(fixture.expected.english ?? "dizziness");
+      }
+      if (fixture.kind === "coded-condition")
+        expect(graph.relations![0].condition).toMatchObject(fixture.expected.condition!);
+      if (fixture.kind === "direct-condition-time") {
+        let rowCalls = 0;
+        const rendered = release627484RealizeClauseInstructions(clause, options.locale!, {},
+          instruction => { rowCalls++; return instruction.text; });
+        expect(rowCalls).toBe(0);
+        const complete = [rendered.pre, rendered.post, rendered.whole].filter(Boolean).join(" ");
+        for (const selected of fixture.expected.selectedRows!) expect(complete).toContain(selected);
+        if (fixture.expected.timeTarget !== null)
+          expect(complete.split("อาหารเช้า").length - 1).toBe(1);
+        else expect(complete).not.toContain("อาหารเช้า");
+        if (fixture.expected.secondLabel) {
+          expect(texts.long.indexOf("หลังอาหารเช้า")).toBeGreaterThan(
+            texts.long.indexOf(fixture.expected.secondLabel));
+          const first = texts.long.slice(texts.long.indexOf(fixture.expected.selectedRows![0]),
+            texts.long.indexOf(fixture.expected.secondLabel));
+          expect(first).not.toContain("อาหารเช้า");
+        }
+      }
+      expect(ReleaseGraph627484.nextDueDoses(input, release627484GraphQuery)).toStrictEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(ReleaseGraph627484.nextDueDosesDetailed(input, release627484GraphQuery).map(value => value.time))
+        .toStrictEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(ReleaseGraph627484.calculateTotalUnits({
+        dosage: input, ...release627484GraphQuery, durationValue: 2, durationUnit: "d"
+      }).totalUnits).toBe(2);
+      if (fixture.callbackDefaults) for (const style of ["short", "long"] as const)
+        for (const returned of ["", "Clinic-selected complete instruction."]) {
+          let calls = 0;
+          const callback: NonNullable<NonNullable<ReleaseGraph627484.FormatOptions["i18n"]>["formatLong"]> =
+            function(this: unknown, context) {
+              calls++;
+              expect(arguments.length).toBe(1);
+              expect(this).toEqual(expect.objectContaining({
+                [style === "short" ? "formatShort" : "formatLong"]: callback
+              }));
+              expect(context.style).toBe(style);
+              expect(context.defaultText).toBe(texts[style]);
+              const beforeClause = structuredClone(context.clause), originalClause = context.clause;
+              for (const target of ["short", "long", "short", "long"] as const)
+                expect(context.formatDefault(target)).toBe(texts[target]);
+              expect(context.clause).toBe(originalClause);
+              expect(context.clause).toStrictEqual(beforeClause);
+              return returned;
+            };
+          const custom: ReleaseGraph627484.FormatOptions = {
+            ...options, i18n: { ...options.i18n, ...(style === "short" ? { formatShort: callback } : { formatLong: callback }) }
+          };
+          const savedOptions = { ...custom, i18n: { ...custom.i18n } };
+          expect(ReleaseGraph627484.formatSig(input, style, custom)).toBe(returned);
+          expect(calls).toBe(1);
+          expect(custom).toStrictEqual(savedOptions);
+        }
+      expect(options).toStrictEqual(fixture.options);
+      expect(course).toStrictEqual(savedCourse);
+      expect(input).toStrictEqual(before);
+    }
+    expect(fixture).toStrictEqual(originalFixture);
   });
 });

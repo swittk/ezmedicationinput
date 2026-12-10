@@ -159,6 +159,8 @@ export function eventAlternativeScheduleProjections(
     schedule, projections.map(projection => projection.schedule), 1
   ) : undefined;
   if (shares) for (let index = 0; index < projections.length; index++) {
+    // An empty original option keeps its index until the existing caller drops it.
+    if (shares[index] === 0) continue;
     const selected = projections[index].schedule;
     selected.frequency = shares[index];
     selected.period = 1;
@@ -2455,7 +2457,7 @@ function partitionCoordinatedDailyMealCadence(
   const events = new Set<NonNullable<CanonicalScheduleExpr['when']>[number]>();
   let clocks: Set<string> | undefined;
   const shares: number[] = [];
-  let total = 0;
+  let total = 0, hasAlternative = false;
   for (let index = 0; index < daughters.length; index++) {
     const local = daughters[index];
     if (local.clockWindow || local.eventWindow || local.activityTiming?.length || local.eventAlternatives)
@@ -2472,6 +2474,13 @@ function partitionCoordinatedDailyMealCadence(
       }
       total += count;
       shares.push(count);
+      continue;
+    }
+    if (alternativeStart !== undefined && index >= alternativeStart &&
+        !local.when?.length && !local.timeOfDay?.length) {
+      const option = schedule.eventAlternatives?.[index - alternativeStart];
+      if (!option || option.when?.length !== 0 || option.count !== undefined) return undefined;
+      shares.push(0);
       continue;
     }
     if (!local.when?.length || local.timeOfDay?.length) return undefined;
@@ -2500,12 +2509,13 @@ function partitionCoordinatedDailyMealCadence(
         if (!isSpecificMealTimingEvent(event) || events.has(event) ||
             local.when.indexOf(event) !== position) return undefined;
       }
-      // Every option must account for the same remaining authored positions.
+      // Every surviving option must account for the same remaining authored positions.
       if (total + local.when.length !== schedule.frequency) return undefined;
+      hasAlternative = true;
     }
     shares.push(local.when.length);
   }
-  if (alternativeStart === undefined && total !== schedule.frequency) return undefined;
+  if (alternativeStart === undefined ? total !== schedule.frequency : !hasAlternative) return undefined;
   return shares;
 }
 

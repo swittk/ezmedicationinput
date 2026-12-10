@@ -351,14 +351,15 @@ function treatmentBoundaryRangeText(
 
 /** Select the actual display label before falling back to a code identifier. */
 export function boundaryContextCoding(boundary: CanonicalBoundary | undefined, locale?: string): FhirCoding | undefined {
+  let displayed: FhirCoding | undefined;
   let fallback: FhirCoding | undefined;
   const codings: readonly FhirCoding[] = boundary?.contextCode?.coding ?? [];
   for (const coding of codings) {
-    if (coding.display?.trim() || getPrimitiveTranslation(coding._display, locale) ||
-        localizedValue(coding.i18n, locale)) return coding;
+    if (getPrimitiveTranslation(coding._display, locale) || localizedValue(coding.i18n, locale)) return coding;
+    if (!displayed && coding.display?.trim()) displayed = coding;
     if (!fallback && coding.code?.trim()) fallback = coding;
   }
-  return fallback;
+  return displayed ?? fallback;
 }
 
 /** Supplied whole-boundary wording remains a fallback after typed positions. */
@@ -1168,8 +1169,9 @@ function formatCanonicalBaseNative(
   // role wording still qualifies that same administration.
   const primaryRole = primaryAmount?.role;
   const orderedRole = primaryRole?.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
-  const primaryRoleText = orderedRole && independentAmountRoleText(primaryRole, orderedRole,
-    suppliedAmountRoleWording(primaryRole, env.locale));
+  const selectedRoleText = suppliedAmountRoleWording(primaryRole, env.locale);
+  const primaryRoleText = orderedRole
+    ? independentAmountRoleText(primaryRole, orderedRole, selectedRoleText) : selectedRoleText;
   if (primaryRoleText) ranges.push(primaryRoleText);
   // Target count is independent of quantity scope. Labelled discrete amounts
   // can be per-target; metric/biologic totals do not become per-target doses.

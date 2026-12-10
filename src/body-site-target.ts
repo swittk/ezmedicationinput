@@ -238,14 +238,16 @@ export function registeredBilateralBodySiteDefinition(
 }
 
 /** A coordinated lateral daughter inherits the already selected anatomical head.
- * Only registered plain unilateral anatomy supplies a target; source stays local. */
+ * Prefer the registered unilateral code, then the same postcoordination as
+ * the bilateral splitter. The inherited anatomy must resolve; source stays local. */
 export function lateralBodySiteDefinition(
   site: CanonicalSiteExpr, lateralityCode: string
 ): BodySiteDefinition | undefined {
   if (site.spatialRelation || site.restrictions?.length) return undefined;
   const identity = bodySiteSelectionIdentity(site);
-  const code = identity && UNILATERAL_SITE_CODES.get(identity.siteCode + "\0" + lateralityCode);
-  if (!code) return undefined;
+  if (!identity) return undefined;
+  const code = UNILATERAL_SITE_CODES.get(identity.siteCode + "\0" + lateralityCode) ??
+    buildSnomedBodySiteLateralityPostcoordinationCode(identity.siteCode, lateralityCode);
   const coding = { system: SNOMED_SYSTEM, code };
   const text = getBodySiteText(coding);
   if (!text) return undefined;

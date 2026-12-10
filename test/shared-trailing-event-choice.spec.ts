@@ -573,8 +573,15 @@ describe("FULL621388 complete recurrence and governor ownership", () => {
           expect(course.stages[1].start).toMatchObject({
             anchor: "treatment-day-start", displacement: { value: 1, unit: FhirPeriodUnit.Day }
           });
-          for (const dose of due.filter(dose => dose.administration.amounts[0].quantity?.value === 2))
+          expect(successor.schedule?.recurrence?.frequency).toBeUndefined();
+          expect(successor.schedule?.recurrence?.period).toBeUndefined();
+          const successorDoses = due.filter(dose => dose.administration.amounts[0].quantity?.value === 2);
+          expect(successorDoses.length).toBeLessThanOrEqual(1);
+          for (const dose of successorDoses)
             expect(Date.parse(dose.time)).toBeGreaterThanOrEqual(Date.parse("2027-01-02T00:00:00Z"));
+          if (successorDoses.length) expect(nextDueDosesDetailed(input, {
+            ...query, from: new Date(Date.parse(successorDoses[0].time) + 1).toISOString(), limit: 6
+          }).filter(dose => dose.administration.amounts[0].quantity?.value === 2)).toEqual([]);
         }
         if (count === 1) {
           expect(successor.delayMinutes).toBe(120);

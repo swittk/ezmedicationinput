@@ -2377,23 +2377,27 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         ? relationAfterSelectedTime(parts, times, targetEnd, segmentEnd, offset, options) : relIndex;
       while (materialIndex < segmentEnd) {
         const materialRelation = actionArgumentRelation(key(parts[materialIndex]));
-        if (!relationHasSemanticClass(materialRelation, "locative") &&
-            !relationHasSemanticClass(materialRelation, "accompaniment")) break;
+        const nominal = relationHasSemanticClass(materialRelation, "locative") ||
+          relationHasSemanticClass(materialRelation, "accompaniment");
+        const temporal = relationHasGrammarFeature(materialRelation, "timeComplement");
+        if (!nominal && !temporal) break;
         const next = relationIndex(parts, materialIndex + 1, segmentEnd, options);
         // Only an apparent internal relation needs this whole-nominal probe.
         // The complete selected provider retains priority over decomposition.
-        const selected = next >= 0
+        const selected = nominal && next >= 0
           ? argumentFromParts(parts, materialIndex + 1, segmentEnd, input, AdviceArgumentRole.Material, options)
           : undefined;
         const complete = selected?.conceptId ? selected : undefined;
         let materialEnd = complete ? segmentEnd : next >= 0 ? next : segmentEnd;
         let alternativeMembers: Array<{ start: number; end: number; connector: string }> | undefined;
         let memberStart = materialIndex + 1, connector = "", sameRelation = true;
-        // Alternative vehicles retain their complete nominal extent. Only
-        // identical governors can share the existing typed coordination.
-        while (!complete && materialEnd < segmentEnd &&
-            coordinationConnectorKind(key(parts[materialEnd - 1])) === "disjunction") {
+        // A repeated governor can coordinate vehicles with AND as well as OR.
+        // Keep the complete opaque extent of an existing mixed-relation choice.
+        while (nominal && !complete && materialEnd < segmentEnd) {
+          const kind = coordinationConnectorKind(key(parts[materialEnd - 1]));
+          if (kind === "unknown") break;
           const nextRelation = actionArgumentRelation(key(parts[materialEnd]));
+          if (kind === "conjunction" && nextRelation !== materialRelation) break;
           if (!relationHasSemanticClass(nextRelation, "locative") &&
               !relationHasSemanticClass(nextRelation, "accompaniment")) break;
           sameRelation = sameRelation && nextRelation === materialRelation;
@@ -2405,13 +2409,15 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           materialEnd = following >= 0 ? following : segmentEnd;
         }
         if (alternativeMembers) alternativeMembers.push({ start: memberStart, end: materialEnd, connector });
-        const materialTimes = !complete && relationHasGrammarFeature(materialRelation, "timeComplement")
+        const materialTimes = !complete && temporal
           ? timeArgumentsFromParts(parts, materialIndex + 1, segmentEnd, input, offset,
               materialRelation, materialEnd, options, false, true) : undefined;
         if (materialTimes) {
           for (const time of materialTimes) pushArgument(args, time);
           materialEnd = relationAfterSelectedTime(parts, materialTimes, materialEnd, segmentEnd, offset, options);
         } else {
+          // An unselected temporal tail stays with the existing frame fallback.
+          if (!nominal) break;
           // The selected initial Amount already owns this source extent.
           // Only its residual nominal can also fill this bounded Material.
           const materialStart = !complete && amountIndex === materialIndex + 1 &&

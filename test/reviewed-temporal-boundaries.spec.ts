@@ -1554,6 +1554,7 @@ describe("FULL6271593562 known delayed first-point ownership", () => {
     },
     {
       "id": "I05 keeps a sibling calendar origin local with dated member first",
+      "expectedSource": { "stageIndex": 0, "administrationIndex": 0 },
       "native": {
         "kind": "course",
         "stages": [
@@ -1615,6 +1616,7 @@ describe("FULL6271593562 known delayed first-point ownership", () => {
     },
     {
       "id": "I05 keeps a sibling calendar origin local with undated member first",
+      "expectedSource": { "stageIndex": 0, "administrationIndex": 1 },
       "native": {
         "kind": "course",
         "stages": [
@@ -1684,11 +1686,15 @@ describe("FULL6271593562 known delayed first-point ownership", () => {
       const before = structuredClone(input), options = structuredClone(fixture.options);
       const optionsBefore = structuredClone(options);
       expect(nextDueDoses(input, options)).toStrictEqual(fixture.due);
-      expect(nextDueDosesDetailed(input, options).map(dose => ({
+      const detailed = nextDueDosesDetailed(input, options);
+      expect(detailed.map(dose => ({
         time: dose.time, value: dose.administration.amounts[0].quantity?.value
       }))).toStrictEqual(fixture.due.map((time: string, index: number) => ({
         time, value: fixture.values[index]
       })));
+      if (fixture.expectedSource) expect(detailed.map(dose => ({
+        stageIndex: dose.source?.stageIndex, administrationIndex: dose.source?.administrationIndex
+      }))).toStrictEqual([fixture.expectedSource]);
       expect(nextDueDoses(input, { ...options, from: fixture.lateFrom })).toStrictEqual([]);
       expect(nextDueDosesDetailed(input, { ...options, from: fixture.lateFrom })).toStrictEqual([]);
       const administrations = "kind" in input && input.kind === "administration"
@@ -2001,6 +2007,463 @@ describe("FULL6271593562 count eligibility and prelude ownership", () => {
       });
       expect(retained.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(input).toStrictEqual(before); expect(options).toStrictEqual(optionsBefore);
+    }
+    expect(native).toStrictEqual(original);
+  });
+});
+
+describe("FULL6274849664 admitted dated infusions", () => {
+  const cases = [
+    {
+      id: "I03 repeated scalar completion uses the last admitted infusion",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                sourceMember: 0,
+                amounts: [{ quantity: { value: 250, unit: "mL" } }],
+                schedule: {
+                  recurrence: {
+                    courseLength: { value: 1, unit: "d", comparator: "~" },
+                    occurrenceDuration: 12,
+                    occurrenceDurationUnit: "h"
+                  },
+                  explicitEvents: ["2027-01-02T08:00:00Z", "2027-01-02T20:00:00Z"]
+                },
+                limits: [{ scope: "period", amount: { value: 250, unit: "mL" }, period: { value: 24, unit: "h" } }]
+              }
+            ]
+          },
+          {
+            start: { anchor: "previous-phase-next-day" },
+            administrations: [
+              {
+                kind: "administration",
+                sourceMember: 1,
+                amounts: [{ quantity: { value: 500, unit: "mL" } }],
+                schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["09:00:00"], count: 1 } }
+              }
+            ]
+          }
+        ],
+        cycleInterval: { value: 7, unit: "d" },
+        cycleCount: 2
+      } as CanonicalCourse,
+      due: ["2027-01-02T08:00:00+00:00","2027-01-03T09:00:00+00:00"],
+      detailed: [{"time":"2027-01-02T08:00:00+00:00","value":250},{"time":"2027-01-03T09:00:00+00:00","value":500}],
+      duration: 12, countMax: undefined, rolling: true,
+      totals: [500,750,750]
+    },
+    {
+      id: "I03 repeated uncapped control retains the later infusion",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                sourceMember: 0,
+                amounts: [{ quantity: { value: 250, unit: "mL" } }],
+                schedule: {
+                  recurrence: {
+                    courseLength: { value: 1, unit: "d", comparator: "~" },
+                    occurrenceDuration: 12,
+                    occurrenceDurationUnit: "h"
+                  },
+                  explicitEvents: ["2027-01-02T08:00:00Z", "2027-01-02T20:00:00Z"]
+                }
+              }
+            ]
+          },
+          {
+            start: { anchor: "previous-phase-next-day" },
+            administrations: [
+              {
+                kind: "administration",
+                sourceMember: 1,
+                amounts: [{ quantity: { value: 500, unit: "mL" } }],
+                schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["09:00:00"], count: 1 } }
+              }
+            ]
+          }
+        ],
+        cycleInterval: { value: 7, unit: "d" },
+        cycleCount: 2
+      } as CanonicalCourse,
+      due: ["2027-01-02T08:00:00+00:00","2027-01-02T20:00:00+00:00","2027-01-04T09:00:00+00:00"],
+      detailed: [{"time":"2027-01-02T08:00:00+00:00","value":250},{"time":"2027-01-02T20:00:00+00:00","value":250},{"time":"2027-01-04T09:00:00+00:00","value":500}],
+      duration: 12, countMax: undefined, rolling: false,
+      totals: [0,500,1000]
+    },
+    {
+      id: "I03 short infusion opens its same-day dependent before an independent noon dose",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                sourceMember: 0,
+                amounts: [{ quantity: { value: 250, unit: "mL" } }],
+                schedule: {
+                  recurrence: {
+                    courseLength: { value: 1, unit: "d", comparator: "~" },
+                    occurrenceDuration: 1,
+                    occurrenceDurationUnit: "h"
+                  },
+                  explicitEvents: ["2027-01-02T08:00:00Z", "2027-01-02T20:00:00Z"]
+                },
+                limits: [{ scope: "period", amount: { value: 250, unit: "mL" }, period: { value: 24, unit: "h" } }]
+              },
+              {
+                kind: "administration",
+                sourceMember: 1,
+                amounts: [{ quantity: { value: 500, unit: "mL" } }],
+                schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["10:00:00"], count: 1 } },
+                phasePredecessors: [0]
+              },
+              {
+                kind: "administration",
+                sourceMember: 2,
+                amounts: [{ quantity: { value: 100, unit: "mL" } }],
+                schedule: { explicitEvents: ["2027-01-02T12:00:00Z"] }
+              }
+            ]
+          }
+        ],
+        cycleInterval: { value: 7, unit: "d" },
+        cycleCount: 2
+      } as CanonicalCourse,
+      due: ["2027-01-02T08:00:00+00:00","2027-01-02T10:00:00+00:00","2027-01-02T12:00:00+00:00"],
+      detailed: [{"time":"2027-01-02T08:00:00+00:00","value":250},{"time":"2027-01-02T10:00:00+00:00","value":500},{"time":"2027-01-02T12:00:00+00:00","value":100}],
+      duration: 1, countMax: undefined, rolling: true,
+      totals: [0,850,850]
+    },
+    {
+      id: "I05 local explicit completion honors countMax one",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                sourceMember: 0,
+                amounts: [{ quantity: { value: 250, unit: "mL" } }],
+                schedule: {
+                  recurrence: {
+                    courseLength: { value: 1, unit: "d", comparator: "~" },
+                    occurrenceDuration: 12,
+                    occurrenceDurationUnit: "h",
+                    countMax: 1
+                  },
+                  explicitEvents: ["2027-01-02T08:00:00Z", "2027-01-02T20:00:00Z"]
+                }
+              }
+            ]
+          },
+          {
+            start: { anchor: "previous-phase-next-day" },
+            administrations: [
+              {
+                kind: "administration",
+                sourceMember: 1,
+                amounts: [{ quantity: { value: 500, unit: "mL" } }],
+                schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["09:00:00"], count: 1 } }
+              }
+            ]
+          }
+        ]
+      } as CanonicalCourse,
+      due: ["2027-01-02T08:00:00+00:00","2027-01-03T09:00:00+00:00"],
+      detailed: [{"time":"2027-01-02T08:00:00+00:00","value":250},{"time":"2027-01-03T09:00:00+00:00","value":500}],
+      duration: 12, countMax: 1, rolling: false,
+      totals: [500,750,750]
+    },
+    {
+      id: "I05 local explicit control retains both allowed infusions",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                sourceMember: 0,
+                amounts: [{ quantity: { value: 250, unit: "mL" } }],
+                schedule: {
+                  recurrence: {
+                    courseLength: { value: 1, unit: "d", comparator: "~" },
+                    occurrenceDuration: 12,
+                    occurrenceDurationUnit: "h",
+                    countMax: 2
+                  },
+                  explicitEvents: ["2027-01-02T08:00:00Z", "2027-01-02T20:00:00Z"]
+                }
+              }
+            ]
+          },
+          {
+            start: { anchor: "previous-phase-next-day" },
+            administrations: [
+              {
+                kind: "administration",
+                sourceMember: 1,
+                amounts: [{ quantity: { value: 500, unit: "mL" } }],
+                schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["09:00:00"], count: 1 } }
+              }
+            ]
+          }
+        ]
+      } as CanonicalCourse,
+      due: ["2027-01-02T08:00:00+00:00","2027-01-02T20:00:00+00:00","2027-01-04T09:00:00+00:00"],
+      detailed: [{"time":"2027-01-02T08:00:00+00:00","value":250},{"time":"2027-01-02T20:00:00+00:00","value":250},{"time":"2027-01-04T09:00:00+00:00","value":500}],
+      duration: 12, countMax: 2, rolling: false,
+      totals: [0,500,1000]
+    }
+  ];
+  for (const fixture of cases) it(fixture.id, () => {
+    const { native } = fixture, original = structuredClone(native);
+    const projected = projectCanonicalCourse(native);
+    for (const input of [structuredClone(native), fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input);
+      const options = {"orderedAt":"2027-01-02T00:00:00Z","from":"2027-01-02T00:00:00Z","timeZone":"UTC","limit":10};
+      const optionsBefore = structuredClone(options);
+      expect(nextDueDoses(input, options)).toStrictEqual(fixture.due);
+      expect(nextDueDosesDetailed(input, options).map(dose => ({
+        time: dose.time, value: dose.administration.amounts[0].quantity?.value
+      }))).toStrictEqual(fixture.detailed);
+      for (const [index, durationValue] of [1, 2, 7].entries()) {
+        const request = { dosage: input, ...options, durationValue, durationUnit: FhirPeriodUnit.Day,
+          from: index === 0 ? "2027-01-03T00:00:00Z" : options.from };
+        const savedRequest = structuredClone(request);
+        const total = calculateTotalUnits(request);
+        expect(total.totalUnits).toBe(fixture.totals[index]);
+        if (fixture.totals[index]) expect(total.unit).toBe("mL");
+        expect(request).toStrictEqual(savedRequest);
+      }
+      const course = importCanonicalCourse(input), first = course.stages[0].administrations[0];
+      expect(first.amounts[0].quantity).toMatchObject({ value: 250, unit: "mL" });
+      expect(first.schedule?.recurrence?.courseLength).toMatchObject({ value: 1, comparator: "~" });
+      expect(first.schedule?.recurrence?.occurrenceDuration).toBe(fixture.duration);
+      expect(first.schedule?.recurrence?.countMax).toBe(fixture.countMax);
+      expect(first.schedule?.explicitEvents).toStrictEqual(["2027-01-02T08:00:00Z", "2027-01-02T20:00:00Z"]);
+      if (fixture.rolling) expect(first.limits).toContainEqual(expect.objectContaining({
+        scope: "period", amount: expect.objectContaining({ value: 250, unit: "mL" }),
+        period: expect.objectContaining({ value: 24 })
+      }));
+      if (native.cycleInterval) {
+        expect(course.cycleInterval?.value).toBe(7);
+        expect(course.cycleCount).toBe(2);
+      }
+      if (native.stages.length === 1) {
+        const [, dependent, independent] = course.stages[0].administrations;
+        expect(dependent.phasePredecessors).toEqual([0]);
+        expect(dependent.amounts[0].quantity).toMatchObject({ value: 500, unit: "mL" });
+        expect(independent.amounts[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+        expect(independent.schedule?.explicitEvents).toEqual(["2027-01-02T12:00:00Z"]);
+      }
+      expect(options).toStrictEqual(optionsBefore);
+      expect(input).toStrictEqual(before);
+    }
+    expect(native).toStrictEqual(original);
+  });
+});
+
+describe("FULL6274849664 repeated delayed counts", () => {
+  const cases = [
+    {
+      id: "I04 repeated delayed count does not acquire a query-derived opening",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                amounts: [{ quantity: { value: 1, unit: "tab" } }],
+                delayMinutes: 30,
+                schedule: { recurrence: { count: 3 } }
+              }
+            ]
+          }
+        ],
+        cycleInterval: { value: 7, unit: "d" },
+        cycleCount: 2
+      } as CanonicalCourse,
+      queries: [
+        { options: {"from":"2027-01-02T08:00:00Z","timeZone":"UTC","limit":10}, due: [], details: [] },
+        { options: {"from":"2027-01-02T09:00:00Z","timeZone":"UTC","limit":10}, due: [], details: [] }
+      ]
+    },
+    {
+      id: "I04 repeated delayed count preserves its authored opening",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                amounts: [{ quantity: { value: 1, unit: "tab" } }],
+                delayMinutes: 30,
+                schedule: { recurrence: { count: 3 } }
+              }
+            ]
+          }
+        ],
+        cycleInterval: { value: 7, unit: "d" },
+        cycleCount: 2
+      } as CanonicalCourse,
+      queries: [
+        { options: {"from":"2027-01-02T08:00:00Z","orderedAt":"2027-01-02T08:00:00Z","timeZone":"UTC","limit":10}, due: ["2027-01-02T08:30:00+00:00","2027-01-09T08:30:00+00:00"], details: [{"time":"2027-01-02T08:30:00+00:00","value":1},{"time":"2027-01-09T08:30:00+00:00","value":1}] },
+        { options: {"from":"2027-01-02T09:00:00Z","orderedAt":"2027-01-02T08:00:00Z","timeZone":"UTC","limit":10}, due: ["2027-01-09T08:30:00+00:00"], details: [{"time":"2027-01-09T08:30:00+00:00","value":1}] }
+      ]
+    }
+  ];
+  for (const fixture of cases) it(fixture.id, () => {
+    const { native } = fixture, original = structuredClone(native);
+    const projected = projectCanonicalCourse(native);
+    for (const input of [structuredClone(native), fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.delayMinutes).toBe(30);
+      expect(member.schedule?.recurrence?.count).toBe(3);
+      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.schedule?.recurrence?.calendarWindow).toBeUndefined();
+      expect(course.cycleInterval?.value).toBe(7);
+      expect(course.cycleCount).toBe(2);
+      for (const { options, due, details } of fixture.queries) {
+        const saved = structuredClone(options);
+        expect(nextDueDoses(input, options)).toStrictEqual(due);
+        expect(nextDueDosesDetailed(input, options).map(dose => ({
+          time: dose.time, value: dose.administration.amounts[0].quantity?.value
+        }))).toStrictEqual(details);
+        expect(options).toStrictEqual(saved);
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(native).toStrictEqual(original);
+  });
+});
+
+describe("FULL6274849664 possible explicit dates at offset boundaries", () => {
+  const cases = [
+    {
+      id: "B06 disjoint configured-clock year does not imply a dose",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                amounts: [{ quantity: { value: 1, unit: "tab" } }],
+                schedule: { explicitEvents: ["2026"], recurrence: { anchors: ["PCM"], offsetMin: 30, offsetMax: 60 } }
+              }
+            ]
+          }
+        ]
+      } as CanonicalCourse,
+      options: {"from":"2027-01-02T00:00:00Z","orderedAt":"2026-01-01T00:00:00Z","timeZone":"UTC","eventClock":{"CM":"08:00"},"limit":3},
+      event: "2026", anchor: "PCM",
+      durationUnit: FhirPeriodUnit.Day, unresolved: false
+    },
+    {
+      id: "B06 overlapping configured-clock year retains uncertainty",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                amounts: [{ quantity: { value: 1, unit: "tab" } }],
+                schedule: { explicitEvents: ["2026"], recurrence: { anchors: ["PCM"], offsetMin: 30, offsetMax: 60 } }
+              }
+            ]
+          }
+        ]
+      } as CanonicalCourse,
+      options: {"from":"2026-06-01T00:00:00Z","orderedAt":"2026-01-01T00:00:00Z","timeZone":"UTC","eventClock":{"CM":"08:00"},"limit":3},
+      event: "2026", anchor: "PCM",
+      durationUnit: FhirPeriodUnit.Day, unresolved: true
+    },
+    {
+      id: "B06 positive meal offset can overlap the next year",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                amounts: [{ quantity: { value: 1, unit: "tab" } }],
+                schedule: { explicitEvents: ["2026"], recurrence: { anchors: ["PCM"], offsetMin: 30, offsetMax: 60 } }
+              }
+            ]
+          }
+        ]
+      } as CanonicalCourse,
+      options: {"from":"2027-01-01T00:00:00Z","orderedAt":"2026-01-01T00:00:00Z","timeZone":"UTC","eventClock":{"CM":"23:30"},"limit":3},
+      event: "2026", anchor: "PCM",
+      durationUnit: FhirPeriodUnit.Hour, unresolved: true
+    },
+    {
+      id: "B06 negative meal offset can overlap the preceding year",
+      native: {
+        kind: "course",
+        stages: [
+          {
+            administrations: [
+              {
+                kind: "administration",
+                amounts: [{ quantity: { value: 1, unit: "tab" } }],
+                schedule: { explicitEvents: ["2027"], recurrence: { anchors: ["ACM"], offsetMin: 30, offsetMax: 60 } }
+              }
+            ]
+          }
+        ]
+      } as CanonicalCourse,
+      options: {"from":"2026-12-31T23:30:00Z","orderedAt":"2026-01-01T00:00:00Z","timeZone":"UTC","eventClock":{"CM":"00:30"},"limit":3},
+      event: "2027", anchor: "ACM",
+      durationUnit: FhirPeriodUnit.Hour, unresolved: true
+    }
+  ];
+  for (const fixture of cases) it(fixture.id, () => {
+    const { native, options } = fixture;
+    const original = structuredClone(native), originalOptions = structuredClone(options);
+    const projected = projectCanonicalCourse(native);
+    for (const input of [structuredClone(native), fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.explicitEvents).toEqual([fixture.event]);
+      expect(member.schedule?.recurrence).toMatchObject({
+        anchors: [fixture.anchor], offsetMin: 30, offsetMax: 60
+      });
+      const request = { dosage: input, ...options, durationValue: 1, durationUnit: fixture.durationUnit };
+      const savedRequest = structuredClone(request);
+      if (fixture.unresolved) {
+        const unresolved = expect.objectContaining({ code: "timing-required" });
+        expect(() => nextDueDoses(input, options)).toThrowError(unresolved);
+        expect(() => nextDueDosesDetailed(input, options)).toThrowError(unresolved);
+        expect(() => calculateTotalUnits(request)).toThrowError(unresolved);
+      } else {
+        expect(nextDueDoses(input, options)).toStrictEqual([]);
+        expect(nextDueDosesDetailed(input, options)).toStrictEqual([]);
+        expect(calculateTotalUnits(request).totalUnits).toBe(0);
+      }
+      expect(request).toStrictEqual(savedRequest);
+      expect(options).toStrictEqual(originalOptions);
+      expect(input).toStrictEqual(before);
     }
     expect(native).toStrictEqual(original);
   });

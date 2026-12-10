@@ -1288,6 +1288,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : locale;
   const condition = clause.clinicalAdjuncts?.condition;
+  const conditionLocale = condition
+    ? resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n) : adviceLocale;
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
   const schedule = scheduleOf(clause);
@@ -1521,7 +1523,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       .filter((value): value is string => Boolean(value));
     if (deferredDirections?.current || authoredPrimary || condition || hasCalendarQualifiers) {
       const primary = composeNativePrimaryDirections(
-        authoredPrimary ? "" : verb, authoredPrimary, condition, words, deferredDirections, clause, adviceLocale);
+        authoredPrimary ? "" : verb, authoredPrimary, condition, words, deferredDirections, clause, conditionLocale);
       parts.unshift(parts.length ? formatPatientInstructionSentence(primary)! : primary);
     }
     return parts.join(" ").trim() || `${verb}.`;
@@ -1542,7 +1544,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     trailingInstructionText, primaryConditions, preparationSuppliesDose
   );
   if (graphCanStandAlone && !preGraphInstruction && !authoredPrimary && !deferredDirections?.current) return condition
-    ? appendClinicalConditionText(trailingInstructionText as string, condition, words, adviceLocale)
+    ? appendClinicalConditionText(trailingInstructionText as string, condition, words, conditionLocale)
     : trailingInstructionText as string;
   const primarySourceSentence = primaryGraphAction && !needsCurrentPrimary
     ? formatPatientInstructionSentence(primaryGraphAction.sourceText)
@@ -1562,12 +1564,12 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const sequenceSurface = localizeAdviceRelation(sequenceRelation, locale) ?? sequenceRelation;
   if (!body) {
     if (!deferredDirections?.current && !authoredPrimary && !hasCalendarQualifiers && !trailingInstructionText && !leadingInstructionText && !primaryConditions?.length)
-      return condition ? appendClinicalConditionText(`${verb}.`, condition, words, adviceLocale) : `${verb}.`;
+      return condition ? appendClinicalConditionText(`${verb}.`, condition, words, conditionLocale) : `${verb}.`;
 
   }
   const base = body ? `${verb} ${body}.` : hasExplicitMethod ? `${verb}.` : "";
   let effectiveBase = richGraphAdministrationSentence ?? primarySourceSentence ?? base;
-  effectiveBase = composeNativePrimaryDirections(effectiveBase, authoredPrimary, condition, words, deferredDirections, clause, adviceLocale);
+  effectiveBase = composeNativePrimaryDirections(effectiveBase, authoredPrimary, condition, words, deferredDirections, clause, conditionLocale);
   // Independent graph conditions remain attached to this administration
   // alongside its current structured clinical guard.
   if (primaryConditions?.length)

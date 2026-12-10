@@ -30,6 +30,7 @@ import {
 import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveTranslation } from "../fhir-translations";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
+import type { BodySiteQualifierFeatures } from "../body-site-grammar";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
@@ -341,6 +342,13 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
   });
 }
 
+/** A broader finding cannot erase the selected relation or its known target. */
+function differentSiteQualifiers(left?: BodySiteQualifierFeatures, right?: BodySiteQualifierFeatures): boolean {
+  return left?.kind === "site" && right?.kind === "site" &&
+    (left.relation !== right.relation || Boolean(left.targetCoding?.code && right.targetCoding?.code &&
+      codedIdentity(left.targetCoding) !== codedIdentity(right.targetCoding)));
+}
+
 function sameCondition(left: MedicationCondition | undefined, right: MedicationCondition | undefined,
   state?: ComparisonState, path = "condition"): boolean {
   return equivalent(left, right, (a, b) => {
@@ -374,6 +382,15 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           // Registered translations share their complete symptom definition.
           // A broad finding code can also label a distinct qualified symptom.
           if (firstMeaning.symptom.text !== secondMeaning.symptom.text) return false;
+          const x = firstMeaning.site, y = secondMeaning.site;
+          const before = x?.features.qualifier, after = y?.features.qualifier;
+          if (differentSiteQualifiers(before, after)) return false;
+          // Unpaired or unresolved modifiers do not prove anatomical agreement.
+          if ((before || after) && (before?.kind !== "site" || after?.kind !== "site" ||
+              !before.targetCoding?.code || !after.targetCoding?.code) ||
+              x?.nominalModifiers?.length || y?.nominalModifiers?.length ||
+              x?.restrictions?.length || y?.restrictions?.length)
+            return uncertain(state, path, a, b, "uncompared-modifier");
         }
         return true;
       }
@@ -625,10 +642,7 @@ function prnDifference(left: CanonicalAdministration, right: CanonicalAdministra
       return differenceAt(state, slot, a.text, b.text);
     const aQualifier = aMeaning && aMeaning !== true && "symptom" in aMeaning ? aMeaning.site?.features.qualifier : undefined;
     const bQualifier = bMeaning && bMeaning !== true && "symptom" in bMeaning ? bMeaning.site?.features.qualifier : undefined;
-    if (aQualifier?.kind === "site" && bQualifier?.kind === "site" &&
-        (aQualifier.relation !== bQualifier.relation ||
-         aQualifier.targetCoding?.code && bQualifier.targetCoding?.code &&
-         codedIdentity(aQualifier.targetCoding) !== codedIdentity(bQualifier.targetCoding)))
+    if (differentSiteQualifiers(aQualifier, bQualifier))
       return differenceAt(state, slot, a.text, b.text);
     const aLabel = aWhole?.coding, bLabel = bWhole?.coding;
     const aStock = stockPrnWording(aMeaning), bStock = stockPrnWording(bMeaning);

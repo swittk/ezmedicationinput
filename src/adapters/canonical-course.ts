@@ -1,6 +1,6 @@
 import { getQuantityDurationUnit } from "../unit-lexicon";
-import { clonePrimitiveElement, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
-import { resolveCourseLanguage } from "../i18n";
+import { clonePrimitiveElement, getPrimitiveTranslation, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
+import { resolveCourseLanguage, resolveSigWordingLocale } from "../i18n";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
@@ -2709,6 +2709,8 @@ export function unchangedR6SourceDisplay(
 ): string | undefined {
   return raw.renderedInstruction && !raw.step?.length && !raw.repeatCycle &&
     !raw.safety?.doseLimit?.length && !raw.safety?.ifExceeded &&
+    (!raw.safety?._ifExceeded || !getPrimitiveTranslation(raw.safety._ifExceeded,
+      resolveSigWordingLocale(options?.locale, options?.i18n))) &&
     getCourseCycleCount(raw) === undefined && !getCourseTrackCycles(raw)?.length &&
     !raw.extension?.some(item => item.url === R6_DRAFT_STEPS_SOURCE_URL) &&
     options?.realizationMode !== "normalized"

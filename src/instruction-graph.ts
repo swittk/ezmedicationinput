@@ -24,7 +24,7 @@ import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
-import { resolveWholePrnSymptom } from "./prn";
+import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
@@ -3129,6 +3129,10 @@ function sameCountedInstructionConditionScope(
 
 /** Only the same coded finding supplies the realizer's registered finite form. */
 export function codedInstructionConditionDefinition(condition: Extract<CanonicalInstructionCondition, { text: string }>) {
+  // A code-only leaf has no authored qualifier to discard. Reuse the existing
+  // registered-finding lookup; unknown codes still provide no wording authority.
+  if (!condition.text.trim() && !condition.normalized?.trim() && !condition.coding?.display?.trim())
+    return resolveMedicationConditionFinding("", condition.coding);
   const definition = condition.coding && resolveSymptomDefinition(condition.normalized ?? condition.text);
   if (!definition || !codingEquivalent(definition.coding, condition.coding)) return undefined;
   if (condition.aspect) return definition;
@@ -3227,7 +3231,8 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
     ? localizedValue(definition!.i18n, locale) ?? definition!.text ?? translatedArgumentConcept(condition, locale)
     : !selectedForm && condition.coding && !definition
       ? condition.text.trim() || translatedArgumentConcept(condition, locale)
-      : translatedArgumentConcept(condition, locale);
+      : translatedArgumentConcept(condition, locale) ||
+        (selectedForm === undefined ? localizedValue(definition?.i18n, locale) ?? definition?.text ?? "" : "");
   const text = adapter.renderConditionBody(base,
     condition.aspect === "worsens" ? undefined : selectedForm ?? registeredForm, condition.aspect === "persists");
   return condition.aspect === "worsens"
@@ -4641,10 +4646,31 @@ function realizeInstructionGraphInternal(
     const target = conditionTargets[relation.toActionIndex];
     if (!target || (!relation.text && !relation.condition) || relation.span &&
         !inRequestedPosition(relation.span.start, relation.span.end, relation.toActionIndex)) continue;
-    if (rowByAction?.[relation.toActionIndex]?.some(binding => directRowCoversRelation!(binding, relation))) {
-      coveredRanges?.push(relation.span!);
-      coveredConditions?.add(relation);
-      continue;
+    const directBinding = rowByAction?.[relation.toActionIndex]?.find(binding => directRowCoversRelation!(binding, relation));
+    if (directBinding) {
+      const timing = relation.conditionTiming;
+      // A complete direct row owns its condition wording, but a separately
+      // supplied Time still belongs to this action. Keep the row intact.
+      const directNode = timing && directBinding.actionIndices.length === 1
+        ? nodes.find(node => node.rowIndex === directBinding.rowIndex && node.actionIndex === relation.toActionIndex)
+        : undefined;
+      if (!timing || directNode) {
+        if (timing && directNode && !conditionWordingCoversTime(directNode.text, timing, locale)) {
+          const timingText = realizeConditionTiming(timing, locale);
+          // The existing Time owner has already applied its supported fallback.
+          // An empty/absent result supplies no coverage and must not be retried.
+          if (!timingText) continue;
+          nodes.push({
+            start: directNode.end, end: directNode.end, text: timingText, understood: false,
+            conditionTargetActionIndex: relation.toActionIndex, conditionRelation: relation
+          });
+        }
+        coveredRanges?.push(relation.span!);
+        coveredConditions?.add(relation);
+        continue;
+      }
+      // A row spanning several actions cannot assign its wording to one
+      // condition's Time. Retain that member's existing typed relation below.
     }
     const mayReplayCondition = target.sourceText && (!relation.span ||
       target.span.start <= relation.span.start && relation.span.end <= target.span.end);
