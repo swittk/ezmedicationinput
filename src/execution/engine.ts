@@ -3328,13 +3328,16 @@ function resolveAdministrationWindow(
     // Absolute events belong to the cycle containing their authored instant.
     // A later cycle's event cannot complete this cycle's predecessor early.
     const completion = explicitAdministrationCompletion(administration, cadence.origin,
-      eligibleFrom, options ?? { from: cadence.origin, timeZone }, timeZone, cycleEnd);
+      eligibleFrom, options ?? { from: cadence.origin, timeZone }, timeZone, cycleEnd, endExclusive,
+      !deferFiniteCompletion);
     if (completion) {
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
       if (captureCompletion || retainedCompletion)
         ownedCompletion = { end: fence, point: completion.point ? completion.end : undefined };
-      if (!endExclusive || fence <= endExclusive) {
-        endExclusive = completionEnd = fence;
+      // The selected dated start owns its occupied end.
+      endExclusive = earlierDate(endExclusive, fence);
+      if (!completionEnd || fence <= completionEnd) {
+        completionEnd = fence;
         if (completion.point) completionPoint = completion.end;
       }
     }
@@ -3381,8 +3384,10 @@ function resolveAdministrationWindow(
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
       if (captureCompletion || retainedCompletion)
         ownedCompletion = { end: fence, point: completion.point ? completion.end : undefined };
-      if (!endExclusive || fence <= endExclusive) {
-        endExclusive = completionEnd = fence;
+      // A counted dose may also finish after the last allowed start.
+      endExclusive = earlierDate(endExclusive, fence);
+      if (!completionEnd || fence <= completionEnd) {
+        completionEnd = fence;
         if (completion.point) completionPoint = completion.end;
       }
     }
@@ -3391,8 +3396,9 @@ function resolveAdministrationWindow(
   // that cannot transfer it has already resolved the new origin above.
   if (retained) {
     ownedCompletion = retained;
-    if (!endExclusive || retained.end <= endExclusive) {
-      endExclusive = completionEnd = retained.end;
+    endExclusive = earlierDate(endExclusive, retained.end);
+    if (!completionEnd || retained.end <= completionEnd) {
+      completionEnd = retained.end;
       completionPoint = retained.point;
     }
   }
@@ -11432,25 +11438,27 @@ function successorIntervalStart(
   return { recurrenceOrigin: fallback, eligibleFrom: fallback };
 }
 /** Completion of a finite administration count, independent of query window. */
-/** Finite explicit events end at their authored final opportunity. Local
- * caps cannot determine this horizon: another active cycle shares their
- * admission ledger, and no rejected fixed event can move to a new date. */
+/** A local phase finishes after the last admitted explicit event. Shared
+ * chronological admission instead needs the authored opportunity horizon:
+ * it applies its period limits and recorded history at final acceptance. */
 function explicitAdministrationCompletion(
   dosage: CanonicalAdministration, start: Date, eligibleFrom: Date,
-  options: NextDueDoseOptions, zone: string, cycleEnd?: Date
+  options: NextDueDoseOptions, zone: string, cycleEnd: Date | undefined,
+  admissionEnd: Date | null | undefined, localAdmission: boolean
 ): { end: Date; point: boolean } | undefined {
   const repeat = dosage.schedule?.recurrence;
-  const raw = withoutOccurrenceCap({
+  const raw = {
     ...dosage, phaseOrigin: undefined, phaseStart: undefined, phaseEnd: undefined, phaseOriginIssue: undefined, phasePredecessors: undefined,
-    limits: dosage.limits?.filter(limit => limit.scope !== "period"),
+    limits: localAdmission ? dosage.limits : dosage.limits?.filter(limit => limit.scope !== "period"),
     schedule: { ...dosage.schedule, recurrence: repeat
-      ? { ...repeat, count: undefined, countMax: undefined } : undefined },
-  });
-  const ownedEnd = absoluteEventCycleBoundary(dosage, cycleEnd);
+      ? localAdmission ? repeat : { ...repeat, count: undefined, countMax: undefined } : undefined },
+  };
+  const ownedEnd = earlierDate(absoluteEventCycleBoundary(dosage, cycleEnd) ?? null, admissionEnd ?? null) ?? undefined;
   const eventStatus: ExplicitEventStatus = { possible: false, end: ownedEnd };
-  const due = nextDueDoses(raw, { ...options, from: eligibleFrom, orderedAt: start,
+  const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from: eligibleFrom, orderedAt: start,
     candidateOnly: true, explicitEventStatus: eventStatus,
-    priorCount: undefined, priorDoseTimes: undefined, limit: 10000 } as PhaseCountOptions);
+    priorCount: undefined, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
+    limit: 10000 } as PhaseCountOptions);
   const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
   // The sorted probe can include later absolute events. Only this cycle's
   // opportunities determine its completion; a final finite tail has no fence.
