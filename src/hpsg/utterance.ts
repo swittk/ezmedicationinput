@@ -5452,6 +5452,15 @@ function join(
       }
     }
   }
+  // The adjustment's selected Time complement must be complete before
+  // composing the phases. Otherwise an early Amount-only daughter can
+  // discharge ADD and strand the offset on a later adjunct.
+  if (next.synsem.cont.regimenAdjustment === "add" && next.synsem.head.dose) {
+    const operator = next.synsem.head.dose.actionBinding?.frame;
+    if (operator?.predicate.semanticClass === "regimen-adjustment" && operator.args.some(argument =>
+        argument.role === AdviceArgumentRole.Time && argument.span && argument.span.end > next.sourceRange.end))
+      return undefined;
+  }
   const adjustmentOrigin = connective.kind !== "alternative" && next.synsem.cont.regimenAdjustment &&
     next.synsem.head.dose && next.synsem.head.schedule?.phaseStartReference === "treatment-day-start" &&
     next.synsem.valence.temporal?.independentPhaseOrigin;
