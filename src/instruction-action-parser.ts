@@ -350,7 +350,7 @@ export function actionMatchAt(
   // A matched prefix already owns its final token, including relation-shaped words.
   const governingRelation = previous && index !== directivePrefixEnd
     ? resolveActionRelationSurface(key(previous)) : undefined;
-  const maxSpan = Math.min(medicationInstructionActionSpanLimit(key(current), options), endExclusive - index);
+  const maxSpan = Math.min(medicationInstructionActionSpanLimit(key(current), options, parts, index), endExclusive - index);
   const afterSequence = Boolean(previous && ACTION_SEQUENCE_MARKERS.has(key(previous)));
   for (let length = maxSpan; length >= 1; length -= 1) {
     const candidates = actionPhraseCandidates(parts, index, length);

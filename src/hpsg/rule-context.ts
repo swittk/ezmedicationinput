@@ -84,6 +84,9 @@ export interface HpsgClauseContext {
   limit: number;
   deps: HpsgProjectionDeps & HpsgUnificationContext;
   clinicalCache: {
+    /** Actual distributive Site daughters indexed by the adjacent Amount position. */
+    distributionSites?: Map<number, HpsgSign[]>;
+    distributionMarkers?: Map<number, HpsgSign>;
     /** Lexical inventory gates; neither flag selects a source constituent. */
     eventLexiconEnabled?: boolean;
     accompanimentEventLexemes?: boolean;

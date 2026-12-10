@@ -357,6 +357,7 @@ export const DOSE_TOTAL_NOMINAL_PREFIXES: ReadonlyMap<string, readonly (readonly
   }
   return byFirst;
 })();
+export const PAIRED_DOSE_SCOPE_MARKERS = source.pairedDoseScopeMarkers;
 export const DOSE_PER_TARGET_NOMINAL_PREFIXES: ReadonlyMap<string, readonly (readonly string[])[]> = (() => {
   const byFirst = new Map<string, string[][]>();
   for (const prefix of source.dosePerTargetNominalPrefixes) {

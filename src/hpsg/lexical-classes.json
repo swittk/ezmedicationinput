@@ -757,6 +757,9 @@
     "and"
   ],
   "doseTotalNominalPrefixes": [["a", "total", "of"], ["total", "of"]],
+  "pairedDoseScopeMarkers": [
+    { "targetCount": 2, "homograph": "give", "siteSuffix": "ข้างละ", "parts": ["ให้", "ครบ", "ทั้ง", "สอง", "ข้าง"] }
+  ],
   "dosePerTargetNominalPrefixes": [["ข้าง", "ละ"]],
   "doseFractionArticles": [
     "a",

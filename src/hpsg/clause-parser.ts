@@ -1,4 +1,5 @@
 import { hasAdviceArgumentFacts } from "../advice";
+import { getMedicationInstructionAction } from "../instruction-action-terminology";
 import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-parser";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
@@ -12,7 +13,9 @@ import { parseHpsgChart } from "./chart";
 import { eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
-import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
+import { eventTimingExpressionAt } from "../event-timing-expression";
+import { doseAllocationForTargets } from "../body-site-target";
+import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, generalConstructionDaughter } from "./unification";
 import { generalEventOperandClosed } from "./constructions";
@@ -35,7 +38,7 @@ import {
   separatedIntervalRule,
   singleOccurrencePhraseRule,
   timeOfDayRule,
-  weekdayNominalAt,
+  durationNominalAt, weekdayNominalAt,
   timingLexicalRule
 } from "./rules/timing-rules";
 import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
@@ -67,28 +70,127 @@ import {
   productLexicalRule,
   routeLexicalRule
 } from "./rules/core-rules";
-import { HpsgClauseContext } from "./rule-context";
+import { HpsgClauseContext, tokensAvailable } from "./rule-context";
 import {
-  ACTION_SEQUENCE_MARKERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, coordinationConnectorKind,
+  PAIRED_DOSE_SCOPE_MARKERS, ACTION_SEQUENCE_MARKERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, coordinationConnectorKind,
   HARD_SEGMENT_BOUNDARY_TOKENS, NEGATIVE_ACTION_DIRECTIVE_LEADS, normalizeTokenLower
 } from "./lexical-classes";
 import { resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../relation-terminology";
 import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
-import { AdviceArgumentRole, AdviceRelation, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import { utterancePhraseRule, selectUtteranceDefaults } from "./utterance";
+
+/** A registered, negative, governed or longer object cannot be a split
+ * reading of a distribution marker. Independent temporal adjuncts follow it. */
+function splitDistributionAction(context: HpsgClauseContext, action: AdviceFrame, marker: HpsgSign): boolean {
+  if (action.span.start !== marker.tokens[0].sourceStart || action.force !== AdviceForce.Sequence ||
+      action.polarity === AdvicePolarity.Negate || action.modality) return false;
+  const end = marker.tokens[marker.tokens.length - 1].sourceEnd;
+  let nominal = false;
+  for (const arg of action.args) {
+    if (arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= end) continue;
+    if (nominal || arg.role !== AdviceArgumentRole.Object || !arg.span ||
+        arg.span.start !== marker.tokens[1]?.sourceStart || hasAdviceArgumentFacts(arg)) return false;
+    if (arg.span.end !== end) {
+      // A complete temporal nominal may have been swallowed by the opaque
+      // object. Require the lexical daughter to account for the whole tail.
+      const next = marker.span.end;
+      if (arg.span.end < end || next >= context.limit) return false;
+      const event = eventTimingExpressionAt(context.tokens, next);
+      const tail = event ? next + event.length : durationNominalAt(context.tokens, next, context.limit)?.span.end;
+      if (!tail || context.tokens[tail - 1]?.sourceEnd !== arg.span.end) return false;
+    }
+    nominal = true;
+  }
+  return nominal || !action.args.length && action.span.end === marker.tokens[0].sourceEnd;
+}
+
+/** A lexical distribution suffix closes a paired Site and its adjacent
+ * discrete Amount. Keep every constituent as a daughter, including the
+ * source marker. A separate directive is never converted into a modifier. */
+function pairedDoseNominals(
+  context: HpsgClauseContext, start: number, signs: HpsgSign[]
+): HpsgSign[] {
+  let result: HpsgSign[] | undefined;
+  for (const sign of signs) {
+    const site = sign.synsem.valence.site;
+    if (site?.range && site.administrationTargetCount && site.attachmentClass !== "procedure" &&
+        PAIRED_DOSE_SCOPE_MARKERS.some(marker => marker.targetCount === site.administrationTargetCount &&
+          sign.tokens[sign.tokens.length - 1].lower.endsWith(marker.siteSuffix))) {
+      const sites = context.clinicalCache.distributionSites ??= new Map();
+      const previous = sites.get(sign.span.end);
+      if (previous) previous.push(sign);
+      else sites.set(sign.span.end, [sign]);
+    }
+    const amount = sign.synsem.head.dose;
+    if (!amount || !amount.unit || amount.attachmentClass === "procedure" || amount.actionBinding?.preparation ||
+        sign.span.start !== start || sign.span.end >= context.limit) continue;
+    const sites = context.clinicalCache.distributionSites?.get(start);
+    if (!sites) continue;
+    for (const marker of PAIRED_DOSE_SCOPE_MARKERS) {
+      const tokens = tokensAvailable(context, sign.span.end, marker.parts.length);
+      if (!tokens || !marker.parts.every((part, index) => tokens[index].lower === part)) continue;
+      const modifier = lexicalSign({ type: "connector-sign", tokens, rule: "hpsg.lex.dose.paired-scope",
+        synsem: { head: { dose: { allocation: "per-target" } }, valence: {}, cont: {} } });
+      // Only the registered stock homograph can be split. A caller may
+      // replace even that same lemma or supply a bare imperative. Compare
+      // the actual selected definitions without invoking a provider again.
+      const homograph = getMedicationInstructionAction(marker.homograph);
+      if (!homograph) continue;
+      let independent = false;
+      for (const candidate of prepareInstructionCandidates(context).actions) {
+        if (candidate.frame.span.start !== tokens[0].sourceStart) continue;
+        if (candidate.definition !== homograph || !splitDistributionAction(context, candidate.frame, modifier)) {
+          independent = true;
+          break;
+        }
+      }
+      if (independent) continue;
+      for (const target of sites) {
+        const count = target.synsem.valence.site!.administrationTargetCount;
+        if (count !== marker.targetCount || !target.tokens[target.tokens.length - 1].lower.endsWith(marker.siteSuffix) ||
+            doseAllocationForTargets(amount.unit, count, amount.allocation) !== "per-target") continue;
+        const nominal = combineSigns(target, sign, context.deps, "hpsg.cx.dose.distributive-site");
+        if (!nominal) continue;
+        const qualified = combineSigns(nominal, modifier, context.deps, "hpsg.cx.dose.paired-distribution");
+        if (qualified) {
+          (result ??= signs.slice()).push(qualified);
+          (context.clinicalCache.distributionMarkers ??= new Map()).set(modifier.span.start, modifier);
+        }
+      }
+    }
+  }
+  return result ?? signs;
+}
 
 function withLexicalArguments(
   rule: HpsgLexicalRule<HpsgClauseContext>
 ): HpsgLexicalRule<HpsgClauseContext> {
+  const siteRule = rule === SITE_RULE || rule === BARE_SITE_RULE;
+  const doseRule = rule === DOSE_RULE || rule === TARGET_COUNT_RULE;
   return {
     id: rule.id,
     type: rule.type,
     match(context, start) {
-      const signs = rule.match(context, start);
+      let signs = rule.match(context, start);
       if (!signs.length) return signs;
+      const marker = context.clinicalCache.distributionMarkers?.get(start);
+      if (marker) {
+        // A licensed modifier and the opaque imperative splitting its head
+        // cannot occupy the same tokens. Independent wider lexical readings
+        // remain available, including a registered action with new arguments.
+        signs = signs.filter(sign => {
+          if (sign.span.start !== marker.span.start) return true;
+          const actions = sign.synsem.valence.instructionActions;
+          if (actions?.length) return actions.length !== 1 || !splitDistributionAction(context, actions[0], marker);
+          return sign.span.end > marker.span.end || !sign.synsem.head.method &&
+            !sign.synsem.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code);
+        });
+        if (!signs.length) return signs;
+      }
       const amountReadings: HpsgSign[] = [];
       let independentAmounts: HpsgSign[] | undefined;
       for (const sign of signs) {
@@ -204,13 +306,19 @@ function withLexicalArguments(
           : signFeatureStructure(sign.type, synsem);
         return Object.assign({}, sign, { synsem, fs });
       });
-      return independentAmounts ? bound.concat(independentAmounts) : bound;
+      const readings = independentAmounts ? bound.concat(independentAmounts) : bound;
+      return siteRule || doseRule && context.clinicalCache.distributionSites?.has(start)
+        ? pairedDoseNominals(context, start, readings) : readings;
     }
   };
 }
 
 // Rule definitions contain no clause state. Each invocation receives its own
 // context, so ordinary chart probes can share their immutable grammar inventory.
+const SITE_RULE = siteLexicalRule();
+const BARE_SITE_RULE = bareSiteLexicalRule();
+const DOSE_RULE = doseLexicalRule();
+const TARGET_COUNT_RULE = perTargetCountDoseRule();
 const CONDITION_RULE = conditionLexicalRule();
 const CALENDAR_EXCLUSION_RULE = calendarExclusionLexicalRule();
 const WEEKDAY_COMPLEMENT_RULE = weekdayComplementReferenceLexicalRule();
@@ -228,8 +336,8 @@ const LEXICAL_RULES = [
   maximumDosePerPeriodRule(),
   maximumBoundHeadRule(),
   multiplicativeDoseFrequencyRule(),
-  perTargetCountDoseRule(),
-  doseLexicalRule(),
+  TARGET_COUNT_RULE,
+  DOSE_RULE,
   measuredActionNominalRule(),
   cycleScheduleRule(),
   calendarDateListRule(),
@@ -255,8 +363,8 @@ const LEXICAL_RULES = [
   adviceNominalLexicalRule(),
   negativeSiteEllipsisLexicalRule(),
   instructionLexicalRule(),
-  siteLexicalRule(),
-  bareSiteLexicalRule(),
+  SITE_RULE,
+  BARE_SITE_RULE,
   fillerLexicalRule(),
   connectorLexicalRule()
 ];

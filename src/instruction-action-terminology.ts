@@ -1,3 +1,4 @@
+import type { LexToken } from "./lexer/token-types";
 import source from "./instruction-action-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedConfig } from "./localization";
 import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
@@ -172,10 +173,13 @@ for (const definition of DEFAULT_ACTIONS) {
 /** Bound phrase matching by the declared lexicon without widening unrelated scans.
  * @param lead Normalized first token of a possible instruction action.
  */
-export function medicationInstructionActionSpanLimit(lead: string, options?: ParseOptions): number {
+export function medicationInstructionActionSpanLimit(
+  lead: string, options?: ParseOptions, tokens?: readonly LexToken[], start = 0
+): number {
   let limit = DEFAULT_SPAN_BY_LEAD.get(lead) ?? 4;
   const customMap = options?.instructionActionMap;
   if (!customMap) return limit;
+  const original = tokens?.[start] && normalizeActionSurface(tokens[start].original);
   for (const surface of Object.keys(customMap)) {
     const input = customMap[surface];
     for (const alias of [
@@ -185,7 +189,19 @@ export function medicationInstructionActionSpanLimit(lead: string, options?: Par
       const normalized = normalizeActionSurface(alias);
       if (!normalized) continue;
       const words = normalized.split(" ");
-      if (words[0] === lead) limit = Math.max(limit, words.length);
+      if (words[0] === lead || words[0] === original) limit = Math.max(limit, words.length);
+      // actionPhraseCandidates also offers the original contiguous spelling.
+      // Its lexical token count can exceed its word count. Extend only for
+      // an exact alias, using the same source boundaries as the matcher.
+      if (!tokens || !original || words.length !== 1 || !normalized.startsWith(original) ||
+          normalized.length <= limit || start + limit >= tokens.length) continue;
+      let spelling = original;
+      for (let i = start + 1; i < tokens.length && spelling.length < normalized.length; i++) {
+        if (tokens[i - 1].sourceEnd !== tokens[i].sourceStart) break;
+        spelling += tokens[i].original.toLowerCase();
+        if (!normalized.startsWith(spelling)) break;
+        if (spelling === normalized) limit = Math.max(limit, i + 1 - start);
+      }
     }
   }
   return limit;
