@@ -34,11 +34,16 @@ describe("native PRN sequence Amount references", () => {
 
   it.each([
     { source: "Take 1 tablet daily for 7 days then take as needed.", ambiguous: false },
-    { source: "Take 1 tablet at 08:00 and half a tablet at 20:00 for 7 days then as needed.", ambiguous: true }
-  ])("keeps native Amount and owner references in every complete utterance: $source", ({ source, ambiguous }) => {
+    { source: "Take 1 tablet at 08:00 and half a tablet at 20:00 for 7 days then as needed.", ambiguous: true },
+    { source: "Take 1 tablet at 08:00 and half of a tablet at 20:00 for 7 days then as needed.", ambiguous: true },
+    { source: "Take 1 tablet at 08:00 and half a tabule at 20:00 for 7 days then as needed.",
+      options: { unitMap: { tabule: "tab" } }, ambiguous: true },
+    { source: "กิน 1 เม็ด เวลา 08:00 และ ครึ่งเม็ด เวลา 20:00 นาน 7 วัน จากนั้นเมื่อมีอาการปวด", ambiguous: true }
+  ])("keeps native Amount and owner references in every complete utterance: $source", ({ source, ambiguous, options }) => {
     const chart = vi.spyOn(chartParser, "parseHpsgChart");
     try {
-      parseSig(source);
+      if (options) parseSig(source, options);
+      else parseSig(source);
       const limit = tokenize(source).length;
       const full = chart.mock.results.flatMap(result => result.type === "return"
         ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit && sign.synsem.cont.utterance)
