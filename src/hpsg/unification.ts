@@ -1,3 +1,4 @@
+import { relationHasGrammarFeature } from "../relation-terminology";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
@@ -4518,9 +4519,31 @@ function sharedDirectiveConditionSynsem(
     const frame = occurrences.current(directive.frame);
     if (frame) directives.set(frame, directive);
   }
+  let result = combined;
   const predecessors = new Map<AdviceFrame, AdviceFrame[]>();
   for (const edge of coordinations) {
     const from = occurrences.current(edge.left), to = occurrences.current(edge.right);
+    // A provisional opaque complement has no remaining operand when the
+    // selected marker connects its head to an independently guarded Action
+    // and the selected predicate daughter consumes that entire operand.
+    const owner = from && directives.get(from);
+    const tail = owner?.unresolvedCoordinationTail;
+    const span = tail?.argument.span;
+    if (owner && tail && span && !tail.closed && !edge.implicit && to && from !== to &&
+        edge.coordination === tail.coordination && edge.sourceRange.start === tail.sourceRange.start &&
+        edge.sourceRange.end <= span.start && tail.sourceRange.end === span.end &&
+        scopes.some(({ condition }) => {
+          const daughter = condition.predicateDaughter;
+          return daughter?.predicate && daughter.predicate === condition.predicate &&
+            daughter.sourceStart === span.start && daughter.sourceEnd === span.end &&
+            condition.sourceEnd <= condition.targetStart &&
+            condition.frames.some(frame => occurrences.current(frame) === to);
+        })) {
+      const { unresolvedCoordinationTail: _pending, ...closed } = owner;
+      result = { ...result, valence: { ...result.valence,
+        instructionDirectives: result.valence.instructionDirectives!.map(item => item === owner ? closed : item)
+      } };
+    }
     if (!from || !to || from.polarity !== AdvicePolarity.Negate ||
         to.polarity !== AdvicePolarity.Negate || to.polaritySource !== "shared") continue;
     const first = directives.get(from), second = directives.get(to);
@@ -4530,8 +4553,7 @@ function sharedDirectiveConditionSynsem(
     if (values) { if (values.indexOf(from) < 0) values.push(from); }
     else predecessors.set(to, [from]);
   }
-  if (!predecessors.size) return combined;
-  let result = combined;
+  if (!predecessors.size) return result;
   for (const scope of scopes) {
     const condition = scope.condition;
     if ((condition.relation !== AdviceRelation.If && condition.relation !== AdviceRelation.Unless) ||
@@ -4833,7 +4855,7 @@ function explicitWarningList(marker: HpsgSign, daughter: HpsgSign): boolean {
       marker.span.end !== daughter.span.start) return false;
   const { valence, head, cont } = daughter.synsem;
   const actions = valence.instructionActions, links = valence.instructionCoordinations;
-  if (!actions || actions.length < 2 || links?.length !== actions.length - 1 ||
+  if (!actions?.length || (links?.length ?? 0) !== actions.length - 1 ||
       head.dose || head.method || valence.prn || valence.instructionCondition || cont.scopedAdministrations ||
       head.schedule && head.schedule.attachmentClass !== "procedure") return false;
   const closure = selectedDirectiveClosure(daughter);
@@ -4843,8 +4865,9 @@ function explicitWarningList(marker: HpsgSign, daughter: HpsgSign): boolean {
     if (!directive.explicit || directive.dependent || directive.complementRelation ||
         occurrences.current(directive.frame)?.polarity !== AdvicePolarity.Negate) return false;
   }
-  for (const edge of links) if (!edge.implicit) return true;
-  return false;
+  // A single closed directive is an operand before it participates in
+  // a list. A comma does not by itself license a chain of implicit links.
+  return !links?.length || links.some(edge => !edge.implicit);
 }
 
 function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): boolean {
@@ -5182,24 +5205,26 @@ function blockedByOpenScopedAdministration(
   for (const scope of synsem.cont.scopedAdministrations!) {
     const condition = scope.condition;
     if (scope.head.dose || condition.sourceEnd > condition.targetStart) continue;
-    if (condition.relation === AdviceRelation.When) {
-      // A fronted WHEN cannot end at the first half of one prohibition.
-      // Require the selected OR and its actual shared negative endpoints.
-      // Ordinary AND, new directives and independently guarded choices
-      // retain their existing admission.
-      if (coordination?.coordination !== "disjunction" || coordination.implicit ||
-          !coordination.sourceRange || !synsem.valence.instructionActions?.length) continue;
+    // A preposed predicate selects the complete coordinated alternative.
+    // Its reach is independent of which endpoint supplies directive force.
+    // A distinct predicate on the right retains its own recipient.
+    if (coordination?.coordination === "disjunction" && !coordination.implicit &&
+        coordination.sourceRange && synsem.valence.instructionActions?.length &&
+        relationHasGrammarFeature(condition.relation, "conditionalTail")) {
       const edge = synsem.valence.instructionCoordinations?.find(value =>
-        value.sourceRange === coordination.sourceRange && value.coordination === "disjunction" && !value.implicit);
-      if (!edge) continue;
-      const occurrences = selectedActionOccurrences(synsem.valence.instructionActions);
-      const from = occurrences.current(edge.left), to = occurrences.current(edge.right);
-      if (from?.polarity === AdvicePolarity.Negate && to?.polarity === AdvicePolarity.Negate &&
-          to.polaritySource === "shared" && condition.frames.some(frame => occurrences.current(frame) === from) &&
-          !condition.frames.some(frame => occurrences.current(frame) === to) &&
-          !right.synsem.cont.scopedAdministrations?.some(other =>
-            other.condition.frames.some(frame => occurrences.current(frame) === to))) return true;
-      continue;
+        value.sourceRange === coordination.sourceRange && value.coordination === coordination.coordination && !value.implicit);
+      if (edge) {
+        const occurrences = selectedActionOccurrences(synsem.valence.instructionActions);
+        const from = occurrences.current(edge.left), to = occurrences.current(edge.right);
+        if (from && to && from !== to &&
+            condition.frames.some(frame => occurrences.current(frame) === from) &&
+            !condition.frames.some(frame => occurrences.current(frame) === to) &&
+            !right.synsem.cont.scopedAdministrations?.some(other =>
+              other.condition.frames.some(frame => occurrences.current(frame) === to)) &&
+            !tokens.some(token => from.span.end <= token.sourceStart && token.sourceEnd <= to.span.start &&
+              /^[;.!?]$/u.test(token.original))) return true;
+        continue;
+      }
     }
     if (condition.relation !== AdviceRelation.If && condition.relation !== AdviceRelation.Unless) continue;
     const owns = (frame: AdviceFrame) => condition.frames.some(selected =>

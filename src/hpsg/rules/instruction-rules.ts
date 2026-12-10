@@ -357,7 +357,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   // A complete selected condition is an external daughter of this warning,
   // rather than text inside its unresolved coordinate. Retain its own tokens
   // for ordinary scope composition and close only the preceding opaque nominal.
-  for (let index = 1; index < tokens.length; index++) {
+  for (let index = 0; index < tokens.length; index++) {
     const start = tokens[index].index;
     if (!intrinsicConditionMarkerAt(context, start) ||
         !intrinsicConditionCandidatesAt(context, start).some(sign => {
@@ -365,6 +365,9 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
           return condition?.predicate && condition.sourceStart === tokens[index].sourceStart &&
             condition.sourceEnd === argumentSpan.end;
         })) continue;
+    // If the entire putative operand is a selected predicate daughter,
+    // no opaque nominal remains. The marker still awaits its right operand.
+    if (!index) return undefined;
     tokens = tokens.slice(0, index);
     const end = tokens[tokens.length - 1].sourceEnd;
     argument = { ...argument, text: context.state.input.slice(argument.span.start, end),
