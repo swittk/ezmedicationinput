@@ -6,8 +6,9 @@ import { realizeSelectedInstructionAction } from "../../instruction-graph";
 import { selectAdditionalInstructionFromFrames, selectedWarningWording, realizeAdviceFramesText, resolveAdviceEllipticalEffectAt,
   resolveAdviceStyleAt, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, isAdviceNegativeNominalLead,
   resolveCompoundAdviceNominalAt } from "../../advice";
-import { argumentFromConceptDefinition, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
-import { localeKeys } from "../../localization";
+import { argumentFromConceptDefinition, getMedicationInstructionConcept, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { composeLocalizedRecords, localeKeys } from "../../localization";
+import { joinLocalizedTokens } from "../../locale-realization";
 import { INSTRUCTION_LEADING_SEPARATORS, isInstructionQuantityNominalConnector, QUALITATIVE_DOSE_MODIFIERS, QUALITATIVE_DOSE_UNITS } from "../lexical-classes";
 import { HpsgClauseContext, lexicalRule, normalizeTokenLower, rangeFromTokens,
   tokensAvailable } from "../rule-context";
@@ -101,6 +102,10 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       args: [argument], span: range, sourceText: context.state.input.slice(range.start, range.end),
       sequenceIndex: 0, origin: "grammar"
     };
+    // A following Site or Time owns its own relation. The administration
+    // style has only the link selected by its exact nominal argument.
+    if (owner?.attachmentClass === "administration" && selectedArgument?.role === AdviceArgumentRole.Manner)
+      frame.relation = selectedArgument.relation;
     if (owner) preserveSelectedActionOrigin(owner.frame, frame);
     // A style daughter on an independent command contributes a qualifier to
     // that complete authored occurrence. Retain its selected head/source in
@@ -119,9 +124,22 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         if (row.coding.i18n?.th) row.i18n = { th: row.coding.i18n.th, ...row.i18n };
       }
     }
-    if (owner?.attachmentClass === "administration" && selectedArgument?.role === AdviceArgumentRole.Manner)
+    if (owner?.attachmentClass === "administration" && selectedArgument?.role === AdviceArgumentRole.Manner) {
+      // A caller's own style supplies its missing coding and localized
+      // wording. Stock predicates retain their composite advice rules.
+      if (!row.coding?.code && selectedArgument.coding?.code && !frame.modality &&
+          frame.polarity === AdvicePolarity.Affirm && !frame.relation && context.options?.instructionConceptMap) {
+        const concept = resolveMedicationInstructionConcept(argumentText, context.options);
+        if (concept?.role === AdviceArgumentRole.Manner && concept.code === selectedArgument.conceptId &&
+            concept !== getMedicationInstructionConcept(concept.code)) {
+          row.coding = selectedArgument.coding;
+          row.i18n = composeLocalizedRecords([frame.predicate.i18n, selectedArgument.i18n],
+            ([action, manner], locale) => joinLocalizedTokens(locale, [action, manner]));
+        }
+      }
       row.evidence = [{ rule: "hpsg.cx.advice-nominal", lexicalCategory: "instruction",
         spans: [{ ...frame.span, text: frame.sourceText }] }];
+    }
     if (independent && owner) {
       row.text = realizeSelectedInstructionAction(selectedFrame, "en");
       const labels: Record<string, string> = {};

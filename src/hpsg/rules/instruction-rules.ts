@@ -2530,6 +2530,16 @@ function matchLicensedInstructionBody(
       const instruction = registeredAdvice ?? {
         text: realizeSelectedInstructionAction(frame, "en") || frame.sourceText, frames: [frame]
       };
+      // The exact same style is already the actual Action's selected
+      // Manner. Do not also admit a template that turns its argument
+      // into an unrelated spanless Amount or a generic instruction.
+      const manner = registeredAdvice?.coding?.code && frame.args.length === 1 &&
+        selectedAction?.administrationMethod && frame.args[0];
+      if (manner && manner.role === AdviceArgumentRole.Manner && manner.span &&
+          manner.coding?.code === registeredAdvice?.coding?.code &&
+          manner.coding?.system === registeredAdvice?.coding?.system &&
+          manner.span.end === frame.span.end && frame.force === AdviceForce.Sequence &&
+          frame.polarity !== AdvicePolarity.Negate && !frame.modality) return [];
       // The exact registered phrase is the actual lexical head of its template.
       // Retain that constituent's source ownership in the selected sign.
       if (registeredAdvice) for (const lexicalFrame of registeredAdvice.frames)

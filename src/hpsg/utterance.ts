@@ -550,6 +550,10 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   if (connective.implicit && left.span.end === right.span.start && right.type === "connector-sign" &&
       alternative?.alternative && !alternative.predicate)
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
+  // Method + Manner alone is a local adjunct, not an administration
+  // awaiting a new Dose. The adjacent measured Method must license it.
+  if (connective.implicit && mannerFragment(right))
+    return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
   const negative = negativeAdjunct(right);
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an
@@ -4446,29 +4450,42 @@ function fuseSupportMembers(
 }
 
 /** A second, unmeasured occurrence of the same Method can supply a
- * missing Site and Manner. Both arguments must belong to that occurrence.
+ * Manner with an optional Site. Both belong to that occurrence.
  * Independent timing, products, choices and changed recipients stay separate. */
-function repeatedMannerSite(a: HpsgSynsem, b: HpsgSynsem) {
+function localMethodManner(b: HpsgSynsem) {
   const manners = b.valence.instructionManners, site = b.valence.site;
-  if (manners?.length !== 1 || !site?.range || a.valence.site || a.valence.instructionManners?.length ||
+  if (manners?.length !== 1 || site && !site.range ||
       b.head.dose || b.head.schedule || b.valence.prn || b.valence.temporal || b.cont.clinicalAdjunct ||
       b.cont.guard || b.cont.scopedAdministrations?.length || b.cont.eventSelections?.length ||
       b.valence.instructionActions?.length !== 1 || b.valence.instructions?.length !== 1) return undefined;
-  const manner = manners[0], frame = manner.frame, binding = a.head.dose?.actionBinding, range = site.range;
-  const method = a.head.method, repeated = b.head.method;
-  if (!binding || binding.preparation || binding.administration && binding.administration !== binding.frame ||
-      !method || !repeated || method.headClass !== "administration" || repeated.headClass !== "administration" ||
-      !method.verb || method.verb !== repeated.verb || method.doseReference || repeated.doseReference ||
-      (a.head.route?.code ?? method.defaultRoute) !== (b.head.route?.code ?? site.routeHint ?? repeated.defaultRoute) ||
-      binding.frame.predicate.lemma !== frame.predicate.lemma || !selectedActionOwnsMethod(binding.frame, method) ||
-      binding.frame.args.some(arg => arg.role === AdviceArgumentRole.Manner ||
-        arg.role === AdviceArgumentRole.Object && arg.quantity && arg.span?.start !== binding.argument.span?.start) ||
+  const manner = manners[0], frame = manner.frame, repeated = b.head.method;
+  if (!repeated || repeated.headClass !== "administration" || repeated.doseReference ||
       !selectedActionOwnsMethod(frame, repeated) || frame !== b.valence.instructionActions[0] ||
       frame.polarity === AdvicePolarity.Negate || frame.modality || frame.force !== AdviceForce.Sequence ||
-      frame.args.length !== 2 || frame.args.indexOf(manner.argument) < 0 ||
+      frame.args.length !== (site ? 2 : 1) || frame.args.indexOf(manner.argument) < 0 ||
       manner.instruction !== b.valence.instructions[0] || manner.instruction.attachment !== "administration" ||
-      site.actionOwner !== frame || !frame.args.some(arg => arg.role === AdviceArgumentRole.Site &&
-        arg.span && arg.span.start <= range.start && arg.span.end === range.end)) return undefined;
+      site && (site.actionOwner !== frame || !frame.args.some(arg => arg.role === AdviceArgumentRole.Site &&
+        arg.span && arg.span.start <= site.range!.start && arg.span.end === site.range!.end))) return undefined;
+  return manner;
+}
+
+function mannerFragment(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  return !s.valence.site && Boolean(s.valence.instructionManners?.length &&
+    !s.cont.utterance && localMethodManner(s) && closed(sign));
+}
+function repeatedMethodManner(a: HpsgSynsem, b: HpsgSynsem) {
+  const manner = localMethodManner(b), site = b.valence.site;
+  if (!manner || site && a.valence.site || a.valence.instructionManners?.length) return undefined;
+  const binding = a.head.dose?.actionBinding, frame = manner.frame;
+  const method = a.head.method, repeated = b.head.method;
+  if (!binding || binding.preparation || binding.administration && binding.administration !== binding.frame ||
+      !method || !repeated || method.headClass !== "administration" ||
+      !method.verb || method.verb !== repeated.verb || method.doseReference ||
+      (a.head.route?.code ?? method.defaultRoute) !== (b.head.route?.code ?? site?.routeHint ?? repeated.defaultRoute) ||
+      binding.frame.predicate.lemma !== frame.predicate.lemma || !selectedActionOwnsMethod(binding.frame, method) ||
+      binding.frame.args.some(arg => arg.role === AdviceArgumentRole.Manner ||
+        arg.role === AdviceArgumentRole.Object && arg.quantity && arg.span?.start !== binding.argument.span?.start)) return undefined;
   return manner;
 }
 
@@ -4487,7 +4504,7 @@ function fuseRepeatedQualifierMembers(
   const connector = connectiveSigns.get(link);
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       !closed(first) || !closed(second)) return undefined;
-  const manner = link.implicit && repeatedMannerSite(first.synsem, second.synsem);
+  const manner = link.implicit && repeatedMethodManner(first.synsem, second.synsem);
   const events = manner ? second.synsem.cont.eventSelections : repeatedEventHeadAdjunct(second);
   if (!manner && !events) return undefined;
   // The link retains its typed polarity even when its actual connector is
@@ -7314,6 +7331,12 @@ function extend(
     }
   }
   const edge = headSide === "left" ? value.members.length - 1 : 0;
+  const style = adjunct.type === "utterance-adjunct-phrase" && mannerFragment(adjunct);
+  if (style) {
+    const member = value.members[edge], dose = member.synsem.head.dose;
+    if (headSide !== "left" || value.pending || member.choice || member.allowance || !dose || dose.defaulted ||
+        dose.attachmentClass === "procedure" || !repeatedMethodManner(member.synsem, adjunct.synsem)) return undefined;
+  }
   const phase = value.members[edge].phase;
   const course = continuationCourseAdjunct(adjunct);
   const mealRelation = value.mealPattern && !anatomical && !targets && !conditional && scheduleAdjunct(adjunct)
