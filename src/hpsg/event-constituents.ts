@@ -42,7 +42,7 @@ import {
   type HpsgSynsem, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
-import { registeredArticleSiteSynsem } from "./rules/site-rules";
+import { directArticleSite, registeredArticleSiteSynsem } from "./rules/site-rules";
 import { intrinsicActionDirective, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 
 export type EventRelation = "before" | "after" | "with" | "without";
@@ -69,8 +69,9 @@ export interface HpsgEventNominal {
   actionSynsem?: HpsgSynsem;
   /** An actual unheaded administration retains its selected Amount endpoint. */
   administrationRange?: TextRange;
-  /** A registered administration head closes its recipient through its actual Action. */
-  siteValence?: "action";
+  /** A recipient belongs to the actual administration Action or to the
+   * open Activity noun awaiting its own direct Site. */
+  siteValence?: "action" | "nominal";
 }
 export interface HpsgEventHead {
   start: number;
@@ -103,6 +104,8 @@ export interface HpsgEventSelection {
   start: number;
   end: number;
   source: TextRange;
+  /** The selected Activity begins an instruction, before any following head. */
+  initialActivity?: true;
   /** Authored text of this actual Event daughter, independent of diagnostic evidence. */
   sourceText: string;
   daughters: readonly HpsgEventComplement[];
@@ -376,6 +379,13 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
   // measured head must still select it in the chart before it has meaning.
   const priorRelation = start > 0
     ? resolveAdviceRelationSurface(normalizeTokenLower(context.tokens[start - 1])) : undefined;
+  const directSite = registeredActivity && !activity?.definition.administrationMethod &&
+    (priorRelation === AdviceRelation.Before || priorRelation === AdviceRelation.After) &&
+    result.some(value => value.kind === "activity" && value.end === registeredActivity.end) &&
+    directArticleSite(context, registeredActivity.end);
+  if (directSite) for (const nominal of result) {
+    if (nominal.kind === "activity" && nominal.end === registeredActivity!.end) nominal.siteValence = "nominal";
+  }
   if (priorRelation === AdviceRelation.Before || priorRelation === AdviceRelation.After ||
       (context.clinicalCache.accompanimentEventLexemes ??= context.tokens.some(token => {
       const relation = resolveAdviceRelationSurface(normalizeTokenLower(token));
@@ -383,6 +393,7 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     })) ||
       boundedEventLexicon(context)) {
     for (let end = start; end < context.limit && opaqueNominalWord(context, end); end++) {
+      if (directSite && end >= registeredActivity!.end) break;
       // An unresolved nominal is a lexical fallback. An exact registered or
       // already typed nominal at this span supplies its own reading.
       if (result.some(nominal => nominal.end === end + 1)) continue;
@@ -887,8 +898,12 @@ function selection(context: HpsgClauseContext, start: number, end: number,
       ...daughter, nominal: { ...daughter.nominal, action }
     };
   }
+  const initialActivity = selected.length === 1 && selected[0].nominal.kind === "activity" &&
+    (selected[0].relation === "before" || selected[0].relation === "after") &&
+    (!start || /^[;.!?]$/u.test(context.tokens[start - 1].original)) &&
+    end < context.limit && normalizeTokenLower(context.tokens[end]) === ",";
   return { kind, start, end, daughters: selected, source: sourceRange(context, start, end),
-    sourceText: source(context, start, end),
+    sourceText: source(context, start, end), ...(initialActivity ? { initialActivity: true as const } : {}),
     ...(coordination ? { coordination } : {}) };
 }
 /** An actual regimen Time slot selects a complete registered Event nominal.
@@ -904,6 +919,7 @@ export function selectedRegimenEventNominal(
     "complement"));
 }
 function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean {
+  if (nominal.siteValence === "nominal") return false;
   // A registered action may fill a temporal activity argument. WITHOUT keeps
   // its action-head valence and cannot turn that verb into an opaque noun.
   if (nominal.kind === "activity") return head.unresolved && Boolean(head.quantity) ||
@@ -1085,7 +1101,7 @@ function combineEventLeftWithClinicalRight(
       // ownership keep an independently selected administration target outside.
       const localSite = !site.attachmentClass && !site.actionOwner && !site.administrationOwner &&
         !right.synsem.head.route && site.source === "text" &&
-        (site.range.start === context.tokens[right.span.start].sourceStart ||
+        ((site.nominalRange ?? site.range).start === context.tokens[right.span.start].sourceStart ||
           !site.coding && !site.routeHint && !site.treatmentLocus &&
           !site.spatialRelation?.targetCoding && site.administrationTargetCount === undefined);
       if (!site.actionOwner && (site.attachmentClass === "procedure" || localSite) && selectedNominal &&
@@ -1095,7 +1111,7 @@ function combineEventLeftWithClinicalRight(
         const nominal: HpsgEventNominal = { ...completedActivityNominal(context, selectedNominal, right.span.end, {
           role: AdviceArgumentRole.Site, text: site.text ?? source(context, right.span.start, right.span.end),
           coding: site.coding, span: site.range
-        }), locations: [...(selectedNominal.locations ?? []), { site, source: site.range }] };
+        }), siteValence: undefined, locations: [...(selectedNominal.locations ?? []), { site, source: site.range }] };
         if (l.kind === "nominal")
           return eventMother(context, acceptMother, left, right, "event-nominal-phrase", { kind: "nominal", nominal });
         if (l.kind === "phrase")

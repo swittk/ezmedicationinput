@@ -52,6 +52,7 @@ import {
   DOSE_COMPARATOR_PREFIXES,
   doseComparatorNumberAt,
   EVENT_ARTICLE_TOKENS,
+  INSTRUCTION_NOMINAL_ARTICLES,
   EXTERNAL_SITE_LOCATIVE_PREFIXES,
   EYE_SITE_ABBREVIATIONS,
   INSTRUCTION_START_WORDS,
@@ -1117,6 +1118,20 @@ export function bareSiteHasSign(context: HpsgClauseContext, start: number): bool
   const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
   return Boolean(token && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(token)) &&
     bareSiteHasSign(context, start + 1));
+}
+
+/** A registered Activity followed by an article and its direct anatomical
+ * noun selects this lexical Site. Reuse the actual bare-site alternatives,
+ * including their route and action restrictions. */
+export function directArticleSite(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+  if (start + 1 >= context.limit || !INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(context.tokens[start])) ||
+      !bareSiteHasSign(context, start + 1)) return undefined;
+  return context.clinicalCache.siteLookahead?.get(start + 1)?.find(sign => {
+    const site = sign.synsem.valence.site;
+    return site?.source === "text" && site.range?.start === context.tokens[start + 1].sourceStart &&
+      site.range.end === context.tokens[sign.span.end - 1].sourceEnd && !sign.synsem.head.route &&
+      !site.attachmentClass && !site.actionOwner && !site.administrationOwner;
+  });
 }
 
 export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

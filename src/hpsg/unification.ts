@@ -5431,7 +5431,7 @@ function prepareComplexCombineDaughters(
     refined: refinement.refined,
     qualifiedDaypartTokens: refinement.qualifiedDaypartTokens,
     hasPreparation: Boolean(preparation),
-    hasRelationOverride: Boolean(actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned),
+    hasRelationOverride: Boolean(eventHead?.dischargedDelimiter || actionEvent || withholdingCalendar || opaque?.sourceOwned || directives?.sourceOwned),
     unresolvedSource: opaque?.sourceOwned ?? directives?.sourceOwned,
     actionAdjunctTokens: actionAdjunct?.consumedTokenIndices
   };
@@ -5503,7 +5503,7 @@ function prepareCombineDaughters(
     refined: false,
     qualifiedDaypartTokens: undefined,
     hasPreparation: false,
-    hasRelationOverride: Boolean(actionEvent || opaque?.sourceOwned),
+    hasRelationOverride: Boolean(eventHead?.dischargedDelimiter || actionEvent || opaque?.sourceOwned),
     unresolvedSource: opaque?.sourceOwned,
     actionAdjunctTokens: undefined
   };

@@ -15,7 +15,7 @@ import { combineSigns, unifySynsem } from "../unification";
 import { negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
-import { selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
+import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
 import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
@@ -1653,7 +1653,10 @@ function workflowInstructionAt(
   const temporalRelation = resolveActionRelationSurface(firstLower);
   const activityNominal = temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After
     ? activityEventNominalAt(context, first.index + 1) : undefined;
-  if (activityNominal?.end === bodyTokens[bodyTokens.length - 1].index + 1) return undefined;
+  const bodyEnd = bodyTokens[bodyTokens.length - 1].index + 1;
+  if (activityNominal && (activityNominal.end === bodyEnd ||
+      activityNominal.end < bodyEnd && directArticleSite(context, activityNominal.end)?.span.end === bodyEnd))
+    return undefined;
   // A temporal governor and its modifiers are not a closed workflow while
   // their selected meal noun remains to the right. The Event construction
   // owns that complete qualified nominal.
@@ -2407,6 +2410,15 @@ function matchLicensedInstructionBody(
     // connector itself can still join the resulting chart daughters.
     if (consumed.length > 0 && maximumCountLeadAt(context, cursor)?.headStart === cursor) return [];
     if (consumed.length > 0 && startsEventTimingPhrase(context, cursor)) return [];
+    // A sentence-initial Activity, delimiter and independent advice
+    // command compose on the chart. Do not consume the Activity as free text.
+    if (consumed.length && /^[;.!?]$/u.test(consumed[consumed.length - 1].original) &&
+        (bodyRelation === AdviceRelation.Before || bodyRelation === AdviceRelation.After)) {
+      const activity = activityEventNominalAt(context, cursor + 1);
+      if (activity && activity.end + 1 < context.limit && normalizeTokenLower(context.tokens[activity.end]) === "," &&
+          actionMatchAt(context.tokens, activity.end + 1, context.options)?.definition.semanticClass === "medical_advice")
+        return [];
+    }
     // A temporal marker plus a typed schedule daughter is not free advice
     // consisting of the marker alone (e.g. ". On" before Sundays). Leave
     // the complete temporal/conditional construction to its lexical owner.

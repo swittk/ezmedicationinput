@@ -293,6 +293,7 @@ function eventSelectionFeature(selection: HpsgEventSelection): HpsgFeatureNode {
     KIND: featureAtom(selection.kind), SOURCE_START: featureAtom(selection.source.start, "number"),
     SOURCE_END: featureAtom(selection.source.end, "number"), SOURCE_TEXT: featureAtom(selection.sourceText, "string"),
     DAUGHTERS: eventHeadsFeature(selection.daughters),
+    ...(selection.initialActivity ? { INITIAL_ACTIVITY: featureAtom(true, "boolean") } : {}),
     ...(selection.immediateBase ? { IMMEDIATE_BASE: eventSelectionFeature(selection.immediateBase) } : {}),
     ...(selection.coordination ? { COORDINATION: featureAtom(selection.coordination) } : {}),
     ...(selection.representation ? { REPRESENTATION: featureAtom(selection.representation) } : {}),

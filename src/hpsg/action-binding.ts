@@ -2037,7 +2037,7 @@ export function eventHeadDaughters(
   left: HpsgSign, right: HpsgSign, headSide: "left" | "right",
   leftSynsem = left.synsem, rightSynsem = right.synsem,
   sourceText?: (start: number, end: number) => string
-): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
+): { left: HpsgSynsem; right: HpsgSynsem; dischargedDelimiter?: true } | undefined {
   if (left.span.end !== right.span.start || leftSynsem.valence.opaqueInstruction ||
       rightSynsem.valence.opaqueInstruction) return undefined;
   const head = headSide === "left" ? leftSynsem : rightSynsem;
@@ -2052,8 +2052,7 @@ export function eventHeadDaughters(
   const comma = headSide === "right" && adjunct.cont.coordinationMarker?.implicit
     ? adjunct.cont.coordinationMarker.sourceRange : undefined;
   const links = adjunct.cont.instructionRelationMarkers;
-  const delimited = comma && event && !event.owner && event.timing &&
-    (event.timing.schedule.activityTiming?.length || event.timing.schedule.when?.length) &&
+  const marked = comma && event && !event.owner &&
     !adjunct.head.dose && !adjunct.head.method && !adjunct.valence.instructionActions?.length &&
     !adjunct.cont.condition && !adjunct.cont.scopeClosed &&
     links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
@@ -2062,6 +2061,8 @@ export function eventHeadDaughters(
     adjunctSign.tokens[adjunctSign.tokens.length - 2]?.sourceEnd === event.source.end &&
     adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceStart === comma.start &&
     adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceEnd === comma.end;
+  const delimited = marked && event.timing &&
+    (event.timing.schedule.activityTiming?.length || event.timing.schedule.when?.length);
   if (delimited) {
     const dose = head.head.dose, method = head.head.method;
     const recipient = dose?.actionBinding?.administration ?? dose?.actionBinding?.frame;
@@ -2082,10 +2083,18 @@ export function eventHeadDaughters(
   const local = event && !event.owner && !event.inheritedAdministration &&
       !adjunct.head.dose && !adjunct.head.method
     ? adjacentSiteHead(actions, head, adjunct, headSign, adjunctSign, event, headSide, !!delimited) : undefined;
-  // A whole governed Activity joins the adjacent cleansing head through
-  // its actual Site. An earlier dose can own neither that Site nor its event.
+  // An initial Activity followed by its own delimiter may modify a
+  // complete advice head. A cleansing procedure selects it via its Site.
   const args = event?.timing?.arguments ?? event?.arguments;
-  const localActivity = local && local.predicate.semanticClass === "cleanse" &&
+  const advice = marked && event.initialActivity && actions.length === 1 &&
+    actions[0].predicate.semanticClass === "medical_advice" &&
+    actions[0].span.start === headSign.tokens[0]?.sourceStart &&
+    actions[0].span.end === headSign.tokens[headSign.tokens.length - 1]?.sourceEnd &&
+    !head.head.dose && !head.head.method && !head.head.schedule && !event.inheritedAdministration &&
+    event.daughters.length === 1 && !event.daughters[0].quantity && !event.daughters[0].nominal.action &&
+    args?.length === 1 && args[0].role === AdviceArgumentRole.Activity &&
+    (args[0].relation === AdviceRelation.Before || args[0].relation === AdviceRelation.After);
+  const localActivity = advice ? actions[0] : local && local.predicate.semanticClass === "cleanse" &&
     args?.length && args.every(arg => arg.role === AdviceArgumentRole.Activity &&
       (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) &&
     event!.daughters.every(d => !d.quantity && !d.nominal.action && !d.nominal.administrationRange) &&
@@ -2153,15 +2162,23 @@ export function eventHeadDaughters(
   const syntax = adjunct.cont.eventSyntax;
   const selectedSyntax = syntax?.kind === "phrase"
     ? selected.find(event => event.source === syntax.selection.source) : undefined;
-  const bound = { ...adjunct, valence, cont: { ...adjunct.cont,
-    eventSelections: selected.length ? selected : undefined,
-    ...(localActivity && delimited ? { coordinationMarker: undefined, instructionRelationMarkers: undefined } : {}),
-    ...(syntax?.kind === "phrase" ? { eventSyntax: selectedSyntax
-      ? { ...syntax, selection: selectedSyntax } : undefined } : {}) } };
+  // The exact local Event is discharged into the advice head. Its
+  // provisional procedure schedule cannot also head a later regimen.
+  const provisional = adjunct.head.schedule, ranges = provisional?.sourceRanges;
+  const localTiming = advice && event.representation === "instruction" &&
+    provisional?.attachmentClass === "procedure" && ranges?.length === 1 &&
+    ranges[0].start === event.source.start && ranges[0].end === event.source.end;
+  const bound = { ...adjunct, valence, ...(localTiming ? { head: { ...adjunct.head, schedule: undefined } } : {}),
+    cont: { ...adjunct.cont,
+      eventSelections: selected.length ? selected : undefined,
+      ...(advice || localActivity && delimited ? { coordinationMarker: undefined, instructionRelationMarkers: undefined } : {}),
+      ...(syntax?.kind === "phrase" ? { eventSyntax: selectedSyntax
+        ? { ...syntax, selection: selectedSyntax } : undefined } : {}) } };
   const method = head.head.method;
   const selectedHead = localActivity && method?.procedureHead && !method.doseReference &&
       selectedActionOwnsMethod(owner, method) && method.headClass !== "procedure"
     ? { ...head, head: { ...head.head, method: { ...method, headClass: "procedure" as const } } } : head;
+  if (advice) return { left: bound, right: selectedHead, dischargedDelimiter: true };
   return headSide === "left" ? { left: selectedHead, right: bound } : { left: bound, right: selectedHead };
 }
 
@@ -2519,7 +2536,21 @@ function bindEvent(
   if (prior && prior.events.indexOf(event) >= 0) return frame;
   const withoutActivity = actionEvent && event.daughters.every(daughter => daughter.relation === "without") &&
     (frame.polarity === AdvicePolarity.Negate || event.daughters.some(daughter => !daughter.nominal.action));
-  const selected = actionEvent && !withoutActivity ? [] : event.arguments ?? [];
+  let selected = actionEvent && !withoutActivity ? [] : event.arguments ?? [];
+  // A lexical Site and its Manner can precede an intervening cadence.
+  // The selected Activity still belongs to that same head. Share the
+  // actual registered argument without converting its executable timing
+  // into a separate instruction or replacing an existing local reading.
+  if (!actionEvent && !selected.length && event.representation === "schedule" &&
+      event.timing?.arguments.length === 1 && event.owner === frame && frame.span.end <= event.source.start) {
+    const activity = event.timing.arguments[0];
+    if (activity.role === AdviceArgumentRole.Activity && activity.conceptId && !activity.quantity &&
+        (activity.relation === AdviceRelation.Before || activity.relation === AdviceRelation.After) &&
+        frame.args.some(argument => argument.role === AdviceArgumentRole.Site) &&
+        frame.args.some(argument => argument.role === AdviceArgumentRole.Manner) &&
+        !frame.args.some(argument => argument.role === AdviceArgumentRole.Activity))
+      selected = event.timing.arguments;
+  }
   const previous = prior?.events.find(value =>
     value.source.start === event.source.start && value.source.end === event.source.end);
   const supersededArguments = previous && previous.representation !== event.representation
@@ -2720,6 +2751,9 @@ export function selectedActionEventsCompatible(
     }
   }
   for (const event of events) {
+    // A fronted Activity cannot acquire a head from the previous sentence.
+    if (event.initialActivity && event.owner && selectedActionOrigin(event.owner).span.end <= event.source.start)
+      return false;
     // An actual preparation/use mother owns the consumer's local Immediate.
     // Its selected Time cannot simultaneously fill a meal's zero-offset slot.
     if (consumingHead) {

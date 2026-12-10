@@ -105,7 +105,7 @@ type CompleteEventSelectionFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventSelection,
     "kind" | "start" | "end" | "source" | "sourceText" | "daughters" | "immediateBase" | "alternativeDaughters" | "coordination" |
     "arguments" | "timing" | "instruction" | "owner" | "condition" | "representation" |
-    "administration" | "inheritedAdministration">
+    "administration" | "inheritedAdministration" | "initialActivity">
 >;
 type CompleteUtteranceFields = AssertNoMissingFields<
   Exclude<keyof HpsgUtterance, "mealPattern" | "kind" | "members" | "links" | "adjuncts" | "pending">
@@ -339,6 +339,7 @@ const K_SOURCE_ID = hashKey("sourceId"), K_SOURCE_EXT = hashKey("sourceExtension
 const K_SOURCE = hashKey("source"), K_ALT_DAUGHTERS = hashKey("alternativeDaughters"), K_ARGUMENTS = hashKey("arguments");
 const K_IMMEDIATE_BASE = hashKey("immediateBase");
 const K_TIMING = hashKey("timing"), K_INSTRUCTION = hashKey("instruction"), K_OWNER = hashKey("owner");
+const K_INITIAL_ACTIVITY = hashKey("initialActivity");
 const K_REPRESENTATION = hashKey("representation"), K_INHERITED_ADMIN = hashKey("inheritedAdministration");
 const K_ID = hashKey("id"), K_SYSTEM = hashKey("system"), K__SYSTEM = hashKey("_system");
 const K_VERSION = hashKey("version"), K__VERSION = hashKey("_version"), K_CODE = hashKey("code"), K__CODE = hashKey("_code");
@@ -1016,7 +1017,7 @@ function equalEventSelection(a: HpsgEventSelection, b: HpsgEventSelection): bool
   if (a.kind !== b.kind || a.start !== b.start || a.end !== b.end ||
       a.source.start !== b.source.start || a.source.end !== b.source.end || a.sourceText !== b.sourceText ||
       a.coordination !== b.coordination || a.representation !== b.representation ||
-      a.inheritedAdministration !== b.inheritedAdministration) return false;
+      a.initialActivity !== b.initialActivity || a.inheritedAdministration !== b.inheritedAdministration) return false;
   if (a.administration !== b.administration) {
     if (!a.administration || !b.administration ||
         !equalRange(a.administration.head, b.administration.head) ||
@@ -2177,6 +2178,7 @@ export class NativeRelationAdmissionHash {
         if (e.administration.refines !== undefined) { adm = (adm + Math.imul(K_REFINES ^ hashRange(e.administration.refines), 0x01000193)) >>> 0; ac++; }
         h = (h + Math.imul(K_ADMINISTRATION ^ (Math.imul(adm ^ ac, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
       }
+      if (e.initialActivity !== undefined) { h = (h + Math.imul(K_INITIAL_ACTIVITY ^ hashBool(e.initialActivity), 0x01000193)) >>> 0; cnt++; }
       if (e.inheritedAdministration !== undefined) { h = (h + Math.imul(K_INHERITED_ADMIN ^ hashBool(e.inheritedAdministration), 0x01000193)) >>> 0; cnt++; }
       eh = Math.imul(h ^ cnt, 0x01000193) >>> 0;
       this.values.set(e, eh);
