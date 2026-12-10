@@ -3831,6 +3831,14 @@ describe("withholding target identity", () => {
     const source = "Instill 1 drop in the right eye at 08:00 and 1 drop in the left eye at 20:00 daily for 7 days. " +
       "Skip the drops in the left eye on Mondays. Skip the drops in the left eye on Mondays.";
     const parsed = parsePublicSig(source);
+    const hold = "Skip the drops in the left eye on Mondays";
+    const first = { start: source.indexOf(hold), end: source.indexOf(hold) + hold.length };
+    const second = { start: source.lastIndexOf(hold), end: source.lastIndexOf(hold) + hold.length };
+    expect(first.end).toBeLessThan(second.start);
+    const graph = parsed.meta.canonical.course!.stages[0].administrations
+      .find(member => member.syntax?.additionalInstructions?.length)!.syntax!.instructionGraph!;
+    expect(graph.sourceText).toBe(source);
+    expect(graph.actions.map(action => action.span)).toEqual([first, second]);
     const graphUrl = "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph";
     const rowNote = { url: "https://example.org/row-note", valueString: "current advice" };
     const coverageNote = { url: "https://example.org/coverage-note", valueString: "current coverage" };
@@ -3848,7 +3856,7 @@ describe("withholding target identity", () => {
       const advice = selectedRows.find((row: any) =>
         parseInstructionGraphExtension(row.extension)?.actions[0].sequenceIndex === 0);
       expect(parseInstructionGraphExtension(advice.extension)?.actions[0]).toMatchObject({
-        sequenceIndex: 0, span: { start: 50, end: 91 }
+        sequenceIndex: 0, span: first
       });
       advice.id = "owned-row";
       advice._text = textElement;
@@ -3874,10 +3882,10 @@ describe("withholding target identity", () => {
         const occurrence1 = rebuiltRows.find(row =>
           parseInstructionGraphExtension(row.extension)?.actions[0].sequenceIndex === 1)!;
         expect(parseInstructionGraphExtension(occurrence0.extension)?.actions[0]).toMatchObject({
-          sequenceIndex: 0, span: { start: 50, end: 91 }
+          sequenceIndex: 0, span: first
         });
         expect(parseInstructionGraphExtension(occurrence1.extension)?.actions[0]).toMatchObject({
-          sequenceIndex: 1, span: { start: 93, end: 134 }
+          sequenceIndex: 1, span: second
         });
         expect(rebuiltRows.map(row => row.text)).toEqual([
           "Skip the drops in the left eye on Mondays", "Skip the drops in the left eye on Mondays"
