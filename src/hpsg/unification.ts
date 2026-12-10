@@ -1067,7 +1067,9 @@ function closesInstructionEventCoordination(
       !right.head.schedule && !right.valence.prn && !right.cont.guard) {
     const adjunct = selected?.find(value => value.source === after[0].source);
     const owner = adjunct?.owner;
-    if (owner && adjunct.representation === "instruction" && adjunct.arguments?.length &&
+    // A timing daughter retains its schedule even when a provisional head
+    // selects an instruction view. Its coding alone cannot close the delimiter.
+    if (owner && !adjunct.timing && adjunct.representation === "instruction" && adjunct.arguments?.length &&
         adjunct.arguments.every(argument => argument.conceptId || argument.coding?.code) &&
         left.valence.instructionActions?.some(action => action.span.end <= range.start &&
           selectedActionOrigin(action) === selectedActionOrigin(owner))) return true;
