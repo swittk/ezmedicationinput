@@ -773,6 +773,42 @@ function scopeAdviceCodingFrames(
  * incomplete directive (notably the positive half of a negative coordination).
  * Reconcile it BEFORE the FHIR projection, using the single advice matcher.
  */
+/** An unmarked prohibition can distribute over several selected actions.
+ * Render the individual heads when their complements need their own labels.
+ * A shared modal, scope or supplied whole label still owns its entire group. */
+function projectQualifiedProhibitions(
+  row: CanonicalAdditionalInstructionExpr
+): CanonicalAdditionalInstructionExpr[] | undefined {
+  const frames = row.frames;
+  if (!frames || frames.length < 2 || row.coding || row.i18n || row.unresolvedMaximum ||
+      row.attachment !== "independent") return undefined;
+  let qualified = false;
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i];
+    if (frame.polarity !== AdvicePolarity.Negate || frame.modality ||
+        (frame.polaritySource === "shared") !== (i > 0)) return undefined;
+    for (const arg of frame.args) {
+      if (!arg.span || !arg.conceptId && !arg.quantity || arg.role === AdviceArgumentRole.Condition) return undefined;
+      qualified = true;
+    }
+  }
+  if (!qualified) return undefined;
+  return frames.map(frame => {
+    const text = realizeSelectedInstructionAction(frame, "en");
+    const i18n: Record<string, string> = {};
+    for (const locale of localeKeys(frame.predicate.i18n, ...frame.args.map(arg => arg.i18n))) {
+      if (locale !== "en") i18n[locale] = realizeSelectedInstructionAction(frame, locale);
+    }
+    const spans = [{ ...frame.span, text: frame.sourceText }];
+    for (const arg of frame.args) {
+      if (arg.span && (arg.span.start < frame.span.start || arg.span.end > frame.span.end))
+        spans.push({ ...arg.span, text: arg.text });
+    }
+    return { ...row, text, frames: [frame], i18n: Object.keys(i18n).length ? i18n : undefined,
+      evidence: [{ rule: "instruction-graph.selected-source", lexicalCategory: "instruction", spans }] };
+  });
+}
+
 /** Lower registered codings over selected occurrences; never revise their action meaning. */
 function lowerSelectedAdviceCodings(
   clause: CanonicalSigClause,
@@ -790,8 +826,11 @@ function lowerSelectedAdviceCodings(
     const scopedFrames = instruction.frames?.length && relations?.length
       ? scopeAdviceCodingFrames(instruction.frames,
           conditionRelationsFromHpsgScopes(clause, input, instruction.frames)) : instruction.frames;
-    reconciled.push(...partitionSelectedAdviceInstruction(instruction, sourceLocale, scopedFrames,
-      frame => realizeSelectedInstructionAction(frame, "en", scopedGraph)));
+    const rows = partitionSelectedAdviceInstruction(instruction, sourceLocale, scopedFrames,
+      frame => realizeSelectedInstructionAction(frame, "en", scopedGraph));
+    const distributed = !relations?.length && rows.length === 1 && rows[0] === instruction &&
+      instruction.frames && instruction.frames.length > 1 ? projectQualifiedProhibitions(instruction) : undefined;
+    reconciled.push(...(distributed ?? rows));
   }
   // Additional instructions are selected daughters. Registered coding may
   // annotate those occurrences, but a graph pass cannot synthesize another
