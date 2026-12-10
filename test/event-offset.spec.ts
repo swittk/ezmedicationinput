@@ -1502,6 +1502,15 @@ describe("registered Activity articles retain complete temporal ownership", () =
 });
 
 
+// An independently prescribed dose remains reviewable even when no exact
+// relative time is executable. The initial quantity alone is incomplete.
+function expectUnresolvedFollowUp(calculate: () => unknown): void {
+  expect(calculate).toThrowError(expect.objectContaining({
+    name: "MedicationQuantityCalculationError", code: "timing-required",
+    message: expect.stringContaining("relative follow-up dose")
+  }));
+}
+
 describe("selected measured follow-up qualifiers remain local", () => {
   const anchor = "7 days after the first dose";
   const prefix = "Take 2 tablets once, then take 1 tablet " + anchor;
@@ -1575,8 +1584,8 @@ describe("selected measured follow-up qualifiers remain local", () => {
       for (const value of [false, true]) {
         expect(nextDueDoses(input, { ...query, limit: 4, evaluateCondition: () => value }))
           .toEqual(["2027-01-01T00:00:00+00:00"]);
-        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d",
-          evaluateCondition: () => value }).totalUnits).toBe(2);
+        expectUnresolvedFollowUp(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d",
+          evaluateCondition: () => value }));
       }
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).toMatch(/^Take 2 tablets orally once[;.]/u);
@@ -1607,8 +1616,7 @@ describe("selected measured follow-up qualifiers remain local", () => {
         }));
         expect(en.split(fixture.purpose)).toHaveLength(2);
         expect(th.split(fixture.purpose)).toHaveLength(2);
-        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }))
-          .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+        expectUnresolvedFollowUp(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }));
       }
       if (fixture.opaqueQualifier) {
         // Unknown wording remains complete source, including the selected Time.
@@ -1672,8 +1680,9 @@ describe("selected measured follow-up qualifiers remain local", () => {
         const rules = { ...query, evaluateCondition: () => value };
         expect(nextDueDoses(input, { ...rules, limit: 4 }))
           .toEqual(scheduled ? ["2027-01-01T00:00:00+00:00"] : []);
-        expect(calculateTotalUnits({ dosage: input, ...rules, durationValue: 14, durationUnit: "d" }).totalUnits)
-          .toBe(scheduled ? 2 : 0);
+        const supply = () => calculateTotalUnits({ dosage: input, ...rules, durationValue: 14, durationUnit: "d" });
+        if (scheduled) expectUnresolvedFollowUp(supply);
+        else expect(supply()).toMatchObject({ totalUnits: 0, unit: "tab" });
       }
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
@@ -1727,8 +1736,7 @@ describe("selected measured follow-up qualifiers remain local", () => {
         expect(display.split(" " + timing)).toHaveLength(2);
       }
       expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(["2027-01-01T00:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expectUnresolvedFollowUp(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }));
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -1929,7 +1937,7 @@ describe("qualified first-administration follow-up measurements", () => {
         quantity: { value: 1, unit: "wk", comparator: ">=" }
       }));
       expect(nextDueDoses(input, { ...query, limit: 3 })).toEqual(["2027-01-01T00:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }).totalUnits).toBe(2);
+      expectUnresolvedFollowUp(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }));
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("at least 1 week");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("อย่างน้อย 1 สัปดาห์");
       expect(course.instruction).toBe(source);
@@ -2517,5 +2525,125 @@ describe("qualified Event offsets retain approximation", () => {
       expect(JSON.stringify(input)).toBe(saved);
     }
     expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+describe("relative dose execution boundaries", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+  const initial = () => parsePublicSig("Take 2 tablets once, then take 1 tablet 7 days after the first dose.")
+    .meta.canonical.course!.stages[0].administrations[0];
+
+  it("retains an entire subsequent phase without starting it before its unresolved predecessor", () => {
+    const source = "Take 2 tablets once, then take 1 tablet 7 days after the first dose twice daily; then take 2 tablets daily for 5 days";
+    const result = parsePublicSig(source);
+    for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+      JSON.parse(JSON.stringify(result.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const [first, later] = course.stages.map(stage => stage.administrations[0]);
+      expect(first.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(first.schedule?.recurrence?.count).toBe(1);
+      expect(first.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
+        args: expect.arrayContaining([
+          expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" } }),
+          expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "after-first-administration",
+            quantity: { value: 7, unit: "d" } })
+        ])
+      }));
+      expect(later.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(later.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const length = later.schedule?.recurrence?.courseLength;
+      expect(length?.value).toBe(5);
+      // Native duration units are codes. Wire measures also retain the display unit.
+      expect(length?.code ?? length?.unit).toBe("d");
+      expect(() => nextDueDoses(input, { ...query, limit: 4 }))
+        .toThrowError(expect.objectContaining({ code: "timing-required", message: expect.stringContaining("dependent treatment stage") }));
+      expectUnresolvedFollowUp(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps a treatment-anchored successor independent of the unresolved follow-up", () => {
+    const later = { kind: "administration" as const, amounts: [{ quantity: { value: 3, unit: "tab" } }],
+      schedule: { recurrence: { count: 1, clocks: ["08:00:00"] } } };
+    const course = { kind: "course" as const, stages: [
+      { administrations: [initial()] },
+      { start: { anchor: "treatment-start" as const, displacement: { value: 2, unit: "d" } }, administrations: [later] }
+    ] };
+    expect(nextDueDoses(course, { ...query, limit: 3 })).toEqual([
+      "2027-01-01T00:00:00+00:00", "2027-01-03T08:00:00+00:00"
+    ]);
+    expectUnresolvedFollowUp(() => calculateTotalUnits({ dosage: course, ...query, durationValue: 14, durationUnit: "d" }));
+  });
+
+  it("excludes an unselected review-only branch before calculating an exact total", () => {
+    const reference = initial();
+    const course = { kind: "course" as const, stages: [{ administrations: [
+      { ...reference, choice: { groupId: "therapy", branchId: "relative" } },
+      { kind: "administration" as const, amounts: [{ quantity: { value: 3, unit: "tab" } }],
+        schedule: { recurrence: { count: 1 } }, choice: { groupId: "therapy", branchId: "single" } }
+    ] }] };
+    const options = { dosage: course, ...query, durationValue: 14, durationUnit: "d" as const };
+    expect(calculateTotalUnits({ ...options, alternativeChoices: { therapy: "single" } }))
+      .toMatchObject({ totalUnits: 3, unit: "tab", quantityKind: "scheduled" });
+    expectUnresolvedFollowUp(() => calculateTotalUnits({ ...options, alternativeChoices: { therapy: "relative" } }));
+  });
+
+
+  it("carries an explicit clinical resolution through edited canonical and legacy wire courses", () => {
+    const source = "Take 2 tablets once, then take 1 tablet 7 days after the first dose.";
+    const result = parsePublicSig(source);
+    const json = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    // Earlier wire graphs retained the typed Amount and Time but did not
+    // carry a review-status element. Absence alone cannot clear this dose.
+    const legacy = <T>(value: T): T => JSON.parse(JSON.stringify(value, (key, item) =>
+      key === "extension" && Array.isArray(item)
+        ? item.filter(field => field.url !== "unresolvedFollowUpDose") : item));
+    const units = (course: ReturnType<typeof importCanonicalCourse>) =>
+      calculateTotalUnits({ dosage: course, ...query, durationValue: 14, durationUnit: "d" });
+    for (const input of [result.meta.canonical.course!, json(result.fhir), json(result.fhirNext),
+        legacy(result.fhir), legacy(result.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.unresolvedFollowUpDose).toBe(true);
+      expectUnresolvedFollowUp(() => units(course));
+      // A clinician replaces this regimen with one scheduled 3-tablet
+      // administration. Keep the old typed source as immutable evidence.
+      const edited = json(course);
+      const current = edited.stages[0].administrations[0];
+      current.amounts![0].quantity!.value = 3;
+      delete current.unresolvedFollowUpDose;
+      expect(units(edited)).toMatchObject({ totalUnits: 3, unit: "tab" });
+      const saved = JSON.stringify(edited);
+      const projected = projectCanonicalCourse(edited);
+      expect(JSON.stringify(edited)).toBe(saved);
+      for (const wire of [json(projected.fhir), json(projected.fhirNext)]) {
+        const reopened = importCanonicalCourse(wire);
+        const one = reopened.stages[0].administrations[0];
+        expect(one.unresolvedFollowUpDose).toBeUndefined();
+        expect(one.syntax?.instructionGraph?.primaryOwnership?.unresolvedFollowUpDose).toBe(false);
+        expect(one.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
+          args: expect.arrayContaining([
+            expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" } }),
+            expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "after-first-administration" })
+          ])
+        }));
+        expect(units(reopened)).toMatchObject({ totalUnits: 3, unit: "tab" });
+        expect(nextDueDoses(wire, { ...query, limit: 3 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: wire, ...query, durationValue: 14, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 3, unit: "tab" });
+        one.unresolvedFollowUpDose = true;
+        const restored = projectCanonicalCourse(reopened);
+        for (const next of [json(restored.fhir), json(restored.fhirNext)]) {
+          const marked = importCanonicalCourse(next);
+          expect(marked.stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership?.unresolvedFollowUpDose)
+            .toBe(true);
+          expectUnresolvedFollowUp(() => units(marked));
+        }
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 });
