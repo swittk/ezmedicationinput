@@ -270,7 +270,14 @@ function selectSequenceAmount(
     // and its original author stay on the existing binding's source side.
     sharedAmount = { ...sharedAmount, actionBinding: { ...sharedAmount.actionBinding, administration: selectedHead } };
   }
-  const head = { ...target.synsem.head, method,
+  // The support verb can share the lexical route default of its actual
+  // antecedent. Keep it a default: an authored route or context still wins.
+  const routeDefault = source.head.method?.defaultRoute;
+  const inheritDefault = sharedAmount && method?.supportVerb && !method.defaultRoute &&
+    !target.synsem.head.route && !target.synsem.valence.site && routeDefault &&
+    antecedents.every(member => member.synsem.head.method?.defaultRoute === routeDefault);
+  const head = { ...target.synsem.head,
+    method: inheritDefault ? { ...method, defaultRoute: routeDefault } : method,
     route: target.synsem.head.route ?? (headCompatible ? source.head.route : undefined) };
   if (sharedAmount) head.dose = sharedAmount;
   else delete head.dose;

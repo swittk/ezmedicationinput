@@ -6479,6 +6479,14 @@ export function instructionActionLexicalCandidates(
           relationHasGrammarFeature(argumentRelation, "accompanimentComplement"))
         accompanimentRelationStart = index;
       if (argumentRelation) quantifiedActivity = quantifiedWorkflowActivityAt(parts, index, end, options);
+      // The explicit PRN manner can select an unmeasured medication
+      // head. Its indication cannot also fill a product Object slot.
+      if (index === argumentStart && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          definitionCanRepresentPrimaryAdministration(definition) &&
+          !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index)) {
+        end = index;
+        break;
+      }
       // A complete registered Time has closed this affirmative head's nominal.
       // The following PRN is an independent selected condition daughter, not
       // part of an opaque Object spanning the Time and its reason.
