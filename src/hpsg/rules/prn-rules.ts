@@ -1,3 +1,4 @@
+import { prepareInstructionCandidates } from "../procedural-context";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { eventOffsetQuantityAt } from "../event-lexicon";
 import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -12,7 +13,7 @@ import {
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { conditionNegationPrefixLength, medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { instructionConditionDaughter } from "../constructions";
+import { instructionConditionDaughter, intrinsicConditionCandidatesAt } from "../constructions";
 import { combineSignFeatureStructures } from "../feature-structure";
 import {
   normalizeSymptomKey,
@@ -844,6 +845,38 @@ export function prnNominalOwnsUnresolvedToken(context: HpsgClauseContext, index:
   return owns;
 }
 
+/** The second marker needs its own registered predicate and a following
+ * target. A terminal or opaque modifier cannot supply this boundary. */
+function followingInstructionPredicate(context: HpsgClauseContext, cursor: number): HpsgSign | undefined {
+  for (const sign of intrinsicConditionCandidatesAt(context, cursor)) {
+    const predicate = sign.synsem.valence.instructionCondition?.predicate;
+    if (!predicate || !("role" in predicate) ||
+        !(predicate.coding?.code || predicate.conceptId || predicate.measurement)) continue;
+    // A terminal condition before a period does not introduce a consequent.
+    // Match the actual following action, including its directive prefix.
+    let next = sign.span.end;
+    if (next < context.limit && context.tokens[next].original === ",") next++;
+    if (next < context.limit && prepareInstructionCandidates(context).actions.some(action =>
+        action.frame.span.start === context.tokens[next].sourceStart)) return sign;
+  }
+  return undefined;
+}
+
+/** An unresolved state cannot absorb a registered indication and a complete
+ * second predicate. Reuse the same lexical constituents as the chart. */
+export function absorbsIndicationAndPredicate(context: HpsgClauseContext, state: HpsgSign): boolean {
+  const whole = state.synsem.valence.instructionCondition, predicate = whole?.predicate;
+  if (!whole || whole.clinicalGuard || whole.clinicalCondition?.kind !== "state" || !predicate ||
+      !("role" in predicate) || predicate.coding?.code || predicate.conceptId || predicate.measurement) return false;
+  for (const indication of prnAt(context, state.span.start)) {
+    const end = indication.span.end, reason = indication.synsem.valence.prn?.reasonText;
+    if (end >= state.span.end || !reason || !isKnownPrnReasonText(context, reason)) continue;
+    const following = followingInstructionPredicate(context, end);
+    if (following && following.span.end <= state.span.end) return true;
+  }
+  return false;
+}
+
 function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -947,6 +980,13 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         break;
       }
       if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) break;
+      // A registered indication ends at another marked action condition.
+      // Exact provider wording spanning that marker has precedence.
+      if (reasonTokens.length &&
+          relationHasGrammarFeature(resolveActionRelationSurface(normalizeTokenLower(candidate)), "conditionalTail") &&
+          isKnownPrnReasonText(context, joinTokenText(reasonTokens)) &&
+          followingInstructionPredicate(context, cursor) &&
+          selectedPrnReasonEnd(context, reasonTokens, cursor) === undefined) break;
       // The actual measured lexical atom also licenses a preceding nominal
       // extent. Retain the opaque continuation; only the chart can complete
       // an Event daughter and choose its attachment beside this PRN.

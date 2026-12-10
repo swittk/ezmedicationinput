@@ -1,3 +1,4 @@
+import { absorbsIndicationAndPredicate } from "./prn-rules";
 import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
 import { intrinsicActionDirective, preserveSelectedActionOrigin } from "../action-binding";
 import { actionMatchAt } from "../../instruction-action-parser";
@@ -1074,8 +1075,9 @@ export function conditionLexicalRule(
   return lexicalRule("hpsg.lex.condition", (context, start) => {
     const alternative = otherwiseConditionMarkerAt(context, start);
     const intrinsic = alternative ? [alternative] : intrinsicConditionCandidatesAt(context, start);
-    const primary = intrinsic.length < 2 ? intrinsic :
-      intrinsic.filter(sign => !absorbsGuardedRate(context, sign, intrinsic));
+    const primary = intrinsic.length ? intrinsic.filter(sign =>
+      (intrinsic.length < 2 || !absorbsGuardedRate(context, sign, intrinsic)) &&
+      !absorbsIndicationAndPredicate(context, sign)) : intrinsic;
     const next = nextLexicalRule?.match(context, start);
     // Clinical guards are already among the intrinsic candidates. The only
     // extra readings are guards shadowed by an overlapping alternative cue.
