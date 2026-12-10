@@ -5482,6 +5482,73 @@ function selectOrderedPoints(item: HpsgUtteranceMember, count: number,
   return changedMember(item, { ...item.synsem, head: { ...item.synsem.head,
     schedule: { ...item.synsem.head.schedule, count } } }, selected);
 }
+/** A single measured administration with an authored Clock can precede
+ * NEXT. A calendar, occupied interval or condition has a different completion
+ * rule and cannot establish a simple initial-day position. */
+function initialAdministrationClock(item: HpsgUtteranceMember): boolean {
+  const { head, valence, cont } = item.synsem, schedule = head.schedule;
+  const clocks = valence.temporal?.clocks, amounts = valence.temporal?.doseRanges;
+  if (item.phase !== 0 || item.choice || item.allowance || item.authored === false ||
+      !head.dose || head.method?.headClass !== "administration" || !schedule || !amounts || amounts.length !== 1 ||
+      valence.prn || cont.condition || cont.guard || cont.regimenAdjustment ||
+      hasScheduleKeys(schedule, COURSE) || schedule.countMax !== undefined ||
+      schedule.dayOfWeek?.length || schedule.dayOfMonth?.length || schedule.calendarEvents?.length ||
+      schedule.cycleDayConstraint || schedule.repeatCycle || schedule.administrationDuration !== undefined ||
+      schedule.phaseStartReference || schedule.treatmentStartOffsetDays !== undefined ||
+      schedule.relativeAdministrationInterval || schedule.administrationOffsetMinutes !== undefined ||
+      schedule.when?.length || schedule.activityTiming?.length || schedule.eventAlternatives?.length ||
+      schedule.clockWindow || schedule.eventWindow || valence.relativeInterval || selectedTreatmentPause(item))
+    return false;
+  return schedule.timeOfDay?.length === 1 && clocks?.length === 1 &&
+    clocks[0].selectedScope === "administration" && clocks[0].values.length === 1 &&
+    clocks[0].values[0] === schedule.timeOfDay[0] && item.sourceRange.start <= amounts[0].start &&
+    amounts[0].end <= clocks[0].sourceRange.start && clocks[0].sourceRange.end <= item.sourceRange.end;
+}
+function explicitNextDaySequence(link: HpsgUtteranceLink, successor: HpsgUtteranceMember): boolean {
+  const marker = connectiveSigns.get(link)?.synsem.cont.instructionRelationMarkers;
+  const temporal = successor.synsem.valence.temporal;
+  return !link.condition && !successor.choice && !!successor.synsem.head.dose &&
+    marker?.length === 1 && marker[0].kind === AdviceRelation.Then && !marker[0].implicit &&
+    !!temporal?.dayOnset && !!temporal.singleDayOnset && !temporal.independentPhaseOrigin;
+}
+/** One explicitly daily Clock followed by THEN and a single NEXT occurrence
+ * supplies one predecessor admission. Weekly and multi-day cadences do not. */
+function dailyPointBeforeNext(value: HpsgUtterance, link: HpsgUtteranceLink,
+  prior: HpsgUtteranceMember, next: HpsgUtteranceMember): boolean {
+  const schedule = prior.synsem.head.schedule;
+  return value.members.length === 2 && schedule?.frequency === 1 && schedule.period === 1 &&
+    schedule.periodUnit === FhirPeriodUnit.Day && schedule.frequencyMax === undefined &&
+    schedule.periodMax === undefined && schedule.count === undefined &&
+    next.synsem.head.schedule?.phaseStartReference === "previous-phase-next-day" &&
+    explicitNextDaySequence(link, next) && initialAdministrationClock(prior);
+}
+/** Multiple separately measured positions joined by AND form one initial
+ * civil-day schedule. Retain the lexical day-start cutoff: a Clock earlier
+ * than the order is not postponed into the successor's day. */
+function initialDayClockGroup(value: HpsgUtterance, link: HpsgUtteranceLink): boolean {
+  if (link.from < 1 || link.to !== link.from + 1 ||
+      !explicitNextDaySequence(link, value.members[link.to])) return false;
+  let previous: string | undefined;
+  for (let i = 0; i <= link.from; i++) {
+    const item = value.members[i], schedule = item.synsem.head.schedule;
+    if (!initialAdministrationClock(item) || !schedule || hasScheduleKeys(schedule, CADENCE)) return false;
+    // Early binary sequence composition may already have closed its left
+    // Clock. An authored count must keep its independent completion rule.
+    if (schedule.count !== undefined && (i !== link.from || schedule.count !== 1 ||
+        !memberSigns.get(item)?.evidence.some(e => e.rule === "hpsg.cx.utterance.ordered-administration-point")))
+      return false;
+    const clock = schedule.timeOfDay![0];
+    if (previous !== undefined) {
+      if (previous >= clock) return false;
+      const edge = value.links[i - 1];
+      const marker = edge && connectiveSigns.get(edge)?.synsem.cont.coordinationMarker;
+      if (!edge || edge.from !== i - 1 || edge.to !== i || edge.kind !== "coordination" || edge.condition || edge.phaseBoundary ||
+          marker?.coordination !== "conjunction" || marker.implicit) return false;
+    }
+    previous = clock;
+  }
+  return true;
+}
 /** Close the selected initial Time positions after the successor has all
  * of its Time daughters, independent of the order of binary composition. */
 function closeOrderedAdministrationPoints(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
@@ -5491,7 +5558,8 @@ function closeOrderedAdministrationPoints(value: HpsgUtterance, context: HpsgCla
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const predecessor = (members ?? value.members)[link.from], successor = (members ?? value.members)[link.to];
     if (predecessor.phase === successor.phase || !hasAnchors(successor.synsem.head.schedule)) continue;
-    const count = orderedPointCount(predecessor, successor);
+    const count = orderedPointCount(predecessor, successor) ??
+      (dailyPointBeforeNext(value, link, predecessor, successor) ? 1 : undefined);
     if (count === undefined) continue;
     members ??= value.members.slice();
     members[link.from] = selectOrderedPoints(predecessor, count, link, context);
@@ -5626,6 +5694,22 @@ function closeSinglePointNextDay(value: HpsgUtterance): HpsgUtterance {
       break;
     }
   }
+  // Eventless NEXT is discharged by its own selected Clock. An alongside
+  // Event needs the separate conjunction proof used for position counting.
+  if (!selectedOnset && !onset.event && temporal.singleDayOnset && !next.synsem.valence.prn &&
+      !hasScheduleKeys(after, CADENCE) && !hasScheduleKeys(after, COURSE) &&
+      after.timeOfDay?.length && temporal.clocks?.length === 1 && temporal.doseRanges?.length === 1) {
+    const daughter = temporal.clocks[0], owner = daughter.owner;
+    selectedOnset = !!owner && next.synsem.head.dose.actionBinding?.frame === owner &&
+      (next.synsem.valence.instructionActions?.indexOf(owner) ?? -1) >= 0 &&
+      daughter.selectedScope === "administration" &&
+      temporal.doseRanges[0].end <= onset.sourceRange.start &&
+      onset.sourceRange.end <= daughter.sourceRange.start && daughter.sourceRange.end <= next.sourceRange.end &&
+      daughter.values.length === after.timeOfDay.length &&
+      after.timeOfDay.every((time, index) => daughter.values[index] === time &&
+        daughter.arguments?.some(arg => arg.role === AdviceArgumentRole.Time && arg.normalized === time)) &&
+      (!after.when?.length || !!selectedCoordinatedTimePositions(next));
+  }
   if (!selectedOnset) return value;
   const selected: HpsgUtteranceLink = { ...link, kind: "sequence", phaseBoundary: true };
   connectiveSigns.set(selected, source!);
@@ -5643,7 +5727,9 @@ function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseCo
   for (const link of value.links) {
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const phase = members[link.to].phase;
+    const civilGroup = initialDayClockGroup(value, link);
     for (let index = 0; index < members.length; index++) {
+      if (civilGroup && index === link.to) continue;
       if (members[index].phase !== phase || !compatibleSequenceBranch(members[index], members[link.from])) continue;
       const selected = selectNextDayOrigin(members[index], members[link.from], members, link, context);
       if (selected !== members[index]) { members[index] = selected; changed = true; }
