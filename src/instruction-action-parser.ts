@@ -3571,15 +3571,16 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // A complete duration owns its leading and internal range relations.
   // A following temporal complement starts outside that selected span.
   const relationInDuration = c.relIndex >= 0 && duration?.span &&
-    !relationHasGrammarFeature(c.relation, "includeDuration") &&
     duration.span.start <= c.offset + c.parts[c.relIndex].sourceStart &&
     c.offset + c.parts[c.relIndex].sourceEnd <= duration.span.end;
-  const tailRelationIndex = relationInDuration && durationTailStart !== undefined && durationTailStart < c.segmentEnd &&
-    actionArgumentRelation(key(c.parts[durationTailStart]), c.definition.preferredRelationSemanticClasses)
-      ? durationTailStart : -1;
+  const tailRelation = relationInDuration && durationTailStart !== undefined && durationTailStart < c.segmentEnd
+    ? actionArgumentRelation(key(c.parts[durationTailStart]), c.definition.preferredRelationSemanticClasses) : undefined;
+  const tailRelationIndex = tailRelation ? durationTailStart! : -1;
+  const intervalTail = relationHasSemanticClass(tailRelation, "interval");
   // A trailing condition starts outside the selected Activity; its governor
   // cannot move the Activity's start past its already bounded source.
-  const activityStart = relationHasGrammarFeature(c.relation, "includeDuration") && duration
+  const activityStart = intervalTail ? tailRelationIndex + 1
+    : relationHasGrammarFeature(c.relation, "includeDuration") && duration
     ? undefined
     : relationInDuration ? (tailRelationIndex < 0 ? durationTailStart : undefined)
     : c.relIndex >= 0 && !c.conditionalTail
@@ -3625,6 +3626,9 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         end: c.offset + c.parts[bounds.endExclusive - 1].sourceEnd
       }
     };
+    // A complete Duration owns its lead; a following interval owns this
+    // selected nominal and does not replace the Duration's own governor.
+    if (intervalTail) activity.relation = tailRelation;
     // The selected temporal governor belongs to the Activity; local Time
     // remains independently governed, including an unmarked immediacy modifier.
     if (activity.role === AdviceArgumentRole.Activity &&
@@ -3652,7 +3656,11 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       span: { start: activity.span!.start, end: duration.span!.end } };
   }
   const args = parsedArgs(measuredActivity ? undefined : duration, localTime, activity);
-  return relationInDuration ? { args, ownsFrameRelation: true, tailRelationIndex } : { args };
+  // A Duration lead already supplies the compatibility frame summary.
+  // Keep that provider-visible summary while the later nominal owns its interval.
+  return relationInDuration ? { args,
+    ownsFrameRelation: relationHasGrammarFeature(c.relation, "includeDuration") ? undefined : true as const,
+    tailRelationIndex: intervalTail && activity ? -1 : tailRelationIndex } : { args };
 };
 const PREPOSED_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const action = c.parts[c.actionIndex];

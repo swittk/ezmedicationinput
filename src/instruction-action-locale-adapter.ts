@@ -962,6 +962,19 @@ export function hasRelativeActivityRealization(
   return Boolean(duration?.quantity && duration.relation === relation);
 }
 
+/** The existing duration-activity target selects its own relation. A leading
+ * Duration governor cannot replace a later Activity or Object governor. */
+function durationActivityTargetRelation(c: InstructionActionRealizationInput): AdviceRelation | undefined {
+  let selected = c.selectedActivity;
+  if (!selected) {
+    const role = c.substance ? AdviceArgumentRole.Substance : c.result ? AdviceArgumentRole.Result : undefined;
+    selected = role ? c.frame.args.find(argument => argument.role === role)
+      : c.frame.args.find(argument => argument.role === AdviceArgumentRole.Theme) ??
+        c.frame.args.find(argument => argument.role === AdviceArgumentRole.Object);
+  }
+  return selected?.relation ?? c.frame.relation;
+}
+
 function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
   switch (realizer) {
     case "source-faithful": {
@@ -1080,8 +1093,9 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const target = c.activity ?? c.substance ?? c.result ?? c.theme;
       if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
-      if (c.frame.relation) {
-        const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
+      const targetRelation = durationActivityTargetRelation(c);
+      if (targetRelation) {
+        const relation = localizeAdviceRelation(targetRelation, c.locale) ?? targetRelation;
         return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation} ${target}`;
       }
       return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
@@ -1272,9 +1286,10 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const target = c.activity ?? c.substance ?? c.result ?? c.theme;
       if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
-      if (c.frame.relation) {
-        const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
-        return relationHasSemanticClass(c.frame.relation, "interval")
+      const targetRelation = durationActivityTargetRelation(c);
+      if (targetRelation) {
+        const relation = localizeAdviceRelation(targetRelation, c.locale) ?? targetRelation;
+        return relationHasSemanticClass(targetRelation, "interval")
           ? `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation}${target}`
           : `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${relation}${target}`;
       }
