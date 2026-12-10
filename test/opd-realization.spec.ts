@@ -1446,10 +1446,14 @@ describe("round36 live predicate and explicit amountless primary controls", () =
     ["Drink, then wait 1 hour, then drink", "Drink", /1 hour/u]
   ] as const)("retains the independent earlier amountless action: %s", (source, primaryText, retainedStep) => {
     const actions = parseInstructionActions(source);
+    const primaryOwnership = { administrationActionIndex: actions.length - 1 };
+    expect(actions[primaryOwnership.administrationActionIndex].predicate.lemma).toBe("drink");
     const graph = parseInstructionGraphExtension([buildInstructionGraphExtension({
+      primaryOwnership,
       sourceText: source, sourceLocale: "en", actions,
       primaryAdministrationSpan: { ...actions[actions.length - 1].span }
     })!])!;
+    expect(graph.primaryOwnership).toEqual(primaryOwnership);
     const clause = parsePublicSig(primaryText).meta.canonical.clauses[0];
     const before = JSON.stringify(graph);
     const text = realizeInstructionGraph(graph, "en", { omitCanonicalAdministration: clause })!;
@@ -1592,7 +1596,12 @@ describe("round37 rendered primary action identity", () => {
     const independent = parseInstructionActions("Drink 5 mL")[0];
     independent.span = { start: frame.span.end + 7, end: frame.span.end + 17 };
     independent.sequenceIndex = 1;
+    const primaryOwnership = { administrationActionIndex: 0,
+      ...(structured ? { dose: { actionIndex: 0, argumentIndex: frame.args.length - 1 } } : {}) };
+    if (structured) expect(frame.args[frame.args.length - 1])
+      .toMatchObject({ role: AdviceArgumentRole.Amount, quantity: { value: 2, unit: "g" } });
     const graph = { sourceText: "Mix the prescribed powder with water, then drink 5 mL", sourceLocale: "en",
+      primaryOwnership,
       primaryAdministrationSpan: frame.span, actions: [frame, independent] };
     const row = { method: { text: "Mix" }, extension: [buildInstructionGraphExtension(graph)!],
       ...(structured ? { doseAndRate: [{ doseQuantity: { value: 2, unit: "g" } }] } : {}) };
@@ -1601,6 +1610,8 @@ describe("round37 rendered primary action identity", () => {
     for (let save = 0; save < 3; save++) {
       for (const input of [row, saved, toFhirR5Dosages(saved)]) for (const locale of ["en", "th"])
         for (const realizationMode of ["normalized", "roundtrip"] as const) {
+          if (locale === "en" && realizationMode === "normalized") expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+            .toEqual(primaryOwnership);
           const text = formatSig(input, "long", { locale, realizationMode });
           expect(text.match(locale === "en" ? /mix/giu : /ผสม/gu)).toHaveLength(1);
           expect(text.match(locale === "en" ? /drink/giu : /ดื่ม/gu)).toHaveLength(1);
@@ -1635,12 +1646,15 @@ describe("round38 live dose and action participant ownership", () => {
   it.each([false, true])("keeps the medication dose with powder and its separate water quantity (%s)", measuredWater => {
     const frame = parseInstructionActions("Mix powder with " + (measuredWater ? "100 mL water" : "water"))[0];
     frame.sourceText = "";
-    const graph = { sourceText: "", sourceLocale: "en", primaryAdministrationSpan: frame.span, actions: [frame] };
+    const primaryOwnership = { administrationActionIndex: 0 };
+    const graph = { primaryOwnership, sourceText: "", sourceLocale: "en", primaryAdministrationSpan: frame.span, actions: [frame] };
     const row = { method: { text: "Mix" }, doseAndRate: [{ doseQuantity: { value: 2, unit: "g" } }],
       extension: [buildInstructionGraphExtension(graph)!] };
     const before = JSON.stringify(row);
     const course = toDosageDetails([row]);
     for (const input of [row, course, JSON.parse(JSON.stringify(toFhirR5Dosages(course)))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+        .toEqual(primaryOwnership);
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(english).toContain("2 g of powder");
       expect(english).toContain(measuredWater ? "with 100 mL water" : "with water");
@@ -1927,8 +1941,14 @@ describe("round39 independent graph arguments and current conditions", () => {
     frame.sourceText = "";
     frame.span = { start: offset, end: offset + source.length };
     const conditionStart = postposed ? source.length + 1 : 0;
+    const amounts = frame.args.filter(arg => arg.role === AdviceArgumentRole.Amount);
+    expect(amounts).toHaveLength(1);
+    expect(amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    const primaryOwnership = { administrationActionIndex: 0,
+      dose: { actionIndex: 0, argumentIndex: frame.args.indexOf(amounts[0]) } };
     const graph = {
       sourceText: postposed ? source + " " + condition : condition + ", " + source,
+      primaryOwnership,
       sourceLocale: "en", primaryAdministrationSpan: frame.span, actions: [frame],
       relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: condition,
         span: { start: conditionStart, end: conditionStart + condition.length } }]
@@ -1939,6 +1959,8 @@ describe("round39 independent graph arguments and current conditions", () => {
     const r6 = toDosageDetails([row]);
     for (const input of [row, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))])
       for (const locale of ["en", "th"]) {
+        if (locale === "en") expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+          .toEqual(primaryOwnership);
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text.match(/if able to swallow/giu)).toHaveLength(1);
         expect(text.match(locale === "en" ? /swallow 1 tablet/giu : /กลืน 1 เม็ด/gu)).toHaveLength(1);
@@ -2134,8 +2156,14 @@ describe("round41 supported graph and clinical preview facts", () => {
     frame.sourceText = "";
     frame.span = { start: offset, end: offset + source.length };
     const conditionStart = postposed ? source.length + 1 : 0;
+    const amounts = frame.args.filter(arg => arg.role === AdviceArgumentRole.Amount);
+    expect(amounts).toHaveLength(1);
+    expect(amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    const primaryOwnership = { administrationActionIndex: 0,
+      dose: { actionIndex: 0, argumentIndex: frame.args.indexOf(amounts[0]) } };
     const graph = {
       sourceText: postposed ? source + " " + condition : condition + ", " + source,
+      primaryOwnership,
       sourceLocale: "en", primaryAdministrationSpan: frame.span, actions: [frame],
       relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: condition,
         span: { start: conditionStart, end: conditionStart + condition.length } }]
@@ -2147,6 +2175,8 @@ describe("round41 supported graph and clinical preview facts", () => {
     const original = JSON.stringify(row), r6 = toDosageDetails([row]);
     for (const input of [row, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))])
       for (const locale of ["en", "th"]) {
+        if (locale === "en") expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+          .toEqual(primaryOwnership);
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text.match(/if able to swallow/giu)).toHaveLength(1);
         expect(text.match(locale === "en" ? /swallow 1 tablet/giu : /1 เม็ด/gu)).toHaveLength(1);
@@ -2367,17 +2397,21 @@ it("round42: keeps BEFORE in a public imported rich patch preview", () => {
     { role: AdviceArgumentRole.Time, text: "breakfast", normalized: EventTiming.Breakfast,
       relation: AdviceRelation.Before, i18n: { th: "อาหารเช้า" } }
   ];
+  const primaryOwnership = { administrationActionIndex: 0 };
   const raw: FhirR6DosageInstruction = { step: [{ component: [{
     method: { coding: [{ system: "http://snomed.info/sct", code: "738991002", display: "Apply" }] },
     route: { coding: [{ system: "http://snomed.info/sct", code: "45890007", display: "Transdermal route" }] },
     timing: { repeat: { when: ["ACM" as EventTiming] } },
     extension: [buildInstructionGraphExtension({
+      primaryOwnership,
       sourceText: source, sourceLocale: "en", primaryAdministrationSpan: { start: 0, end: 5 }, actions: [frame]
     })!]
   }] }] };
   const before = JSON.stringify(raw);
   for (const input of [raw, JSON.parse(JSON.stringify(toFhirR5Dosages(raw)))])
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
+      if (realizationMode === "normalized") expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+        .toEqual(primaryOwnership);
       const en = formatSig(input, "long", { locale: "en", realizationMode });
       const th = formatSig(input, "long", { locale: "th", realizationMode });
       expect(en.match(/before breakfast/gu)).toHaveLength(1);
@@ -3282,12 +3316,16 @@ describe("round48 saved preparation quantities", () => {
   it.each([false, true])("keeps a live medication amount separate from a saved With vehicle (%s)", measured => {
     const source = "Mix with " + (measured ? "100 mL water" : "water");
     const frame = parseInstructionActions(source)[0];
+    const primaryOwnership = { administrationActionIndex: 0 };
     const row: FhirDosage = { method: { text: "Mix" },
       doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }],
       extension: [buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en",
+        primaryOwnership,
         primaryAdministrationSpan: frame.span, actions: [frame] })!] };
     const before = JSON.stringify(row), r6 = toDosageDetails([row]);
     for (const input of [row, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+        .toEqual(primaryOwnership);
       for (const realizationMode of ["normalized", "roundtrip"] as const) {
         expect(formatSig(input, "long", { locale: "en", realizationMode }))
           .toBe("Mix 2 tablets with " + (measured ? "100 mL water." : "water."));
@@ -3541,7 +3579,12 @@ describe("round51 saved dilution and patch facts", () => {
       { role: AdviceArgumentRole.Time, text: "breakfast", normalized: EventTiming.Breakfast,
         relation: AdviceRelation.Before, i18n: { th: "อาหารเช้า" } }
     ];
+    const primaryOwnership = { administrationActionIndex: 0,
+      ...(dose === undefined ? {} : { dose: { actionIndex: 0, argumentIndex: 1 } }) };
+    if (dose !== undefined) expect(frame.args[1])
+      .toMatchObject({ role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "patch" } });
     const extension = buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en",
+      primaryOwnership,
       primaryAdministrationSpan: { start: 0, end: 5 }, actions: [frame] })!;
     const raw: FhirR6DosageInstruction = { step: [{ component: [{
       method: { coding: [{ system: "http://snomed.info/sct", code: "738991002", display: "Apply" }] },
@@ -3554,6 +3597,8 @@ describe("round51 saved dilution and patch facts", () => {
     const before = JSON.stringify(raw);
     for (const input of [raw, JSON.parse(JSON.stringify(toFhirR5Dosages(raw)))])
       for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        if (realizationMode === "normalized") expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+          .toEqual(primaryOwnership);
         const en = formatSig(input, "long", { locale: "en", realizationMode });
         const th = formatSig(input, "long", { locale: "th", realizationMode });
         expect(en).toContain("a new patch"); expect(th).toContain("แผ่นแปะใหม่");
@@ -3699,7 +3744,13 @@ describe("round55: current clinical facts and independent graph meaning", () => 
         : (negative ? "unless " : "if ") + "systolic BP > 160";
       const frame = persisted(parseInstructionActions("Swallow 1 tablet")[0]);
       const source = frame.sourceText + " " + relationText;
+      const amounts = frame.args.filter(arg => arg.role === AdviceArgumentRole.Amount);
+      expect(amounts).toHaveLength(1);
+      expect(amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const primaryOwnership = { administrationActionIndex: 0,
+        dose: { actionIndex: 0, argumentIndex: frame.args.indexOf(amounts[0]) } };
       const extension = buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en",
+        primaryOwnership,
         primaryAdministrationSpan: frame.span, actions: [frame], relations: [{
           kind: negative ? AdviceRelation.Unless : AdviceRelation.If, toActionIndex: 0, text: relationText,
           span: { start: frame.sourceText.length + 1, end: source.length }
@@ -3714,6 +3765,8 @@ describe("round55: current clinical facts and independent graph meaning", () => 
       setDosageCondition(row, condition);
       const before = JSON.stringify(row);
       for (const input of views(row)) for (const locale of ["en", "th"]) {
+        if (locale === "en") expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+          .toEqual(primaryOwnership);
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         if (variant === "negative state") {
           expect(text.match(/nausea/giu)).toHaveLength(1);
@@ -3803,7 +3856,9 @@ describe("round55: current clinical facts and independent graph meaning", () => 
       { role: AdviceArgumentRole.Object, text: "patch", normalized: "patch", i18n: { th: "แผ่นแปะ" } },
       { role: AdviceArgumentRole.Time, text: "morning", normalized: "MORN", i18n: { th: "ตอนเช้า" } }
     ];
+    const primaryOwnership = { administrationActionIndex: 0 };
     const extension = buildInstructionGraphExtension({ sourceText: "Apply patch in the morning", sourceLocale: "en",
+      primaryOwnership,
       primaryAdministrationSpan: frame.span, actions: [frame] })!;
     const raw: FhirR6DosageInstruction = { step: [{ component: [{
       method: { coding: [{ system: "http://snomed.info/sct", code: "738991002", display: "Apply" }] },
@@ -3813,6 +3868,8 @@ describe("round55: current clinical facts and independent graph meaning", () => 
     const before = JSON.stringify(raw);
     for (const input of [raw, persisted(toFhirR5Dosages(raw))])
       for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        if (realizationMode === "normalized") expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+          .toEqual(primaryOwnership);
         const english = formatSig(input, "long", { locale: "en", realizationMode });
         const thai = formatSig(input, "long", { locale: "th", realizationMode });
         expect(english.match(/morning/gu)).toHaveLength(1);
@@ -4137,7 +4194,10 @@ describe("review cbb current preview ownership", () => {
   it.each([false, true])("keeps an earlier preparation amount tied to its own material (matching dose %s)", matching => {
     const source = matching ? "Measure 1 tablet; swallow whole." : "Measure 100 mL of water; swallow whole.";
     const actions = parseInstructionActions(source);
+    const primaryOwnership = { administrationActionIndex: 1 };
+    expect(actions[primaryOwnership.administrationActionIndex].predicate.lemma).toBe("swallow");
     const graph = { sourceText: source, sourceLocale: "en", actions,
+      primaryOwnership,
       primaryAdministrationSpan: actions.find(action => action.predicate.lemma === "swallow")!.span };
     const row: FhirDosage = { text: source, method: { text: "Swallow" },
       doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
@@ -4147,6 +4207,7 @@ describe("review cbb current preview ownership", () => {
       const before = fresh(view), course = importCanonicalCourse(view), projected = projectCanonicalCourse(course);
       expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       const currentGraph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      expect(currentGraph?.primaryOwnership).toEqual(primaryOwnership);
       expect(currentGraph?.sourceText).toBe(source);
       expect(currentGraph?.actions[0].args.find(argument => argument.role === AdviceArgumentRole.Amount)?.quantity)
         .toMatchObject(matching ? { value: 1, unit: "tab" } : { value: 100, unit: "mL" });
