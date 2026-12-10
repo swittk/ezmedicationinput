@@ -1,3 +1,4 @@
+import { intrinsicActionDirective } from "../action-binding";
 import { selectedActionValenceAt } from "../procedural-context";
 import { timingCodeForDailyFrequency } from "../timing-lexicon";
 import { stockLetterClass } from "../../unicode-patterns";
@@ -1400,6 +1401,18 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const lexicalArgument = nominal?.role === AdviceArgumentRole.Time
         ? { ...argumentFromConceptDefinition(nominal, token.original),
           span: { start: token.sourceStart, end: token.sourceEnd } } : undefined;
+      // The declared modifier and its following procedure constitute
+      // one lexical Action. Its preposed Time cannot instead supply
+      // an administration onset to the preceding conjunct.
+      if (lexicalArgument && start > 0 && start + 1 < context.limit) {
+        const procedure = selectedActionValenceAt(context, token.sourceStart, context.tokens[start + 1].sourceEnd);
+        const head = procedure && intrinsicActionDirective(procedure.frame)?.head;
+        if (procedure?.attachmentClass === "procedure" && procedure.definition?.procedural &&
+            !procedure.definition.administrationMethod && head?.start === context.tokens[start + 1].sourceStart &&
+            procedure.frame.span.start === token.sourceStart && procedure.frame.args.some(argument =>
+              argument.role === AdviceArgumentRole.Time && !argument.relation && argument.conceptId === nominal?.code &&
+              argument.span?.start === token.sourceStart && argument.span.end === token.sourceEnd)) return [];
+      }
       return [
         lexicalSign({
           type: "schedule-sign",
