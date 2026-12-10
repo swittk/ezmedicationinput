@@ -1189,6 +1189,28 @@ describe("quantified Activity ownership against dose and course fallbacks", () =
     frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] },
       byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
   it.each([
+    ["รับประทาน 1 เม็ด 30 นาทีก่อนตรวจพิเศษ", "before"],
+    ["รับประทาน 1 เม็ด 30 นาที หลังตรวจพิเศษ", "after"]
+  ])("selects one offset for a complete configured Activity over adjacent tokens %s", (source, relation) => {
+    const parsed = parsePublicSig(source, { instructionConceptMap: {
+      "care review": { ...options.instructionConceptMap!["care review"], localeAliases: { th: ["ตรวจพิเศษ"] } }
+    } });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.courseLength).toBeUndefined();
+      expect(member.schedule?.recurrence?.activityTiming).toMatchObject([{
+        relation, offset: 30, activity: { coding: { code: "review" } }
+      }]);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("30 minutes " + relation + " care review");
+      expect(text.split("care review")).toHaveLength(2);
+    }
+  });
+
+  it.each([
     { source: "Take 1 tablet 30-60 minutes before unlisted care BID", quantity: "30-60", activity: "unlisted care" },
     { source: "Take 1 tablet 1-2 hours after clinic check BID", quantity: "1-2", activity: "clinic check" },
     { source: "Take 1 tablet 30 to 60 minutes before unlisted care BID", quantity: "30 to 60", activity: "unlisted care" },
@@ -1481,7 +1503,7 @@ describe("registered Activity articles retain complete temporal ownership", () =
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe(`รับประทานครั้งละ 1 เม็ด ก่อน${thaiActivity}.`);
       expect(formatSig(controls[index], "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe(`รับประทาน 1 เม็ด ก่อน${thaiActivity}.`);
+        .toBe(`รับประทานครั้งละ 1 เม็ด ก่อน${thaiActivity}.`);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);
     }
