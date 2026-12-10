@@ -358,7 +358,7 @@ function sameSelectedStateWording(
   // A modeled condition may store the same finding separately or in the
   // selected wording. Compare that wording itself, not duplicate storage.
   if (state?.policy.unknownContent === "exact")
-    return a.text === b.text && equalStructuredValues(a.wording, b.wording);
+    return a.name === b.name && a.text === b.text && equalStructuredValues(a.wording, b.wording);
   if (state?.policy.unknownContent !== "indeterminate") return true;
   // A state without a wording object can still qualify the observation
   // in its own text (for example, left versus right knee swelling).

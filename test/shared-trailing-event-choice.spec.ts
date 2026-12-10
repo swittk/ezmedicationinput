@@ -832,7 +832,24 @@ describe("FULL622901 complete timing and successor owners", () => {
       for (const locale of ["en", "th"] as const) {
         const alternatives = q622901Alternatives(formatSig(input, "long", { locale, realizationMode: "normalized" }), locale);
         expect(alternatives).toHaveLength(2);
-        for (const option of alternatives) {
+        for (const [index, option] of alternatives.entries()) {
+          const timing = locale === "en"
+            ? index === 0 ? /(?<![\d.])30 minutes before breakfast\b/iu : /(?<![\d.])(?:60 minutes|1 hour) after breakfast\b/iu
+            : index === 0 ? /ก่อนอาหารเช้า\s*30\s*นาที/u : /หลังอาหารเช้า\s*(?:60\s*นาที|1\s*ชั่วโมง)/u;
+          // Check each instillation, not an eye mentioned only in a withholding clause.
+          const directions = option.match(locale === "en" ? /\bInstill\b[^.;,\n]*/giu : /หยอด[^.;,\n]*/gu) ?? [];
+          if (directions.length === 1) {
+            expect(directions[0]).toMatch(locale === "en"
+              ? /\bleft eye and (?:the )?right eye\b/iu : /ตาซ้าย\s*ครั้งละ\s*1\s*หยด[^.;,\n]*และ\s*ตาขวา/u);
+          } else {
+            expect(directions).toHaveLength(2);
+            expect(directions[1]).toMatch(locale === "en"
+              ? /^Instill\s+1\s+drop\b[^.;,\n]*\bright eye\b/iu : /^หยอดตาขวา\s*ครั้งละ\s*1\s*หยด/u);
+          }
+          for (const direction of directions) {
+            expect(direction.match(locale === "en" ? /\bdrops?\b/giu : /หยด/gu)).toHaveLength(1);
+            expect(direction).toMatch(timing);
+          }
           expect(option).toMatch(locale === "en"
             ? /\bInstill\s+1\s+drop\b[^.;\n]*\bleft eye\b/iu : /หยอดตาซ้าย\s*ครั้งละ\s*1\s*หยด/u);
           expect(option).not.toMatch(locale === "en"

@@ -6,7 +6,8 @@ import { listMedicationInstructionConcepts } from "../instruction-concept-termin
 import { getRelationLocaleSuggestionLexemes } from "../relation-terminology";
 import { LexToken } from "./token-types";
 import lexicalSource from "../hpsg/lexical-classes.json";
-import { applyEnglishLocaleLexicon } from "./locales/en";
+import { setMedicationScriptBoundaries } from "./surface-segmenter";
+import { applyEnglishLocaleLexicon, englishScriptBoundary } from "./locales/en";
 import {
   applyThaiLocaleLexicon,
   listThaiMedicationLocaleLexemes
@@ -29,6 +30,9 @@ export interface MedicationLexerLocalePack {
   clockSuffixSequences?: readonly (readonly string[])[];
   /** Canonical support heads that can join an adjacent medication method. */
   joinedMethodAuxiliaries?: readonly string[];
+  /** Match one UTF-16 unit for adjacent script boundaries without segmenting words.
+   * Actual segmenters take priority. Omission inherits, explicit undefined clears. */
+  scriptBoundary?: RegExp;
   /** Word boundaries require this pack before advice can select lexical heads. */
   requiresWordSegmentation?: boolean;
   defaultCalendars?: string[];
@@ -50,7 +54,9 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
     ? pack.joinedMethodAuxiliaries : previous?.joinedMethodAuxiliaries;
   // A saved pack can restore absent date fields explicitly; only omission inherits.
   const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
+  const scriptBoundary = "scriptBoundary" in pack ? pack.scriptBoundary : previous?.scriptBoundary;
   LOCALE_PACKS.set(locale, { ...pack, locale,
+    ...(scriptBoundary ? { scriptBoundary } : {}),
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
     clockSuffixSequences: "clockSuffixSequences" in pack ? pack.clockSuffixSequences : previous?.clockSuffixSequences,
     joinedMethodAuxiliaries,
@@ -61,6 +67,7 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
       ? compileMedicationDateLexicon(pack.dateLexicon)
       : pack.dateLexicalFeatures ?? (retainDates ? previous?.dateLexicalFeatures : undefined)
   });
+  if (scriptBoundary !== previous?.scriptBoundary) setMedicationScriptBoundaries(LOCALE_PACKS.values());
   if (joinedMethodAuxiliaries !== previous?.joinedMethodAuxiliaries) {
     JOINED_METHOD_LOCALES.clear();
     for (const [registeredLocale, registeredPack] of LOCALE_PACKS) {
@@ -135,7 +142,8 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 }
 
 registerMedicationLexerLocalePack({
-  locale: "en", apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
+  locale: "en", scriptBoundary: englishScriptBoundary,
+  apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
 });
 
 registerMedicationLexerLocalePack({

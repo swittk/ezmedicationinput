@@ -15,16 +15,24 @@ export interface MedicationSurfaceSegmenter {
 const SEGMENTERS: MedicationSurfaceSegmenter[] = [];
 const SEGMENTER_INDEX=new Map<string,number>();
 
-export function registerMedicationSurfaceSegmenter(segmenter: MedicationSurfaceSegmenter): void {
-  // Stateless script tests can safely reuse the registered expression.
-  // Only /g or /y must lose their mutation-prone lastIndex behavior.
-  const normalized: MedicationSurfaceSegmenter = Object.assign({}, segmenter);
-  const script = segmenter.script;
-  normalized.script = script.global || script.sticky
+function statelessScript(script: RegExp): RegExp {
+  return script.global || script.sticky
     ? new RegExp(script.source, script.flags.replace(/[gy]/g, "")) : script;
-  const wordCharacter = segmenter.wordCharacter;
-  if (wordCharacter) normalized.wordCharacter = wordCharacter.global || wordCharacter.sticky
-    ? new RegExp(wordCharacter.source, wordCharacter.flags.replace(/[gy]/g, "")) : wordCharacter;
+}
+
+// Only active lexer-pack boundaries enter the scan, in registration order.
+const SCRIPT_BOUNDARIES: RegExp[] = [];
+export function setMedicationScriptBoundaries(packs: Iterable<{ scriptBoundary?: RegExp }>): void {
+  SCRIPT_BOUNDARIES.length = 0;
+  for (const pack of packs) {
+    if (pack.scriptBoundary) SCRIPT_BOUNDARIES.push(statelessScript(pack.scriptBoundary));
+  }
+}
+
+export function registerMedicationSurfaceSegmenter(segmenter: MedicationSurfaceSegmenter): void {
+  const normalized: MedicationSurfaceSegmenter = Object.assign({}, segmenter);
+  normalized.script = statelessScript(segmenter.script);
+  if (segmenter.wordCharacter) normalized.wordCharacter = statelessScript(segmenter.wordCharacter);
   const locale = normalized.locale;
   const existing=SEGMENTER_INDEX.get(locale);
   if(existing!==undefined)SEGMENTERS[existing]=normalized;
@@ -76,9 +84,12 @@ function segmenterForChar(char: string): MedicationSurfaceSegmenter | undefined 
   return SEGMENTERS.find((segmenter) => segmenter.script.test(char));
 }
 
-function scriptClass(char: string, segmenter: MedicationSurfaceSegmenter | undefined): string | undefined {
-  if (segmenter) return `locale:${segmenter.locale}`;
-  if (/[A-Za-z]/u.test(char)) return "latin";
+function scriptClass(char: string, segmenter: MedicationSurfaceSegmenter | undefined) {
+  if (segmenter) return segmenter;
+  for (let i = 0; i < SCRIPT_BOUNDARIES.length; i++) {
+    const boundary = SCRIPT_BOUNDARIES[i];
+    if (boundary.test(char)) return boundary;
+  }
   return undefined;
 }
 

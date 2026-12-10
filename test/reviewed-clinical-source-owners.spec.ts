@@ -2290,3 +2290,112 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
     }
   });
 });
+
+import * as incremental628675 from "../src";
+
+describe("PR16 6286757495 selected timing and amount roles", () => {
+  const api = incremental628675;
+  const A = api.AdviceArgumentRole, R = api.AdviceRelation;
+  function checkRow(selected: string, check: (text: string) => void) {
+    const sourceText = "Call the clinic if you feel dizzy";
+    const graph: incremental628675.CanonicalInstructionGraph = {
+      sourceText, sourceLocale: "en",
+      actions: [{ force: api.AdviceForce.Instruction,
+        predicate: { lemma: "call", display: "Call", semanticClass: "communication", i18n: { th: "โทรติดต่อ" } },
+        args: [{ role: A.Object, text: "the clinic", i18n: { th: "คลินิก" } }],
+        span: { start: 0, end: 15 }, sourceText: "Call the clinic" }],
+      relations: [{ kind: R.If, toActionIndex: 0, text: "if you feel dizzy",
+        span: { start: 16, end: 33 }, condition: { role: A.Condition, text: "dizzy", normalized: "Dizziness",
+          coding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" },
+          i18n: { en: "dizzy", th: "เวียนศีรษะ" }, span: { start: 28, end: 33 } },
+        conditionTiming: { role: A.Time, text: "breakfast", normalized: "CM", relation: R.Before,
+          i18n: { en: "breakfast", th: "อาหารเช้า" }, sourceId: "independent-time",
+          sourceExtensions: [{ url: "urn:clinic:timing-owner", valueString: "retain" }] } }]
+    };
+    const row: incremental628675.FhirDosage = {
+      method: { text: "Take" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: api.FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+      additionalInstruction: [{ id: "direct-warning", text: sourceText,
+        _text: api.withPrimitiveTranslation({ id: "direct-warning-text" }, "en", selected) }],
+      extension: [api.buildInstructionGraphExtension(graph)!]
+    };
+    const original = structuredClone(row);
+    const native = api.importCanonicalCourse([row]);
+    for (const input of [native, fresh([row]), fresh(api.projectCanonicalCourse(native).fhirNext)]) {
+      const before = structuredClone(input);
+      const member = api.importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(member.syntax?.instructionGraph?.relations).toMatchObject(graph.relations!);
+      const text = api.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain(selected.replace(/\.$/u, ""));
+      check(text);
+      expect(input).toStrictEqual(before);
+    }
+    expect(row).toStrictEqual(original);
+  }
+
+  it("B04 retains a complete timed guard once after a translated action", () => {
+    checkRow("Contact the clinic if you feel dizzy before breakfast.", text => {
+      expect(text.match(/contact the clinic/giu)).toHaveLength(1);
+      expect(text.match(/dizzy/giu)).toHaveLength(1);
+      expect(text.match(/before breakfast/giu)).toHaveLength(1);
+    });
+  });
+
+  it("B04 separates the action time from the independent dizziness time", () => {
+    for (const verb of ["Call", "Contact"]) {
+      checkRow(verb + " the clinic before breakfast if you feel dizzy.", text => {
+        expect(text).toContain(verb + " the clinic before breakfast if you feel dizzy before breakfast");
+        expect(text.match(/dizzy/giu)).toHaveLength(1);
+      });
+    }
+  });
+
+  it("B05 keeps the timed dizziness condition off a later sentence", () => {
+    for (const last of ["if no one answers", "before breakfast"]) {
+      checkRow("Contact the clinic if dizzy. Leave a message " + last + ".", text => {
+        expect(text.toLowerCase()).toContain(last + " (if you feel dizzy before breakfast)");
+        expect(text.match(/leave a message/giu)).toHaveLength(1);
+        expect(text).not.toContain(last + " before breakfast");
+      });
+    }
+  });
+
+  it("B05 distinguishes a terminal guard from an already timed first sentence", () => {
+    checkRow("Contact the clinic if dizzy.", text => {
+      expect(text).toContain("Contact the clinic if dizzy before breakfast");
+      expect(text.match(/dizzy/giu)).toHaveLength(1);
+    });
+    checkRow("Contact the clinic if dizzy before breakfast. Leave a message if no one answers.", text => {
+      expect(text.match(/dizzy/giu)).toHaveLength(1);
+      expect(text.match(/before breakfast/giu)).toHaveLength(1);
+    });
+  });
+
+  it("B06 audits a companion-only qualification on the two-tablet ordered dose", () => {
+    const loading = api.withPrimitiveTranslation(undefined, "en", "For the loading dose only");
+    const thai = api.withPrimitiveTranslation(loading, "th", "ใช้สำหรับขนาดยาเริ่มต้นเท่านั้น");
+    for (const [_text, missing] of [
+      [loading, true], [thai, false], [undefined, false],
+      [api.withPrimitiveTranslation(undefined, "en", "Ordered"), false]
+    ] as const) {
+      const role = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+        code: "ordered", display: "Ordered" }], ...(_text ? { _text } : {}) };
+      const wire: incremental628675.FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [{ type: role, doseQuantity: { value: 2, unit: "tab" } }]
+      }] }] };
+      const original = structuredClone(wire);
+      for (const input of [fresh(wire), api.importCanonicalCourse(wire), fresh(api.toFhirR5Dosages(wire))]) {
+        const before = structuredClone(input);
+        const amount = api.importCanonicalCourse(input).stages[0].administrations[0].amounts[0];
+        expect(amount.quantity).toMatchObject({ value: 2, unit: "tab" });
+        expect(amount.role).toMatchObject(role);
+        expect(api.hasUntranslatedText(input, "th")).toBe(missing);
+        expect(api.hasUntranslatedText(input, "en")).toBe(false);
+        expect(input).toStrictEqual(before);
+      }
+      expect(wire).toStrictEqual(original);
+    }
+  });
+});

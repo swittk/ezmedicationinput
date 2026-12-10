@@ -4,6 +4,8 @@ import lexicalSource from "../../hpsg/lexical-classes.json";
 import { mergeLexicalSourceSpan } from "../surface";
 import { LexKind, type LexToken } from "../token-types";
 
+export const englishScriptBoundary = /[A-Za-z]/u;
+
 const COMPACT_MERIDIEM = /^@?([0-9]{1,2})(?:[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?)?\s*(a\.?m\.?|p\.?m\.?)$/iu;
 
 /** English compact meridiem spellings contribute an explicit canonical clock.

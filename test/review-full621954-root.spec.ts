@@ -5115,3 +5115,108 @@ describe("standalone prohibition cadence ownership", () => {
     expect(fixture).toStrictEqual(original);
   });
 });
+
+describe("PR16 6286757495 observation keys and accepted administration history", () => {
+  const start = "2027-01-02T00:00:00Z";
+  const utc = { from: start, orderedAt: start, timeZone: "UTC", limit: 8 };
+  const day = FhirPeriodUnit.Day, hour = FhirPeriodUnit.Hour;
+  const daily = { frequency: 1, period: 1, periodUnit: day };
+  const clip = (days: number) => ({ value: days, unit: "d", comparator: "~" as const });
+  function views(course: CanonicalCourse) {
+    const output = Q901.projectCanonicalCourse(course);
+    return [course, fresh(output.fhir), fresh(output.fhirNext)];
+  }
+
+  it("I01 distinguishes exact observation keys behind the same finding and selected label", () => {
+    const state = (key: string): FhirR6DosageInstruction => fresh({ step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      condition: [{ text: "rash", extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+        extension: [{ url: "predicate", extension: [
+          { url: "kind", valueCode: "state" }, { url: "name", valueString: key },
+          { url: "text", valueString: "rash" }, { url: "expected", valueBoolean: true },
+          { url: "finding", valueCoding: { system: "urn:clinic:observations", code: "rash" } }
+        ] }]
+      }] }]
+    }] }] });
+    const exact = { mode: "custom", policy: { unknownContent: "exact" } } as const;
+    const home = state("rash at home"), clinic = state("rash at clinic");
+    const observed = { "rash at home": true, "rash at clinic": false };
+    const before = structuredClone([home, clinic, exact]);
+    for (const [a, b] of [[home, clinic], [clinic, home]]) {
+      const member = Q901.importCanonicalCourse(a).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(evaluateMedicationCondition(member.predicate!, observed)).toBe(a === home);
+      expect(Q901.compareDosages(a, b, exact).status).toBe("different");
+      expect(Q901.areDosagesEquivalent(a, b, exact)).toBe(false);
+      expect(Q901.compareDosages(a, fresh(a), exact).status).toBe("equivalent");
+      expect(Q901.compareDosages(a, b).status).toBe("indeterminate");
+    }
+    expect([home, clinic, exact]).toStrictEqual(before);
+  });
+
+  it("O01 includes independently dated tablets in the known subtotal without opening a dependent phase", () => {
+    const appointment = "2027-01-04T09:00:00Z";
+    const dated = { kind: "administration" as const, amounts: [{ quantity: { value: 2, unit: "tab" } }],
+      schedule: { explicitEvents: [appointment] } };
+    const relative = { kind: "administration" as const, amounts: [{ quantity: { value: 3, unit: "tab" } }],
+      schedule: { recurrence: { ...daily, clocks: ["20:00:00"], count: 1 } } };
+    for (const order of [[dated, relative], [relative, dated]]) {
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+          schedule: { recurrence: { ...daily, clocks: ["08:00:00"], courseLength: clip(1) } } }] },
+        { administrations: order },
+        { start: { anchor: "previous-phase-next-day" }, administrations: [structuredClone(relative)] }
+      ] };
+      for (const input of views(course)) {
+        const before = structuredClone(input);
+        expect(nextDueDosesDetailed(input, utc).map(dose => [dose.time, dose.administration.amounts?.[0].quantity?.value]))
+          .toStrictEqual([["2027-01-02T08:00:00+00:00", 1], ["2027-01-04T09:00:00+00:00", 2]]);
+        for (const durationValue of [72, 120]) {
+          const result = calculateTotalUnits({ dosage: input, ...utc, durationValue, durationUnit: hour });
+          expect(result).toMatchObject({ totalUnits: 3, unit: "tab" });
+          expect(result.explanation).toContain("independently dated appointments");
+          expect(result.explanation).toContain("were not counted");
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("O02 and O03 complete recorded infusions without turning an exhausted count into a timestamp", () => {
+    for (const days of [1, 2]) {
+      const stamps = days === 1 ? ["2027-01-02T08:00:00Z", "2027-01-02T20:00:00Z"]
+        : ["2027-01-02T14:00:00Z", "2027-01-03T14:00:00Z"];
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [{ kind: "administration", sourceMember: 0,
+          amounts: [{ quantity: { value: 250, unit: "mL" } }],
+          schedule: { explicitEvents: stamps, recurrence: { courseLength: clip(days),
+            occurrenceDuration: 12, occurrenceDurationUnit: hour, countMax: days } } }] },
+        { start: { anchor: "previous-phase-next-day" }, administrations: [{
+          kind: "administration", sourceMember: 1, amounts: [{ quantity: { value: 500, unit: "mL" } }],
+          schedule: { recurrence: { ...daily, clocks: ["09:00:00"], count: 1 } }
+        }] }
+      ] };
+      const from = days === 1 ? "2027-01-02T21:00:00Z" : "2027-01-04T01:00:00Z";
+      const next = days === 1 ? "2027-01-03T09:00:00+00:00" : "2027-01-05T09:00:00+00:00";
+      for (const input of views(course)) {
+        const before = structuredClone(input);
+        for (const priorCount of [undefined, days]) {
+          const query = { ...utc, from, priorDoseTimes: stamps.slice(0, days).reverse(), priorCount };
+          const saved = structuredClone(query);
+          expect(nextDueDoses(input, query)).toStrictEqual([next]);
+          expect(nextDueDosesDetailed(input, query).map(dose => [dose.time, dose.administration.amounts?.[0].quantity?.value]))
+            .toStrictEqual([[next, 500]]);
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 48, durationUnit: hour }))
+            .toMatchObject({ totalUnits: 500, unit: "mL" });
+          expect(query).toStrictEqual(saved);
+        }
+        const undated = { ...utc, from, priorCount: days };
+        expect(nextDueDoses(input, undated)).toStrictEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...undated, durationValue: 48, durationUnit: hour }))
+          .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+});

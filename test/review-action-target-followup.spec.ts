@@ -1406,3 +1406,60 @@ describe("FULL626347 elapsed procedure clock ownership", () => {
     expect(plain).toStrictEqual(originalPlain);
   });
 });
+
+import {
+  getMedicationLexerLocalePack as get628675Pack, registerMedicationLexerLocalePack as register628675Pack,
+  listMedicationSurfaceSegmenters as segments628675
+} from "../src/index";
+import { splitMedicationScriptRuns as runs628675 } from "../src/lexer/surface-segmenter";
+import { scanSurfaceTokens as scan628675 } from "../src/lexer/surface";
+
+describe("Incremental6286757495 registered script boundaries", () => {
+  it("I02 separates adjacent scripts without claiming word segmentation or changing the Thai BID dose", () => {
+    const english = get628675Pack("en")!;
+    const thai = segments628675().find(provider => provider.locale === "th")!;
+    expect(thai).toBeDefined();
+    const locale = "qxi", prior = get628675Pack(locale);
+    const boundary = /[μก]/guy;
+    boundary.lastIndex = 1;
+    const pack = { locale, apply: english.apply };
+    try {
+      register628675Pack({ ...pack, scriptBoundary: boundary });
+      const runs = runs628675("กμμBID");
+      expect(runs.map(run => [run.text, run.offset])).toEqual([["ก", 0], ["μμ", 1], ["BID", 3]]);
+      expect(runs[0].segmenter).toBe(thai);
+      expect(runs[1].segmenter).toBeUndefined();
+      expect(runs[2].segmenter).toBeUndefined();
+      expect(scan628675(" กμμBID").map(t => [t.original, t.start, t.end]))
+        .toEqual([["ก", 1, 2], ["μμ", 2, 4], ["BID", 4, 7]]);
+      expect(segments628675().some(p => p.locale === locale)).toBe(false);
+      expect(boundary.lastIndex).toBe(1);
+      register628675Pack(pack);
+      expect(runs628675("BIDμ").map(run => run.text)).toEqual(["BID", "μ"]);
+      const interrupted = runs628675("ก1BID");
+      expect(interrupted).toHaveLength(1);
+      expect(interrupted[0].text).toBe("ก1BID");
+      expect(interrupted[0].segmenter).toBe(thai);
+      register628675Pack({ ...pack, scriptBoundary: undefined });
+      expect(runs628675("BIDμ").map(run => run.text)).toEqual(["BIDμ"]);
+      register628675Pack({ ...english, scriptBoundary: undefined });
+      expect(runs628675("กBID").map(run => run.text)).toEqual(["กBID"]);
+    } finally {
+      register628675Pack(prior ?? { ...pack, scriptBoundary: undefined });
+      register628675Pack(english);
+    }
+    const source = "รับประทาน 1 เม็ดBID";
+    const parsed = parseSig(source, { locale: "th" });
+    expect(parsed.input).toBe(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});

@@ -27,7 +27,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
+import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
@@ -3669,6 +3669,17 @@ function retainedGuardBody(
   return conditionRelationBody(wording.slice(before.length, end), relation.kind);
 }
 
+/** A translated action may have a different length or its own Time. Anchor
+ * coverage at a unique, complete guard in the selected row. */
+function directGuardTail(wording: string, guard: string, separator: string): string | undefined {
+  const start = wording.indexOf(guard);
+  const end = start + guard.length;
+  if (start <= 0 || start !== wording.lastIndexOf(guard) ||
+      separator && (!/\s/u.test(wording[start - 1]) ||
+        end < wording.length && !/[\s,;.!?]/u.test(wording[end]))) return undefined;
+  return wording.slice(start);
+}
+
 /** A replayed action and a complete direct row both retain their own wording.
  * Only a final guard can accept a bare Time after it. A leading guard must
  * keep its timing separate from the intervening action. A null result means
@@ -4827,22 +4838,26 @@ function realizeInstructionGraphInternal(
           let body = retainedGuardBody(relation, target, directNode.text,
             graph.sourceText.slice(directNode.start, span.start),
             graph.sourceText.slice(span.end, directNode.end));
-          const terminal = span.end === directNode.end && span.start > target.span.start;
-          // A complete row translation can replace the action prefix as well.
-          // Only a terminal condition has the rest of this row to itself.
-          if (!body && terminal && relation.conditionTiming && !measured) {
-            const condition = relation.condition;
-            const label = condition && !("operator" in condition) && localizedValue(condition.i18n, locale)?.trim();
-            const lead = label && localizeAdviceRelation(relation.kind, locale);
-            if (lead && label) {
-              const separator = localeRealizationProfile(locale).tokenSeparator;
-              const guard = lead + separator + label;
-              const start = directNode.text.indexOf(guard);
-              const end = start + guard.length;
-              if (start > 0 && start === directNode.text.lastIndexOf(guard) &&
-                  (!separator || /\s/u.test(directNode.text[start - 1]) &&
-                    (end === directNode.text.length || /[\s.!?]/u.test(directNode.text[end]))))
-                body = directNode.text.slice(end - label.length);
+          let terminal = span.end === directNode.end && span.start > target.span.start;
+          if (terminal && relation.conditionTiming && !measured) {
+            const separator = localeRealizationProfile(locale).tokenSeparator;
+            const retained = relation.text && trimSemanticText(relation.text);
+            let guard = retained && directGuardTail(directNode.text, retained, separator);
+            if (!guard) {
+              const condition = relation.condition;
+              const label = condition && !("operator" in condition) && localizedValue(condition.i18n, locale)?.trim();
+              const lead = label && localizeAdviceRelation(relation.kind, locale);
+              if (lead && label) guard = directGuardTail(directNode.text, lead + separator + label, separator);
+            }
+            // Even a final source span may be followed by a new instruction
+            // in the translation. Only the guard's clause can supply its Time.
+            body = guard || body;
+            if (body) {
+              const stop = medicationGuardClauseBoundary(body);
+              if (stop < body.length) {
+                terminal = false;
+                body = body.slice(0, stop);
+              }
             }
           }
           const text = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,

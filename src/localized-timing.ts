@@ -1,6 +1,6 @@
 import { CanonicalAdditionalInstructionExpr, CanonicalScheduleExpr, EventTiming, FhirPeriodUnit } from "./types";
 import { EVENT_TIMING_TOKENS } from "./maps";
-import { clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES } from "./hpsg/lexical-classes";
+import { positionQualifiesClock } from "./hpsg/lexical-classes";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
   getMealTimingGroup,
@@ -213,10 +213,8 @@ export function appendLocalizedClockAndQualifiers(
       schedule.frequencyMax === undefined && inferExplicitDailyFrequency(schedule) === 1) {
     const [instruction, phrase] = qualifiers.entries().next().value!;
     const position = temporalInstructionPosition(instruction);
-    const range = position && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(position);
-    // An event without a daypart range needs an explicit matching timing anchor.
-    if (range ? clockHourInRange(Number(schedule.timeOfDay[0].split(":")[0]), range)
-      : position && schedule.when?.length === 1 && schedule.when[0] === position) {
+    if (position && positionQualifiesClock(position, schedule.timeOfDay[0],
+      schedule.when?.length === 1 ? schedule.when[0] : undefined)) {
       events.push(phrase + " " + clock);
       return;
     }

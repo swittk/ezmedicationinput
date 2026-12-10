@@ -4197,8 +4197,8 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
           if (expected.translated) {
             expect(limit.period).toMatchObject(fixture.r5[0].maxDosePerPeriod[0].denominator);
             for (const style of ["short", "long"] as const) {
-              expect(texts.en[style]).toMatch(/(?<![\d.,])4\s+(?:tablets?|tabs?)\b[^.;]*?(?<![\d.,])1 clinic dosing day\b/iu);
-              expect(texts.th[style]).toMatch(/(?<![\d.,])4\s*เม็ด[^.;]*?(?<![\d.,])1 วันให้ยาตามคลินิก/u);
+              expect(texts.en[style]).toMatch(/\bmaximum:\s*4\s+(?:tablets?|tabs?)\s+(?:per|\/)\s+1 clinic dosing day\b/iu);
+              expect(texts.th[style]).toMatch(/สูงสุด\s*4\s*เม็ด\s*(?:ต่อ|\/)\s*1 วันให้ยาตามคลินิก/u);
             }
           } else {
             expect(texts.en.long).not.toContain("clinic");
@@ -11978,14 +11978,22 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
             }
           }
         } else if (expected.kind === "single-position") {
-          if (expected.timingCode) {
-            const projection = release626347.projectCanonicalCourse(course);
-            for (const timing of [projection.fhir[0].timing, projection.fhirNext.step![0].component[0].timing]) {
+          const projection = release626347.projectCanonicalCourse(course);
+          for (const timing of [projection.fhir[0].timing, projection.fhirNext.step![0].component[0].timing]) {
+            if (expected.timingCode) {
               expect(timing?.code?.coding).toContainEqual(expect.objectContaining({
                 system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: expected.timingCode
               }));
-              if (fixture.r5?.[0].timing?.repeat?.when?.length)
-                expect(timing?.repeat?.when).toStrictEqual(fixture.r5[0].timing.repeat.when);
+            }
+            if (fixture.r5?.[0].timing?.repeat?.when?.length)
+              expect(timing?.repeat?.when).toStrictEqual(fixture.r5[0].timing.repeat.when);
+            if (expected.clock) {
+              if (fixture.r5?.[0].timing?.repeat?.when?.length) {
+                expect(timing?.repeat?.timeOfDay).toBeUndefined();
+                expect(timing?.repeat?.extension?.filter(item =>
+                  item.url === "urn:ezmedicationinput:StructureDefinition:medication-timing-additional-clock"
+                ).map(item => item.valueTime)).toStrictEqual([expected.clock]);
+              } else expect(timing?.repeat?.timeOfDay).toStrictEqual([expected.clock]);
             }
           }
           const en = text("en", "long"), th = text("th", "long");

@@ -379,12 +379,15 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
 /** A translation can be the only authored wording. A language tag or a
  * primitive id alone provides no text, and a different language is evidence
  * of a translation obligation only, never display content for this locale. */
-function missingCompanionWording(element: FhirR6PrimitiveElement | undefined, locale: string): string | undefined {
+function missingCompanionWording(
+  element: FhirR6PrimitiveElement | undefined, locale: string, stockRole?: FhirCoding
+): string | undefined {
   if (!element?.extension?.length || getPrimitiveTranslation(element, locale)) return undefined;
   for (const extension of element.extension) {
     if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
     const parts = getTranslationParts(extension);
-    if (parts.locale && parts.content) return parts.content;
+    if (parts.locale && parts.content &&
+        (!stockRole || independentAmountRoleText(undefined, stockRole, parts.content))) return parts.content;
   }
   return undefined;
 }
@@ -401,7 +404,9 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
   if (suppliedAmountRoleWording(role, locale) !== undefined) return false;
   for (const coding of role?.coding ?? []) {
     if (!standardAmountRoleCode(coding)) continue;
-    if (!independentAmountRoleText(role, coding)) return false;
+    // The stock role covers its own label, not a companion-only qualification.
+    if (!independentAmountRoleText(role, coding))
+      return Boolean(missingCompanionWording(role?._text, locale, coding));
     return untranslatedWording(role, locale, "concept", undefined, undefined, coding);
   }
   return untranslatedWording(role, locale);

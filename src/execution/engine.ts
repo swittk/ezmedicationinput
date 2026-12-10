@@ -87,6 +87,7 @@ import type {
 import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
+import { positionQualifiesClock } from "../hpsg/lexical-classes";
 import { EVENT_TIMING_TOKENS, getDoseQuantityUnit } from "../maps";
 import { selectAdditionalInstructionCoding } from "../advice";
 import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
@@ -1192,7 +1193,7 @@ function exactTimingEventOccurrences(
   const unresolvedActivity = hasUnlocatedMeasuredActivity(timing.recurrence);
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
-  const qualified = repeat && singleBedtimeClock(dosage, repeat, capture);
+  const qualified = repeat && singleQualifiedClock(dosage, repeat, capture);
   const expanded = qualified ? [qualified] : repeat ? selectDailyMealClockEntries(repeat,
     expandWhenCodes(whenCodes, config, repeat, !repeat.clocks?.length, capture)) : [];
   if (!qualified) for (const clock of repeat?.clocks ?? []) {
@@ -4098,7 +4099,7 @@ function* treatmentStepWindows(
   stopBeforeStage = course.stages.length,
   resume?: { index: number; previousEnd: Date },
   detail?: DetailedExecution,
-  capturePreludeCompletions = false, includeIndependentAppointments = false
+  capturePreludeCompletions = false
 ): Generator<PlannedTreatmentStep, void, AcceptedStageCompletion | undefined> {
   const initial: AcceptedStageCompletion | undefined = resume ? { end: resume.previousEnd }
     : (options as PhaseCountOptions | undefined)?.initialStageCompletion;
@@ -4140,7 +4141,7 @@ function* treatmentStepWindows(
         // whole. Enumerate only appointments with their own opening, retaining
         // each original member and source index. No later phase can advance.
         const next = course.stages[nextStageIndex];
-        if (includeIndependentAppointments && nextStageIndex < stopBeforeStage && next &&
+        if (!deferFiniteCompletion && nextStageIndex < stopBeforeStage && next &&
             !next.start && !next.end && !next.countUnresolved && (next.count ?? 1) === 1 &&
             next.administrations.length > 1 && !window.completionPending && !window.dependencies?.pending &&
             window.administrations.some(member => member.endExclusive && !member.completionEnd)) {
@@ -4528,7 +4529,7 @@ function scheduleTreatmentRelativeCourse(
   const doses: Occurrence[] = [];
   let sharedCounts: Map<string, SharedCycleCountAllowance> | undefined;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
-  const planner = treatmentStepWindows(course, anchor, timeZone, sourceClock, options, Boolean(collect), capContext, eventCycleEnd, undefined, undefined, !collect && !rollingUsage ? detail : undefined, false, !collect);
+  const planner = treatmentStepWindows(course, anchor, timeZone, sourceClock, options, Boolean(collect), capContext, eventCycleEnd, undefined, undefined, !collect && !rollingUsage ? detail : undefined);
   const consume = (planned = planner.next()): void => {
     // A resumed planner has an actual accepted completion for the
     // previous step. Only the still-suspended step can leave NEXT unknown.
@@ -7447,7 +7448,7 @@ function nextDueDosesSingle(
   const effectiveOrderedAt = boundsStart && (!orderedAt || boundsStart > orderedAt) ? boundsStart : orderedAt;
   const historyOrigin = effectiveOrderedAt ?? boundsStart;
   const recordedPriorCount = priorCountInput === undefined && repeatOccurrenceCap(repeat ?? {}) !== undefined
-    ? recordedCountInWindow(options.priorDoseTimes, historyOrigin, from) : undefined;
+    ? recordedUseInWindow(options.priorDoseTimes, historyOrigin, from)?.count : undefined;
   if (recordedPriorCount !== undefined) priorCount = recordedPriorCount;
   const needsDerivedPriorCount = priorCountInput === undefined && !dosage.asNeeded && recordedPriorCount === undefined;
   const baseCandidate = effectiveOrderedAt ?? boundsStart ?? from;
@@ -7750,16 +7751,18 @@ function nextDueDosesSingle(
 }
 /** Recorded in-course administrations replace nominal history for a finite
  * count. Outside-window or absent history leaves the existing replay intact. */
-function recordedCountInWindow(
+function recordedUseInWindow(
   stamps: readonly (Date | string)[] | undefined, origin: Date | null, before: Date
-): number | undefined {
+): { count: number; last: Date } | undefined {
   if (!origin || before <= origin || !stamps?.length) return undefined;
-  let count = 0;
+  let count = 0, last: Date | undefined;
   for (const stamp of stamps) {
     const actual = coerceDate(stamp, "priorDoseTimes");
-    if (actual >= origin && actual < before) count++;
+    if (actual < origin || actual >= before) continue;
+    count++;
+    if (!last || actual > last) last = actual;
   }
-  return count || undefined;
+  return last && { count, last };
 }
 function derivePriorCountFromHistory(
   dosage: CanonicalAdministration,
@@ -10090,7 +10093,7 @@ function calculateTotalUnitsSingle(
     );
   } else if (repeat && unresolvedActivity) {
     const cap = repeatOccurrenceCap(repeat);
-    const used = options.priorCount ?? recordedCountInWindow(options.priorDoseTimes, admissionStart, countFrom) ?? 0;
+    const used = options.priorCount ?? recordedUseInWindow(options.priorDoseTimes, admissionStart, countFrom)?.count ?? 0;
     if (countFrom < endDay && (cap === undefined || cap > Math.floor(used)))
       throw new MedicationQuantityCalculationError("timing-required",
         "The measured activity has no resolved administration times.");
@@ -10148,7 +10151,7 @@ function calculateTotalUnitsSingle(
     if (supplyAccounting?.acceptedTimes) selectedTimes = scheduled;
   } else {
     const recordedPriorCount = options.priorCount === undefined && repeatOccurrenceCap(repeat ?? {}) !== undefined
-      ? recordedCountInWindow(options.priorDoseTimes, effectiveOrderedAt ?? boundsStart, countFrom) : undefined;
+      ? recordedUseInWindow(options.priorDoseTimes, effectiveOrderedAt ?? boundsStart, countFrom)?.count : undefined;
     const suppliedPriorCount = options.priorCount === undefined ? recordedPriorCount ?? 0 : Math.floor(options.priorCount);
     const derivePriorCount = options.priorCount === undefined && !dosage.asNeeded && recordedPriorCount === undefined;
     const exactEvents = dosage.schedule
@@ -11118,6 +11121,7 @@ function calculateCourseTotalUnits(
   const entries: SupplyEntry[] = [];
   let assumedOpenTransition = false;
   let unresolvedClippedTransition = false;
+  let countedIndependentAppointment = false;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
   let plannedWindows = treatmentStepWindows(
     course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd);
@@ -11127,9 +11131,12 @@ function calculateCourseTotalUnits(
     const { index, window } = invariantCapacity ?? (planned.value as PlannedTreatmentStep);
     invariantCapacity = undefined;
     let proveSuccessor: ReturnType<typeof requireResolvedSuccessorSupplyWindow>;
-    const clippedWithoutCompletion = !window.end && index + 1 < course.stages.length &&
+    // After a clipped transition the step iterator can only yield individual
+    // appointments. None can establish a boundary for a later dependent step.
+    const needsTransition = !unresolvedClippedTransition && !window.end && index + 1 < course.stages.length;
+    const clippedWithoutCompletion = needsTransition &&
       window.administrations.some(member => member.endExclusive && !member.completionEnd);
-    if (!window.end && index + 1 < course.stages.length) {
+    if (needsTransition) {
       if (!clippedWithoutCompletion) assumedOpenTransition = true;
       // An unresolved finite infusion must not make its dependent successor
       // contribute an exact zero. Before its earliest possible completion,
@@ -11281,6 +11288,7 @@ function calculateCourseTotalUnits(
       if (lifetimeUsage && hasLifetimeLimit(dosage))
         lifetimeUsage.set(key, (lifetimeUsage.get(key) ?? 0) + total.totalUnits);
       entries.push({ total, unit: measuredUnit.unit });
+      if (unresolvedClippedTransition && total.totalUnits > 0) countedIndependentAppointment = true;
     }
     const successor = proveSuccessor?.();
     if (clippedWithoutCompletion && !successor?.capacity && !successor?.resumeAfter) {
@@ -11318,7 +11326,9 @@ function calculateCourseTotalUnits(
     assumptions.push(
       "A stage without a stated cutover was continued through the requested calculation horizon."
     );
-  if (unresolvedClippedTransition) assumptions.push(CLIPPED_SUPPLY_NOTE);
+  if (unresolvedClippedTransition) assumptions.push(countedIndependentAppointment
+    ? "The total includes known doses and independently dated appointments. Doses that depend on an uncertain course end were not counted."
+    : CLIPPED_SUPPLY_NOTE);
   if (assumptions.length) result.explanation = [result.explanation, ...assumptions].filter(Boolean).join(" ");
   return qualifyCourseSupply(course, result);
 }
@@ -11463,13 +11473,13 @@ function selectDailyMealClockEntries(repeat: CanonicalRecurrence, entries: Expan
   }
   return entries;
 }
-/** A clock and a separate bedtime can both be authored on a daily order.
+/** An explicit clock and an independent event can coexist on a daily order.
  * Require the same typed Time qualifier used to join them in the preview. */
-function singleBedtimeClock(
+function singleQualifiedClock(
   dosage: CanonicalAdministration, repeat: CanonicalRecurrence, capture: boolean
 ): ExpandedTime | undefined {
   if (repeat.clocks?.length !== 1 || repeat.anchors?.length !== 1 ||
-      repeat.anchors[0] !== TimingEvent["Before Sleep"] || repeat.frequency !== 1 ||
+      repeat.frequency !== 1 ||
       repeat.periodUnit !== DurationUnit.Day || (repeat.period ?? 1) !== 1 ||
       repeat.periodMax !== undefined || repeat.frequencyMax !== undefined ||
       repeat.offset !== undefined || repeat.offsetMin !== undefined || repeat.offsetMax !== undefined) return undefined;
@@ -11481,7 +11491,9 @@ function singleBedtimeClock(
     if (!coding?.code || !coding.system) continue;
     const concept = getMedicationInstructionConcept(coding.code, coding.system);
     if (concept?.role !== "time") continue;
-    if (qualified || EVENT_TIMING_TOKENS[concept.code] !== repeat.anchors[0]) return undefined;
+    const position = EVENT_TIMING_TOKENS[concept.code];
+    if (qualified || position !== repeat.anchors[0] ||
+        !positionQualifiesClock(position, repeat.clocks[0], repeat.anchors[0])) return undefined;
     qualified = true;
   }
   if (!qualified) return undefined;
@@ -11500,7 +11512,7 @@ function resolveExplicitClockEntries(
 ): ClockEntry[] {
   const when = repeat.anchors ?? [],
     clocks = repeat.clocks ?? [];
-  const qualified = clocks.length && when.length && singleBedtimeClock(dosage, repeat, capture);
+  const qualified = clocks.length && when.length && singleQualifiedClock(dosage, repeat, capture);
   if (qualified) return [qualified];
   if (when.some(code => code !== TimingEvent.Immediate) && resolvedEventOffsetMinutes(repeat) === null &&
       (requireComplete || !clocks.length)) unresolvedEventOffset();
@@ -11756,8 +11768,12 @@ function explicitAdministrationCompletion(
   const localCount = localAdmission && count !== undefined;
   const query = localCount && (options.priorCount !== undefined || options.priorDoseTimes?.length)
     ? coerceDate(options.from, "from") : undefined;
-  const priorCount = query ? options.priorCount ??
-    recordedCountInWindow(options.priorDoseTimes, eligibleFrom > start ? eligibleFrom : start, query) : undefined;
+  // The allowance and the last actual start have different roles. Recorded
+  // starts spend the count once, and may finish after the admission window.
+  const recorded = query && options.priorCount !== 0
+    ? recordedUseInWindow(options.priorDoseTimes, eligibleFrom > start ? eligibleFrom : start,
+        ownedEnd && ownedEnd < query ? ownedEnd : query) : undefined;
+  const priorCount = query ? options.priorCount ?? recorded?.count : undefined;
   const from = priorCount !== undefined && query && query > eligibleFrom ? query : eligibleFrom;
   const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
     candidateOnly: true, explicitEventStatus: eventStatus,
@@ -11768,7 +11784,9 @@ function explicitAdministrationCompletion(
   let ownedCount = due.length;
   if (ownedEnd) while (ownedCount && new Date(due[ownedCount - 1]) >= ownedEnd) ownedCount--;
   if (eventStatus.possible && (count === undefined || ownedCount < count - Math.floor(priorCount ?? 0))) return undefined;
-  const last = ownedCount ? new Date(due[ownedCount - 1]) : undefined;
+  // Remaining starts are at or after the query. Records are strictly earlier.
+  // A count alone cannot supply the missing completion instant.
+  const last = ownedCount ? new Date(due[ownedCount - 1]) : recorded?.last;
   if (!last) return undefined;
   const completion = completionAfterAcceptedAdministration(dosage, last, zone, purpose);
   // With no clock expansion each source event contributes at most one start.

@@ -3081,6 +3081,30 @@ describe("FULL6280349120 qualifier and clock follow-up", () => {
         }
         expect(input).toStrictEqual(before);
       }
+      // The independent preview above has only an instruction label. Author a
+      // separate MORN event explicitly for the two-position execution control.
+      const scheduled = independent ? { ...row, timing: { repeat: { ...repeat, when: [position] } } } : row;
+      const times = independent ? ["07:00:00", "18:00:00"] : [bedtime ? "22:00:00" : "08:00:00"];
+      const start = "2027-01-02T00:00:00Z";
+      const query = { orderedAt: start, from: start, timeZone: "UTC", eventClock: { MORN: "07:00", HS: "21:00" }, limit: 4 };
+      const expected = ["02", "03", "04", "05"].flatMap(day =>
+        times.map(time => "2027-01-" + day + "T" + time + "+00:00")).slice(0, 4);
+      for (const input of [importCanonicalCourse(fresh([scheduled])), fresh([scheduled]), fresh({ step: [{ component: [scheduled] }] })]) {
+        const before = structuredClone({ input, query });
+        expect(nextDueDoses(input, query)).toStrictEqual(expected);
+        const due = nextDueDosesDetailed(input, query);
+        expect(due.map(item => item.time)).toStrictEqual(expected);
+        for (const [index, dose] of due.entries()) {
+          expect(dose.administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          const anchor = { kind: "anchor", code: position }, explicit = { kind: "clock", clock };
+          const origins = independent ? [index % 2 === 0 ? anchor : explicit] : [anchor, explicit];
+          expect(dose.origins).toHaveLength(origins.length);
+          expect(dose.origins).toEqual(expect.arrayContaining(origins));
+        }
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 24, durationUnit: FhirPeriodUnit.Hour }))
+          .toMatchObject({ totalUnits: times.length, unit: "tab", quantityKind: "scheduled" });
+        expect({ input, query }).toStrictEqual(before);
+      }
     }
   });
 });

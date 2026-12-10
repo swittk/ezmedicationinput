@@ -408,6 +408,13 @@ export function clockHourInRange(hour: number, range: { startHour: number; endHo
     ? hour >= range.startHour && hour < range.endHour
     : hour >= range.startHour || hour < range.endHour;
 }
+
+/** A daypart qualifies a clock inside its range. Other time qualifiers
+ * need the same single timing anchor as the administration. */
+export function positionQualifiesClock(position: EventTiming, clock: string, anchor?: EventTiming): boolean {
+  const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(position);
+  return range ? clockHourInRange(Number(clock.split(":")[0]), range) : position === anchor;
+}
 /** Meridiem nominals select existing clock slots without asserting a meal time. */
 export const DOSE_TARGET_MERIDIEM_CLOCK_RANGES = new Map<string, { startHour: number; endHour: number }>(
   Object.keys(source.doseTargetMeridiemClockRanges).map(key => [key,

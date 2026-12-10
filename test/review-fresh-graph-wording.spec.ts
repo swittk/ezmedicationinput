@@ -5447,6 +5447,11 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
               expect(preview.slice(a,b)).toMatch(alternative);
               expect(preview.slice(b,c)).not.toMatch(alternative);
               expect(preview.slice(c,d)).toMatch(alternative);
+              // The noon option is outside the group containing both inner choices.
+              const outer = preview.match(/\(((?:[^()]|\(1\))+)\)\s+(or|หรือ)\s+([^()]+)$/u);
+              expect(outer?.[1]).toContain(preview.slice(a, d + clocks[3].length));
+              expect(outer?.[2]).toMatch(alternative);
+              expect(outer?.[3]).toMatch(/(?:^|\s)12:00(?: pm)?\s+(?:x1|once only|ครั้งเดียว)\.?$/u);
             }
             expect(en.match(/a total of 3 administrations/g)).toHaveLength(1);
             expect(th.match(/ให้ยา 3 ครั้งรวมทั้งชุด/g)).toHaveLength(1);
