@@ -1348,7 +1348,10 @@ describe("Thai selected action directive ownership", () => {
           const governed = actions.filter(action => action.predicate.lemma === lemma);
           expect(governed).toHaveLength(1);
           expect(governed[0].polarity).toBe("negate");
-          expect(en).toContain(`Do not ${lemma}`);
+          // A shared prohibition continues in the same sentence after the semicolon.
+          if (lemma === "chew" && (id === "crush-coordinated" || id === "crush-known-control"))
+            expect(en).toMatch(/\bDo not crush; do not chew\b/);
+          else expect(en).toContain(`Do not ${lemma}`);
         }
         expect(th).toContain("ห้ามบด");
         expect(th).toContain("ห้ามเคี้ยว");
