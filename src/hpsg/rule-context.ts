@@ -122,7 +122,8 @@ export interface HpsgClauseContext {
     preparationDestinations?: Map<HpsgSign, NonNullable<HpsgDoseFeature["actionBinding"]>>;
     /** Fallback daughters awaiting the actual native Activity construction. */
     temporalWorkflows?: HpsgSign[];
-    boundWorkflows?: Set<HpsgSign>;
+    /** A workflow or relation already governed by a complete Event. */
+    boundTemporalFragments?: Set<HpsgSign>;
     /** Unique intrinsic temporal noun for this actual unqualified support Method. */
     supportActivities?: Map<HpsgSign, HpsgSign | null>;
     /** Exact temporal heads whose Activity has a selected governed argument. */

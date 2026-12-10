@@ -1047,6 +1047,68 @@ function bindSupportActivity(
   }
 }
 
+type LexicalLookup = Parameters<HpsgLexicalClosure<HpsgClauseContext>["apply"]>[2];
+
+/** A fronted modifier still has to find its governor. For a postmodifier
+ * the governor can already have selected its final argument even when
+ * the lexical Action and its nominal occupy separate chart entries. */
+function precedingAction(context: HpsgClauseContext, start: number, ending: LexicalLookup): boolean {
+  for (const { sign } of ending(start) ?? []) {
+    if (!sign) continue;
+    if (closedProcedure(context, sign)) return true;
+    const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
+    for (const entry of ending(sign.span.start) ?? []) {
+      const head = entry.sign, actions = head?.synsem.valence.instructionActions;
+      if (!head || actions?.length !== 1) continue;
+      const frame = actions[0];
+      if (frame.span.start !== head.tokens[0].sourceStart || frame.span.end !== last ||
+          frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+          !frameActionDefinition(frame, context.options)?.procedural) continue;
+      for (const arg of frame.args)
+        if (arg.span?.start === first && arg.span.end === last && arg.coding) return true;
+    }
+  }
+  return false;
+}
+
+/** A bare relation immediately followed by its coordinator has no
+ * independent object. Only discharge its opaque fallback if the registered
+ * rule actually admits both heads with one complete lexical argument.
+ * Keep every nominal and every coordinated Event interpretation live. */
+function sharedEventArgument(head: HpsgSign, limit: number,
+  starting: LexicalLookup,
+  offer: Parameters<HpsgLexicalClosure<HpsgClauseContext>["apply"]>[4]): boolean {
+  for (const link of starting(head.span.end) ?? []) {
+    if (link.agendaIndex >= limit) break;
+    const marker = link.sign;
+    const linkSyntax = marker?.synsem.cont.eventSyntax;
+    if (!marker || linkSyntax?.kind !== "connector" ||
+        coordinationConnectorKind(linkSyntax.connector) !== linkSyntax.coordination) continue;
+    for (const entry of starting(marker.span.end) ?? []) {
+      if (entry.agendaIndex >= limit) break;
+      const next = entry.sign, syntax = next?.synsem.cont.eventSyntax;
+      if (!next || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+          !syntax.heads[0].relation || syntax.heads[0].unresolved) continue;
+      let heads: HpsgSign | undefined;
+      for (const item of starting(next.span.end) ?? []) {
+        if (item.agendaIndex >= limit) break;
+        const noun = item.sign, value = noun?.synsem.cont.eventSyntax;
+        if (!noun || value?.kind !== "nominal" || value.nominal.kind === "opaque" ||
+            !value.nominal.argument?.coding && !value.nominal.event) continue;
+        if (!heads) {
+          const tail = offer(marker, next);
+          if (!tail || !(heads = offer(head, tail))) break;
+        }
+        const event = offer(heads, noun)?.synsem.cont.eventSelections?.[0];
+        if (event?.kind === "relation-coordination" && event.daughters.length === 2 &&
+            event.daughters.every(d => !d.unresolved && d.nominal.start === noun.span.start &&
+              d.nominal.end === noun.span.end)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   ...lexicalSubstanceClosure,
   resolve(context, starts, ends, offer) {
@@ -1081,7 +1143,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     for (let index = fallbacks.length - 1; index >= 0; index--) {
       const fallback = fallbacks[index], { start, end } = fallback.span;
       const boundary = starting(start);
-      if (!boundary || !boundary.some(entry => entry.sign === fallback) || !procedure(ending(start))) continue;
+      if (!boundary || !boundary.some(entry => entry.sign === fallback)) continue;
       let head: HpsgSign | undefined;
       for (const entry of boundary) {
         if (entry.sign?.type !== "event-head-sign") continue;
@@ -1091,6 +1153,21 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const syntax = head?.synsem.cont.eventSyntax;
       if (!head || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
           syntax.heads[0].relation !== "before" && syntax.heads[0].relation !== "after") continue;
+      if (head.span.end === end && precedingAction(context, start, ending) &&
+          sharedEventArgument(head, limit, starting, offer)) {
+        const bound = context.clinicalCache.boundTemporalFragments ??= new Set();
+        bound.add(fallback);
+        // A free relation at this same source would skip the overt
+        // coordinator and bind some later Action as its second endpoint.
+        for (const { sign } of boundary) {
+          const links = sign?.synsem.cont.instructionRelationMarkers;
+          if (sign?.type === "connector-sign" && sign.span.end === end &&
+              !sign.synsem.cont.coordinationMarker && links?.length === 1 &&
+              !links[0].implicit && links[0].kind === syntax.heads[0].relation) bound.add(sign);
+        }
+        continue;
+      }
+      if (!procedure(ending(start))) continue;
       const candidate = procedure(starting(head.span.end));
       if (!candidate || candidate.span.end > end) continue;
       // A coordination may extend the object. Leave the fallback available
@@ -1103,7 +1180,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         for (const entry of starting(candidate.span.end) ?? []) {
           const next = entry.sign;
           if (!next || next.span.end !== end) continue;
-          if (context.clinicalCache.boundWorkflows?.has(next)) closed = true;
+          if (context.clinicalCache.boundTemporalFragments?.has(next)) closed = true;
           const markers = next.synsem.cont.instructionRelationMarkers;
           if (next.type === "connector-sign" && markers?.length === 1 && !markers[0].implicit &&
               markers[0].kind === AdviceRelation.Then && starting(end)?.some(({ sign }) =>
@@ -1120,7 +1197,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const daughters = mother?.synsem.cont.eventSelections?.[0].daughters;
       if (daughters?.length === 1 && daughters[0].nominal.kind === "activity" &&
           daughters[0].nominal.actionSynsem === candidate.synsem) {
-        (context.clinicalCache.boundWorkflows ??= new Set()).add(fallback);
+        (context.clinicalCache.boundTemporalFragments ??= new Set()).add(fallback);
         const events = candidate.synsem.cont.eventSelections;
         if (!events?.length) continue;
         (context.clinicalCache.activityComplements ??= new Map()).set(head, candidate);
@@ -1136,7 +1213,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         // run through the next Activity. Both parts must already be
         // discharged, including the entire governed suffix.
         if (!starting(part.end)?.some(({ sign }) => sign?.span.end === end &&
-            context.clinicalCache.boundWorkflows?.has(sign))) continue;
+            context.clinicalCache.boundTemporalFragments?.has(sign))) continue;
         for (const { sign } of starting(part.nominal.start) ?? []) {
           if (sign?.type !== "instruction-sign" || sign.span.end !== end || sign.warnings?.length ||
               sign.synsem.nonlocal?.scopeRequirements?.length) continue;
@@ -1145,7 +1222,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
               sign.tokens[0].sourceStart === part.nominal.argument.span?.start &&
               sign.tokens.length === end - part.nominal.start && equalStructuredValues(sign.synsem, {
                 head: {}, valence: { patientInstruction: { text } }, cont: { clauseKind: "administration" }
-              })) context.clinicalCache.boundWorkflows.add(sign);
+              })) context.clinicalCache.boundTemporalFragments.add(sign);
         }
       }
     }
@@ -1279,7 +1356,7 @@ function dependentEventObject(context: HpsgClauseContext, sign: HpsgSign): boole
 function leftDependentProcedure(context: HpsgClauseContext, left: HpsgSign): boolean {
   return !!(context.clinicalCache.leftDependentFragments?.has(left) ||
     left.type === "event-complement-phrase" && dependentEventObject(context, left) ||
-    left.type === "instruction-sign" && context.clinicalCache.boundWorkflows?.has(left) ||
+    context.clinicalCache.boundTemporalFragments?.has(left) ||
     left.type === "site-sign" && context.clinicalCache.localProcedureSites?.has(left));
 }
 
@@ -1297,7 +1374,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
       if (start !== undefined && left.span.start >= start) return undefined;
     }
     if (leftDependentProcedure(context, left) ||
-        right.type === "instruction-sign" && context.clinicalCache.boundWorkflows?.has(right) ||
+        context.clinicalCache.boundTemporalFragments?.has(right) ||
         right.type === "site-sign" && context.clinicalCache.localProcedureSites?.has(right)) return undefined;
     // Preserve the explicit Site reading on its preparation. The nominal
     // cannot combine forward into an unrelated following procedure or be
