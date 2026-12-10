@@ -12765,7 +12765,7 @@ describe("late coded warning occurrence ownership", () => {
   const crush = { lemma: "crush", en: "Do not crush", th: "บด" };
   const chew = { lemma: "chew", en: "Do not chew", th: "เคี้ยว" };
   const drive = { lemma: "drive", en: "Do not drive", th: "ขับรถ" };
-  const milk = { lemma: "take", en: "Do not take by mouth with milk", th: "นม" };
+  const milk = { lemma: "take", en: "Do not take with milk", th: "นม" };
   it.each([
     { body: "Do not take with milk or drink alcohol", siblings: [milk] },
     { body: "Do not crush, chew, or drink alcohol", siblings: [crush, chew] },
@@ -12798,6 +12798,9 @@ describe("late coded warning occurrence ownership", () => {
         const warnings = rows.flatMap(row => row.additionalInstruction ?? []);
         expect(warnings.some(item => item.coding?.some(code => code.code === "419822006"))).toBe(true);
         for (const sibling of fixture.siblings) expect(warnings.some(item => item.text === sibling.en)).toBe(true);
+        if (fixture.siblings.includes(milk)) {
+          expect(warnings.some(item => item.text === "Take with milk")).toBe(false);
+        }
         expect(warnings.some(item => item.coding?.some(code => code.code === "418991002"))).toBe(false);
       }
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
@@ -12810,6 +12813,9 @@ describe("late coded warning occurrence ownership", () => {
         expect(th.match(new RegExp(sibling.th, "gu"))).toHaveLength(1);
       }
       expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (fixture.siblings.includes(milk)) {
+        expect(course.stages[0].administrations[0].route?.coding?.some(code => code.code === "26643006")).toBe(true);
+      }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
