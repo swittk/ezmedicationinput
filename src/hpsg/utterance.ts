@@ -1640,7 +1640,12 @@ function partitionedTimeAntecedent(
     item.representation === "schedule" && item.timing?.schedule.eventAlternatives?.length);
   const options = event?.timing?.schedule.eventAlternatives;
   if (!event || !options || !source.head.dose) return undefined;
-  const schedule = { ...clock, eventAlternatives: options };
+  // The independent share and one complete option together constitute
+  // the daily cadence. Every peer below must contribute exactly its own
+  // selected positions; positions from a separate dose cannot join.
+  const count = options[0]?.when?.length;
+  if (!count || clock.frequency !== clock.timeOfDay.length || clock.timingCode !== undefined) return undefined;
+  const schedule = { ...clock, frequency: clock.frequency + count, eventAlternatives: options };
   const whole = { ...source, head: { ...source.head, schedule } };
   if (!splitEventCadence(whole, event)) return undefined;
   // Verify that every selected branch still accounts for all its original
@@ -1658,7 +1663,8 @@ function partitionedTimeAntecedent(
           (peer.synsem.cont.eventSelections?.indexOf(event) ?? -1) < 0 ||
           !selected?.when?.length || selected.timeOfDay?.length ||
           selected.offset !== option.offset || selected.offsetMin !== option.offsetMin ||
-          selected.offsetMax !== option.offsetMax || CADENCE.some(key => selected[key] !== clock[key])) return undefined;
+          selected.offsetMax !== option.offsetMax || selected.frequency !== selected.when.length ||
+          CADENCE.some(key => key !== "frequency" && selected[key] !== clock[key])) return undefined;
       for (const anchor of selected.when) if (option.when![cursor++] !== anchor) return undefined;
     }
   }
@@ -3208,13 +3214,18 @@ function refineEventCalendarMembers(
     if (projections || split || splitClocks || mixedPositions) {
       changed = true;
       const groupId = event ? eventChoiceGroup(event) : undefined;
-      const partition = adjustment && projections && event && splitEventCadence(item.synsem, event);
+      const partition = projections && event && splitEventCadence(item.synsem, event);
+      const clockPartition = splitClocks && !schedule!.when?.length && !schedule!.eventAlternatives?.length &&
+        !schedule!.activityTiming?.length && schedule!.frequency === clocks!.length &&
+        clocks!.every((clock, i) => clocks!.indexOf(clock) === i) &&
+        schedule!.period === 1 && schedule!.periodUnit === FhirPeriodUnit.Day &&
+        schedule!.frequencyMax === undefined && !schedule!.frequencyWithinDay && schedule!.periodMax === undefined;
       for (const projection of projections ?? [{ schedule: schedule!, alternativeIndex: undefined }]) {
         const current = { ...schedule, ...projection.schedule };
         if (partition) {
           current.frequency = projection.alternativeIndex === undefined ? current.timeOfDay!.length : current.when!.length;
           // A whole-regimen timing code cannot label a single projected share.
-          current.timingCode = undefined;
+          delete current.timingCode;
         }
         const choice = projection.alternativeIndex === undefined ? item.choice
           : { groupId: groupId!, branchId: eventChoiceBranch(projection.alternativeIndex) };
@@ -3228,6 +3239,12 @@ function refineEventCalendarMembers(
           "administration-" + item.sourceRange.start + "-" + item.sourceRange.end, true, parent.allowance);
         let firstPosition = true;
         for (const schedule of positions) {
+          if (clockPartition || partition && positions.length > 1) {
+            // Only a proved partition divides the authored daily count.
+            // Each sub-schedule is local to this construction.
+            schedule.frequency = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
+            delete schedule.timingCode;
+          }
           let selected = schedule === current ? parent : changedMember(parent, { ...parent.synsem,
             head: { ...parent.synsem.head, schedule } });
           if (event && projection.alternativeIndex !== undefined && schedule.when?.length) {
