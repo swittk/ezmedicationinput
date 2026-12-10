@@ -11520,27 +11520,51 @@ describe("complete fronted and ranged withholding calendars", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
   it.each([
-    { source: "Take 1 tablet at 08:00 and at 20:00 for 7 days; hold at 20:00 on Monday and Wednesday", action: /hold at[^.;]*/gi, occurrences: 2 },
-    { source: en + "do not take the bedtime dose on Monday and Wednesday", action: /do not take[^.;]*/gi, occurrences: 1 }
-  ])("keeps one complete calendar occurrence in selected frames and wording: $source", ({ source, action, occurrences: expectedOccurrences }) => {
-    const parsed = parseBatch(source);
+    { source: "Take 1 tablet at 08:00 and at 20:00 for 7 days; hold at 20:00 on Monday and Wednesday", action: /hold at[^.;]*/gi, clock: true },
+    { source: en + "do not take the bedtime dose on Monday and Wednesday", action: /do not take[^.;]*/gi, clock: false }
+  ])("keeps one complete calendar occurrence in selected frames and wording: $source", ({ source, action, clock }) => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
     const hold = parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? [])
       .find(frame => frame.predicate.semanticClass === "withhold-administration" || frame.polarity === AdvicePolarity.Negate);
     const calendar = hold?.args.filter(argument => argument.role === AdviceArgumentRole.Time && /Monday|Wednesday/.test(argument.text ?? ""));
     expect(calendar?.map(argument => argument.text).join(" and ")).toBe("Monday and Wednesday");
+    expect(hold?.sourceText).toBe(source.slice(source.indexOf(";") + 2));
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const occurrences = text.match(action) ?? [];
-      expect(occurrences).toHaveLength(expectedOccurrences);
-      for (const row of projectCanonicalCourse(importCanonicalCourse(input)).fhir) {
-        expect(row.additionalInstruction).toHaveLength(1);
-        expect(formatSig([row], "long", { locale: "en", realizationMode: "normalized" }).match(action)).toHaveLength(1);
+      expect(occurrences).toHaveLength(1);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(2);
+      let targetedRows = 0;
+      for (const row of rows) {
+        const rowBefore = JSON.stringify(row), repeat = row.timing?.repeat;
+        const ownsTarget = clock ? repeat?.timeOfDay?.[0] === "20:00:00" : repeat?.when?.[0] === "HS";
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
+        const rowOccurrences = formatSig([row], "long", { locale: "en", realizationMode: "normalized" }).match(action) ?? [];
+        if (ownsTarget) {
+          targetedRows++;
+          expect(repeat?.dayOfWeek).toEqual(["tue", "thu", "fri", "sat", "sun"]);
+          expect(row.additionalInstruction).toHaveLength(1);
+          expect(rowOccurrences).toHaveLength(1);
+        } else {
+          expect(repeat).toMatchObject(clock ? { timeOfDay: ["08:00:00"] } : { when: ["MORN"] });
+          expect(repeat?.dayOfWeek).toBeUndefined();
+          expect(row.additionalInstruction ?? []).toHaveLength(0);
+          expect(rowOccurrences).toHaveLength(0);
+        }
+        expect(JSON.stringify(row)).toBe(rowBefore);
       }
+      expect(targetedRows).toBe(1);
       for (const occurrence of occurrences) {
         expect(occurrence.match(/monday/gi)).toHaveLength(1);
         expect(occurrence.match(/wednesday/gi)).toHaveLength(1);
       }
+      expect(JSON.stringify(input)).toBe(before);
     }
+    expect(JSON.stringify(parsed)).toBe(original);
   });
 });
 
