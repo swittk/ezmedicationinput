@@ -5727,7 +5727,7 @@ function applyExtendPendingRight(
       }
     }
   }
-  // An affirmed, complete preparation owns its local procedural Time. The
+  // An affirmed, complete material or device preparation owns its local procedural Time. The
   // actual sentence delimiter marks the following administration daughter;
   // ordinary adjunct composition then retains both authored Actions.
   if (!frontedSchedule && !frontedInstruction) {
@@ -5736,7 +5736,8 @@ function applyExtendPendingRight(
         s.head.schedule && s.head.schedule.attachmentClass !== "procedure" || !actions?.length) return undefined;
     for (let i = 0; i < actions.length; i++) {
       const action = actions[i];
-      if (action.predicate.semanticClass !== "prepare" || action.polarity === AdvicePolarity.Negate ||
+      if ((action.predicate.semanticClass !== "prepare" && action.predicate.semanticClass !== "prepare_device") ||
+          action.polarity === AdvicePolarity.Negate ||
           action.modality || action.force === AdviceForce.Warning || action.force === AdviceForce.Caution) return undefined;
     }
   }
@@ -6904,8 +6905,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       closed(sign) && !s.head.dose && !s.head.method && !s.valence.prn && !s.cont.guard && !s.cont.clinicalAdjunct &&
         (!s.head.schedule || s.head.schedule.attachmentClass === "procedure") &&
         s.valence.instructionActions?.length &&
-        s.valence.instructionActions.every(a => a.predicate.semanticClass === "prepare" &&
-          a.polarity !== AdvicePolarity.Negate && !a.modality &&
+        s.valence.instructionActions.every(a => (a.predicate.semanticClass === "prepare" ||
+          a.predicate.semanticClass === "prepare_device") && a.polarity !== AdvicePolarity.Negate && !a.modality &&
           a.force !== AdviceForce.Warning && a.force !== AdviceForce.Caution)
     );
     const nativeConstraints: NativeUtteranceConstraints = {
