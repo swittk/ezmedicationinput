@@ -1105,6 +1105,10 @@ function formatCanonicalBase(
     formatCanonicalBaseNative(a, target, options, clause, env, source, authored, deferredDirections));
 }
 
+function componentTranslation(member: CanonicalAdministration, locale: string | undefined): string | undefined {
+  return getPrimitiveTranslation(member.provenance?.data._text as FhirR6PrimitiveElement | undefined, locale);
+}
+
 function formatCanonicalBaseNative(
   a: CanonicalAdministration,
   style: "short" | "long",
@@ -1121,7 +1125,7 @@ function formatCanonicalBaseNative(
   // replace the only authored dose, manner and cadence.
   const env = environment ?? courseEnvironment(options),
     words = env.words;
-  const component = getPrimitiveTranslation(a.provenance?.data._text as FhirR6PrimitiveElement | undefined, env.locale);
+  const component = componentTranslation(a, env.locale);
   const selectedText = component ?? a.text;
   // A translated header covers its own base when no separate component label
   // was supplied. Independent labels must agree in the requested locale.
@@ -1500,6 +1504,8 @@ export function formatCanonicalCourse(
   // Treatment-start offsets restart with the repeating course. Use that
   // same origin for active windows and their medication-free intervals.
   const words = environment.words;
+  const memberTranslation = authored?.displayText === undefined ? undefined
+    : (member: CanonicalAdministration) => componentTranslation(member, environment.locale);
   const tracks = independentTrackCourses(oneOrCourse);
   if (tracks) {
     const policies: string[] = [];
@@ -1517,7 +1523,7 @@ export function formatCanonicalCourse(
     const repetition = formatCourseRepetition(oneOrCourse, words);
     const rendered = [trackText, ...policies, repetition].filter(Boolean).join(" ");
     const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, style, environment, "course", safetyActionText(oneOrCourse.safety, oneOrCourse.provenance?.data.safety, environment.locale), customFormatter);
-    const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction) ? headerInstruction : undefined;
+    const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction, memberTranslation) ? headerInstruction : undefined;
     if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
     return headerDirections ? words.withAuthoredDirections(current, headerDirections) : current;
   }
@@ -1533,7 +1539,7 @@ export function formatCanonicalCourse(
   }
   // A timing-only component cannot replace dose/manner directions owned only
   // by the header. Matching member text already carries those directions.
-  const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction)
+  const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction, memberTranslation)
     ? headerInstruction : undefined;
   if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.headerRendered = true;
   const only = oneOrCourse.stages.length === 1 ? oneOrCourse.stages[0] : undefined;
