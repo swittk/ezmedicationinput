@@ -3328,7 +3328,7 @@ function resolveAdministrationWindow(
     // Absolute events belong to the cycle containing their authored instant.
     // A later cycle's event cannot complete this cycle's predecessor early.
     const completion = explicitAdministrationCompletion(administration, cadence.origin,
-      eligibleFrom, options ?? { from: cadence.origin, timeZone }, timeZone, cycleEnd, endExclusive,
+      eligibleFrom, countOptions ?? { from: cadence.origin, timeZone }, timeZone, cycleEnd, endExclusive,
       !deferFiniteCompletion);
     if (completion) {
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
@@ -3465,6 +3465,19 @@ function hasDeclaredAdministrationCompletion(a: CanonicalAdministration): boolea
     repeat?.sharedCount?.countMax !== undefined || finiteCompletionCount(repeat) !== undefined);
 }
 
+function firstExplicitOpening(
+  events: readonly string[], zone: string, displacement: number, acceptDate: boolean
+): Date | null {
+  let start: Date | null = null;
+  for (const event of events) {
+    if (event.length < 10 || !acceptDate && event.length === 10) return null;
+    const opening = resolveRepeatBoundsPeriod({ calendarWindow: { start: event } },
+      zone, event.length === 10 ? 0 : displacement).start;
+    start = earlierDate(start, opening);
+  }
+  return start;
+}
+
 /** A dated replacement owns its calendar opening and selected clock/weekday.
  * Resolve these with the ordinary scheduling owner in the requested zone;
  * a clinical guard governs actual use after this structural opening. */
@@ -3488,15 +3501,7 @@ function datedSuccessorBoundary(
     // Its day boundary is already owned by that dependency, not by a clock
     // inferred from the event or by the predecessor's administration delay.
     if (!successor.phasePredecessors?.length) return undefined;
-    let start: Date | null = null;
-    for (const event of successor.schedule?.explicitEvents ?? []) {
-      if (event.length < 10) return undefined;
-      // A date-only edge keeps its established civil opening. An exact event
-      // retains its instant and the same displacement as actual administration.
-      const opening = resolveRepeatBoundsPeriod({ calendarWindow: { start: event } },
-        zone, event.length === 10 ? 0 : displacement).start;
-      start = earlierDate(start, opening);
-    }
+    const start = firstExplicitOpening(successor.schedule?.explicitEvents ?? [], zone, displacement, true);
     if (!start || precedingStart && getLocalDayNumber(start, zone) < getLocalDayNumber(precedingStart, zone))
       return undefined;
     if (!successor.calendarPredicate) return start;
@@ -3833,6 +3838,30 @@ function treatmentStepWindow(
         // Authored boundaries and backwards origins retain their order checks.
         emptyAtKnownOrigin = end.getTime() === start.getTime();
       }
+    }
+    // A precise event locates its own opening after a qualified clip. Every
+    // parallel member must have one. An undated member cannot borrow a date.
+    if (!end && !nextStart && nextStage?.administrations[0]?.schedule?.explicitEvents?.length &&
+        !completionPending && !dependencies?.pending &&
+        administrations.some(member => member.endExclusive && !member.completionEnd)) {
+      let opening: Date | null = null;
+      for (const successor of nextStage.administrations) {
+        const events = successor.schedule?.explicitEvents;
+        if (!events?.length || successor.calendarPredicate || successor.phaseStart ||
+            successor.phaseOrigin || successor.phasePredecessors?.length || successor.onsetReference) {
+          opening = null;
+          break;
+        }
+        // The execution wrapper applies delays to the nominal origin. An
+        // advance must already admit the earlier actual event at the floor.
+        const displacement = (getAdministrationOffsetMinutes(successor) ?? 0) * 60000;
+        const first = firstExplicitOpening(events, timeZone, Math.min(0, displacement), false);
+        if (!first) { opening = null; break; }
+        opening = earlierDate(opening, first);
+      }
+      const boundary = opening;
+      if (boundary && administrations.every(member => member.endExclusive && member.endExclusive <= boundary))
+        end = boundary;
     }
   }
   // A known end can already precede the query fallback without an authored
@@ -11041,8 +11070,29 @@ function calculateCourseTotalUnits(
       entries.push({ total, unit: measuredUnit.unit });
     }
     const successor = proveSuccessor?.();
-    if (clippedWithoutCompletion && !successor?.capacity && !successor?.resumeAfter)
+    if (clippedWithoutCompletion && !successor?.capacity && !successor?.resumeAfter) {
+      // Even a zero subtotal has an entry when the query overlaps the earlier
+      // window. It proves nothing about a dependent stage beyond the clip.
+      const next = course.stages[index + 1];
+      if (!capacityOnly && !proveSuccessor && queryStart < queryEnd &&
+          window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd) &&
+          !entries.some(entry => entry.total.totalUnits > 0) &&
+          // No earlier administration can trigger NEXT when every precise
+          // event falls at or beyond its own exclusive admission cutoff.
+          !window.administrations.every(member => {
+            const events = member.administration.schedule?.explicitEvents;
+            if (!events?.length || !member.endExclusive) return false;
+            const shift = (getAdministrationOffsetMinutes(member.administration) ?? 0) * 60000;
+            const first = firstExplicitOpening(events, zone, shift, false);
+            return !!first && first >= member.endExclusive;
+          }) &&
+          (!next.start || isPreviousPhaseAnchor(next.start.anchor)) && next.administrations.some(member =>
+            !member.schedule?.recurrence?.calendarWindow?.start && !member.schedule?.explicitEvents?.length &&
+            (!member.phaseStart || isPreviousPhaseAnchor(member.phaseStart.anchor)) && !member.phaseOrigin))
+        throw new MedicationQuantityCalculationError("course-duration-unresolved",
+          "The earlier dosing window has closed, but its completion is unproved. Resolve the dependent stage's start before calculating supply for this window.");
       unresolvedClippedTransition = true;
+    }
     if (successor?.capacity) invariantCapacity = { index: index + 1,
       stage: course.stages[index + 1], window: successor.capacity };
     if (successor?.resumeAfter) plannedWindows = treatmentStepWindows(
@@ -11458,16 +11508,22 @@ function explicitAdministrationCompletion(
   };
   const ownedEnd = earlierDate(absoluteEventCycleBoundary(dosage, cycleEnd) ?? null, admissionEnd ?? null) ?? undefined;
   const eventStatus: ExplicitEventStatus = { possible: false, end: ownedEnd };
-  const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from: eligibleFrom, orderedAt: start,
-    candidateOnly: true, explicitEventStatus: eventStatus,
-    priorCount: undefined, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
-    limit: 10000 } as PhaseCountOptions);
   const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
+  // Supplied use already accounts for starts before the query. Only the
+  // locally counted phase spends that allowance here. A shared chronological
+  // collector applies history and limits at final acceptance.
+  const priorCount = localAdmission && count !== undefined ? options.priorCount : undefined;
+  const requestedFrom = priorCount === undefined ? eligibleFrom : coerceDate(options.from, "from");
+  const from = requestedFrom > eligibleFrom ? requestedFrom : eligibleFrom;
+  const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
+    candidateOnly: true, explicitEventStatus: eventStatus,
+    priorCount, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
+    limit: 10000 } as PhaseCountOptions);
   // The sorted probe can include later absolute events. Only this cycle's
   // opportunities determine its completion; a final finite tail has no fence.
   let ownedCount = due.length;
   if (ownedEnd) while (ownedCount && new Date(due[ownedCount - 1]) >= ownedEnd) ownedCount--;
-  if (eventStatus.possible && (count === undefined || ownedCount < count)) return undefined;
+  if (eventStatus.possible && (count === undefined || ownedCount < count - Math.floor(priorCount ?? 0))) return undefined;
   const last = ownedCount ? new Date(due[ownedCount - 1]) : undefined;
   return last ? completionAfterAcceptedAdministration(dosage, last, zone) : undefined;
 }
