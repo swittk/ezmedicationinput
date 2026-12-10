@@ -1018,8 +1018,11 @@ function timeArgumentsFromParts(
     const completeNominal = options?.instructionConceptMap &&
       (internalArgument(source, source, options) ??
         internalArgument(canonicalTokenRange(parts, start, endExclusive), source, options));
+    // A complete Activity has the same temporal valence across token boundaries.
+    // Keep the selected argument so its adjacent offset stays out of the Object.
     if (completeNominal) return completeNominal.role === AdviceArgumentRole.Time ||
-        completeNominal.role === AdviceArgumentRole.MealState
+        completeNominal.role === AdviceArgumentRole.MealState ||
+        completeNominal.role === AdviceArgumentRole.Activity && relationHasGrammarFeature(relation, "activityFallback")
       ? [{ ...completeNominal, relation, span: rangeFor(parts, start, endExclusive, offset) }] : undefined;
     const adjacent: typeof members = [];
     for (let index = start; index < endExclusive;) {
