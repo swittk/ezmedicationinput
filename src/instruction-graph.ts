@@ -63,6 +63,8 @@ import {
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_TOKENS,
+  CONNECTORS,
+  DOSE_UNIT_CONNECTORS,
   INSTRUCTION_QUANTITY_UNIT_LABELS,
   MEAL_TIMING_BY_RELATION,
   EVENT_ARTICLE_TOKENS
@@ -2589,10 +2591,26 @@ function realizeAction(
       // prove that the typed amount is already visible to the reader.
       const objectDisplay = normalizedInstructionSurface(objectText ?? "");
       const amountDisplay = normalizedInstructionSurface(amount ?? "");
-      // An unchanged nominal can repeat an independent amount as part of
-      // its concentration. Only the selected occurrence proves overlap.
+      // A selected dose can head a quantified nominal even when the parser
+      // has only located its Amount. A fully unlocated Object instead needs
+      // the registered partitive construction. An interior concentration
+      // label, a product digit or a disjoint span proves neither.
       const unchanged = objectDisplay === normalizedInstructionSurface(objectArg.text);
-      if (unchanged ? Boolean(objectArg.span && amountArg?.span) || objectDisplay === amountDisplay
+      let quantifiedHead = false;
+      if (unchanged && !objectArg.span && !objectArg.relation && amountArg?.quantity?.unit &&
+          objectArg.role === AdviceArgumentRole.Object && argumentSourceAmountLabelOffset(objectArg, amountArg) === 0) {
+        const label = amountArg.text ?? "";
+        const nominal = objectArg.text ?? "";
+        if (amountArg.span) {
+          const offset = amountArg.span.start - frame.span.start;
+          quantifiedHead = offset >= 0 && amountArg.span.end - amountArg.span.start === label.length &&
+            frame.sourceText.startsWith(nominal, offset);
+        } else {
+          const linker = /^\s+(\S+)\s+\S/u.exec(nominal.slice(label.length))?.[1].toLowerCase();
+          quantifiedHead = Boolean(linker && DOSE_UNIT_CONNECTORS.has(linker) && CONNECTORS.has(linker));
+        }
+      }
+      if (unchanged ? Boolean(objectArg.span && amountArg?.span) || objectDisplay === amountDisplay || quantifiedHead
           : amountDisplay && (" " + objectDisplay + " ").includes(" " + amountDisplay + " ")) amount = undefined;
       else if (amount && objectText && amountArg?.quantity?.unit) {
         const objectUnit = normalizeUnit(objectText);

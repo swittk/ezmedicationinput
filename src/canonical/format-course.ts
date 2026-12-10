@@ -1180,9 +1180,14 @@ function formatCanonicalBaseNative(
   // replace the only authored dose, manner and cadence.
   const env = environment ?? courseEnvironment(options),
     words = env.words;
-  const selectedText = getPrimitiveTranslation(
-    a.provenance?.data._text as FhirR6PrimitiveElement | undefined, env.locale) ?? a.text;
-  const headerOwnsDirections = authored?.headerRendered && (authored.displayText ?? authored.text) === selectedText;
+  const memberTranslation = getPrimitiveTranslation(
+    a.provenance?.data._text as FhirR6PrimitiveElement | undefined, env.locale);
+  const selectedText = memberTranslation ?? a.text;
+  // A translated header covers a repeated base only when the member
+  // has no selected translation of its own.
+  const headerOwnsDirections = authored?.headerRendered && (
+    (authored.displayText ?? authored.text) === selectedText ||
+    memberTranslation === undefined && authored.text === a.text);
   const authoredDirectionsOnly = !headerOwnsDirections && sourceOnlyAdministrationText(source, selectedText);
   if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
   const authoredText = authoredDirectionsOnly ? selectedText : undefined;

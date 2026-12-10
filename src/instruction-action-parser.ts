@@ -345,7 +345,10 @@ export function actionMatchAt(
   for (let length = maxSpan; length >= 1; length -= 1) {
     const candidates = actionPhraseCandidates(parts, index, length);
     const map = options?.instructionActionMap;
-    let selected = map ? resolveMedicationInstructionActionCandidates(candidates, map, afterSequence) : undefined;
+    let selected = map ? resolveMedicationInstructionActionCandidates(candidates, map, afterSequence, length === 1) : undefined;
+    // License a configured separable lead on its own spelling first. The
+    // other spelling remains available if that interpretation is rejected.
+    if (selected?.authoredLead) candidates.reverse();
     for (let i = 0; i < candidates.length; i++) {
       // Try an earlier stock candidate before a later configured spelling.
       // Only a rejected configured match needs the remaining alias lookup.

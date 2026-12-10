@@ -87,7 +87,9 @@ import type {
 import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
-import { getDoseQuantityUnit } from "../maps";
+import { EVENT_TIMING_TOKENS, getDoseQuantityUnit } from "../maps";
+import { selectAdditionalInstructionCoding } from "../advice";
+import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
   TIMING_CODE_DAILY_FREQUENCIES,
@@ -1169,6 +1171,7 @@ function unresolvedExplicitEventSupply(): never {
     "The remaining explicit events have only year or month precision or an unresolved event offset; supply calculation requires a resolved administration date.");
 }
 function exactTimingEventOccurrences(
+  dosage: CanonicalAdministration,
   timing: CanonicalTiming,
   repeat: CanonicalRecurrence | undefined,
   config: NextDueDoseConfig,
@@ -1189,7 +1192,7 @@ function exactTimingEventOccurrences(
   const unresolvedActivity = hasUnlocatedMeasuredActivity(timing.recurrence);
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
-  const qualified = repeat && singleBedtimeClock(repeat, capture);
+  const qualified = repeat && singleBedtimeClock(dosage, repeat, capture);
   const expanded = qualified ? [qualified] : repeat ? selectDailyMealClockEntries(repeat,
     expandWhenCodes(whenCodes, config, repeat, !repeat.clocks?.length, capture)) : [];
   if (!qualified) for (const clock of repeat?.clocks ?? []) {
@@ -7457,6 +7460,7 @@ function nextDueDosesSingle(
   );
   if (timing) {
     const exactEvents = exactTimingEventOccurrences(
+      dosage,
       timing,
       repeat,
       config,
@@ -7579,7 +7583,7 @@ function nextDueDosesSingle(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter, requiresCompleteSupplyTiming(options), !!detail, clockOrigins?.derived);
+    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, requiresCompleteSupplyTiming(options), !!detail, clockOrigins?.derived);
     const includesImmediate = arrayIncludes(whenCodes, TimingEvent.Immediate);
     if (includesImmediate) {
       const immediateOrder = orderedAt ? effectiveOrderedAt : null;
@@ -7824,7 +7828,7 @@ function derivePriorCountFromHistory(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter);
+    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter);
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       if (recordCandidate(orderedAt) && normalizedCount !== undefined && seen.size >= normalizedCount) {
         return count;
@@ -8868,7 +8872,7 @@ function countScheduleEvents(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter);
+    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter);
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       const immediateSource = orderedAt ?? from;
       if (!orderedAt || orderedAt >= from) {
@@ -10149,6 +10153,7 @@ function calculateTotalUnitsSingle(
     const derivePriorCount = options.priorCount === undefined && !dosage.asNeeded && recordedPriorCount === undefined;
     const exactEvents = dosage.schedule
       ? exactTimingEventOccurrences(
+          dosage,
           dosage.schedule,
           repeat,
           config,
@@ -11458,20 +11463,35 @@ function selectDailyMealClockEntries(repeat: CanonicalRecurrence, entries: Expan
   }
   return entries;
 }
-/** A single explicitly clocked bedtime is one position. Keep both source
- * owners in detail without introducing the institution's additional round. */
-function singleBedtimeClock(repeat: CanonicalRecurrence, capture: boolean): ExpandedTime | undefined {
+/** A clock and a separate bedtime can both be authored on a daily order.
+ * Require the same typed Time qualifier used to join them in the preview. */
+function singleBedtimeClock(
+  dosage: CanonicalAdministration, repeat: CanonicalRecurrence, capture: boolean
+): ExpandedTime | undefined {
   if (repeat.clocks?.length !== 1 || repeat.anchors?.length !== 1 ||
       repeat.anchors[0] !== TimingEvent["Before Sleep"] || repeat.frequency !== 1 ||
       repeat.periodUnit !== DurationUnit.Day || (repeat.period ?? 1) !== 1 ||
       repeat.periodMax !== undefined || repeat.frequencyMax !== undefined ||
       repeat.offset !== undefined || repeat.offsetMin !== undefined || repeat.offsetMax !== undefined) return undefined;
+  const instructions = dosage.additionalInstructions;
+  if (!instructions?.length) return undefined;
+  let qualified = false;
+  for (const instruction of instructions) {
+    const coding = selectAdditionalInstructionCoding(instruction.coding);
+    if (!coding?.code || !coding.system) continue;
+    const concept = getMedicationInstructionConcept(coding.code, coding.system);
+    if (concept?.role !== "time") continue;
+    if (qualified || EVENT_TIMING_TOKENS[concept.code] !== repeat.anchors[0]) return undefined;
+    qualified = true;
+  }
+  if (!qualified) return undefined;
   const entry = clockEntry(repeat.clocks[0], capture);
   if (capture) entry.origins!.unshift({ kind: "anchor", code: repeat.anchors[0] });
   return entry;
 }
 /** Occurrence enumeration, historical caps and totals use exactly the same clock defaults. */
 function resolveExplicitClockEntries(
+  dosage: CanonicalAdministration,
   repeat: CanonicalRecurrence,
   config: NextDueDoseConfig,
   dayFiltered: boolean,
@@ -11480,7 +11500,7 @@ function resolveExplicitClockEntries(
 ): ClockEntry[] {
   const when = repeat.anchors ?? [],
     clocks = repeat.clocks ?? [];
-  const qualified = clocks.length && when.length && singleBedtimeClock(repeat, capture);
+  const qualified = clocks.length && when.length && singleBedtimeClock(dosage, repeat, capture);
   if (qualified) return [qualified];
   if (when.some(code => code !== TimingEvent.Immediate) && resolvedEventOffsetMinutes(repeat) === null &&
       (requireComplete || !clocks.length)) unresolvedEventOffset();
@@ -11606,7 +11626,7 @@ function successorIntervalStart(
       ? new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase())) : undefined;
     const eventConfig = eventDays ? resolveExecutionConfig(options ?? {}, zone) : undefined;
     const eventEntries = eventDays && eventConfig
-      ? resolveExplicitClockEntries(repeat, eventConfig, eventDays.size > 0) : undefined;
+      ? resolveExplicitClockEntries(dosage, repeat, eventConfig, eventDays.size > 0) : undefined;
     if (eventEntries && canFallbackToCadence(repeat, eventEntries, eventDays!.size > 0))
       return { recurrenceOrigin: fallback, eligibleFrom: fallback };
     // Event offsets retain their existing source-day grid. The first actual
@@ -11628,7 +11648,7 @@ function successorIntervalStart(
       const dayFilter = eventDays ?? new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase()));
       const enforceDayFilter = dayFilter.size > 0;
       const config = eventConfig ?? resolveExecutionConfig(options ?? {}, zone);
-      const expanded = eventEntries ?? resolveExplicitClockEntries(repeat, config, enforceDayFilter);
+      const expanded = eventEntries ?? resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter);
       if (expanded.length && !canFallbackToCadence(repeat, expanded, enforceDayFilter) &&
           !hasDistributedClockFrequency(repeat, expanded, enforceDayFilter)) {
         const from = new Date(nominalPredecessor.getTime() + 1);

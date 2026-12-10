@@ -487,8 +487,9 @@ function customDefinitionMatchesSurface(
 export function resolveMedicationInstructionActionCandidates(
   surfaces: readonly string[],
   map: NonNullable<ParseOptions["instructionActionMap"]>,
-  includeSequence = false
-): { surface: string; definition: MedicationInstructionActionDefinition } | undefined {
+  includeSequence = false,
+  singleHead = false
+): { surface: string; definition: MedicationInstructionActionDefinition; authoredLead?: true } | undefined {
   const targets = surfaces.map(normalizeActionSurface);
   let ordinary: { index: number; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
   let sequence: { index: number; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
@@ -507,6 +508,13 @@ export function resolveMedicationInstructionActionCandidates(
       if ((!ordinary || index < ordinary.index) && customDefinitionMatchesSurface(configuredSurface, input, target)) {
         if (!includeSequence && index === 0)
           return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
+        // A separable lead can choose a different action when a particle follows.
+        // Its override owns that decision, including a bare use. Tie only the
+        // two spellings of the same registered head, in configured map order.
+        if (!includeSequence && singleHead && index === 1 && targets.length === 2 &&
+            DEFAULT_SEPARABLE_BY_LEAD.has(target) && DEFAULT_BY_ALIAS.has(target) &&
+            DEFAULT_BY_ALIAS.get(target) === DEFAULT_BY_ALIAS.get(targets[0]))
+          return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input), authoredLead: true };
         ordinary = { index, configuredSurface, input };
       }
     }
