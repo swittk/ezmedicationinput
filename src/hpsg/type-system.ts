@@ -562,6 +562,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     TREATMENT_LOCUS: { valueType: "boolean" },
     DISTRIBUTIVE: { valueType: "boolean" },
     LOCATION_ONLY: { valueType: "boolean" },
+    DESTINATION: { valueType: "action-argument-feature" },
     LATERAL_COMPLEMENT: { valueType: "string" },
     LATERAL_COMPLEMENT_REQUIRED: { valueType: "boolean" },
     NOMINAL_START: { valueType: "number" }, NOMINAL_END: { valueType: "number" }

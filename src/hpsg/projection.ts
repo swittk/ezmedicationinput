@@ -612,7 +612,8 @@ export function projectHpsgSignToState(
 
   const site = sign.synsem.valence.site;
   if (site && site.attachmentClass !== "procedure") {
-    projectSiteToState(site, state);
+    if (site.destination) state.siteLookupRequest = site.lookupRequest;
+    else projectSiteToState(site, state);
   }
 
   const prn = sign.synsem.valence.prn;

@@ -213,7 +213,7 @@ type CompleteSiteCoordinationFields = AssertNoMissingFields<
 type CompleteSiteFeatureFields = AssertNoMissingFields<
   Exclude<keyof HpsgSiteFeature,
     keyof HpsgAdministrationTargetFeature | "nominalRange" | "lateralComplement" | "lateralComplementRequired" |
-    "locativeGovernor" | "locationOnly" | "actionOwner" | "administrationOwner" | "preparationHeads" | "coordination">
+    "locativeGovernor" | "locationOnly" | "destination" | "actionOwner" | "administrationOwner" | "preparationHeads" | "coordination">
 >;
 type CompleteClinicalAdjunctFields = AssertNoMissingFields<
   Exclude<keyof HpsgClinicalAdjunctFeature,
@@ -403,6 +403,7 @@ const K_ROUTE_HINT = hashKey("routeHint"), K_TREAT_LOCUS = hashKey("treatmentLoc
 const K_DISTRIBUTIVE = hashKey("distributive");
 const K_SPATIAL_REL = hashKey("spatialRelation"), K_RESTRICTIONS = hashKey("restrictions"), K_LOOKUP_REQ = hashKey("lookupRequest");
 const K_NOMINAL_RANGE = hashKey("nominalRange"), K_LAT_COMP = hashKey("lateralComplement"), K_LAT_COMP_REQ = hashKey("lateralComplementRequired");
+const K_DESTINATION_ARG = hashKey("destination");
 const K_LOC_GOV = hashKey("locativeGovernor"), K_LOC_ONLY = hashKey("locationOnly");
 const K_ACTION_OWNER = hashKey("actionOwner"), K_ADMIN_OWNER = hashKey("administrationOwner"), K_PREP_HEADS = hashKey("preparationHeads");
 const K_TARGETS = hashKey("targets");
@@ -720,7 +721,7 @@ function equalSiteFeature(a: HpsgSiteFeature | undefined, b: HpsgSiteFeature | u
   if (!equalSiteTarget(a, b)) return false;
   if (a.lateralComplement !== b.lateralComplement || a.lateralComplementRequired !== b.lateralComplementRequired ||
       a.locativeGovernor !== b.locativeGovernor || a.locationOnly !== b.locationOnly) return false;
-  if (!equalRange(a.nominalRange, b.nominalRange)) return false;
+  if (!equalAdviceArgument(a.destination, b.destination) || !equalRange(a.nominalRange, b.nominalRange)) return false;
   if (!equalAdviceFrame(a.actionOwner, b.actionOwner) || !equalAdviceFrame(a.administrationOwner, b.administrationOwner)) return false;
   if (!equalAdviceFrameList(a.preparationHeads, b.preparationHeads)) return false;
   if (a.coordination !== b.coordination) {
@@ -1700,6 +1701,7 @@ export class NativeRelationAdmissionHash {
     if (s.lateralComplement !== undefined) { hash = (hash + Math.imul(K_LAT_COMP ^ hashStr(s.lateralComplement), 0x01000193)) >>> 0; count++; }
     if (s.lateralComplementRequired !== undefined) { hash = (hash + Math.imul(K_LAT_COMP_REQ ^ hashBool(s.lateralComplementRequired), 0x01000193)) >>> 0; count++; }
     if (s.locativeGovernor !== undefined) { hash = (hash + Math.imul(K_LOC_GOV ^ hashStr(s.locativeGovernor), 0x01000193)) >>> 0; count++; }
+    if (s.destination !== undefined) { hash = (hash + Math.imul(K_DESTINATION_ARG ^ this.hashAdviceArgument(s.destination), 0x01000193)) >>> 0; count++; }
     if (s.locationOnly !== undefined) { hash = (hash + Math.imul(K_LOC_ONLY ^ hashBool(s.locationOnly), 0x01000193)) >>> 0; count++; }
     if (s.actionOwner !== undefined) { hash = (hash + Math.imul(K_ACTION_OWNER ^ this.hashAdviceFrame(s.actionOwner), 0x01000193)) >>> 0; count++; }
     if (s.administrationOwner !== undefined) { hash = (hash + Math.imul(K_ADMIN_OWNER ^ this.hashAdviceFrame(s.administrationOwner), 0x01000193)) >>> 0; count++; }

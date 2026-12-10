@@ -654,6 +654,12 @@ export function scopeClockSchedule(
 }
 
 
+/** Only a bare, unresolved lexical Site can serve as a lookup for a Destination. */
+export function provisionalDestinationSite(site: HpsgSiteFeature): boolean {
+  return !site.actionOwner && !site.administrationOwner && !site.coding && site.source === "text" &&
+    !site.coordination && !site.restrictions?.length && !site.spatialRelation && !site.administrationTargetCount;
+}
+
 /** A recipient remains local until its actual selected administration head owns it. */
 export function scopeSelectedSite(
   site: HpsgSiteFeature | undefined, actions: readonly AdviceFrame[] | undefined,
@@ -690,15 +696,25 @@ export function scopeSelectedSite(
         argument.span.start <= site.range.start && site.range.end === argument.span.end &&
         (!site.actionOwner || selectedActionOrigin(site.actionOwner) === selectedActionOrigin(action))) return undefined;
   }
-  if (!site.actionOwner && site.range && site.coding?.code) {
+  let provisional: AdviceArgument | undefined;
+  if (!site.actionOwner && site.range && (site.coding?.code || provisionalDestinationSite(site))) {
     const destination = selectedActionScope(site.range, actions, dose, method, undefined, AdviceArgumentRole.Destination);
     const argument = destination.argument;
     // A complete selected anatomical destination owns its lexical Site even
     // when the nominal's determiner precedes the bare anatomical span.
     if (destination.owner && argument?.span && argument.span.start <= site.range.start &&
-        site.range.end === argument.span.end && argument.coding?.code === site.coding.code &&
-        argument.coding.system === site.coding.system)
-      site = Object.assign({}, site, { actionOwner: destination.owner });
+        site.range.end === argument.span.end) {
+      if (site.coding?.code && argument.coding?.code === site.coding.code &&
+          argument.coding.system === site.coding.system)
+        site = Object.assign({}, site, { actionOwner: destination.owner });
+      else if (!site.coding && !argument.coding && relationHasSemanticClass(argument.relation, "locative"))
+        provisional = argument;
+    }
+  }
+  // Rebind to the actual selected argument after refinement. A separately
+  // selected recipient takes precedence and clears an earlier provisional link.
+  if (site.destination !== provisional) {
+    site = { ...site, destination: provisional };
   }
   if (!site.actionOwner) return scopeSelectedSiteRoute(site, route);
   const sourceRange = site.range ?? site.actionOwner.args.find(argument =>

@@ -2676,10 +2676,13 @@ const THEME_DESTINATION_AMOUNT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // The selected terminal Amount is a separate daughter of this valence.
   // Complete terminology nominals and unknown material after the quantity
   // retain their own full source instead of being cut at a numeric token.
-  if (amountIndex !== undefined && amountIndex > argumentStart && amountIndex < themeEnd &&
+  if (amountIndex !== undefined && amountIndex >= argumentStart && amountIndex < themeEnd &&
       amount?.span && partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset, amountIndex) === themeEnd &&
       !theme?.conceptId && !theme?.coding && !theme?.components?.length)
-    theme = argumentFromParts(parts, argumentStart, amountIndex, input, AdviceArgumentRole.Theme, options);
+    // With no nominal to the left, the Amount fills the entire span.
+    // Keep the original terminology lookup, including custom Themes.
+    theme = amountIndex === argumentStart ? undefined :
+      argumentFromParts(parts, argumentStart, amountIndex, input, AdviceArgumentRole.Theme, options);
   const args = parsedArgs(theme);
   if (relIndex >= 0) {
     const targetEnd = amountIndex !== undefined && amountIndex > relIndex ? amountIndex : segmentEnd;

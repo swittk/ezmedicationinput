@@ -685,7 +685,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
       constraints: undefined, clocks: undefined, eventAnchors: undefined, countCadences: undefined,
       coordinationRanges: undefined, durations: undefined
     }) : undefined,
-    site: synsem.valence.site ? Object.assign({}, synsem.valence.site, { actionOwner: undefined, nominalRange: undefined }) : undefined
+    site: synsem.valence.site ? Object.assign({}, synsem.valence.site, { actionOwner: undefined, nominalRange: undefined, destination: undefined }) : undefined
   });
   const contCopy = Object.assign({}, synsem.cont, {
     utterance: undefined, condition: undefined, scopedAdministrations: undefined,
@@ -720,7 +720,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
       synsem.valence.instructionWithholding?.length || synsem.valence.instructionAmounts?.length ||
       synsem.valence.nominalArgument || hasTemporal || hasComplements ||
       synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis ||
-      synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange) {
+      synsem.valence.site?.actionOwner || synsem.valence.site?.destination || synsem.valence.site?.nominalRange) {
     const valFeatures: HpsgFeatureNode["features"] = Object.assign({}, valence.features);
     if (synsem.valence.instructionCondition)
       valFeatures.INSTRUCTION_CONDITION = instructionConditionFeature(synsem.valence.instructionCondition);
@@ -748,8 +748,11 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
         SOURCE_END: featureAtom(synsem.valence.instructionSiteEllipsis.span.end, "number")
       });
     }
-    if (synsem.valence.site && (synsem.valence.site.actionOwner || synsem.valence.site.nominalRange)) {
+    if (synsem.valence.site && (synsem.valence.site.actionOwner || synsem.valence.site.destination ||
+        synsem.valence.site.nominalRange)) {
       const siteFeatures: HpsgFeatureNode["features"] = Object.assign({}, (valence.features.SITE as HpsgFeatureNode).features);
+      if (synsem.valence.site.destination)
+        siteFeatures.DESTINATION = selectedActionArgumentFeature(synsem.valence.site.destination);
       if (synsem.valence.site.actionOwner)
         siteFeatures.OWNER = selectedActionFeature(synsem.valence.site.actionOwner);
       if (synsem.valence.site.nominalRange) {
@@ -825,6 +828,7 @@ function synsemSharing(synsem: HpsgSynsem): "shape" | "selected" | "selected-ful
       synsem.valence.instructionActions?.length ||
       synsem.valence.instructionSiteEllipsis ||
       synsem.valence.site?.actionOwner ||
+      synsem.valence.site?.destination ||
       synsem.valence.site?.nominalRange ||
       synsem.cont.utterance ||
       synsem.cont.eventSyntax ||
