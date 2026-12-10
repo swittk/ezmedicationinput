@@ -111,7 +111,9 @@ function hasMeasuredFirstAdministrationReference(frame: AdviceFrame): boolean {
 export type { HpsgAttachmentClass, ActionValenceSelection } from "./action-valence";
 
 interface ActionValenceState {
-  selection: InstructionValenceSelection & Pick<InstructionCandidates, "governedElapsedNominals">;
+  selection: InstructionValenceSelection & Pick<InstructionCandidates, "governedElapsedNominals"> & {
+    hasDurationNominal: boolean;
+  };
   registered: boolean;
 }
 const ACTION_VALENCE_CACHE = new WeakMap<object, ActionValenceState>();
@@ -164,6 +166,7 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
   const cached = ACTION_VALENCE_CACHE.get(context.state);
   if (cached) return cached;
   const { frames, governedElapsedNominals } = getInstructionActionCandidates(context);
+  let hasDurationNominal = false;
   const actions = frames.map((frame): ActionValenceSelection => {
     const definition = frameActionDefinition(frame, context.options);
     const attachment = lexicalActionAttachment(frame, definition);
@@ -173,13 +176,17 @@ function actionValenceCandidates(context: HpsgClauseContext): ActionValenceState
       // Retain the lexical source fact once so selected complement binding does
       // not reconstruct missing argument spans during chart composition.
       if (!argument.span && span) argument.span = span;
+      // A quantified Duration can supply an elapsed nominal without a WITH
+      // complement. This only enables the rule, never selects its governor.
+      if (argument.role === AdviceArgumentRole.Duration && argument.quantity && argument.span)
+        hasDurationNominal = true;
       return { argument, span, attachmentClass };
     });
     return { frame, definition, ...attachment, complements,
       dose: actionDoseValence(frame, definition) };
   });
   const state: ActionValenceState = { registered: false,
-    selection: { actions, opaque: [], governedElapsedNominals } };
+    selection: { actions, opaque: [], governedElapsedNominals, hasDurationNominal } };
   ACTION_VALENCE_CACHE.set(context.state, state);
   return state;
 }

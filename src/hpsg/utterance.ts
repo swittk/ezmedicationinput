@@ -5600,15 +5600,36 @@ function conditionalDaughters(value: HpsgUtterance): HpsgUtterance {
   return { ...value, members, links, adjuncts: value.adjuncts?.map(scope =>
     movedScope(scope, starts[scope.from], ends[scope.to])) };
 }
+/** An external warning selected over both phases is an adjunct of the
+ * regimen. It does not intervene between the terminal Stop and its successor. */
+function sharedTransitionWarning(
+  action: AdviceFrame, value: HpsgUtterance, transition: HpsgUtteranceLink
+): boolean {
+  if (action.force !== AdviceForce.Warning || action.polarity !== AdvicePolarity.Negate ||
+      !value.adjuncts || (value.members[transition.to].synsem.valence.instructionActions?.indexOf(action) ?? -1) < 0)
+    return false;
+  for (const scope of value.adjuncts) {
+    if (scope.from <= transition.from && scope.to >= transition.to &&
+        scope.sourceRange.start >= transition.sourceRange.end &&
+        scope.sourceRange.start <= action.span.start && action.span.end <= scope.sourceRange.end &&
+        (scope.synsem.valence.instructionActions?.indexOf(action) ?? -1) >= 0) return true;
+  }
+  return false;
+}
 /** The finite Pause belongs to the current terminal Stop reached by this
  * administration's actual Then relation; its source is not a recurrence. */
-function selectedTreatmentPause(member: HpsgUtteranceMember): HpsgClinicalAdjunctFeature["treatmentPause"] {
+function selectedTreatmentPause(
+  member: HpsgUtteranceMember, value?: HpsgUtterance, transition?: HpsgUtteranceLink
+): HpsgClinicalAdjunctFeature["treatmentPause"] {
   const synsem = member.synsem, pause = synsem.cont.clinicalAdjunct?.treatmentPause;
   if (!pause) return undefined;
   const source = memberSigns.get(member)!;
   let stopped: AdviceFrame | undefined;
   for (const action of synsem.valence.instructionActions ?? []) {
-    if (action.span.end > pause.range.end) return undefined;
+    if (action.span.end > pause.range.end) {
+      if (value && transition && sharedTransitionWarning(action, value, transition)) continue;
+      return undefined;
+    }
     if (action.span.start === pause.range.start && action.span.end === pause.range.end &&
         action.polarity !== AdvicePolarity.Negate) stopped = action;
   }
@@ -5674,7 +5695,7 @@ function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClaus
   let members: HpsgUtteranceMember[] | undefined;
   for (const link of value.links) {
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
-    const predecessor = (members ?? value.members)[link.from], pause = selectedTreatmentPause(predecessor);
+    const predecessor = (members ?? value.members)[link.from], pause = selectedTreatmentPause(predecessor, value, link);
     if (!pause || pause.range.end > link.sourceRange.start) continue;
     const successor = (members ?? value.members)[link.to], phase = successor.phase;
     const completion = selectedInitialCourseCompletion(value, predecessor, pause, context);

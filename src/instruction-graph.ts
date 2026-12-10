@@ -805,6 +805,8 @@ export function buildInstructionGraph(
   semanticOwnershipRanges: readonly TextRange[] | undefined,
   program: Pick<InstructionActionProgram, "frames" | "opaqueSpans">,
   selection: {
+    /** Original local extent of this selected utterance member, before shared adjuncts. */
+    memberSourceRange?: TextRange;
     primaryAdministrationSpan?: TextRange;
     /** Actual selected compound head, independent of whether it has an Amount. */
     administrationHead?: AdviceFrame;
@@ -1037,6 +1039,16 @@ function projectActionCoordinations(
   }
 }
 
+function adviceOwnsAction(clause: CanonicalSigClause, action: AdviceFrame): boolean {
+  for (const instruction of clause.additionalInstructions ?? []) {
+    for (const frame of instruction.frames ?? []) {
+      if (frame.span.start === action.span.start && frame.span.end === action.span.end &&
+          sameTypedWarning(frame, action)) return true;
+    }
+  }
+  return false;
+}
+
 function finalizeInstructionGraph(
   input: string,
   clause: CanonicalSigClause,
@@ -1144,13 +1156,19 @@ function finalizeInstructionGraph(
   // Selected advice already owns its complete typed action occurrence. A
   // separate patient-text projection is still needed for an unowned action
   // or a related program; supplied patient instructions remain unchanged.
-  if (!clause.method && actions.some(action => !isInstructionGraphDisplayWarning(action) && (
-    graph.relations?.length || !(clause.additionalInstructions ?? []).some(instruction =>
-      instruction.frames?.some(frame => frame.span.start === action.span.start &&
-        frame.span.end === action.span.end && sameTypedWarning(frame, action)))
-  ))) {
-    let firstStart = Math.min(...actions.map((action) => action.span.start));
-    let lastEnd = Math.max(...actions.map((action) => action.span.end));
+  if (!clause.method && actions.some(action => !isInstructionGraphDisplayWarning(action) &&
+      (graph.relations?.length || !adviceOwnsAction(clause, action)))) {
+    let firstStart = input.length, lastEnd = 0;
+    for (const action of actions) {
+      // A shared terminal warning keeps its graph occurrence and advice row.
+      // Extending the local procedure to that row would also copy the entire
+      // intervening dose from another member into this patient instruction.
+      if (selection.memberSourceRange && selection.memberSourceRange.end <= action.span.start &&
+          !graph.relations?.length && isInstructionGraphDisplayWarning(action) &&
+          adviceOwnsAction(clause, action)) continue;
+      firstStart = Math.min(firstStart, action.span.start);
+      lastEnd = Math.max(lastEnd, action.span.end);
+    }
     for (const opaque of reconciledOpaque) {
       firstStart = Math.min(firstStart, opaque.start);
       lastEnd = Math.max(lastEnd, opaque.end);

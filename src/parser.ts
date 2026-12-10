@@ -314,7 +314,8 @@ function cleanupClause(state: ParserState): void {
 function finalizeClause(
   state: ParserState,
   options?: ParseOptions,
-  semanticOwnershipRanges?: readonly TextRange[]
+  semanticOwnershipRanges?: readonly TextRange[],
+  memberSourceRange?: TextRange
 ): void {
   const clause = state.primaryClause;
   const range = computeTrimmedInputRange(state.input);
@@ -332,6 +333,7 @@ function finalizeClause(
     semanticOwnershipRanges,
     { frames: state.selectedInstructionActions ?? [] },
     {
+      memberSourceRange,
       primaryAdministrationSpan: state.selectedAdministrationHeadRange ??
         state.selectedInstructionDoseBinding?.frame.span ??
         (clause.dose && state.temporalValence?.doseRanges?.length === 1
@@ -461,7 +463,7 @@ export function projectSelectedClauseSign(
   else if (sourceRange) state.tokens = tokens.filter(token =>
     sourceRange.start <= token.sourceStart && token.sourceEnd <= sourceRange.end);
   const schedule = sign.synsem.head.schedule;
-  finalizeClause(state, options, schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined);
+  finalizeClause(state, options, schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined, sourceRange);
   if (sourceRange) {
     state.primaryClause.span = sourceRange;
     state.primaryClause.raw = sourceSpan(input, sourceRange);

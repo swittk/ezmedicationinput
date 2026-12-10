@@ -295,7 +295,8 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
   const candidates = prepareInstructionCandidates(context);
-  const base = candidates.governedElapsedNominals ? ELAPSED_GRAMMAR : BASE_GRAMMAR;
+  const base = candidates.governedElapsedNominals ? ELAPSED_GRAMMAR :
+    candidates.hasDurationNominal ? DURATION_GRAMMAR : BASE_GRAMMAR;
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement &&
       !context.options?.enableMealDashSyntax)
     return context.options?.routeMap ? withConfiguredRouteOwnership(base) : base;
@@ -614,14 +615,19 @@ const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
   phraseRules: PHRASE_RULES
 };
 
-const elapsedGeneralDaughter = (sign: HpsgSign) =>
-  sign.type !== "procedure-duration-sign" && generalConstructionDaughter(sign);
-const ELAPSED_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
-  lexicalRules: BASE_GRAMMAR.lexicalRules,
-  phraseRules: [...PHRASE_RULES.map(rule => rule === UNIFY_ADJACENT ?
-    { ...rule, daughterKeys: [{ left: elapsedGeneralDaughter, right: elapsedGeneralDaughter }] } : rule),
-    PROCEDURE_DURATION_RULE]
-};
+// The Duration nominal requires its actual signed head on either reading.
+// Keep the existing Event and Site restrictions of the ordinary grammar.
+function durationGrammar(admit: (sign: HpsgSign) => boolean): HpsgGrammar<HpsgClauseContext> {
+  const general = (sign: HpsgSign) => sign.type !== "procedure-duration-sign" && admit(sign);
+  return {
+    lexicalRules: BASE_GRAMMAR.lexicalRules,
+    phraseRules: [...PHRASE_RULES.map(rule => rule === UNIFY_ADJACENT ?
+      { ...rule, daughterKeys: [{ left: general, right: general }] } : rule),
+      PROCEDURE_DURATION_RULE]
+  };
+}
+const ELAPSED_GRAMMAR = durationGrammar(generalConstructionDaughter);
+const DURATION_GRAMMAR = durationGrammar(unifyAdjacentDaughter);
 
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {
   const result = parseHpsgChart(context, buildGrammar(context), {
