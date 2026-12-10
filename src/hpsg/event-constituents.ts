@@ -1122,7 +1122,10 @@ function combineEventLeftWithClinicalRight(
       const localSite = !site.attachmentClass && !site.actionOwner && !site.administrationOwner &&
         !right.synsem.head.route && site.source === "text" &&
         ((site.nominalRange ?? site.range).start === context.tokens[right.span.start].sourceStart ||
+          // A registered head still licenses its selected modifiers without
+          // a code. Its governed nominal is not an unknown local location.
           !site.coding && !site.routeHint && !site.treatmentLocus &&
+          !(site.locativeGovernor && site.lookupRequest?.nominalModifiers?.length) &&
           !site.spatialRelation?.targetCoding && site.administrationTargetCount === undefined);
       if (!site.actionOwner && (site.attachmentClass === "procedure" || localSite) && selectedNominal &&
           selectedNominal.siteValence !== "action" &&
