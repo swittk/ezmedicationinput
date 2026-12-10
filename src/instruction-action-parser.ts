@@ -1860,7 +1860,7 @@ function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArgum
     const qualifier = directionQualifier(c, text);
     const span = rangeFor(parts, directionStart, directionEnd, offset);
     if (qualifier) purposeBoundarySelected = true;
-    if (qualifier === "attributed") pushArgument(args, { role: AdviceArgumentRole.Manner, text, span });
+    if (qualifier) pushArgument(args, { role: AdviceArgumentRole.Manner, text, span });
     else if (!tailRelation) {
       const opaque = argumentFromParts(parts, directionStart, directionEnd, input, AdviceArgumentRole.Object, options);
       // A contiguous unresolved nominal can still be part of the anchor.
