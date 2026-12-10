@@ -885,6 +885,14 @@ export function absorbsIndicationAndPredicate(context: HpsgClauseContext, state:
   return false;
 }
 
+/** A complete temporal or occurrence complement retains its governor
+ * both after an explicit PRN predicate and at a standalone reason lead. */
+function prnBoundAt(context: HpsgClauseContext, start: number, lower: string): boolean {
+  return Boolean(followingCourseDurationHeaderAt(context.tokens, start) ||
+    resolveActionRelationSurface(lower) === AdviceRelation.For &&
+      (maximumOccurrenceAt(context, start + 1) || clinicalDurationAt(context, start + 1, true)));
+}
+
 function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -932,15 +940,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const nextLower = next && !context.state.consumed.has(next.index)
         ? normalizeTokenLower(next)
         : undefined;
-      // A complete following-course duration owns its modifier and quantity;
-      // the prefix is not an incomplete PRN reason ("for next").
-      if (followingCourseDurationHeaderAt(context.tokens, start)) return [];
-      // A complete occurrence or duration daughter owns its FOR governor.
-      // Shared quantity parsing retains bounds, approximation and ranges;
-      // no part of that temporal complement supplies a PRN indication.
-      if (resolveActionRelationSurface(leadLower) === AdviceRelation.For &&
-          (maximumOccurrenceAt(context, start + 1) ||
-           clinicalDurationAt(context, start + 1, true))) return [];
+      if (prnBoundAt(context, start, leadLower)) return [];
       if (!nextLower || next?.kind === LexKind.Number || next?.kind === LexKind.NumberRange ||
           prnReasonBoundary(nextLower, context)) {
         return [];
@@ -951,7 +951,27 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const nominal = context.clinicalCache.prnNominalLookahead?.get(start);
     if (nominal) return nominal;
-    while (cursor < context.limit) {
+    // A registered need predicate completes the conditional PRN lead.
+    // Its following reason, if present, supplies the indication. Preserve
+    // independent symptom definitions and exact caller selections.
+    let closedNeed = false;
+    const predicate = context.tokens[cursor];
+    if (hasConditionalReasonLead && cursor < context.limit && predicate && !context.state.consumed.has(predicate.index) &&
+        resolveMedicationInstructionConcept(predicate.original, context.options)?.code === "needed" &&
+        !isKnownPrnReasonText(context, predicate.original) &&
+        (!context.options?.prnReasonSelections || !matchPrnReasonSelection(context.options.prnReasonSelections,
+          createPrnReasonRequest(context, predicate.original, [predicate]).request))) {
+      const next = cursor + 1;
+      const lower = next < context.limit ? normalizeTokenLower(context.tokens[next]) : undefined;
+      const reason = lower && PRN_REASON_LEAD_INS.has(lower) &&
+        resolveActionRelationSurface(lower) === AdviceRelation.For && !prnBoundAt(context, next, lower);
+      closedNeed = !reason && (next >= context.limit || endsPrnReasonAt(context, next, true));
+      if (reason || closedNeed) {
+        tokens.push(predicate);
+        cursor++;
+      }
+    }
+    while (!closedNeed && cursor < context.limit) {
       const leadIn = context.tokens[cursor];
       if (!leadIn || context.state.consumed.has(leadIn.index)) {
         break;
@@ -982,7 +1002,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const reasonTokens: Token[] = [];
     const prefixes: Array<{ tokens: Token[]; reasonTokens: Token[] }> = [];
     let selectedReasonEnd = -1;
-    for (; cursor < context.limit; cursor += 1) {
+    for (; !closedNeed && cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
