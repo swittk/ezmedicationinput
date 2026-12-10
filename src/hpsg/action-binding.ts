@@ -2108,6 +2108,16 @@ function completeBoundEvent(
   if (actionEvent) return event.owner === frame ? event : { ...event, owner: frame };
   const full = ownerInstruction ?? event.instruction;
   const original = full?.frames?.length === 1 ? full.frames[0] : undefined;
+  // The unresolved Event completed this provisional warning, rather than
+  // adding an independent Time row. Publish the exact newly bound frame and
+  // its extended source on the existing row; coded/localized rows are not
+  // provisional. The earlier lexical frame alone ends before the anchor.
+  if (ownerInstruction && original && original === event.owner &&
+      bindings.get(frame)?.predecessor === original && frame.sourceText &&
+      event.daughters[0]?.unresolved && event.arguments?.length === 1 &&
+      frame.args.indexOf(event.arguments[0]) >= 0 && frame.span.end === event.source.end)
+    return { ...event, owner: frame,
+      instruction: { ...ownerInstruction, text: frame.sourceText, frames: [frame] } };
   // A selected WITH complement completes its actual authored warning. Its
   // provisional adjunct row does not introduce another warning occurrence.
   if (full?.attachment === "independent" && !full.coding && original &&
@@ -2495,15 +2505,23 @@ export function bindSelectedActionEvents(
     const measuredDose = measuredComplementDose(owner, reading, selectedAmounts);
     if (measuredDose && (!doses || doses.indexOf(measuredDose) < 0)) (doses ??= []).push(measuredDose);
     let ownerInstruction: CanonicalAdditionalInstructionExpr | undefined;
+    const measuredTime = !closedBinding && reading.owner === owner &&
+      reading.representation === "instruction" && !reading.timing &&
+      reading.daughters[0]?.unresolved && reading.daughters[0].quantity &&
+      reading.arguments?.length === 1 && reading.arguments[0].role === AdviceArgumentRole.Time &&
+      reading.arguments[0].relation && reading.arguments[0].span === reading.source &&
+      reading.instruction?.attachment === "administration" &&
+      !reading.instruction.coding && !reading.instruction.i18n;
     if (!actionEvent && owner.force === AdviceForce.Warning &&
         owner.polarity === AdvicePolarity.Negate && reading.daughters.length === 1 &&
-        reading.daughters[0].relation === AdviceRelation.With && rows) {
+        (reading.daughters[0].relation === AdviceRelation.With || measuredTime) && rows) {
       const origin = selectedActionOrigin(owner);
       for (let r = 0, length = rows.length; r < length; r++) {
         const row = rows[r];
         if (row.attachment === "independent" && !row.coding && row.frames?.length === 1 &&
-            selectedActionOrigin(row.frames[0]) === origin &&
-            row.frames[0].span.start === owner.span.start && row.frames[0].span.end === owner.span.end) {
+            (measuredTime ? !row.i18n && row.frames[0] === owner && row.text === owner.sourceText :
+              selectedActionOrigin(row.frames[0]) === origin &&
+              row.frames[0].span.start === owner.span.start && row.frames[0].span.end === owner.span.end)) {
           ownerInstruction = row;
           break;
         }
