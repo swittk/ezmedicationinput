@@ -14831,7 +14831,7 @@ describe("complete governed preparation source ownership", () => {
     { primary: "Apply 1 g gel BID", preparation: "before cleaning wound with saline", unit: "g" },
     { primary: "Take 1 tablet BID", preparation: "after cleaning wound with saline", unit: "tab", suffix: "; do not drive" },
     { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g", preparationRelation: AdviceRelation.After },
-    { primary: "Apply 1 g gel BID", preparation: "before rinsing mouth with 15 mL water", unit: "g" },
+    { primary: "Apply 1 g gel BID", preparation: "before rinsing mouth with 15 mL water", unit: "g", preparationRelation: AdviceRelation.Before },
     { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with water", unit: "g" },
     { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with clinic solution", unit: "g" },
     { primary: "Take 1 tablet BID", preparation: "after rinsing mouth with 15 mL water", unit: "tab", preparationRelation: AdviceRelation.After },
