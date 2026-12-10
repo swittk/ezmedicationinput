@@ -41,6 +41,19 @@ describe("governed route source ownership", () => {
     }
   });
 
+  it("keeps listed preparations out of both independent administration clocks", () => {
+    const parsed = parseSig("Wash hands, pull lower eyelid down, instill one drop in right eye at 08:00, then instill two drops in left eye at 20:00.");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(members.map(m => m.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(members.map(m => m.target?.text)).toEqual(["right eye", "left eye"]);
+      const graph = members[0].syntax?.instructionGraph;
+      expect(graph?.actions.map(a => a.predicate.lemma)).toEqual(["wash", "pull"]);
+    }
+  });
+
   it("keeps the priming amount and first-use event on the selected preparation", () => {
     const source = sources[5][0];
     const parsed = parseSig(source);
