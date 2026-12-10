@@ -1650,6 +1650,59 @@ describe("selected measured follow-up qualifiers remain local", () => {
       }
     });
 
+  it.each([
+    { source: prefix + " without milk.", material: "milk" },
+    { source: thaiPrefix + " โดยไม่มีนม", material: "นม" },
+    { source: prefix + " without milk for 3 days.", material: "milk", duration: true },
+    { source: prefix + " for 3 days without milk if nausea persists.", material: "milk", duration: true }
+  ])("binds the material and local bound to the measured follow-up: $source", fixture => {
+    const source = fixture.source, parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), initial = course.stages[0].administrations[0];
+      expect(initial.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(initial.amounts[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+      const graph = initial.syntax!.instructionGraph!;
+      expect(graph.sourceText).toBe(source);
+      const args = graph.actions.find(action => action.args.some(arg =>
+        arg.conceptId === "after-first-administration"))!.args;
+      const start = source.lastIndexOf(fixture.material);
+      expect(args.filter(arg => arg.relation === "without")).toEqual([expect.objectContaining({
+        role: "substance", text: fixture.material, span: { start, end: start + fixture.material.length }
+      })]);
+      if (fixture.duration) expect(args.filter(arg => arg.role === "duration")).toEqual([
+        expect.objectContaining({ quantity: { value: 3, unit: "d" } })
+      ]);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th.split("โดยไม่มีนม")).toHaveLength(2);
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expectUnresolvedFollowUp(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }));
+    }
+  });
+
+  it.each([
+    ["food", "food"], ["milk", "milk"], ["food or milk", "clinic-compound"], ["milk or food", "clinic-reverse"]
+  ])("retains caller substance coding and the complete nominal after without %s", (text, code) => {
+    const source = prefix + " without " + text + ".";
+    const coding = { system: "urn:clinic:material", code: "special" };
+    const options: ParseOptions = { instructionConceptMap: { [text]: {
+      code, role: AdviceArgumentRole.Substance, display: "selected " + text, coding, i18n: { th: "ตัวอย่าง" }
+    } } };
+    const parsed = parsePublicSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const initial = importCanonicalCourse(input).stages[0].administrations[0];
+      const action = initial.syntax!.instructionGraph!.actions.find(value =>
+        value.args.some(arg => arg.conceptId === "after-first-administration"))!;
+      const start = source.lastIndexOf(text);
+      expect(action.args.filter(value => value.relation === "without")).toEqual([
+        expect.objectContaining({ role: "substance", text, conceptId: code, coding: expect.objectContaining(coding),
+          span: { start, end: start + text.length } })
+      ]);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).split("โดยไม่มีตัวอย่าง")).toHaveLength(2);
+    }
+  });
+
   it("keeps the same symptom as a PRN reason on a standalone dose", () => {
     const parsed = parsePublicSig("Take 1 tablet for severe pain.");
     for (const input of [parsed.meta.canonical.course!,
