@@ -741,7 +741,7 @@ function matchProceduralActionAt(
           });
           const synsem: HpsgSynsem = { ...candidate.synsem, valence: { ...candidate.synsem.valence,
             instructionDirectives: candidate.synsem.valence.instructionDirectives?.map(directive =>
-              medicationNominal || !directNominal
+              !directive.explicit && (medicationNominal || !directNominal)
                 ? { ...directive, requiredPolarity: AdvicePolarity.Negate } : directive)
           } };
           if (synsem.valence.instructionDirectives?.length) signs.push(...completeLexicalGovernedArgument(context,
