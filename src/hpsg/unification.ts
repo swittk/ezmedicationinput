@@ -2451,7 +2451,7 @@ function selectedActionCalendarDaughters(
           // Explicit translations/coding retain their existing authority.
           if (choice && frames.length === 1 && frames[0] === frame && !value.coding && !value.i18n)
             return { ...value, frames, text: frame.sourceText, evidence: [...value.evidence ?? [], {
-              rule: "hpsg.cx.calendar-choice-time", lexicalCategory: "instruction",
+              rule: "hpsg.cx.calendar-choice-time", lexicalCategory: "instruction" as const,
               spans: [{ ...frame.span, text: frame.sourceText }]
             }] };
           return { ...value, frames };
