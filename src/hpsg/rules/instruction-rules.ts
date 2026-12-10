@@ -6,7 +6,7 @@ import { selectDirectEventAnchors, selectEventDaughters } from "../action-scope"
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { hasOpenInstructionDirective, scopeOpaqueDirectiveInstruction } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
-import { quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter } from "../quantity-lexicon";
+import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter } from "../quantity-lexicon";
 import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter } from "./condition-rules";
@@ -61,6 +61,7 @@ import {
   ACTIVITY_DAY_ADJUNCTS,
   DOSE_NUMBER_WORDS,
   DOSE_FRACTION_WORDS,
+  clinicalDurationAt,
   EVENT_ARTICLE_TOKENS,
   EVENT_PREPOSITIONS,
   FREE_TEXT_DIRECTIVE_STARTS,
@@ -104,7 +105,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { timeOfDayRule, cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { timeOfDayRule, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
@@ -2296,10 +2297,30 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       consumed.push(separator);
       cursor += 1;
     }
-    if (!consumed.length && coordinationConnectorKind(normalizeTokenLower(first)) === "conjunction" &&
-        unresolvedFractionNoun(context, cursor + 1) !== undefined) {
-      consumed.push(first);
-      cursor++;
+    if (!consumed.length && coordinationConnectorKind(normalizeTokenLower(first)) === "conjunction") {
+      // A bare elapsed measure has no Before/After governor to connect
+      // it to a plain clock. Keep the qualified nominal together instead
+      // of detaching the clock as a second time for the preceding dose.
+      const elapsed = clinicalDurationAt(context, cursor + 1, true);
+      const amountEnd = elapsed && elapsed.end < context.limit && !medicationAmountAt(context, cursor + 1)
+        ? precedingMedicationAmountEnd(context, cursor) : undefined;
+      // Require the prior Amount to select a complete Clock or cadence.
+      // A procedure or infusion with its own Duration cannot donate it.
+      if (elapsed && amountEnd !== undefined && amountEnd < cursor &&
+          (closedCadenceNominalEnd(context, amountEnd) === cursor ||
+            CLOCK_COMPLEMENT_RULE.match(context, amountEnd).some(sign => sign.span.end === cursor &&
+              sign.synsem.valence.temporal?.clocks?.length))) {
+        const readings: HpsgSign[] = [];
+        for (const clock of CLOCK_COMPLEMENT_RULE.match(context, elapsed.end)) {
+          if (clock.span.start === elapsed.end && clock.synsem.valence.temporal?.clocks?.length)
+            readings.push(opaqueSourceInstruction(context, context.tokens.slice(cursor + 1, clock.span.end), [first]));
+        }
+        if (readings.length) return readings;
+      }
+      if (unresolvedFractionNoun(context, cursor + 1) !== undefined) {
+        consumed.push(first);
+        cursor++;
+      }
     }
     const opaqueDirective = opaqueNegativeDirective(context, cursor, consumed);
     if (opaqueDirective) return [opaqueDirective];

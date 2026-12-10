@@ -217,16 +217,20 @@ export function medicationAmountAt(
 }
 
 export function hasPrecedingMedicationAmount(context: QuantityLexicalContext, before: number): boolean {
+  return precedingMedicationAmountEnd(context, before) !== undefined;
+}
+
+export function precedingMedicationAmountEnd(context: QuantityLexicalContext, before: number): number | undefined {
   for (let index = before - 1; index >= 0; index--) {
     const lower = normalizeTokenLower(context.tokens[index]);
     if (ACTION_SEQUENCE_MARKERS.has(lower) || HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) ||
         coordinationConnectorKind(lower) === "disjunction" ||
-        isMedicationAdministrationMethod(lower, context.options)) return false;
+        isMedicationAdministrationMethod(lower, context.options)) return undefined;
     // A quantity extending through this position still owns the word; it
     // cannot license a new constituent inside its own qualifier or nominal.
     const amount = medicationAmountAt(context, index);
-    if (amount) return amount.end <= before;
+    if (amount) return amount.end <= before ? amount.end : undefined;
   }
-  return false;
+  return undefined;
 }
 
