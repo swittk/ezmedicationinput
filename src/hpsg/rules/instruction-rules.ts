@@ -93,7 +93,6 @@ import {
   activityEventNominalAt,
   administrationWindowTemplateAt,
   maximumCountLeadAt,
-  independentActivityMaximumAt,
   medicationAmountAt,
   hasPrecedingMedicationAmount,
   sourceRangeOverlapsContextDate,
@@ -107,7 +106,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { timeOfDayRule, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 

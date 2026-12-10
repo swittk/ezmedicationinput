@@ -28,6 +28,34 @@ import { equalStructuredValues } from "./stable-structure";
 import type { FhirDosage, FhirExtension, FhirQuantity, FhirR6Quantity, FhirSimpleQuantity,
   FhirR6SimpleQuantity, FhirR6Dosage, FhirR6Period, FhirR6Range, FhirR6Timing, FhirR6TimingRepeat, FhirR6Coding, FhirR6CodeableConcept, FhirR6Reference, FhirR6Expression, FhirR6Extension, FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
+/** An authored range does not supply a single value for the FHIR
+ * doseLimit choice. Carry its text alongside the corresponding empty
+ * primitive, preserving the distinction between count and quantity. */
+export function limitValueAsText(kind: "count" | "quantity") {
+  const reason = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "as-text" }] };
+  return kind === "count" ? { _valueInteger: reason } : { valueQuantity: { _value: reason } };
+}
+
+function declaredAsText(value: FhirPrimitiveElement | FhirR6PrimitiveElement | undefined) {
+  return value?.extension?.some(item =>
+    item.url === "http://hl7.org/fhir/StructureDefinition/data-absent-reason" && item.valueCode === "as-text");
+}
+
+/** Compact R5 rows need native limit rendering only for a retained text value. */
+export function retainedTextLimit(field: FhirExtension) {
+  return field.url === "safety" && field.extension?.some(limit => limit.url === "doseLimit" &&
+    limit.extension?.some(part =>
+      part.url === "valueInteger" && part.valueInteger === undefined && declaredAsText(part._valueInteger) ||
+      part.url === "valueQuantity" && part.valueQuantity?.value === undefined && declaredAsText(part.valueQuantity?._value)));
+}
+
+export function textLimitKind(limit: import("./types").FhirR6DoseLimit) {
+  if (!limit.text || limit.valueInteger !== undefined || limit.valueQuantity?.value !== undefined ||
+      limit.valueQuantity?.unit || limit.valueQuantity?.code || limit.valueQuantity?.comparator) return;
+  const empty = limit._valueInteger ?? limit.valueQuantity?._value;
+  if (declaredAsText(empty)) return limit._valueInteger ? "count" as const : "quantity" as const;
+}
+
 export const EMA_QUANTITY_COMPARATOR_EXTENSION_URL =
   "http://ema.europa.eu/fhir/extension/comparator";
 export const EMA_QUANTITY_OPERATOR_SYSTEM =

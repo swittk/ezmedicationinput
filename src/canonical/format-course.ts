@@ -918,6 +918,11 @@ export function formatDoseLimits(
   for (const limit of limits) {
     const note = (getPrimitiveTranslation(
       (limit.provenance as { _text?: FhirR6PrimitiveElement } | undefined)?._text, environment.locale) ?? limit.text)?.trim();
+    if (note && limit.valueAsText && !limit.amount && limit.count === undefined && !limit.expression && !limit.period) {
+      if (rendered) rendered += "; ";
+      rendered += note;
+      continue;
+    }
     const value = limit.amount
       ? amountText(limit.amount)
       : limit.count !== undefined

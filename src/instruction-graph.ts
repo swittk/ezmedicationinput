@@ -782,7 +782,7 @@ function projectQualifiedProhibitions(
   row: CanonicalAdditionalInstructionExpr
 ): CanonicalAdditionalInstructionExpr[] | undefined {
   const frames = row.frames;
-  if (!frames || frames.length < 2 || row.coding || row.i18n || row.unresolvedMaximum ||
+  if (!frames || frames.length < 2 || row.coding || row.i18n || row.unresolvedMaximum || row.textualMaximum ||
       row.attachment !== "independent") return undefined;
   let qualified = false;
   for (let i = 0; i < frames.length; i++) {
@@ -952,9 +952,19 @@ export function buildInstructionGraph(
       pushOpaqueSpan(opaqueSpans, instructionSource);
     }
   }
+  // A selected textual ceiling remains a reported unresolved span. Its
+  // exact evidence belongs to Safety, not to another opaque action.
+  let covered: TextRange[] | undefined;
+  if (clause.leftovers.length) for (const row of clause.additionalInstructions ?? []) {
+    if (!row.textualMaximum) continue;
+    for (const item of row.evidence ?? []) for (const span of item.spans) {
+      (covered ??= selectedOpaqueSpans?.slice() ?? []).push(span);
+    }
+  }
+  covered ??= selectedOpaqueSpans;
   for (const leftover of clause.leftovers) {
-    const ranges = selectedOpaqueSpans?.length
-      ? uncoveredSourceRanges(leftover, selectedOpaqueSpans) : [leftover];
+    const ranges = covered?.length
+      ? uncoveredSourceRanges(leftover, covered) : [leftover];
     for (const range of ranges) {
       if (primaryObjectGap && primaryObjectGap.start <= range.start && range.end <= primaryObjectGap.end &&
           primaryObjectGap.owner.span.start <= range.start && range.end <= primaryObjectGap.owner.span.end) continue;
@@ -1201,7 +1211,7 @@ function finalizeInstructionGraph(
     // relation. Reconcile its exact occurrence before native/wire projection;
     // coded, translated, framed and independently evidenced rows keep authority.
     if (!instruction.coding && !instruction.i18n && !instruction.frames?.length &&
-        !instruction.evidence?.length && !instruction.unresolvedMaximum) {
+        !instruction.evidence?.length && !instruction.unresolvedMaximum && !instruction.textualMaximum) {
       const relation = graph.relations?.find(item => item.fromActionIndex === undefined &&
         graph.actions[item.toActionIndex] && item.span && item.text === instruction.text);
       const range = relation?.span && instructionSourceRange(graph, instruction.text, source ??= input.toLocaleLowerCase("en"));

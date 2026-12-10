@@ -140,6 +140,9 @@ export interface HpsgClauseContext {
     /** Tokens owned by a complete medication range, dimensional quantity or cumulative limit.
      * Numeric, site and advice fallbacks must not detach its daughters. */
     quantityTokenIndices?: Set<number>;
+    /** Only the daughters of a complete lexical range maximum exclude
+     * overlapping cadence, date-list and duration fallbacks. */
+    maximumRangeTokenIndices?: Set<number>;
     /** A recognized per-time expression still owns its numeral when no rate
      * head licenses it. Scalar-dose fallback must not detach that numeral. */
     unlicensedRateTokenIndices?: Set<number>;
@@ -755,7 +758,9 @@ export type MaximumPredicateScope = "unresolved" | "condition" | "measurement" |
  * independent instruction license. */
 export function isIndependentMaximum(
   context: Parameters<typeof maximumCountLeadAt>[0], start: number,
-  maximum: MaximumConstituent,
+  maximum: Pick<MaximumConstituent, "tokens" | "headStart" | "comparative"> & {
+    occurrenceScope?: "generic" | "medication"
+  },
   predicateScope: MaximumPredicateScope = "unresolved", endSource?: number
 ): boolean {
   if (!maximum.comparative || MAXIMUM_COUNT_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[maximum.headStart])) ||
@@ -764,7 +769,7 @@ export function isIndependentMaximum(
   // Generic occurrences can qualify a condition's episodes. A medication
   // noun, closed measurement or closed PRN predicate owns a separate limit.
   if (predicateScope === "unresolved" ||
-      "occurrenceScope" in maximum && maximum.occurrenceScope === "generic" &&
+      maximum.occurrenceScope === "generic" &&
       predicateScope === "condition") return false;
   const nextIndex = maximum.headStart + maximum.tokens.length;
   const next = nextIndex < (context.limit ?? context.tokens.length) ? context.tokens[nextIndex] : undefined;
@@ -773,20 +778,6 @@ export function isIndependentMaximum(
   // A selected indication and complete medication cap end before a sequence.
   return isPunctuation(nextSurface) || coordinationConnectorKind(next.original) !== "unknown" ||
     predicateScope === "prn" && ACTION_SEQUENCE_MARKERS.has(nextSurface);
-}
-
-/** A measured administration's temporal argument closes before a
- * separate Maximum. Keep complete registered Activity names intact
- * and leave ambiguous comparative episode counts with the predicate. */
-export function independentActivityMaximumAt(
-  context: QuantityLexicalContext, relation: AdviceRelation | undefined, nominal: number, index: number
-): boolean {
-  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After || nominal >= index ||
-      !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(context.tokens[index]))) return false;
-  const maximum = maximumConstituentAt(context, index);
-  if (!maximum || maximum.headStart !== index || !isIndependentMaximum(context, nominal, maximum, "condition")) return false;
-  const activity = activityEventNominalAt(context, nominal);
-  return !activity || activity.end <= index;
 }
 
 /** Numeric and locale-licensed named clocks share one end complement owner. */

@@ -7,7 +7,7 @@ import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, negatesConditionLead } from "./medication-condition";
-import { isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -27,11 +27,11 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceTimeArgument } from "./hpsg/cadence-argument";
-import { cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
-  maximumDosePerPeriodAt, maximumConstituentAt, independentActivityMaximumAt,
+  maximumDosePerPeriodAt, maximumConstituentAt,
   maximumCountLeadAt,
   clinicalDurationAt,
   immediateTreatmentOriginAt,
@@ -1277,11 +1277,14 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
     const calendar = weekdayNominalAt(quantityContext, index);
     if (calendar) { index = calendar.end - 1; continue; }
     const lower = key(parts[index]);
-    // AT in "at most 2 tablets" belongs to the amount, not the location.
-    // Reuse the bounded quantity lexeme inside this existing relation walk.
-    const quantity = DOSE_COMPARATOR_PREFIXES.has(lower)
-      ? doseComparatorNumberAt(parts, index, endExclusive, lower) : undefined;
-    if (quantity) { index = quantity.numericIndex; continue; }
+    // A registered comparator owns its internal relation tokens for
+    // either a scalar or a complete range (including "up to 3–5").
+    if (DOSE_COMPARATOR_PREFIXES.has(lower)) {
+      const prefix = doseComparatorPrefixAt(parts, index, endExclusive, lower);
+      const quantity = (prefix && doseRangeNumberAt(parts, prefix.numericIndex, endExclusive)) ??
+        doseComparatorNumberAt(parts, index, endExclusive, lower);
+      if (quantity) { index = quantity.numericIndex; continue; }
+    }
     const relation = actionArgumentRelation(lower);
     // A bounded temporal relation selects the same scalar or range as its
     // Duration daughter. Otherwise a range-internal connector can be mistaken

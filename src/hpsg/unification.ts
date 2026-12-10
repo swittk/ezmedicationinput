@@ -683,7 +683,7 @@ function hasInstructionWitnesses(rows: HpsgInstructionFeature[] | undefined, sco
   if (rows && rows.length > 1) for (const row of rows) {
     if (!row.frames?.length) continue;
     if (row.coding) coded = scoped;
-    else if (!row.i18n && !row.unresolvedMaximum) open++;
+    else if (!row.i18n && !row.unresolvedMaximum && !row.textualMaximum) open++;
     if (open > 1 || open && coded) return true;
   }
   return false;
@@ -833,7 +833,7 @@ function composeMaterialReferenceInstructions(
     // complete actual frame group; the existing coding consumer keeps every
     // uncovered sibling rather than treating the code as the whole program.
     if (joined) for (const row of rows ?? []) {
-      if (row.coding || row.i18n || row.unresolvedMaximum ||
+      if (row.coding || row.i18n || row.unresolvedMaximum || row.textualMaximum ||
           !row.frames?.some(frame => owns(witness, frame))) continue;
       const current = row.frames.map(frame => selected.find(value =>
         selectedActionOrigin(value) === selectedActionOrigin(frame) && instructionFrameRefines(value, frame)));
@@ -843,7 +843,7 @@ function composeMaterialReferenceInstructions(
     frames.sort((a, b) => a.span.start - b.span.start);
     const candidate: HpsgInstructionFeature = { text: definition.text, frames };
     if (!rows?.length) continue;
-    const covered = rows.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum &&
+    const covered = rows.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum && !row.textualMaximum &&
       instructionRefines(candidate, row));
     // A narrower registered warning may already have consumed the final
     // uncoded row. Only a new joint over exact, strictly smaller components

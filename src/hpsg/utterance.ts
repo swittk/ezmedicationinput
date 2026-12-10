@@ -1456,7 +1456,7 @@ function inheritSelectedTime(
       const span = proof?.spans?.length === 1 ? proof.spans[0] : undefined;
       let resolved = row === referenceEvent?.instruction;
       if (span && proof?.scheduleFields?.length === 1 && proof.scheduleFields[0] === "timingReference" &&
-          !row.frames?.length && !row.unresolvedMaximum && row.attachment !== "independent") {
+          !row.frames?.length && !row.unresolvedMaximum && !row.textualMaximum && row.attachment !== "independent") {
         for (const range of referenceRanges) if (span.start === range.start && span.end === range.end) {
           resolved = true; break;
         }
@@ -1691,7 +1691,7 @@ function sharedCadenceHead(left: HpsgUtteranceMember, right: HpsgUtteranceMember
 function cadenceDomainClosed(member: HpsgUtteranceMember): boolean {
   const synsem = member.synsem;
   return !synsem.valence.instructions?.some(instruction => {
-    if (instruction.coding?.code || instruction.frames?.length || instruction.unresolvedMaximum) return false;
+    if (instruction.coding?.code || instruction.frames?.length || instruction.unresolvedMaximum || instruction.textualMaximum) return false;
     const cadence = synsem.valence.temporal?.recurrenceRanges, evidence = instruction.evidence;
     if (!cadence?.length || !evidence?.some(item => item.spans?.length)) return true;
     return !synsem.cont.instructionRelations?.some(relation =>

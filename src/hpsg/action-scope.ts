@@ -1452,7 +1452,7 @@ export function selectedOpaqueConditionTarget(target: HpsgSign) {
       instructions?.length !== 1) return undefined;
   const instruction = instructions[0];
   if (!instruction.text || instruction.coding || instruction.i18n ||
-      instruction.frames?.length || instruction.unresolvedMaximum) return undefined;
+      instruction.frames?.length || instruction.unresolvedMaximum || instruction.textualMaximum) return undefined;
   for (const key of Object.keys(valence) as (keyof typeof valence)[])
     if (key !== "instructions" && key !== "temporal" && valence[key] !== undefined) return undefined;
   for (const key of Object.keys(cont) as (keyof typeof cont)[])

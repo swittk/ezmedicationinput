@@ -159,7 +159,7 @@ import {
 import {
   eventAlternativeScheduleProjections
 } from "./regimen/coordination-scope";
-import { getQuantityComparator } from "./fhir-quantity-operator";
+import { getQuantityComparator, retainedTextLimit } from "./fhir-quantity-operator";
 import type { BoundaryPlan } from "./hpsg/signature";
 import { createBoundaryPlan, takeBoundaryParsedState } from "./regimen/planner";
 import {
@@ -1067,7 +1067,10 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   if (missingSite && dosage.siteReference?.display) return true;
   if (dosage.modifierExtension?.some(extension => extension.url === PARALLEL_COMPONENT_PHASE_ORIGIN_URL ||
       extension.url === DOSAGE_DETAILS_R5_URL &&
-      extension.extension?.some(child => child.url === "timingOffsets" || missingSite &&
+      extension.extension?.some(child => child.url === "timingOffsets" ||
+        // A single R5 component can carry its own non-numeric ceiling.
+        child.url === "component" && child.extension?.some(retainedTextLimit) ||
+        missingSite &&
         // Compact rows expose the retained reference directly. Historical
         // full-course rows use the existing native owner reconciliation.
         (child.url === "dosageDetails" || child.url === "component" &&
@@ -1708,6 +1711,9 @@ function buildParseResult(
   const graphUnderstoodSpans: TextRange[] = [];
   for (const candidate of canonicalClauses) {
     for (const instruction of candidate.additionalInstructions ?? []) {
+      // Safety owns a textual ceiling, but its numeric value remains
+      // unresolved. Keep that span in the public review diagnostics.
+      if (instruction.textualMaximum) continue;
       for (const evidence of instruction.evidence ?? []) graphUnderstoodSpans.push(...evidence.spans);
     }
     const graph = candidate.instructionGraph;

@@ -2,11 +2,11 @@ import { intrinsicActionDirective } from "../action-binding";
 import { selectedActionValenceAt } from "../procedural-context";
 import { timingCodeForDailyFrequency } from "../timing-lexicon";
 import { stockLetterClass } from "../../unicode-patterns";
-import { eventComplementCandidatesAt, eventConstituentLexicalRule } from "../event-constituents";
+import { eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
   eventOffsetQuantityAt, isEventOffsetQualifiedLead, eventOffsetMinutes, type EventOffsetQuantity } from "../event-lexicon";
 export { relatedEventTimingExpression, eventOffsetQuantityAt } from "../event-lexicon";
-import { clinicalMassTerm, medicationAmountAt, precedingMedicationAmountEnd, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
+import { clinicalMassTerm, directDoseUnitAfter, medicationAmountAt, precedingMedicationAmountEnd, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
 import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { resolveRegisteredAdditionalInstruction } from "../../advice";
@@ -124,7 +124,12 @@ import {
   isEndBoundDaypartAt,
   courseEndClockAt,
   maximumCountLeadAt,
+  maximumConstituentAt,
+  isIndependentMaximum,
   maximumCountValueIndex,
+  compactMaximumPeriodAt,
+  occurrenceCapPeriodAt,
+  maximumDosePeriodAt,
   maximumDosePerPeriodAt,
   maximumOccurrenceAt,
   exactCountCardinalValue,
@@ -1072,6 +1077,8 @@ function eventCadenceHead(context: HpsgClauseContext, start: number, cadence: Ca
 
 export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.frequency", (context, start) => {
+    // The count and period of a complete bound are not a cadence.
+    if (context.clinicalCache.maximumRangeTokenIndices?.has(context.tokens[start]?.index)) return [];
     const nominal = independentCountFrequencyAt(context, start);
     return nominal?.unresolved ? [unresolvedEventCadenceHead(
       context, start, nominal.unresolved.eventStart, nominal.rule)]
@@ -1174,7 +1181,8 @@ function shiftCalendarIsoDate(value: string, days: number): string | undefined {
 export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.calendarDateList", (context, start) => {
     const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
-    if (!first) return [];
+    // A full quantity noun disambiguates a numeric range from a date.
+    if (!first || context.clinicalCache.maximumRangeTokenIndices?.has(first.index)) return [];
     const match = context.dateSpans.find((span) => span.start === first.sourceStart);
     if (!match || match.unresolved || !match.events.length) return [];
 
@@ -1913,11 +1921,83 @@ export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+/** A Maximum over a range has no single executable ceiling. Its
+ * occurrence or medication nominal and optional period remain one
+ * source-backed constituent. A dimensional flow rate keeps its own head. */
+function maximumRangeAt<T extends QuantityLexicalContext>(
+  context: T, head: NonNullable<ReturnType<typeof maximumCountLeadAt>>,
+  opaque?: (context: T, index: number) => boolean
+) {
+  const { headStart, comparative } = head;
+  const valueIndex = maximumCountValueIndex(context, head);
+  const leading = occurrenceCapPeriodAt(context, valueIndex);
+  const leadingPeriod = leading?.tokens.length === 1 ? leading : undefined;
+  const range = doseRangeNumberAt(context.tokens, valueIndex + (leadingPeriod ? 1 : 0), context.limit ?? context.tokens.length, false);
+  if (!range) return;
+  const index = range.numericIndex + 1;
+  if (!quantityTokenAvailable(context, index)) return;
+  const surface = normalizeTokenLower(context.tokens[index]);
+  const compact = compactMaximumPeriodAt(context, index, surface);
+  const count = OCCURRENCE_COUNT_WORDS.has(compact?.unitSurface ?? surface);
+  const unit = count ? undefined : directDoseUnitAfter(context, index,
+    (i, name) => compactMaximumPeriodAt(context, i, name)?.unitSurface);
+  // An explicit maximum can retain a single unknown nominal without
+  // borrowing the medication unit. Time and action vocabulary stays typed.
+  if (!count && !unit && (comparative || mapIntervalUnit(surface) || isPunctuation(surface) ||
+      !opaque?.(context, index))) return;
+  const end = unit?.end ?? index + 1;
+  const terminal = end === index + 1 ? compact :
+    compactMaximumPeriodAt(context, end - 1, normalizeTokenLower(context.tokens[end - 1]));
+  const period = leadingPeriod ?? terminal?.period ?? maximumDosePeriodAt(context, end);
+  if (!count && comparative && !period) return;
+  if (unit && period && "periodUnit" in period && period.unitDenominator &&
+      clinicalRatePeriodUnit(period.periodUnit) && volumeOrMassTerm(range.range.low, unit.unit)) return;
+  const stop = leadingPeriod ? end : end + (period?.tokens.length ?? 0);
+  const tokens = tokensAvailable(context, headStart, stop - headStart);
+  if (!tokens) return;
+  const bound: NonNullable<CanonicalAdditionalInstructionExpr["textualMaximum"]> = {
+    scope: !period ? "dosage" : "administration" in period ? "administration" : "period",
+    valueAsText: count ? "count" : "quantity"
+  };
+  const occurrenceScope = count && FREQUENCY_TIMES_WORDS.has(compact?.unitSurface ?? surface)
+    ? "generic" as const : undefined;
+  return { tokens, headStart, comparative, bound, occurrenceScope };
+}
+
+/** A measured administration's temporal argument closes before a
+ * separate Maximum. Keep complete registered Activity names intact
+ * and leave ambiguous comparative episode counts with the predicate. */
+export function independentActivityMaximumAt(
+  context: QuantityLexicalContext, relation: AdviceRelation | undefined, nominal: number, index: number
+): boolean {
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After || nominal >= index ||
+      !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(context.tokens[index]))) return false;
+  const head = maximumCountLeadAt(context, index);
+  if (!head || head.headStart !== index) return false;
+  // Argument boundaries require a declared count or quantity. Only the
+  // complete lexical rule can keep an opaque noun as an unresolved range.
+  const maximum = maximumConstituentAt(context, index, head) ?? maximumRangeAt(context, head);
+  if (!maximum || !isIndependentMaximum(context, nominal, maximum, "condition")) return false;
+  const activity = activityEventNominalAt(context, nominal);
+  return !activity || activity.end <= index;
+}
+
 /** A maximum head selects its quantity and duration in the chart. */
 export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.maximum-bound-head", (context, start) => {
     const maximum = maximumCountLeadAt(context, start);
     if (!maximum || maximum.headStart !== start) return [];
+    const ranged = maximumRangeAt(context, maximum, opaqueNominalWord);
+    if (ranged) {
+      const matched = ranged.tokens;
+      const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+      const range = context.clinicalCache.maximumRangeTokenIndices ??= new Set<number>();
+      for (const member of matched) {
+        owned.add(member.index);
+        range.add(member.index);
+      }
+      return [authoredMaximumConstraint(context, matched, false, ranged.bound)];
+    }
     const tokens = context.tokens.slice(start, maximumCountValueIndex(context, maximum));
     return [lexicalSign({
       type: "instruction-sign", rule: "hpsg.lex.maximum-bound-head", tokens,
@@ -1937,17 +2017,23 @@ export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 function authoredMaximumConstraint(
   context: HpsgClauseContext, tokens: Token[], rateConstraint = false,
-  unresolvedMaximum?: CanonicalAdditionalInstructionExpr["unresolvedMaximum"]
+  maximum?: CanonicalAdditionalInstructionExpr["unresolvedMaximum" | "textualMaximum"]
 ): HpsgSign {
+  const unresolvedRange = maximum && "valueAsText" in maximum;
+  const rule = unresolvedRange ? "hpsg.lex.instruction.maximumRange" :
+    rateConstraint ? "hpsg.lex.instruction.rateConstraint" : "hpsg.lex.instruction.maximumPerDaypart";
   const sourceRange = { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd };
   const text = context.state.input.slice(sourceRange.start, sourceRange.end);
   return lexicalSign({
-    type: "instruction-sign", rule: rateConstraint ? "hpsg.lex.instruction.rateConstraint" : "hpsg.lex.instruction.maximumPerDaypart",
+    type: "instruction-sign", rule,
+    ...(unresolvedRange ? { consumedTokenIndices: [] } : {}),
     tokens, synsem: {
       // The authored constraint modifies its administration even when no
       // executable numeric limit is licensed.
       head: { schedule: { attachmentClass: "administration", sourceRanges: [sourceRange] } },
-      valence: { instructions: [{ text, attachment: "administration", ...(unresolvedMaximum ? { unresolvedMaximum } : {}) }] },
+      valence: { instructions: [{ text, attachment: "administration",
+        ...(unresolvedRange ? { textualMaximum: maximum, evidence: [{ rule, spans: [{ ...sourceRange, text }] }] } :
+          maximum ? { unresolvedMaximum: maximum } : {}) }] },
       cont: { clauseKind: "administration" }
     }, score: 35 + tokens.length
   });
@@ -2414,7 +2500,8 @@ export function markedCountNominalAt(context: QuantityLexicalContext, start: num
 export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.limit", (context, start) => {
     const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
-    if (!token) {
+    // An IN-period selected by a maximum cannot also delay treatment.
+    if (!token || context.clinicalCache.maximumRangeTokenIndices?.has(token.index)) {
       return [];
     }
     const lower = normalizeTokenLower(token);

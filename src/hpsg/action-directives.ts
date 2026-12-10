@@ -1280,7 +1280,7 @@ function selectedRecipientNominal(
   row: CanonicalAdditionalInstructionExpr, selected: HpsgSynsem, actions: readonly AdviceFrame[]
 ): boolean {
   const directives = selected.valence.instructionDirectives;
-  if (!directives?.length || row.coding || row.i18n || row.unresolvedMaximum ||
+  if (!directives?.length || row.coding || row.i18n || row.unresolvedMaximum || row.textualMaximum ||
       row.attachment !== "administration" || row.evidence?.length !== 1) return false;
   const evidence = row.evidence[0];
   if (evidence.lexicalCategory !== "instruction" || evidence.spans?.length !== 1) return false;
@@ -1341,7 +1341,7 @@ function completedPreparationRows(
           owner.args.indexOf(candidate.arguments[0]) < 0) return false;
       const row = candidate.instruction;
       return !row || row.attachment === "administration" && !row.coding && !row.i18n &&
-        !row.unresolvedMaximum && rows.indexOf(row) >= 0 && row.frames?.length === 1 &&
+        !row.unresolvedMaximum && !row.textualMaximum && rows.indexOf(row) >= 0 && row.frames?.length === 1 &&
         row.frames[0].args.length === 1 && row.frames[0].args[0] === candidate.arguments[0];
     };
     if (!ownsComplement(event)) continue;

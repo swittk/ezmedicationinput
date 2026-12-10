@@ -152,7 +152,7 @@ type CompleteCanonicalEvidenceFields = AssertNoMissingFields<
 >;
 type CompleteInstructionExprFields = AssertNoMissingFields<
   Exclude<keyof CanonicalAdditionalInstructionExpr,
-    "attachment" | "unresolvedMaximum" | "text" | "i18n" | "coding" | "frames" | "evidence">
+    "attachment" | "unresolvedMaximum" | "textualMaximum" | "text" | "i18n" | "coding" | "frames" | "evidence">
 >;
 type CompleteDurationComplementFields = AssertNoMissingFields<
   Exclude<keyof HpsgDurationComplement,
@@ -359,6 +359,7 @@ const K_COMP_EL = hashKey("comparatorElement"), K_COMP_EXT = hashKey("comparator
 const K_LOW = hashKey("low"), K_HIGH = hashKey("high");
 const K_RULE = hashKey("rule"), K_LEX_CAT = hashKey("lexicalCategory"), K_CLIN_KIND = hashKey("clinicalKind");
 const K_SPANS = hashKey("spans"), K_SCHED_FIELDS = hashKey("scheduleFields"), K_SCORE = hashKey("score"), K_NOTE = hashKey("note");
+const K_TEXT_MAX = hashKey("textualMaximum"), K_AS_TEXT = hashKey("valueAsText");
 const K_ATTACHMENT = hashKey("attachment"), K_UNRES_MAX = hashKey("unresolvedMaximum"), K_FRAMES = hashKey("frames"), K_EVIDENCE = hashKey("evidence");
 const K_SELECTED_SCOPE = hashKey("selectedScope"), K_INTRODUCER = hashKey("introducer"), K_PAIRED_RANGE = hashKey("pairedRange");
 const K_TREATMENT_ORIGIN = hashKey("treatmentOrigin"), K_FOLLOWS_COURSE = hashKey("followsCourse");
@@ -588,6 +589,11 @@ function equalInstructionExpr(a: CanonicalAdditionalInstructionExpr | undefined,
     if (!a.unresolvedMaximum || !b.unresolvedMaximum ||
         a.unresolvedMaximum.count !== b.unresolvedMaximum.count ||
         a.unresolvedMaximum.scope !== b.unresolvedMaximum.scope) return false;
+  }
+  if (a.textualMaximum !== b.textualMaximum) {
+    if (!a.textualMaximum || !b.textualMaximum ||
+        a.textualMaximum.valueAsText !== b.textualMaximum.valueAsText ||
+        a.textualMaximum.scope !== b.textualMaximum.scope) return false;
   }
   if (!equalAdviceFrameList(a.frames, b.frames)) return false;
   if (!equalFhirCoding(a.coding, b.coding)) return false;
@@ -1492,6 +1498,12 @@ export class NativeRelationAdmissionHash {
       const uh = Math.imul(((0x6a09e667 + Math.imul(K_COUNT ^ hashNumber(um.count), 0x01000193) +
         Math.imul(hashKey("scope") ^ hashStr(um.scope), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
       hash = (hash + Math.imul(K_UNRES_MAX ^ uh, 0x01000193)) >>> 0; count++;
+    }
+    if (inst.textualMaximum !== undefined) {
+      const tm = inst.textualMaximum;
+      const th = Math.imul(((0x6a09e667 + Math.imul(K_AS_TEXT ^ hashStr(tm.valueAsText), 0x01000193) +
+        Math.imul(hashKey("scope") ^ hashStr(tm.scope), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
+      hash = (hash + Math.imul(K_TEXT_MAX ^ th, 0x01000193)) >>> 0; count++;
     }
     if (inst.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(inst.text), 0x01000193)) >>> 0; count++; }
     if (inst.i18n !== undefined) { hash = (hash + Math.imul(K_I18N ^ hashStringRecord(inst.i18n), 0x01000193)) >>> 0; count++; }

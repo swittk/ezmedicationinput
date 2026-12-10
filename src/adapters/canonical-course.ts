@@ -156,6 +156,7 @@ import {
   quantityFromWire,
   quantityForR6,
   quantityAnnotationExtensions, quantityConceptForWire, quantityExpressionForWire, quantityPrimitiveForWire, quantityTimingForWire,
+  limitValueAsText, textLimitKind,
 } from "../fhir-quantity-operator";
 import { equalStructuredValues } from "../stable-structure";
 import { clauseForAdministration } from "../canonical/compile";
@@ -542,9 +543,10 @@ function onlyOwnedMemberQuantityLimits(safety: FhirR6DosageSafety): boolean {
 /** Every understood safety rule is typed. Unknown element metadata stays
  * only on the retained external source object, never in an executable bag. */
 export function doseLimitFromWire(limit: FhirR6DoseLimit): CanonicalDoseLimit {
+  const valueAsText = textLimitKind(limit);
   return {
     scope: limit.scope,
-    amount: measureFromWire(limit.valueQuantity),
+    ...(valueAsText ? { valueAsText } : { amount: measureFromWire(limit.valueQuantity) }),
     count: limit.valueInteger,
     expression: limit.valueExpression,
     period: measureFromWire(limit.period),
@@ -567,7 +569,7 @@ export function safetyFromWire(
         }
       : {}),
     ...(safety.ifExceeded ||
-    safety.doseLimit?.some((limit) => limit.valueInteger !== undefined || limit.valueExpression !== undefined)
+    safety.doseLimit?.some((limit) => limit.valueInteger !== undefined || limit.valueExpression !== undefined || textLimitKind(limit))
       ? { requiresReview: true }
       : {}),
   };
@@ -635,6 +637,15 @@ export function safetyToWire(
         return { ...common, valueInteger: limit.count,
           ...(countMetadata ? { _valueInteger: countMetadata } : {}) } satisfies FhirR6DoseLimit;
       if (limit.expression) return { ...common, valueExpression: limit.expression } satisfies FhirR6DoseLimit;
+      if (limit.valueAsText && limit.text) {
+        if (saved && textLimitKind(saved) === limit.valueAsText) {
+          if (limit.valueAsText === "quantity" && saved.valueQuantity)
+            return { ...common, valueQuantity: saved.valueQuantity } satisfies FhirR6DoseLimit;
+          if (limit.valueAsText === "count" && countMetadata)
+            return { ...common, _valueInteger: countMetadata } satisfies FhirR6DoseLimit;
+        }
+        return { ...common, ...limitValueAsText(limit.valueAsText) } satisfies FhirR6DoseLimit;
+      }
       // FHIR permits an extension-only primitive. It is source evidence,
       // not a numeric ceiling, and must not prevent importing the dosage.
       if (countMetadata && saved?.valueInteger === undefined)

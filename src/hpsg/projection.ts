@@ -513,7 +513,8 @@ function projectInstructionsToState(
         frames: instruction.frames?.map(frame => preserveSelectedActionOrigin(frame, { ...frame })),
         attachment: instruction.attachment,
         evidence: instruction.evidence,
-        ...(instruction.unresolvedMaximum ? { unresolvedMaximum: instruction.unresolvedMaximum } : {})
+        ...(instruction.unresolvedMaximum ? { unresolvedMaximum: instruction.unresolvedMaximum } : {}),
+        ...(instruction.textualMaximum ? { textualMaximum: instruction.textualMaximum } : {})
       };
       const sourceStart = instructionSourceStart(projected);
       const following = sourceStart === undefined ? -1 : existing.findIndex((candidate) => {

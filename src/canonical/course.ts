@@ -93,6 +93,8 @@ export function primaryAdministrationAmount(administration: CanonicalAdministrat
  * represent several differently qualified or expression-based limits without
  * demoting the extras into an active compatibility extension. */
 export interface CanonicalDoseLimit {
+  /** The authored text is the only representation of this limit's value. */
+  valueAsText?: "count" | "quantity";
   /** Absent only for a supplied annotation-only wire scope; it is not an executable ceiling. */
   scope?: "dosage" | "period" | "administration" | "lifetime";
   amount?: CanonicalMeasure;

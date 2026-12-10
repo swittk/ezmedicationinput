@@ -2197,6 +2197,8 @@ export interface CanonicalAdditionalInstructionExpr {
   attachment?: "administration" | "independent";
   /** Recognized occurrence maximum whose authored window has no numeric execution policy. */
   unresolvedMaximum?: { count: number; scope: "period" | "administration" };
+  /** An authored range supplies text instead of a single numeric ceiling. */
+  textualMaximum?: { scope: "dosage" | "period" | "administration"; valueAsText: "count" | "quantity" };
   text?: string;
   i18n?: Record<string, string>;
   coding?: FhirCoding;

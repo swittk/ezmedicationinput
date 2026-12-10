@@ -40,14 +40,14 @@ const quantity = (
 ): CanonicalMeasure | undefined =>
   value === undefined ? undefined : { value, unit, ...(comparator ? { comparator } : {}) };
 
-/** Preserve a typed occurrence maximum without inventing an executable period. */
+/** Preserve the authored safety limit without inventing a scalar or period. */
 export function unresolvedMaximumLimits(clause: CanonicalSigClause):
-  { scope: "period" | "administration"; count: number; text?: string }[] | undefined {
+  (NonNullable<import("../types").CanonicalAdditionalInstructionExpr["unresolvedMaximum" | "textualMaximum"]> & { text?: string })[] | undefined {
   const instructions = clause.additionalInstructions;
   if (!instructions?.length) return undefined;
   let limits: ReturnType<typeof unresolvedMaximumLimits>;
   for (const instruction of instructions) {
-    const maximum = instruction.unresolvedMaximum;
+    const maximum = instruction.unresolvedMaximum ?? instruction.textualMaximum;
     if (maximum) (limits ??= []).push({ ...maximum, text: instruction.text });
   }
   return limits;
@@ -258,7 +258,7 @@ export function administrationFromClause(
   const unresolvedLimits = unresolvedMaximumLimits(clause);
   if (unresolvedLimits) (limits ??= []).push(...unresolvedLimits);
   const instructions = unresolvedLimits
-    ? clause.additionalInstructions?.filter(instruction => !instruction.unresolvedMaximum)
+    ? clause.additionalInstructions?.filter(instruction => !instruction.unresolvedMaximum && !instruction.textualMaximum)
     : clause.additionalInstructions;
   const administration: CanonicalAdministration = Object.assign({
     kind: "administration" as const,

@@ -7,7 +7,7 @@ import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMa
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import {
-  setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5Details,
+  setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5Details, markFreshDoseSource,
   getDosageCondition, getDosageCalendarDayCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
   retainField, readRetainedField, DOSAGE_RECONCILIATION_SOURCE_URL, withTimingCountMinimum, withTimingDurationMinimum, withTimingPeriodMinimum
 } from "./dosage-course";
@@ -41,7 +41,8 @@ import {
 } from "./fhir-translations";
 import { formatCanonicalClause } from "./format";
 import {
-  getQuantityComparator, simpleQuantityForR5, quantityPrimitiveForR5, quantityForR5, quantityFromR5
+  getQuantityComparator, simpleQuantityForR5, quantityPrimitiveForR5, quantityForR5, quantityFromR5,
+  limitValueAsText,
 } from "./fhir-quantity-operator";
 import { buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
@@ -1762,7 +1763,7 @@ export function serializeCanonicalContext(
   }> = [];
   for (const instruction of clause.additionalInstructions ?? []) {
     // The typed safety owner projects this maximum once, including its full text.
-    if (instruction.unresolvedMaximum) continue;
+    if (instruction.unresolvedMaximum || instruction.textualMaximum) continue;
     const text = instruction.text?.trim();
     if (!text) continue;
     let i18n = instruction.i18n;
@@ -2284,7 +2285,8 @@ export function canonicalToFhir(
       clause.clinicalQuantity?.projectedDose?.comparator || clause.clinicalQuantity?.rateNumerator?.comparator ||
       clause.clinicalQuantity?.administrationDuration?.comparator)
     attachQualifiedR5Details(dosage, unresolvedLimits ? {
-      doseLimit: unresolvedLimits.map(limit => ({ scope: limit.scope, valueInteger: limit.count, text: limit.text }))
+      doseLimit: unresolvedLimits.map(limit => ({ scope: limit.scope, text: limit.text,
+        ...("valueAsText" in limit ? limitValueAsText(limit.valueAsText) : { valueInteger: limit.count }) }))
     } : undefined);
 
   // The HPSG clinical scope is already resolved in CanonicalSigClause.
@@ -2317,6 +2319,10 @@ export function canonicalToFhir(
   if (repeat?.when?.length && repeat.timeOfDay?.length)
     dosage.timing!.repeat = projectTimingClocks(repeat);
 
+  // The standalone clause writer generated this wording from the same
+  // selected limit. The batch writer owns its own supplied text baseline.
+  if (textOverride === undefined && unresolvedLimits?.some(limit => "valueAsText" in limit))
+    markFreshDoseSource(dosage, clause.dose?.defaulted === true, true);
   return dosage;
 }
 
