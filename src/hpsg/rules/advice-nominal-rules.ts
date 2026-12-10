@@ -22,6 +22,21 @@ export function isInstructionSeparator(context: HpsgClauseContext, index: number
   return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()));
 }
 
+/** The lexical daughter and the administration's nominal boundary use
+ * the same registered extent. A normalized lookup cannot own a separator
+ * it erased. Exact vocabulary entries can explicitly license punctuation. */
+export function registeredStyleAtSpan(context: HpsgClauseContext, start: number, end: number) {
+  const tokens = tokensAvailable(context, start, end - start);
+  if (!tokens?.length) return;
+  const text = context.state.input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd);
+  const exact = resolveMedicationInstructionConcept(text, context.options);
+  if (exact) return exact;
+  const normalized = tokens.map(normalizeTokenLower);
+  for (let index = 0; index < normalized.length; index++)
+    if (!normalized[index] && isInstructionSeparator(context, start + index)) return;
+  return resolveMedicationInstructionConcept(normalized.join(" "), context.options);
+}
+
 /** Elliptical advice is a lexical nominal construction. It neither reparses an
  * action program nor manufactures an independent administration head. */
 export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -40,12 +55,9 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const limit = Math.min(context.limit, nominalStart +
         medicationInstructionConceptSpanLimit(normalizeTokenLower(nominalToken), context.options));
       for (let end = limit; end > nominalStart; end--) {
-        const tokens = tokensAvailable(context, nominalStart, end - nominalStart);
-        if (!tokens) continue;
-        const text = context.state.input.slice(nominalToken.sourceStart, tokens[tokens.length - 1].sourceEnd);
-        const definition = resolveMedicationInstructionConcept(text, context.options) ??
-          resolveMedicationInstructionConcept(tokens.map(normalizeTokenLower).join(" "), context.options);
+        const definition = registeredStyleAtSpan(context, nominalStart, end);
         if (definition?.role === AdviceArgumentRole.Manner) {
+          const text = context.state.input.slice(nominalToken.sourceStart, context.tokens[end - 1].sourceEnd);
           style = { end, argument: argumentFromConceptDefinition(definition, text) };
           break;
         }

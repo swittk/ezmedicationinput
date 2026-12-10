@@ -9,7 +9,7 @@ import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constit
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
-import { isInstructionSeparator } from "./advice-nominal-rules";
+import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
 import { negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
@@ -1946,11 +1946,7 @@ function administrationStyleNominalEnd(context: HpsgClauseContext, start: number
     medicationInstructionConceptSpanLimit(normalizeTokenLower(first), context.options)
   );
   for (let end = Math.min(context.limit, start + spanLimit); end > start; end--) {
-    const tokens = tokensAvailable(context, start, end - start);
-    if (!tokens) continue;
-    const text = context.state.input.slice(first.sourceStart, tokens[tokens.length - 1].sourceEnd);
-    const concept = resolveMedicationInstructionConcept(text, context.options) ??
-      resolveMedicationInstructionConcept(tokens.map(normalizeTokenLower).join(" "), context.options);
+    const concept = registeredStyleAtSpan(context, start, end);
     if (concept) return concept.role === AdviceArgumentRole.Amount || concept.role === AdviceArgumentRole.Manner
       ? end : undefined;
   }
