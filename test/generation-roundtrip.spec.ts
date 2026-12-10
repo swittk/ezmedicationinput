@@ -5619,13 +5619,13 @@ describe("whole-clause polarity during instruction fragment recovery", () => {
   const thaiAdministration = "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ";
   it.each([
     { source: "Take 1 tablet daily, do not crush or chew.", verbs: ["crush", "chew"], negative: true,
-      en: administration + "Do not crush. Do not chew.", th: thaiAdministration + "ห้ามบด. ห้ามเคี้ยว." },
+      en: administration + "Do not crush; do not chew.", th: thaiAdministration + "ห้ามบด; ห้ามเคี้ยว." },
     { source: "Take 1 tablet daily, do not chew or crush.", verbs: ["chew", "crush"], negative: true,
-      en: administration + "Do not chew. Do not crush.", th: thaiAdministration + "ห้ามเคี้ยว. ห้ามบด." },
+      en: administration + "Do not chew; do not crush.", th: thaiAdministration + "ห้ามเคี้ยว; ห้ามบด." },
     { source: "Take 1 tablet daily. Do not crush or chew.", verbs: ["crush", "chew"], negative: true,
-      en: administration + "Do not crush. Do not chew.", th: thaiAdministration + "ห้ามบด. ห้ามเคี้ยว." },
+      en: administration + "Do not crush; do not chew.", th: thaiAdministration + "ห้ามบด; ห้ามเคี้ยว." },
     { source: "Take 1 tablet daily; do not crush or chew.", verbs: ["crush", "chew"], negative: true,
-      en: administration + "Do not crush. Do not chew.", th: thaiAdministration + "ห้ามบด. ห้ามเคี้ยว." },
+      en: administration + "Do not crush; do not chew.", th: thaiAdministration + "ห้ามบด; ห้ามเคี้ยว." },
     { source: "Take 1 tablet daily, do not crush.", verbs: ["crush"], negative: true,
       en: administration + "Do not crush.", th: thaiAdministration + "ห้ามบด." },
     { source: "Crush the tablet.", verbs: ["crush"], negative: false, en: "Crush tablet.", th: "บดยาเม็ด." },
@@ -5639,6 +5639,20 @@ describe("whole-clause polarity during instruction fragment recovery", () => {
         for (const member of stage.administrations) {
           actions.push(...(member.syntax?.instructionGraph?.actions ?? []));
         }
+      }
+      if (negative && verbs.length === 2) {
+        // The single warning prohibits both actions. Neither action is
+        // an alternative dose or a second administration.
+        const course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(actions.map(action => action.predicate.lemma)).toEqual(verbs);
+        expect(actions[1].polaritySource).toBe("shared");
+        const window = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+        expect(nextDueDoses(input, window)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...window, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
       }
       for (const verb of verbs) {
         const selected = actions.filter(action => action.predicate.lemma === verb);
