@@ -281,6 +281,37 @@ function explicitWarningEnd(
     last?.polarity === AdvicePolarity.Negate;
 }
 
+/** A single selected Activity accounts for the entire schedule projection.
+ * Any independent cadence, limit or other timing keeps its own scope. */
+function soleDirectiveActivity(synsem: HpsgSynsem) {
+  const schedule = synsem.head.schedule, events = synsem.cont.eventSelections;
+  if (!schedule?.activityTiming?.length || events?.length !== 1 ||
+      schedule.sourceRanges?.length !== 1 || events[0].source.start !== schedule.sourceRanges[0].start ||
+      events[0].source.end !== schedule.sourceRanges[0].end) return undefined;
+  for (const key of Object.keys(schedule))
+    if (key !== "attachmentClass" && key !== "sourceRanges" && key !== "activityTiming") return undefined;
+  return events[0];
+}
+
+/** The first bare head in a sequence cannot borrow the following procedure's
+ * Activity to license an independent regimen. Its Event may still await
+ * binding, but an actual administration or other Action owner stays local. */
+function activityAfterSequenceHead(synsem: HpsgSynsem, first: AdviceFrame): boolean {
+  const relations = synsem.cont.instructionRelations;
+  if (!relations?.length || first.args.length || synsem.valence.instructionCondition) return false;
+  const event = soleDirectiveActivity(synsem);
+  if (!event || event.administration || event.timing?.schedule.activityTiming !== synsem.head.schedule?.activityTiming)
+    return false;
+  const actions = synsem.valence.instructionActions!;
+  for (const relation of relations) {
+    const next = relation.to.action;
+    if (relation.kind === AdviceRelation.Then && relation.from.action === first && next && next !== first &&
+        actions.indexOf(next) >= 0 && first.span.end <= next.span.start && next.span.end <= event.source.end &&
+        next.span.start < event.source.start && (!event.owner || event.owner === next)) return true;
+  }
+  return false;
+}
+
 /** A bare list member followed by an actual OR still belongs to the
  * preceding prohibition. Its lexical Method is not evidence of a new
  * administration. A measured, guarded or independently scheduled member,
@@ -307,16 +338,9 @@ function bareWarningDisjunction(synsem: HpsgSynsem, first: AdviceFrame,
           edge.sourceRange.end > target.head.start) return false;
       // The same trailing Activity may still be a schedule daughter.
       // Require exactly that Event at the right edge of the list.
-      const schedule = head.schedule;
-      if (!schedule) return true;
-      const events = cont.eventSelections;
-      if (events?.length !== 1 || schedule.sourceRanges?.length !== 1 ||
-          target.head.end > events[0].source.start ||
-          events[0].source.start !== schedule.sourceRanges[0].start ||
-          events[0].source.end !== schedule.sourceRanges[0].end) return false;
-      for (const key of Object.keys(schedule))
-        if (key !== "attachmentClass" && key !== "sourceRanges" && key !== "activityTiming") return false;
-      return true;
+      if (!head.schedule) return true;
+      const event = soleDirectiveActivity(synsem);
+      return !!event && target.head.end <= event.source.start;
     }
   }
   return false;
@@ -380,7 +404,7 @@ export function requiresSharedNegativeCoordination(
   // A separately measured, guarded or timed administration is independent.
   if (!before.explicit) {
     if (coordination !== "disjunction" || after.dependent || after.complementRelation || to.modality ||
-        right.head.dose || right.head.schedule || right.valence.prn ||
+        right.head.dose || right.head.schedule && !activityAfterSequenceHead(right, to) || right.valence.prn ||
         right.cont.scopedAdministrations?.length || right.cont.clinicalAdjunct) return false;
     const owner = implicitWarningOwner(from, left.valence.instructionActions ?? [],
       left.valence.instructionDirectives ?? [], left.valence.instructionCoordinations ?? []);
