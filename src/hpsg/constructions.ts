@@ -493,37 +493,42 @@ function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
   if (leftMarker && rightMarker) return false;
   const marker = leftMarker ?? rightMarker, range = marker?.sourceRange;
   if (range && marker?.coordination === "disjunction") {
-    // An unfinished Calendar nominal stays within its actual marked daughter.
-    // Its one current Action may already own one On-Time operand while the
-    // other remains unbound. Weekdays on two distinct Action daughters do not
-    // establish this nominal valence and retain ordinary Action OR admission.
-    const marked = leftMarker ? left : right;
-    const actions = marked.synsem.valence.instructionActions;
-    const owner = actions?.length === 1 ? actions[0] : undefined;
+    // Calendar composition may associate an unbound operand with the earlier
+    // administration before its OR meets the selected withholding Time. That
+    // provisional schedule projection is not an Action-owned OR operand.
+    // Distinct selected owners, or an actual argument on either Action, retain
+    // ordinary Action coordination; no owner is inferred from a source hull.
     let before: Token | undefined, after: Token | undefined;
-    for (const token of marked.tokens) {
+    for (const sign of [left, right]) for (const token of sign.tokens) {
       if (token.sourceEnd <= range.start && (!before || before.sourceEnd < token.sourceEnd)) before = token;
       if (range.end <= token.sourceStart && (!after || token.sourceStart < after.sourceStart)) after = token;
     }
-    if (owner && before && after) {
-      let beforeCalendar = false, afterCalendar = false, ownedTime = false;
-      for (const value of marked.synsem.valence.temporal?.constraints ?? []) {
+    const operand = (token: Token): { owner?: AdviceFrame; withholdingTimeOwner?: AdviceFrame } | undefined => {
+      let found: { owner?: AdviceFrame; withholdingTimeOwner?: AdviceFrame } | undefined;
+      for (const sign of [left, right]) for (const value of sign.synsem.valence.temporal?.constraints ?? []) {
         if (!value.value.dayOfWeek?.length ||
-            (value.owner ? value.owner !== owner || value.selectedScope !== "procedure" : value.selectedScope)) continue;
-        let beforeOperand = false, afterOperand = false;
-        for (const nominal of value.value.sourceRanges ?? [value.sourceRange]) {
-          if (nominal.start <= before.sourceStart && before.sourceEnd <= nominal.end) beforeOperand = true;
-          if (nominal.start <= after.sourceStart && after.sourceEnd <= nominal.end) afterOperand = true;
-        }
-        beforeCalendar ||= beforeOperand;
-        afterCalendar ||= afterOperand;
-        if ((beforeOperand || afterOperand) && value.owner === owner &&
-            owner.args.some(argument => argument.role === AdviceArgumentRole.Time &&
-              argument.relation === AdviceRelation.On && argument.span &&
-              argument.span.start <= value.sourceRange.start && value.sourceRange.end <= argument.span.end))
-          ownedTime = true;
+            !(value.value.sourceRanges ?? [value.sourceRange]).some(nominal =>
+              nominal.start <= token.sourceStart && token.sourceEnd <= nominal.end)) continue;
+        const actions = sign.synsem.valence.instructionActions ?? [], owner = value.owner;
+        if (owner ? actions.indexOf(owner) < 0 : value.selectedScope ||
+            actions.some(action => action.args.some(argument => argument.span &&
+              argument.span.start <= token.sourceStart && token.sourceEnd <= argument.span.end))) return undefined;
+        const withholdingTimeOwner = owner && value.selectedScope === "procedure" &&
+          sign.synsem.valence.instructionWithholding?.some(daughter =>
+            daughter.frame === owner && !daughter.requiresNegation) &&
+          owner.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+            argument.relation === AdviceRelation.On && argument.span &&
+            argument.span.start <= value.sourceRange.start && value.sourceRange.end <= argument.span.end)
+          ? owner : undefined;
+        if (found && found.owner !== owner) return undefined;
+        found = { owner, withholdingTimeOwner: found?.withholdingTimeOwner ?? withholdingTimeOwner };
       }
-      if (beforeCalendar && afterCalendar && ownedTime) return false;
+      return found;
+    };
+    if (before && after) {
+      const a = operand(before), b = operand(after);
+      if (a && b && (!a.owner || !b.owner || a.owner === b.owner) &&
+          (a.withholdingTimeOwner || b.withholdingTimeOwner)) return false;
     }
   }
   return Boolean(range &&
