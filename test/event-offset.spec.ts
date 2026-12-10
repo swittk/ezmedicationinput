@@ -1703,6 +1703,48 @@ describe("selected measured follow-up qualifiers remain local", () => {
     }
   });
 
+  it.each([
+    { tail: "on Mondays and Thursdays at 08:00", nominal: "Mondays", th: "วันจันทร์", second: "Thursdays" },
+    { tail: "on Monday at 08:00", nominal: "Monday", th: "วันจันทร์" },
+    { tail: "after breakfast at 08:00", nominal: "breakfast", th: "หลังอาหารเช้า" },
+    { tail: "with food at 08:00", nominal: "food", th: "พร้อมอาหาร" },
+    { tail: "on Monday at 08:00 for 3 days", nominal: "Monday", th: "วันจันทร์", bound: true },
+    { tail: "for 3 days on Monday at 08:00", nominal: "Monday", th: "วันจันทร์", bound: true },
+    { tail: "on Monday at 08:00, then take 2 tablets once", nominal: "Monday", th: "วันจันทร์", later: true }
+  ])("selects the complete follow-up time and clock together: $tail", fixture => {
+    const source = prefix + " " + fixture.tail + ".", parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(fixture.later ? 2 : 1);
+      for (const member of members) {
+        expect(member.amounts[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+        const { provenance, ...recurrence } = member.schedule!.recurrence!;
+        expect(recurrence).toEqual({ count: 1 });
+        if (provenance) expect(provenance).toMatchObject({ count: 1 });
+      }
+      const graph = members[0].syntax!.instructionGraph!;
+      const action = graph.actions.find(value => value.args.some(arg => arg.conceptId === "after-first-administration"))!;
+      expect(action.args).toContainEqual(expect.objectContaining({ role: "amount", quantity: { value: 1, unit: "tab" } }));
+      for (const text of [fixture.nominal, ...(fixture.second ? [fixture.second] : []), "08:00"]) {
+        const start = source.indexOf(text, prefix.length);
+        expect(action.args.filter(value => value.text === text)).toEqual([expect.objectContaining({
+          role: "time", span: { start, end: start + text.length },
+          ...(text === "08:00" ? { normalized: "08:00:00" } : {})
+        })]);
+      }
+      if (fixture.bound) expect(action.args.filter(arg => arg.role === "duration")).toEqual([
+        expect.objectContaining({ quantity: { value: 3, unit: "d" } })
+      ]);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      for (const fragment of ["หลังครั้งแรก", fixture.th, "08:00"]) expect(th.split(fragment)).toHaveLength(2);
+      if (fixture.later) expect(() => nextDueDoses(input, { ...query, limit: 4 }))
+        .toThrowError(expect.objectContaining({ code: "timing-required", message: expect.stringContaining("dependent treatment stage") }));
+      else expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expectUnresolvedFollowUp(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }));
+    }
+  });
+
   it("keeps the same symptom as a PRN reason on a standalone dose", () => {
     const parsed = parsePublicSig("Take 1 tablet for severe pain.");
     for (const input of [parsed.meta.canonical.course!,
