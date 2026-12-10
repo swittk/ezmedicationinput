@@ -1961,7 +1961,12 @@ function realizeAction(
   const material = objectArg?.role === AdviceArgumentRole.Material ? objectText : first(AdviceArgumentRole.Material);
   const manner = first(AdviceArgumentRole.Manner);
   let input: ActionRealizationContext = {
-    frame: argumentFrame, locale, label, amount, theme, container, destination, site, selectedObject: objectArg, presentation,
+    frame: argumentFrame, locale, label, amount, theme, container, destination, site,
+    // Object-time selects the Theme directly. Expose it to the stock
+    // wording adapter without changing a caller's realization context.
+    selectedObject: objectArg ?? (realizerKey === "object-time" && themeArg && !registeredWording &&
+      !hasRegisteredInstructionActionWording(locale, frame.polarity === AdvicePolarity.Negate) ? themeArg : undefined),
+    presentation,
     modalityText: registeredWording && hasRegisteredAdviceWording(locale, "realizeModality")
       ? advice.realizeModality(frame.modality) : undefined,
     substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity], time, selectedTime: timeArg,
@@ -1981,10 +1986,11 @@ function realizeAction(
   const genericRealizer = ACTION_REALIZERS[realizerKey];
   const genericText = relativeAction ?? (genericRealizer && (!negated ||
       realizerKey === "amount-material-destination" ||
-      // A prohibition retains its selected product and application manner
-      // just as the affirmative does. The locale supplies the negative head.
+      // A prohibition retains the product and its Site with or without
+      // a Manner. The locale supplies the negative head.
       realizerKey === "default" && defaultArguments?.objectArg?.role === AdviceArgumentRole.Material &&
-        !defaultArguments.objectArg.relation && input.manner && input.site ||
+        !defaultArguments.objectArg.relation && input.site &&
+        (input.manner || !registeredWording && !hasRegisteredInstructionActionWording(locale, true)) ||
       realizerKey === "default" && defaultArguments?.relationTargetArg &&
         (relationHasSemanticClass(defaultArguments.relationTargetArg.relation ?? frame.relation, "accompaniment") ||
           defaultArguments.relationTargetArg.role === AdviceArgumentRole.MealState) ||

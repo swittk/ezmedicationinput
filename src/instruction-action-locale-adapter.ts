@@ -337,6 +337,11 @@ export function selectedInstructionActionObjectHead(
 }
 
 function stockObjectHead(input: InstructionActionRealizationInput, language: "en" | "th"): string | undefined {
+  // The English label already names the patch. Only an explicit
+  // selection of that nominal supplies the object of the bare verb.
+  if (language === "en" && input.theme && input.selectedObject?.conceptId === "patch" &&
+      input.definition?.code === "apply_patch" && input.label === input.definition.display &&
+      !hasSelectedActionWording(input.frame, input.locale)) return "Apply";
   return input.theme || input.substance
     ? selectedInstructionActionObjectHead(input.definition, input.locale, input.label, input.selectedObject, language)
     : undefined;
