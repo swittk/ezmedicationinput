@@ -7596,7 +7596,17 @@ describe("complete typed action participants", () => {
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed.fhirNext);
     for (const value of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const member = importCanonicalCourse(value).stages[0].administrations[0];
+      const course = importCanonicalCourse(value);
+      const member = course.stages[0].administrations[0];
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(member.choice).toBeUndefined();
+      expect(member.amounts ?? []).toHaveLength(0);
+      expect(member.schedule?.recurrence).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions.map(frame => frame.predicate.lemma)).toEqual(["dilute"]);
+      expect(parsed.meta.canonical.clauses[0].leftovers).toEqual([]);
+      expect(nextDueDoses(value, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 2 })).toEqual([]);
       const selected = member.syntax!.instructionGraph!.actions.find(frame => frame.predicate.lemma === "dilute")!;
       expect(selected.args.filter(arg => arg.role === AdviceArgumentRole.Time)).toHaveLength(1);
       for (const locale of ["en", "th"]) {
