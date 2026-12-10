@@ -503,6 +503,13 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
 } | undefined {
   const connective = marker(left);
   if (!connective || connective.kind !== "independent" && connective.kind !== "coordination") return undefined;
+  // An alternative marker can first take its punctuation while still
+  // waiting for the antecedent. In particular, withholding advice has no
+  // administration head with which to build a pending utterance.
+  const alternative = right.synsem.valence.instructionCondition;
+  if (connective.implicit && left.span.end === right.span.start && right.type === "connector-sign" &&
+      alternative?.alternative && !alternative.predicate)
+    return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   const negative = negativeAdjunct(right);
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an

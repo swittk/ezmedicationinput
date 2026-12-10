@@ -88,7 +88,11 @@ function signTraits(sign: HpsgSign): number {
   const s = sign.synsem, head = s.head, valence = s.valence, cont = s.cont;
   let traits = SIGN_TRAIT_BITS.any;
   if (valence.instructionCondition || cont.condition && !cont.scopeClosed) traits |= SIGN_TRAIT_BITS["condition"];
-  if (sign.type === "connector-sign") traits |= SIGN_TRAIT_BITS["marker"];
+  // Punctuation closes neither the alternative's antecedent nor its target.
+  // It retains the same marker role until a selected predicate binds it.
+  if (sign.type === "connector-sign" || sign.type === "head-marker-phrase" &&
+      valence.instructionCondition?.alternative && !valence.instructionCondition.predicate)
+    traits |= SIGN_TRAIT_BITS["marker"];
   const actions = valence.instructionActions;
   if (actions?.length) {
     traits |= SIGN_TRAIT_BITS["instruction-action"];
