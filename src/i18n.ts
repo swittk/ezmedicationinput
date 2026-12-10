@@ -69,6 +69,7 @@ import { realizeCodedCondition,
   instructionGraphPrimaryAdministrationModality,
   instructionGraphRichPrimaryAction,
   realizeRichPrimaryWithCanonicalDose,
+  type ActionRealizationCoverage,
   instructionGraphSourceConflictsWithDose,
   instructionGraphPreparationOwnsDose,
   instructionGraphRoundTripPrimaryAction,
@@ -1428,9 +1429,13 @@ function formatEventOffsetQuantityThai(minutes: number, maximum?: number): strin
   return `${stripTrailingZero(minutes)} นาที`;
 }
 
-function formatActivityTimingThai(schedule: CanonicalScheduleExpr | undefined): string[] {
+function formatActivityTimingThai(
+  schedule: CanonicalScheduleExpr | undefined,
+  covered?: NonNullable<CanonicalScheduleExpr["activityTiming"]>
+): string[] {
   const result: string[] = [];
   for (const timing of schedule?.activityTiming ?? []) {
+    if (covered && covered.indexOf(timing) >= 0) continue;
     const activity = localizedInstructionConceptText(timing.activity, "th");
     const relation = timing.relation === "before" ? "ก่อน" : "หลัง";
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
@@ -2410,7 +2415,7 @@ function formatLongThai(
   );
   const roundTrip = options?.realizationMode === "roundtrip";
   let richPrimaryGraphAction: AdviceFrame | undefined;
-  let richPrimaryCoverage: { singleScheduledEvent: boolean } | undefined;
+  let richPrimaryCoverage: ActionRealizationCoverage | undefined;
   let amountOwner: ReturnType<typeof primaryDoseAmountOwner> | null | undefined;
   let richPrimaryPreparations: string[] | undefined;
   let richPrimaryGraphText: string | undefined;
@@ -2487,7 +2492,8 @@ function formatLongThai(
   const timingParts = {
     frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
     clockWindow: describeClockWindow(schedule, THAI_CLAUSE_TIMING),
-    activities: formatActivityTimingThai(schedule), calendarEvents: calendarEventPart,
+    activities: formatActivityTimingThai(schedule,
+      richPrimaryGraphText ? richPrimaryCoverage?.activityTimings : undefined), calendarEvents: calendarEventPart,
     dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
     count: countPart, administrationDuration: administrationDurationPart,
     duration: durationPart, occurrenceCap: occurrenceCapPart,
@@ -2583,8 +2589,9 @@ function prepareRichThaiInstructions(
   const richPrimaryGraphAction = roundTrip
     ? instructionGraphRoundTripPrimaryAction(clause) ?? instructionGraphRichPrimaryAction(clause)
     : instructionGraphRichPrimaryAction(clause);
-  const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
-    ? { singleScheduledEvent: false } : undefined;
+  const richPrimaryCoverage: ActionRealizationCoverage | undefined = richPrimaryGraphAction &&
+    (clause.schedule?.when?.length === 1 || clause.schedule?.activityTiming?.length)
+    ? { singleScheduledEvent: false, trackTime: clause.schedule?.when?.length === 1 } : undefined;
   const amountOwner = richPrimaryGraphAction && clause.instructionGraph
     ? primaryDoseAmountOwner(clause.instructionGraph, clause) ?? null : undefined;
   const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && !roundTrip ? [] : undefined;

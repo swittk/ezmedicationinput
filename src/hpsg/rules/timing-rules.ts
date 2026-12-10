@@ -972,8 +972,10 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
         cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [complete?.timing ?? event] };
         cursor += complete?.length ?? 1;
         break;
-      } else if (sawCue || (token.kind !== LexKind.Number && token.kind !== LexKind.NumberRange) ||
-          mapFrequencyAdverb(surface)) {
+      } else if (sawCue || mapFrequencyAdverb(surface)) {
+        // A bare cardinal plus time unit is an elapsed Duration, whether
+        // written as digits or words. A frequency needs its own count cue
+        // or frequency adverb before selecting a cadence.
         cadence = singleUnitCadence(surface);
       }
       if (cadence) cursor += 1;

@@ -614,7 +614,8 @@ function activityOwnsDuration(
 
 /** Match only the arguments fully represented by a current Activity timing. */
 function canonicalActivityArgumentCoverage(
-  frame: AdviceFrame, clause: CanonicalSigClause, nativeActivityOffsetWording: boolean, hasCourseDuration: boolean
+  frame: AdviceFrame, clause: CanonicalSigClause, nativeActivityOffsetWording: boolean, hasCourseDuration: boolean,
+  retainedCoverage?: { activityTimings?: CanonicalActivityTimingExpr[] }
 ): Set<AdviceArgument> | undefined {
   const schedule = clause.schedule!;
   let activityDuration: AdviceArgument | undefined;
@@ -628,7 +629,7 @@ function canonicalActivityArgumentCoverage(
   }
   // Multiple possible owners do not prove an Activity/Duration pair. Wording
   // providers retain their complete original arguments and invocation order.
-  const ownsActivityOffset = nativeActivityOffsetWording && activityCount === 1 && activityDurationCount === 1;
+  const ownsActivityOffset = activityCount === 1 && activityDurationCount === 1;
   // Resolve the selected Activity/Duration pair before rendering either
   // argument, so their authored order cannot decide which copy survives.
   let coveredActivityArguments: Set<AdviceArgument> | undefined;
@@ -647,6 +648,13 @@ function canonicalActivityArgumentCoverage(
           timing.activity.coding?.system !== arg.coding.system || timing.activity.coding?.version !== arg.coding.version ||
           !Object.keys(arg.i18n ?? {}).every(locale =>
             arg.i18n![locale] === localizedInstructionConceptText(timing.activity, locale))) continue;
+      if (duration && !nativeActivityOffsetWording) {
+        // A registered formatter receives the complete original arguments.
+        // That selected frame owns this exact Activity's display; the
+        // canonical formatter must not append the same offset again.
+        if (retainedCoverage) (retainedCoverage.activityTimings ??= []).push(timing);
+        break;
+      }
       (coveredActivityArguments ??= new Set()).add(arg);
       if (duration) coveredActivityArguments.add(duration);
       break;
@@ -659,7 +667,8 @@ function canonicalActivityArgumentCoverage(
  * A source graph clock is independent unless the wire source established
  * structured clock ownership. Source arguments and other actions stay intact. */
 export function frameWithCanonicalPrimaryContext(
-  frame: AdviceFrame, clause: CanonicalSigClause, nativeActivityOffsetWording = false
+  frame: AdviceFrame, clause: CanonicalSigClause, nativeActivityOffsetWording = false,
+  retainedCoverage?: { activityTimings?: CanonicalActivityTimingExpr[] }
 ): AdviceFrame {
   const schedule = clause.schedule;
   const hasOffset = schedule?.offset !== undefined || schedule?.offsetMin !== undefined ||
@@ -668,7 +677,7 @@ export function frameWithCanonicalPrimaryContext(
   const hasCourseDuration = schedule?.duration !== undefined || schedule?.durationMax !== undefined;
   const hasActivities = Boolean(schedule?.activityTiming?.length);
   const coveredActivityArguments = hasActivities
-    ? canonicalActivityArgumentCoverage(frame, clause, nativeActivityOffsetWording, hasCourseDuration) : undefined;
+    ? canonicalActivityArgumentCoverage(frame, clause, nativeActivityOffsetWording, hasCourseDuration, retainedCoverage) : undefined;
   const ownsClocks = clause.sourceHasStructuredClocks === true;
   // A saved false means the graph event was independent. Native clauses
   // without source evidence keep their existing schedule-owned interpretation.

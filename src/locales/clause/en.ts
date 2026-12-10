@@ -22,7 +22,7 @@ import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, localiz
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
-import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
+import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type ActionRealizationCoverage, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
@@ -571,9 +571,13 @@ function formatEventOffsetQuantityEnglish(minutes: number, maximum?: number): st
   return `${stripTrailingZero(minutes)} minute${minutes === 1 ? "" : "s"}`;
 }
 
-function formatActivityTimingEnglish(schedule: CanonicalScheduleExpr | undefined, locale = "en"): string[] {
+function formatActivityTimingEnglish(
+  schedule: CanonicalScheduleExpr | undefined, locale = "en",
+  covered?: NonNullable<CanonicalScheduleExpr["activityTiming"]>
+): string[] {
   const result: string[] = [];
   for (const timing of schedule?.activityTiming ?? []) {
+    if (covered && covered.indexOf(timing) >= 0) continue;
     const activity = localizedInstructionConceptText(timing.activity, locale);
     const relation = timing.relation;
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
@@ -1373,8 +1377,9 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const richPrimaryGraphAction = !roundTrip || !primaryGraphAction
     ? instructionGraphRichPrimaryAction(clause)
     : needsCurrentPrimary ? primaryGraphAction : undefined;
-  const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
-    ? { singleScheduledEvent: false } : undefined;
+  const richPrimaryCoverage: ActionRealizationCoverage | undefined = richPrimaryGraphAction &&
+    (clause.schedule?.when?.length === 1 || clause.schedule?.activityTiming?.length)
+    ? { singleScheduledEvent: false, trackTime: clause.schedule?.when?.length === 1 } : undefined;
   const amountOwner = richPrimaryGraphAction && clause.instructionGraph
     ? primaryDoseAmountOwner(clause.instructionGraph, clause) ?? null : undefined;
   const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
@@ -1475,7 +1480,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const timingParts: LongAdministrationTimingParts = {
       frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
       clockWindow: describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING),
-      activities: formatActivityTimingEnglish(schedule, locale), calendarEvents: calendarEventPart,
+      activities: formatActivityTimingEnglish(schedule, locale,
+        richPrimaryGraphText ? richPrimaryCoverage?.activityTimings : undefined), calendarEvents: calendarEventPart,
       dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
       count: countPart, administrationDuration: administrationDurationPart,
       duration: durationPart, occurrenceCap: occurrenceCapPart,

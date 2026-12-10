@@ -1078,7 +1078,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     }
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
-      const target = c.activity ?? c.substance ?? c.result;
+      const target = c.activity ?? c.substance ?? c.result ?? c.theme;
       if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
@@ -1270,7 +1270,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     }
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
-      const target = c.activity ?? c.substance ?? c.result;
+      const target = c.activity ?? c.substance ?? c.result ?? c.theme;
       if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;

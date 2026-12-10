@@ -1641,8 +1641,12 @@ function sameTimeConstraint(left: AdviceArgument, right: AdviceArgument, inherit
     sameArgumentQuantity(left, right);
 }
 
-interface ActionRealizationCoverage {
+export interface ActionRealizationCoverage {
   singleScheduledEvent: boolean;
+  /** Activity-only coverage does not request the provider's Time output flag. */
+  trackTime?: boolean;
+  /** Exact canonical Activities emitted by a registered primary formatter. */
+  activityTimings?: NonNullable<CanonicalSigClause["schedule"]>["activityTiming"];
   /** Present only when the dose owner's emitted clocks are requested. */
   scheduledClocks?: string[];
 }
@@ -1815,7 +1819,7 @@ function realizeAction(
     selectedManner: firstArguments[AdviceArgumentRole.Manner],
     realizerConfig: frame.predicate.realizerConfig ?? definition?.realizerConfig,
     definition,
-    timeWasRendered: coverage || frame.polarity === AdvicePolarity.Negate ? false : undefined,
+    timeWasRendered: coverage && coverage.trackTime !== false || frame.polarity === AdvicePolarity.Negate ? false : undefined,
     translateArgumentConcept: (arg) => translatedArgumentConcept(arg, locale),
     translateQuantity: (quantity) => translatedQuantity(quantity, locale)
   };
@@ -2009,14 +2013,14 @@ function hasNativeActivityOffsetWording(clause: CanonicalSigClause): boolean {
 export function realizeRichPrimaryWithCanonicalDose(
   frame: AdviceFrame, clause: CanonicalSigClause, locale: string,
   options?: Pick<ParseOptions, "instructionActionMap" | "realizationMode">,
-  coverage?: { singleScheduledEvent: boolean },
+  coverage?: ActionRealizationCoverage,
   amountOwner: PrimaryDoseAmountOwner | null | undefined =
     clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause) : undefined,
   trailingPreparations?: string[]
 ): string {
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
-  frame = frameWithCanonicalPrimaryContext(frame, clause, hasNativeActivityOffsetWording(clause));
+  frame = frameWithCanonicalPrimaryContext(frame, clause, hasNativeActivityOffsetWording(clause), coverage);
   const conflictingAmount = primaryAmountConflicts(sourceAmount, clause.dose,
     !clause.dose && clause.sourceProjectionVerified === false);
   // Generated realization composes an owned Amount from its typed facts,
