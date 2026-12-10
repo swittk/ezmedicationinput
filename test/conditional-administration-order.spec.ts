@@ -93,6 +93,63 @@ describe("conditional administration daughter order", () => {
     }
   });
 
+  it.each(["when in pain should take before dinner", "when in pain should take before dinner.",
+    "เมื่อมีอาการ ควรกิน ก่อนอาหารเย็น.", "ควรกิน ก่อนอาหารเย็น เมื่อมีอาการ"])(
+    "requires an administration before turning conditional advice into PRN opportunities — %s", source => {
+      const parsed = parseSig(source);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const member = course.stages[0].administrations[0];
+        expect(member.amounts).toBeUndefined();
+        expect(member.schedule).toBeUndefined();
+        expect(projectCanonicalCourse(course).fhir[0].asNeeded).not.toBe(true);
+        expect(member.syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({ kind: "when" }));
+        expect(member.syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === "take"))
+          .toMatchObject({ modality: AdviceModality.Should, relation: AdviceRelation.Before });
+        const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", limit: 2, eventClock: { ACV: "18:00" } };
+        expect(nextDueDoses(input, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d" })).toThrow();
+        expect(course.instruction).toBe(source);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+
+  it.each(["daily 1 tablet if zorbix should take before dinner",
+    "if zorbix should take before dinner daily 1 tablet"])(
+    "retains the selected indication with the measured modal in either direction — %s", source => {
+      const coding = { system: "urn:clinic", code: "clinic-zorbix" };
+      const parsed = parseSig(source, { prnReasonMap: { zorbix: { text: "zorbix", coding } } });
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        const rows = projectCanonicalCourse(course).fhir;
+        expect(rows).toHaveLength(1);
+        expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(rows[0].method?.coding?.[0].code).toBe("738990001");
+        expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", when: ["ACV"] });
+        expect(rows[0].asNeededFor?.[0].coding).toContainEqual(expect.objectContaining(coding));
+        expect(rows[0].asNeeded).toBe(true);
+        expect(calculateTotalUnits({ dosage: input, durationValue: 3, durationUnit: "d",
+          orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", eventClock: { ACV: "18:00" } }))
+          .toMatchObject({ quantityKind: "maximum", totalUnits: 3, unit: "tab" });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+
+  it("keeps an explicit need predicate separate from its indication even without an Amount", () => {
+    const parsed = parseSig("should take before dinner if needed for pain");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
+      expect(row.asNeeded).toBe(true);
+      expect(row.asNeededFor?.[0].text).toBe("pain");
+      expect(row.timing?.repeat?.when).toEqual(["ACV"]);
+      expect(row.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+    }
+  });
+
   it("does not borrow the standing dose for a later undosed counseling directive", () => {
     const source = "Take 1 tablet daily; if nausea, should take with food daily";
     const parsed = parseSig(source);
