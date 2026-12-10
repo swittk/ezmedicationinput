@@ -916,7 +916,10 @@ export function selectedAmountActionsCompatible(
     for (const action of actions) {
       if (selectedActionOrigin(action) === origin) continue;
       const selectedHead = intrinsicActionDirective(action)?.head;
-      if (selectedHead?.start === head.start && selectedHead.end === head.end) return false;
+      // Distinct lexical readings closing at the same head boundary
+      // cannot borrow each other's selected Amount, even if one head
+      // begins inside the other.
+      if (selectedHead?.end === head.end) return false;
     }
   }
   return true;

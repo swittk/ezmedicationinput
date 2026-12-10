@@ -204,15 +204,15 @@ function withLexicalArguments(
         const binding = selectedDoseArgumentBinding(context, dose, first, last, sign.span.start)?.actionBinding;
         const head = binding && intrinsicActionDirective(binding.frame)?.head;
         if (!binding || !head) continue;
-        // A prefixed and a bare lexical reading share the actual verb head,
-        // but each licenses its own Amount. Keep those intrinsic alternatives
-        // until the selected head/complement mother discharges one identity.
+        // A compound head and its shorter reading can end at the same
+        // boundary. Each must actually select this exact Amount argument.
+        // Bare alternatives still require the complete same lexical head.
         let bareHead = false;
         for (const action of prepareInstructionCandidates(context).actions) {
           if (action.frame === binding.frame) continue;
           const candidate = intrinsicActionDirective(action.frame)?.head;
-          if (!candidate || candidate.start !== head.start || candidate.end !== head.end) continue;
-          if (!action.frame.args.length && action.frame.span.end === candidate.end &&
+          if (!candidate || candidate.end !== head.end) continue;
+          if (candidate.start === head.start && !action.frame.args.length && action.frame.span.end === candidate.end &&
               action.frame.predicate.lemma === binding.frame.predicate.lemma &&
               definitionCanRepresentPrimaryAdministration(action.definition)) bareHead = true;
           const selected = selectedDoseArgumentBinding(context, dose, first, last, sign.span.start, action);

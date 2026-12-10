@@ -397,6 +397,26 @@ export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
   });
 }
 
+/** A configured compound owns its complete spelling. Keep a Route
+ * explicitly spelled in its prefix, but do not inherit a stock verb hint
+ * from a different Action that happens to end at the same token. */
+function compoundMethodRoute(tokens: readonly Token[], options: ParseOptions) {
+  let phrase = "";
+  let route: { code: RouteCode; text?: string } | undefined;
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    const part = normalizeTokenLower(tokens[i]);
+    if (isPunctuation(part)) continue;
+    phrase += phrase ? " " + part : part;
+    const configured = options.routeMap && registeredRouteAlias(phrase, options.routeMap);
+    const lexical = configured ? { code: configured, text: ROUTE_TEXT[configured] }
+      : registeredRouteAlias(phrase, DEFAULT_ROUTE_SYNONYMS);
+    if (!lexical) continue;
+    if (route && route.code !== lexical.code) return undefined;
+    route = lexical;
+  }
+  return route;
+}
+
 export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.method", (context, start) => {
     const single = tokensAvailable(context, start, 1);
@@ -481,7 +501,9 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
           ? undefined
           : verbRouteHint
             ? { code: verbRouteHint, text: ROUTE_TEXT[verbRouteHint] }
-            : getRouteMeaning(token);
+            : completeHead && completeHead.length > 1 && context.options?.instructionActionMap &&
+                completeHead.definition !== getMedicationInstructionAction(completeHead.definition.code)
+              ? compoundMethodRoute(tokens, context.options) : getRouteMeaning(token);
       const sign = lexicalSign({
         type: "method-sign",
         rule: "hpsg.lex.method",
@@ -704,13 +726,7 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
           !registeredRouteAlias(normalized, DEFAULT_ROUTE_PREFIXES) &&
           !(customPrefixes && registeredRouteAlias(normalized, customPrefixes))) break;
       if (exactEnd !== undefined && end !== exactEnd) continue;
-      // A configured action owns a replaced stock route cue. Stock route
-      // aliases such as IV still admit their ordinary route daughter.
-      const configuredHead = span === 1 && options?.instructionActionMap
-        ? actionMatchAt(context.tokens, start, options) : undefined;
-      if (span === 1 && (isMedicationAdministrationMethod(phrase, options) ||
-          configuredHead?.length === 1 && configuredHead.definition !==
-            getMedicationInstructionAction(configuredHead.definition.code))) continue;
+      if (span === 1 && isMedicationAdministrationMethod(phrase, options)) continue;
       if (
         routeTokenIsPartitiveSiteHead(context, start, span) ||
         routeTokenIsSitePrepositionBeforeResolvableSite(context, start, span) ||
@@ -726,6 +742,14 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
           routeFromSitePrepositionPhrase(context, start, end);
       if (!route) {
         continue;
+      }
+      // A configured Action spelling can contain a stock Route cue.
+      // Require its complete head to be available before excluding a
+      // shorter stock reading. Keep independent configured Routes.
+      if (options?.instructionActionMap) {
+        const action = actionMatchAt(tokens, start, options);
+        if (action && action.length >= span && action.definition !== getMedicationInstructionAction(action.definition.code) &&
+            (action.length === 1 || !customCode && tokensAvailable(context, start, action.length))) continue;
       }
       const sign = lexicalSign({
         type: "route-sign",
