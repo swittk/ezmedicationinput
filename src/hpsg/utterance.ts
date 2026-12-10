@@ -2812,7 +2812,7 @@ function refineEventCalendarMembers(
   return { ...value, members, links, ...(adjuncts ? { adjuncts } : {}) };
 }
 
-function eventCalendarPair(value: HpsgUtterance, from: number, to: number, phase?: number): boolean {
+function eventCalendarPair(value: Pick<HpsgUtterance, "members">, from: number, to: number, phase?: number): boolean {
   let independent = 0;
   const groups = new Map<string, Map<string, number>>();
   for (let index = from; index <= to; index++) {
@@ -4400,6 +4400,23 @@ function extendSelectedScope(
 ): HpsgUtteranceAdjunct | undefined {
   if (scope.boundaryPending) return movedScope(scope, from, to);
   const adjunct = utteranceAdjunctSigns.get(scope)!, anatomical = anatomicalCalendarTargets(adjunct);
+  // The scoped clause can join its earlier or later siblings after binding
+  // its original recipient. A new member must select the same conditional
+  // target, exactly as when the adjunct combines with an existing group.
+  const target = !anatomical && !scope.alternativeGroup && (from < scope.from || to > scope.to)
+    ? pendingConditionalTarget(adjunct.synsem)?.conditionTarget : undefined;
+  const selectors = target && (target.members ?? [target]);
+  const paired = !!selectors?.some(item => item.quantifier === "both") &&
+    eventCalendarPair({ members }, from, to);
+  // An open target can still bind when its other conjunct arrives. Only a
+  // previously bound program can license the recipient-only restriction.
+  const conditional = selectors?.every(item => {
+    for (let i = scope.from; i <= scope.to; i++) {
+      if (members[i].synsem.cont.clinicalAdjunct?.condition &&
+          eventCalendarTargetMatches(item, members[i], paired, adjunct.synsem)) return true;
+    }
+    return false;
+  }) ? selectors : undefined;
   for (let index = from; index <= to; index++) {
     if (scope.from <= index && index <= scope.to) continue;
     const original = memberSigns.get(members[index])!;
@@ -4413,6 +4430,8 @@ function extendSelectedScope(
     }
     const targets = anatomical?.filter(target => anatomicalCalendarTargetMatches(target, original.synsem));
     if (anatomical && !targets!.length) continue;
+    if (conditional && !conditional.some(item =>
+        eventCalendarTargetMatches(item, members[index], paired, adjunct.synsem))) continue;
     const selected = targets ? inheritCalendarAdjunct(original, adjunct, targets, context)
       : composeAdjunct(original, adjunct, context);
     if (!selected || !closed(selected)) return undefined;
@@ -6199,7 +6218,6 @@ function extendMemberDaughters(
   priorDaughters: readonly HpsgUtteranceMember[],
   anatomical: readonly SelectedCalendarTarget[] | undefined,
   targets: readonly SelectedCalendarTarget[] | undefined,
-  eventTargets: readonly SelectedCalendarTarget[] | undefined,
   hasPair: boolean, adjunct: HpsgSign, context: HpsgClauseContext,
   headSide: "left" | "right", index: number, edge: number,
   unresolved: boolean, incompatible: boolean
@@ -6214,7 +6232,7 @@ function extendMemberDaughters(
       : filterMatchingEventTargets(targets, daughter, hasPair, adjunct.synsem);
     const composed = anatomical && (index !== edge || at !== edgeDaughter)
       ? inheritCalendarAdjunct(source, adjunct, selectedTargets!, context)
-      : eventTargets && (index !== edge || at !== edgeDaughter) && !selectedTargets?.length ? undefined
+      : targets && (index !== edge || at !== edgeDaughter) && !selectedTargets?.length ? undefined
       : composeAdjunct(source, adjunct, context, headSide, selectedTargets, unresolved, incompatible);
     daughters[at] = composed ? changedMember(daughter, composed.synsem, composed) : daughter;
   }
@@ -6417,7 +6435,10 @@ function extend(
     // The adjacent recipient owns the complete calendar warning even when its
     // selected Amount/Time does not match. Only matching recipients inherit the
     // executable restriction; an unmatched target must not erase this source.
-    if ((anatomical || eventTargets) && index !== edge && !selectedTargets?.length) continue;
+    // A conditional withholding target and its coordinated follow-up form
+    // one guarded program. An unmatched sibling cannot inherit the rest of
+    // that program independently of its actual withholding Action.
+    if ((anatomical || targets) && index !== edge && !selectedTargets?.length) continue;
     const unresolved = index === edge && Boolean(unresolvedTargets?.length);
     if (unresolved) {
       const merged = selectedTargets ? selectedTargets.slice() : [];
@@ -6490,7 +6511,7 @@ function extend(
     }
     members[index] = changedMember(prior, synsem, source);
     if (prior.daughters) {
-      const daughters = extendMemberDaughters(prior.daughters, anatomical, targets, eventTargets,
+      const daughters = extendMemberDaughters(prior.daughters, anatomical, targets,
         hasPair, adjunct, context, headSide, index, edge, unresolved, incompatible);
       const scopedMember = Object.assign({}, members[index], { daughters });
       memberSigns.set(scopedMember, memberSigns.get(members[index])!);
