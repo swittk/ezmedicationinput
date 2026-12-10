@@ -136,7 +136,7 @@ describe("FULL6280349120 exact measurement text and independent stage boundaries
         });
         if (order === "mixed") {
           // An independent appointment cannot lend its opening to the undated member.
-          expect(nextDueDoses(input, early)).toContain(first);
+          due(input, early, [[first, 1], [morning, 2]], "tab");
           expect(review628034.nextDueDosesDetailed(input, early).some(item =>
             item.administration.amounts?.[0].quantity?.value === 3)).toBe(false);
           expect(() => supply(fourth, 24)).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
