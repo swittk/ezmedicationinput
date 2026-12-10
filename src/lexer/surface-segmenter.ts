@@ -24,13 +24,25 @@ export function registerNativeMedicationSurfaceSegmenter(segmenter: MedicationSu
 
 const SEGMENTER_INDEX=new Map<string,number>();
 
+function statelessScript(script: RegExp): RegExp {
+  return script.global || script.sticky
+    ? new RegExp(script.source, script.flags.replace(/[gy]/g, "")) : script;
+}
+
+// Only active lexer-pack boundaries enter the scan, in registration order.
+const SCRIPT_BOUNDARIES: RegExp[] = [];
+export function setMedicationScriptBoundaries(packs: Iterable<{ scriptBoundary?: RegExp }>): void {
+  SCRIPT_BOUNDARIES.length = 0;
+  for (const pack of packs) {
+    if (pack.scriptBoundary) SCRIPT_BOUNDARIES.push(statelessScript(pack.scriptBoundary));
+  }
+}
+
 export function registerMedicationSurfaceSegmenter(segmenter: MedicationSurfaceSegmenter): void {
   // Stateless script tests can safely reuse the registered expression.
   // Only /g or /y must lose their mutation-prone lastIndex behavior.
   const normalized: MedicationSurfaceSegmenter = Object.assign({}, segmenter);
-  const script = segmenter.script;
-  normalized.script = script.global || script.sticky
-    ? new RegExp(script.source, script.flags.replace(/[gy]/g, "")) : script;
+  normalized.script = statelessScript(segmenter.script);
   const locale = normalized.locale;
   if (nativeSegmentFunctions.has(normalized.segment)) registeredCallbackLocales.delete(locale);
   else registeredCallbackLocales.add(locale);
@@ -80,10 +92,12 @@ function segmenterForChar(char: string): MedicationSurfaceSegmenter | undefined 
   return SEGMENTERS.find((segmenter) => segmenter.script.test(char));
 }
 
-function scriptClass(char: string): string | undefined {
-  const segmenter = segmenterForChar(char);
-  if (segmenter) return `locale:${segmenter.locale}`;
-  if (/[A-Za-z]/u.test(char)) return "latin";
+function scriptClass(char: string, segmenter: MedicationSurfaceSegmenter | undefined) {
+  if (segmenter) return segmenter;
+  for (let i = 0; i < SCRIPT_BOUNDARIES.length; i++) {
+    const boundary = SCRIPT_BOUNDARIES[i];
+    if (boundary.test(char)) return boundary;
+  }
   return undefined;
 }
 
@@ -95,16 +109,19 @@ export function splitMedicationScriptRuns(value: string): Array<{
   if (!value) return [];
   const runs: Array<{ text: string; offset: number; segmenter?: MedicationSurfaceSegmenter }> = [];
   let start = 0;
+  let segmenter = segmenterForChar(value[0]);
+  let previous = scriptClass(value[0], segmenter);
   for (let index = 1; index < value.length; index += 1) {
-    const previous = scriptClass(value[index - 1]);
-    const current = scriptClass(value[index]);
+    const provider = segmenterForChar(value[index]);
+    const current = scriptClass(value[index], provider);
     if (previous && current && previous !== current) {
-      const text = value.slice(start, index);
-      runs.push({ text, offset: start, segmenter: segmenterForChar(text[0] ?? "") });
+      runs.push({ text: value.slice(start, index), offset: start, segmenter });
       start = index;
+      segmenter = provider;
     }
+    // A neutral character interrupts adjacency but keeps the run's original provider.
+    previous = current;
   }
-  const text = value.slice(start);
-  runs.push({ text, offset: start, segmenter: segmenterForChar(text[0] ?? "") });
+  runs.push({ text: value.slice(start), offset: start, segmenter });
   return runs;
 }

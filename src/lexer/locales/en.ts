@@ -3,6 +3,8 @@ import { EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES } from "../../hpsg/lex
 import { mergeLexicalSourceSpan } from "../surface";
 import { LexKind, type LexToken } from "../token-types";
 
+export const englishScriptBoundary = /[A-Za-z]/u;
+
 const COMPACT_MERIDIEM = /^@?([0-9]{1,2})(?:[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?)?\s*(am|pm)$/iu;
 
 /** English compact meridiem spellings contribute an explicit canonical clock.
