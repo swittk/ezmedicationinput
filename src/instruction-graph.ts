@@ -36,6 +36,7 @@ import {
   hasRegisteredInstructionActionWording,
   hasRegisteredConditionWording,
   articleSelectsInstructionObject,
+  selectedConditionalContinuation,
   instructionArgumentNeedsAuthoredDirections,
   instructionSiteRelation,
   instructionFrameMaterialRelation,
@@ -2785,6 +2786,8 @@ export interface InstructionGraphPrimaryCondition {
   position: "pre" | "post";
   start: number;
   imperative: boolean;
+  /** The selected target describes an effect. */
+  effect?: true;
   /** Present only when this condition retains untranslated source wording. */
   sourceLocale?: string;
 }
@@ -3009,6 +3012,7 @@ function instructionGraphCondition(
         sourceLocale, relation.text, terminal);
       return text ? {
         text, position: "post", start: target.span.end,
+        ...(target.predicate.semanticClass === "effect" ? { effect: true as const } : {}),
         imperative: !target.modality && target.polarity !== AdvicePolarity.Negate
       } : undefined;
     }
@@ -3044,6 +3048,7 @@ function instructionGraphCondition(
     ...(typeof localized !== "string" ? { sourceLocale } : {}),
     position: relation.span && relation.span.end <= target.span.start ? "pre" : "post",
     start: relation.span?.start ?? target.span.end,
+    ...(target.predicate.semanticClass === "effect" ? { effect: true as const } : {}),
     imperative: !target.modality && target.polarity !== AdvicePolarity.Negate
   } : undefined;
 }
@@ -3068,7 +3073,8 @@ export function attachInstructionGraphPrimaryConditions(
   for (let index = conditions.length - 1; index >= 0; index -= 1) {
     const condition = conditions[index];
     if (condition.position === "pre" || guardedPrimary) {
-      const continuation = adapter.conditionalContinuation(body, condition.imperative, condition.text);
+      const continuation = selectedConditionalContinuation(adapter, body, condition.imperative,
+        condition.text, condition.effect);
       body = condition.text + (/^[\s,;:]/u.test(continuation) ? "" : " ") + continuation;
     }
   }
@@ -4527,8 +4533,9 @@ function realizeInstructionGraphInternal(
         const target = conditionTargets.get(node.actionIndex);
         const adapter = node.actionIndex !== undefined && sourceScopedActions?.has(node.actionIndex)
           ? getInstructionActionLocaleAdapter(sourceLocale) : localeAdapter;
-        output += adapter.conditionalContinuation(node.text,
-          Boolean(target && !target.modality && target.polarity !== AdvicePolarity.Negate), previous.text);
+        output += selectedConditionalContinuation(adapter, node.text,
+          Boolean(target && !target.modality && target.polarity !== AdvicePolarity.Negate),
+          previous.text, target?.predicate.semanticClass === "effect");
       } else if (postposedConditional) {
         output += localeAdapter.postposedCondition(node.text, previous.text);
         node.postposedCondition = true;

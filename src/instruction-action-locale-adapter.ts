@@ -1529,6 +1529,20 @@ function featureDisplayText(features: BodySiteFeatureStructure): string {
   }
 }
 
+/** A stated effect has no patient addressee. Only the stock continuations
+ * supply that subject or command prefix. A registered continuation retains
+ * its original receiver and all three arguments. */
+export function selectedConditionalContinuation(
+  adapter: InstructionActionLocaleAdapter, text: string, imperative: boolean,
+  precedingText: string, effect?: boolean
+): string {
+  if (!effect) return adapter.conditionalContinuation(text, imperative, precedingText);
+  const continuation = adapter.conditionalContinuation;
+  if (continuation === EN_ADAPTER.conditionalContinuation) return ", " + lowerInitial(text);
+  return Reflect.apply(continuation, adapter,
+    [text, continuation === TH_ADAPTER.conditionalContinuation ? false : imperative, precedingText]);
+}
+
 const EN_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "en",
   removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
