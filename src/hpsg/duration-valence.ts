@@ -163,7 +163,7 @@ export function closeRelativeAdministrationPoint(synsem: HpsgSynsem): HpsgSynsem
  * cardinality. NEXT contributes a typed single-day or continuing onset;
  * projection does not reinterpret rule names to supply these meanings.
  */
-function composeOccurrenceSchedule(sign: HpsgSign): {
+function composeOccurrenceSchedule(sign: HpsgSign, closeRuntime: boolean): {
   schedule: HpsgScheduleFeature; singleDayDefault?: HpsgTemporalValence["singleDayDefault"]
 } | undefined {
   const dose = sign.synsem.head.dose;
@@ -222,7 +222,11 @@ function composeOccurrenceSchedule(sign: HpsgSign): {
     const selectedRuntime = temporal?.durations?.find(value => value.selectedScope === "administration");
     const finiteOccurrence = dividedCount !== undefined || !selectedRuntime ||
       Boolean(dose && dose.attachmentClass !== "procedure") || selectedRuntime.pairedRange;
-    if (finiteOccurrence && !hasRecurringAdministrationSchedule(target, dividedCount === undefined) &&
+    // A measured run time states how long one administration takes. Its
+    // default count must wait for the complete occurrence, whereas an
+    // explicit divided count already belongs to the selected quantity.
+    if ((closeRuntime || dividedCount !== undefined) && finiteOccurrence &&
+        !hasRecurringAdministrationSchedule(target, dividedCount === undefined) &&
         !sign.synsem.valence.prn && (dividedCount !== undefined || !temporal?.continuingOnset) &&
         (dividedCount !== undefined || target.timingReference !== "previous") &&
         target.count === undefined && target.countMax === undefined) target.count = dividedCount ?? 1;
@@ -260,8 +264,8 @@ export function refineSingleDayDefault(
 }
 
 /** The clause construction resolves occurrence and local duration valence before projection. */
-export function selectClauseDurationValence(sign: HpsgSign): HpsgSign {
-  const selected = composeOccurrenceSchedule(sign);
+export function selectClauseDurationValence(sign: HpsgSign, closeRuntime = true): HpsgSign {
+  const selected = composeOccurrenceSchedule(sign, closeRuntime);
   if (!selected) return sign;
   const { schedule, singleDayDefault } = selected;
   const previousOptions = sign.synsem.head.schedule?.eventAlternatives;

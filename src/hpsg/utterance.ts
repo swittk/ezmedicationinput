@@ -363,7 +363,8 @@ function separateEventOffsets(left: HpsgUtteranceMember, right: HpsgUtteranceMem
 function member(sign: HpsgSign): HpsgUtteranceMember {
   const cached = clauseMembers.get(sign);
   if (cached) return cached;
-  const selected = selectClauseDurationValence(sign);
+  // This member may still acquire a continuing day, cadence or bound.
+  const selected = selectClauseDurationValence(sign, false);
   const value: HpsgUtteranceMember = { synsem: selected.synsem, sourceRange: sourceRange(sign), phase: 0 };
   clauseMembers.set(sign, value);
   memberSigns.set(value, selected);
@@ -1251,8 +1252,14 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
       // A selected delayed point fills its own occurrence valence before
       // the sequence can supply an omitted recurring cadence. A leading
       // interval remains selected after its open action valence is discharged.
-      const delayedPoint = (target.synsem.valence.relativeInterval ||
-        target.synsem.head.schedule?.relativeAdministrationInterval) &&
+      // An independent treatment day supplies the phase origin. An
+      // interval inside that phase can measure the run or delay the daily
+      // dose without displacing its cadence, even under an explicit count.
+      const schedule = target.synsem.head.schedule;
+      const indexedPhase = target.synsem.valence.temporal?.independentPhaseOrigin &&
+        schedule?.phaseStartReference === "treatment-day-start" && schedule.treatmentStartOffsetDays !== undefined;
+      const delayedPoint = !indexedPhase && (target.synsem.valence.relativeInterval ||
+        schedule?.relativeAdministrationInterval) &&
         (target.synsem.head.schedule?.count === 1 && target.synsem.head.schedule.countMax === undefined ||
           unboundedPoint(target));
       // A source-owned Clock supplies this successor's daily points. The
@@ -4270,7 +4277,17 @@ function closeRelativePointDaughters(value: HpsgUtterance): HpsgUtterance {
   if (value.pending) return value;
   let members: HpsgUtteranceMember[] | undefined;
   for (let index = 0; index < value.members.length; index++) {
-    const prior = value.members[index], synsem = closeRelativeAdministrationPoint(prior.synsem);
+    const prior = value.members[index], schedule = prior.synsem.head.schedule;
+    if (schedule?.administrationDuration !== undefined && schedule.count === undefined &&
+        schedule.countMax === undefined) {
+      const selected = selectClauseDurationValence(memberSigns.get(prior)!);
+      if (selected.synsem.head.schedule?.count !== undefined) {
+        if (!members) members = value.members.slice();
+        members[index] = changedMember(prior, selected.synsem, selected);
+        continue;
+      }
+    }
+    const synsem = closeRelativeAdministrationPoint(prior.synsem);
     if (synsem === prior.synsem) continue;
     const source = memberSigns.get(prior)!;
     if (!members) members = value.members.slice();
