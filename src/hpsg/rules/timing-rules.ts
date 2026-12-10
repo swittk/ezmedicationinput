@@ -2405,14 +2405,15 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         ordinalWeekStage.tokenEnd <= context.limit) {
       const members = context.tokens.slice(start, ordinalWeekStage.tokenEnd);
       if (members.every(member => !context.state.consumed.has(member.index))) {
-        const schedule: HpsgScheduleFeature = {
-          sourceRanges: [{ start: ordinalWeekStage.start, end: ordinalWeekStage.end }]
-        };
+        const { ordinal, openEnded } = ordinalWeekStage;
+        const sourceRange = { start: ordinalWeekStage.start, end: ordinalWeekStage.end };
         return [lexicalSign({
           type: "schedule-sign",
           rule: "hpsg.lex.schedule.ordinalWeekStage.header",
           tokens: members,
-          synsem: { head: { schedule }, valence: {}, cont: { clauseKind: "administration" } },
+          synsem: { head: { schedule: { sourceRanges: [sourceRange] } },
+            valence: { temporal: { weekHeader: { ordinal, openEnded, sourceRange } } },
+            cont: { clauseKind: "administration" } },
           score: 54 + members.length
         })];
       }

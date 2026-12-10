@@ -99,7 +99,7 @@ type CompleteTemporalFields = AssertNoMissingFields<
   Exclude<keyof HpsgTemporalValence,
     "constraints" | "clocks" | "weeklySelectorFrequency" | "independentFrequency" | "dailyFrequencyDefault" | "independentCadence" | "countCadences" | "coordinationRanges" |
     "eventAnchors" | "dayOnset" | "durations" | "doseRanges" | "recurrenceRanges" |
-    "continuingOnset" | "singleDayOnset" | "singleDayDefault" | "independentPhaseOrigin">
+    "continuingOnset" | "singleDayOnset" | "singleDayDefault" | "independentPhaseOrigin" | "weekHeader">
 >;
 type CompleteEventSelectionFields = AssertNoMissingFields<
   Exclude<keyof HpsgEventSelection,
@@ -309,6 +309,7 @@ const K_COUNT_CAD = hashKey("countCadences"), K_EVENT_ANCHORS = hashKey("eventAn
 const K_TEMPORAL_COORD = hashKey("coordinationRanges");
 const K_DAY_ONSET = hashKey("dayOnset"), K_DURATIONS = hashKey("durations"), K_DOSE_RANGES = hashKey("doseRanges");
 const K_REC_RANGES = hashKey("recurrenceRanges"), K_CONT_ONSET = hashKey("continuingOnset");
+const K_WEEK_HEADER = hashKey("weekHeader");
 const K_SINGLE_ONSET = hashKey("singleDayOnset"), K_INDEP_PHASE = hashKey("independentPhaseOrigin");
 const K_SINGLE_DAY_DEFAULT = hashKey("singleDayDefault");
 const K_KIND = hashKey("kind"), K_FROM = hashKey("from"), K_TO = hashKey("to"), K_SOURCE_RANGE = hashKey("sourceRange");
@@ -996,6 +997,10 @@ function equalTemporalValence(a: HpsgTemporalValence | undefined, b: HpsgTempora
       !equalRangeList(a.coordinationRanges, b.coordinationRanges) ||
       !equalRangeList(a.doseRanges, b.doseRanges) ||
       !equalRangeList(a.recurrenceRanges, b.recurrenceRanges)) return false;
+  if (a.weekHeader !== b.weekHeader &&
+      (!a.weekHeader || !b.weekHeader || a.weekHeader.ordinal !== b.weekHeader.ordinal ||
+       a.weekHeader.openEnded !== b.weekHeader.openEnded ||
+       !equalRange(a.weekHeader.sourceRange, b.weekHeader.sourceRange))) return false;
   if (a.dayOnset !== b.dayOnset &&
       (!a.dayOnset || !b.dayOnset || a.dayOnset.event !== b.dayOnset.event ||
         !equalRange(a.dayOnset.sourceRange, b.dayOnset.sourceRange))) return false;
@@ -2036,6 +2041,11 @@ export class NativeRelationAdmissionHash {
     if (t.countCadences !== undefined) { hash = (hash + Math.imul(K_COUNT_CAD ^ hashRangeList(t.countCadences), 0x01000193)) >>> 0; count++; }
     if (t.coordinationRanges !== undefined) { hash = (hash + Math.imul(K_TEMPORAL_COORD ^ hashRangeList(t.coordinationRanges), 0x01000193)) >>> 0; count++; }
     if (t.eventAnchors !== undefined) { hash = (hash + Math.imul(K_EVENT_ANCHORS ^ this.hashEventAnchorList(t.eventAnchors), 0x01000193)) >>> 0; count++; }
+    if (t.weekHeader) {
+      const h = t.weekHeader;
+      const key = hashRange(h.sourceRange) ^ Math.imul(hashNumber(h.ordinal), 31) ^ hashBool(h.openEnded);
+      hash = (hash + Math.imul(K_WEEK_HEADER ^ key, 0x01000193)) >>> 0; count++;
+    }
     if (t.dayOnset !== undefined) {
       let dh = (0x6a09e667 + Math.imul(K_SOURCE_RANGE ^ hashRange(t.dayOnset.sourceRange), 0x01000193)) >>> 0;
       let dc = 1;

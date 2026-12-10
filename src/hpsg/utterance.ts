@@ -921,6 +921,7 @@ function makeMother(
   if (left.span.start === 0 && right.span.end === context.limit) {
     value = closeWeekdayComplementReferences(value, context, consumedCount === context.limit);
     value = closeAlternativeCadence(value, context);
+    value = closeLabelledWeeks(value, context);
     value = closeRoutineEventTransitions(value);
     value = closeRelativeDayTransitions(value, context);
     value = closeCalendarTransitions(value, context);
@@ -4727,6 +4728,68 @@ function routineEventDay(item: HpsgUtteranceMember): boolean {
     !schedule.repeatCycle && !temporal?.dayOnset && !temporal?.independentPhaseOrigin &&
     !temporal?.singleDayOnset && !item.synsem.valence.relativeInterval && !item.synsem.cont.regimenAdjustment);
 }
+/** The first two consecutive header daughters license the weekly construction.
+ * Scope follows coordinated administrations until another selected header or
+ * an independent boundary. No lone ordinal implies a one-week course. */
+function closeLabelledWeeks(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  const first = value.members[0]?.synsem.valence.temporal?.weekHeader;
+  if (!first || first.ordinal !== 1 || first.openEnded || value.pending || value.members.length < 2 ||
+      first.sourceRange.start !== value.members[0].sourceRange.start) return value;
+  const edges = new Map<number, HpsgUtteranceLink>();
+  for (const link of value.links) if (link.from + 1 === link.to) edges.set(link.to, link);
+  const starts = new Map<number, NonNullable<typeof first>>();
+  let header = first, end = value.members.length;
+  starts.set(0, first);
+  for (let i = 0; i < value.members.length; i++) {
+    const item = value.members[i], own = item.synsem.valence.temporal?.weekHeader;
+    const edge = edges.get(i), schedule = item.synsem.head.schedule;
+    if (i && (!edge || edge.condition || edge.kind === "alternative")) { end = i; break; }
+    if (i && own && own !== header) {
+      if (header.openEnded || own.ordinal !== header.ordinal + 1 || own.sourceRange.start !== item.sourceRange.start)
+        return value;
+      starts.set(i, own);
+      header = own;
+    } else if (i && (edge!.kind !== "coordination" || edge!.phaseBoundary)) {
+      end = i; break;
+    }
+    if (!item.synsem.head.dose || item.synsem.head.dose.attachmentClass === "procedure" || item.choice ||
+        schedule && (hasScheduleKeys(schedule, COURSE) || schedule.phaseStartReference !== undefined ||
+          schedule.treatmentStartOffsetDays !== undefined)) return value;
+  }
+  if (starts.size < 2) return value;
+  const members = value.members.slice();
+  let phase = members[0].phase, proof: HpsgSign["evidence"][number];
+  for (let i = 0; i < end; i++) {
+    const own = starts.get(i);
+    if (own) {
+      header = own;
+      phase = own.ordinal - 1;
+      proof = { rule: "hpsg.cx.regimen.ordinal-week-stage-duration",
+        tokenIndices: collectTokenIndicesInRange(context.tokens, own.sourceRange.start, own.sourceRange.end),
+        scheduleFields: ["duration", "durationUnit"] };
+    }
+    const item = members[i], synsem = item.synsem, sign = memberSigns.get(item)!;
+    if (header.openEnded) members[i] = changedMember(item, synsem, undefined, phase);
+    else {
+      const schedule = { ...synsem.head.schedule, duration: 1, durationUnit: FhirPeriodUnit.Week };
+      members[i] = changedMember(item, { ...synsem, head: { ...synsem.head, schedule } },
+        { ...sign, evidence: sign.evidence.concat(proof!) }, phase);
+    }
+  }
+  const shift = phase - value.members[end - 1].phase;
+  if (shift) for (let i = end; i < members.length; i++)
+    members[i] = changedMember(members[i], members[i].synsem, undefined, members[i].phase + shift);
+  const links = value.links.map(link => {
+    if (edges.get(link.to) !== link || !starts.has(link.to)) return link;
+    const selected: HpsgUtteranceLink = { ...link, kind: "sequence", phaseBoundary: true };
+    delete selected.cadenceDonor;
+    const daughter = connectiveSigns.get(link);
+    if (daughter) connectiveSigns.set(selected, daughter);
+    return selected;
+  });
+  return { ...value, members, links };
+}
+
 /** Close the actual sequence's phase valence after all authored adjuncts are
  * present. The THEN daughter remains selected; no event clock is invented. */
 function closeRoutineEventTransitions(value: HpsgUtterance): HpsgUtterance {

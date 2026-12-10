@@ -224,6 +224,8 @@ export interface HpsgTemporalValence {
   /** Allowance supplied by single-day closure, not an authored count or course. */
   singleDayDefault?: "count" | "duration";
   independentPhaseOrigin?: true;
+  /** A labelled week is a prospective phase, not a duration in isolation. */
+  weekHeader?: { ordinal: number; openEnded: boolean; sourceRange: TextRange };
 }
 
 export interface HpsgMethodFeature {

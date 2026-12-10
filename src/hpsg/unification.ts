@@ -737,6 +737,7 @@ function mergeTemporalValence(
     clocks: appendUniqueStructured(left.clocks, right.clocks),
     eventAnchors: appendUniqueStructured(left.eventAnchors, right.eventAnchors),
     dayOnset: left.dayOnset ?? right.dayOnset,
+    ...(left.weekHeader || right.weekHeader ? { weekHeader: left.weekHeader ?? right.weekHeader } : {}),
     durations: appendUniqueStructured(left.durations, right.durations),
     doseRanges: appendSourceRanges(left.doseRanges, right.doseRanges),
     recurrenceRanges: appendSourceRanges(left.recurrenceRanges, right.recurrenceRanges),
@@ -2942,6 +2943,17 @@ function unifySelectedScheduleAndRelative(
   selectedDoseTemporal: HpsgSynsem["valence"]["temporal"],
   context: HpsgUnificationContext
 ): UnifiedScheduleState | undefined {
+  // A week header selects a following administration; it cannot be a
+  // postmodifier of a preceding Amount or absorb a second header.
+  const firstHeader = left.valence.temporal?.weekHeader, secondHeader = right.valence.temporal?.weekHeader;
+  if (firstHeader && secondHeader && firstHeader !== secondHeader) return undefined;
+  const header = firstHeader ?? secondHeader;
+  if (header && dose) {
+    const span = dose.actionBinding?.argument.span;
+    if (span ? span.start < header.sourceRange.end :
+        left.valence.temporal?.doseRanges?.some(range => range.start < header.sourceRange.end) ||
+        right.valence.temporal?.doseRanges?.some(range => range.start < header.sourceRange.end)) return undefined;
+  }
   const temporalContext = mergeTemporalValence(
     mergeTemporalValence(left.valence.temporal, right.valence.temporal), selectedDoseTemporal);
   let leftTemporal = left.valence.temporal, rightTemporal = right.valence.temporal;
