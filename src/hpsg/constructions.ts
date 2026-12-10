@@ -1537,7 +1537,9 @@ function intrinsicConditionSign(
     token.sourceStart < end && !context.state.consumed.has(token.index));
   while (tokens.length && /^[,.;!?]$/u.test(tokens[tokens.length - 1].original)) tokens.pop();
   if (!tokens.length || end <= markerEnd) return undefined;
-  const sourceEnd = end;
+  // The separator before the selected Maximum is not part of the
+  // predicate. Preserve subtoken endings already inside the last member.
+  const sourceEnd = followingMaximum ? Math.min(end, tokens[tokens.length - 1].sourceEnd) : end;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const markerTokens = tokens.filter(token => token.sourceStart < markerEnd);
   if (!markerTokens.length) return undefined;

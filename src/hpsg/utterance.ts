@@ -21,7 +21,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { combineSigns, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -6761,16 +6761,21 @@ function join(
       }
     }
   }
-  // A bare occurrence ceiling after a measured administration cannot
-  // obtain a second administration merely by borrowing its Method across
-  // implicit conjunction. Preserve explicit heads and qualified amounts.
-  if (occurrence?.occurrenceMaximum && implicitCountDelimiter(connectiveSigns.get(connective)) &&
+  // A comparative occurrence ceiling does not acquire a new Method
+  // from a preceding measured administration. An unmeasured Repeat
+  // can govern its own cadence and condition without defining a Dose.
+  if (occurrence?.occurrenceMaximum && !occurrence.actionBinding &&
       administered && !administered.defaulted && administered.attachmentClass !== "procedure" &&
-      (administered.value !== undefined || administered.range) && !occurrence.actionBinding &&
-      !next.synsem.head.method && !next.synsem.head.schedule && !next.synsem.valence.site &&
-      !next.synsem.valence.instructionActions?.length) {
-    const span = doseSource(memberSigns.get(next)!);
-    if (span && span.start === next.sourceRange.start && span.end === next.sourceRange.end) return undefined;
+      (administered.value !== undefined || administered.range) &&
+      !next.synsem.head.method && !next.synsem.valence.site) {
+    const actions = next.synsem.valence.instructionActions;
+    if (connective.implicit && actions?.length === 1 && unmeasuredRepeat(actions[0])) return undefined;
+    if (!actions?.length && !next.synsem.head.schedule && implicitCountDelimiter(connectiveSigns.get(connective))) {
+      const sign = memberSigns.get(next)!, span = doseSource(sign);
+      if (span && span.start === next.sourceRange.start &&
+          (span.end === next.sourceRange.end || prior.synsem.valence.instructionActions?.some(unmeasuredRepeat) &&
+            sign.tokens.every(token => token.sourceEnd <= span.end || /^[.!?]$/u.test(token.original)))) return undefined;
+    }
   }
   // A directly selected warning coordinator belongs to the Action rule.
   // Delimiters and independently timed or measured AND recipients stay local.

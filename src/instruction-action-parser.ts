@@ -6397,6 +6397,15 @@ export function instructionActionLexicalCandidates(
       if (!prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
           definitionCanRepresentPrimaryAdministration(definition) &&
           index > argumentStart && isExplicitPrnClauseLead(parts, index)) {
+        // An actual anatomical complement following the measured Amount
+        // closes before a PRN lead. An unresolved product stays nominal.
+        if (primaryAmount?.unit && primaryAmount.end + 1 < index &&
+            BODY_SITE_LOCATIVE_RELATION_ALIASES.has(key(parts[primaryAmount.end])) &&
+            !resolveMedicationInstructionConcept(sourceFor(parts, primaryAmount.end, index, sourceText), options) &&
+            codingFromSite(sourceFor(parts, primaryAmount.end + 1, index, sourceText), options)) {
+          end = primaryAmount.end;
+          break;
+        }
         // A measured reference can also close at a selected Time or
         // Duration. Only a complete terminal daughter licenses this cut.
         if (primaryAmount?.unit && primaryAmount.end < index && !PRN_STANDALONE_REASON_LEADS.has(key(parts[index]))) {

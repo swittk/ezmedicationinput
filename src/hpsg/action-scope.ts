@@ -12,6 +12,12 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type A
 import { selectsCompleteSite, isMaterialQuantity, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
+/** A Time complement alone does not turn Repeat into a selecting Dose head. */
+export function unmeasuredRepeat(frame: AdviceFrame): boolean {
+  return frame.predicate.semanticClass === "repeat" && frame.force === AdviceForce.Sequence &&
+    frame.polarity !== AdvicePolarity.Negate && frame.args.every(arg => arg.role === AdviceArgumentRole.Time);
+}
+
 /** A completed procedure after a separately selected recurring administration
  * remains that administration's instruction. The overt sequence and complete
  * adjacent daughters supply the license; no inherited source scan is needed. */

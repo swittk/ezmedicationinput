@@ -12,7 +12,7 @@ import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -2070,6 +2070,25 @@ function procedureOwnsScopedSite(scope: HpsgScopedAdministrationFeature): boolea
   return false;
 }
 
+/** The selected interval between Repeat and its predicate belongs to
+ * that action. Keep the original head as the predecessor in case an
+ * explicit PRN administration supplies the measured antecedent. */
+function localRepeatTime(target: HpsgSynsem, condition: HpsgConditionFeature): AdviceFrame | undefined {
+  if (condition.frames.length !== 1 || condition.targetEnd > condition.sourceStart ||
+      target.head.dose || target.head.method || target.valence.site || target.valence.prn) return undefined;
+  const frame = condition.frames[0], schedule = target.head.schedule;
+  if (frame.args.length || !unmeasuredRepeat(frame) || !schedule?.period || !schedule.periodUnit || schedule.sourceRanges?.length !== 1 ||
+      target.valence.instructionActions?.length !== 1 || target.valence.instructionActions[0] !== frame ||
+      condition.targetStart !== frame.span.start) return undefined;
+  const span = schedule.sourceRanges[0];
+  if (frame.span.end > span.start || span.end !== condition.targetEnd) return undefined;
+  const sourceText = condition.fullText.slice(0, span.end - condition.targetStart);
+  const time = selectedCadenceTimeArgument(target, span, frame.args, sourceText.slice(span.start - condition.targetStart));
+  if (!time.quantity && !time.coding) return undefined;
+  return preserveSelectedActionOrigin(frame, { ...frame, args: [time], sourceText,
+    span: { start: frame.span.start, end: span.end } });
+}
+
 function scopeSynsem(
   conditionSign: HpsgSign, targetSign: HpsgSign, predicateSign: HpsgSign, options?: ParseOptions
 ): HpsgSynsem | undefined {
@@ -2176,6 +2195,17 @@ function scopeSynsem(
       condition.targetEnd <= predicateDaughter.sourceStart && !target.valence.prn &&
       condition.frames.length === 1 && measuredRepeat(target, options) === condition.frames[0])
     predicateDaughter = { ...predicateDaughter, clinicalGuard: true };
+  // A postfix guard selects the immediately governed Repeat, not
+  // an earlier independent measured directive in the same chart.
+  if (predicateDaughter?.prnReading?.conditional && condition.frames.length > 1 &&
+      condition.targetEnd <= condition.sourceStart && target.head.dose &&
+      unmeasuredRepeat(condition.frames[condition.frames.length - 1]) &&
+      !target.valence.instructionCoordinations?.some(edge => !edge.implicit)) return undefined;
+  const timed = localRepeatTime(target, condition);
+  if (timed) {
+    target = publishSelectedActionOccurrences(target, target.head.method, [timed]);
+    condition = { ...condition, frames: [timed] };
+  }
   const closedDaughter: HpsgClosedInstructionCondition | undefined = predicateDaughter && {
     ...predicateDaughter, text: condition.text, sourceEnd: condition.sourceEnd,
     targetStart: condition.targetStart, targetEnd: condition.targetEnd, frames: condition.frames,
@@ -3746,6 +3776,37 @@ function unifyClinicalAdjunctsAndCoordination(
   };
 }
 
+/** A conditioned Repeat without its own amount selects the preceding PRN
+ * dose. Its recurrence belongs to that administration. Keep the predicate
+ * itself local to the Repeat and leave unrelated procedures untouched. */
+function bindPrnRepeatCadence(left: HpsgSynsem, right: HpsgSynsem, result: HpsgSynsem): HpsgSynsem {
+  const dose = left.head.dose, scopes = right.cont.scopedAdministrations;
+  if (!dose || dose.defaulted || dose.attachmentClass === "procedure" || !left.valence.prn?.enabled ||
+      left.head.schedule?.period || right.head.dose || right.head.method || right.valence.prn ||
+      scopes?.length !== 1 || result.cont.scopedAdministrations?.length !== 1) return result;
+  const scope = scopes[0], cadence = scope.head.schedule;
+  const frame = scope.condition.frames[0], time = frame?.args[0];
+  if (!cadence?.period || !cadence.periodUnit || cadence.sourceRanges?.length !== 1 ||
+      (cadence.frequency ?? 1) !== 1 || cadence.frequencyMax !== undefined ||
+      scope.condition.frames.length !== 1 || frame?.args.length !== 1 || time?.role !== AdviceArgumentRole.Time ||
+      !time.span || time.span.start !== cadence.sourceRanges[0].start || time.span.end !== cadence.sourceRanges[0].end ||
+      scope.condition.relation !== AdviceRelation.If ||
+      !scope.condition.predicate || !("conceptId" in scope.condition.predicate) ||
+      scope.condition.predicate.conceptId !== "needed") return result;
+  const head = selectedActionPredecessor(frame), actions = result.valence.instructionActions;
+  if (!head || head.args.length || !unmeasuredRepeat(head) || (!actions || actions.indexOf(frame) < 0)) return result;
+  const schedule = mergeSchedule(result.head.schedule, cadence);
+  if (!schedule) return result;
+  const selected = { ...scope, head: { ...scope.head, schedule: undefined },
+    condition: { ...scope.condition, frames: [head] } };
+  result = publishSelectedActionOccurrences(result, result.head.method,
+    actions.map(action => action === frame ? head : action));
+  return { ...result, head: { ...result.head, schedule },
+    valence: { ...result.valence, temporal: { ...result.valence.temporal,
+      recurrenceRanges: cadence.sourceRanges, independentCadence: true } },
+    cont: { ...result.cont, scopedAdministrations: [selected] } };
+}
+
 function buildUnifiedSynsem(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -3948,6 +4009,15 @@ export function unifySynsem(
   const primaryHead = method?.headClass === "procedure" ? undefined : method?.sourceRange;
   let dose = referenced?.dose ?? mergeDose(left.head.dose, right.head.dose, primaryHead);
   if (dose === undefined && left.head.dose && right.head.dose) return undefined;
+  // A following occurrence limit cannot be the amount administered
+  // at each recurrence. A selecting head retains a comparative Amount.
+  if (dose?.occurrenceMaximum && !dose.actionBinding && !method) {
+    const action = instructionActions?.length === 1 ? instructionActions[0] : undefined;
+    if (action && unmeasuredRepeat(action)) return undefined;
+    const source = right.valence.temporal?.doseRanges?.[0];
+    if (source && right.head.dose === dose &&
+        left.valence.temporal?.recurrenceRanges?.some(range => range.end <= source.start)) return undefined;
+  }
   left = selectEventDaughters(left, instructionActions, dose, method, undefined, right);
   right = selectEventDaughters(right, instructionActions, dose, method, undefined, left);
   // An already selected Amount cannot move to an unrelated Method.
@@ -4109,6 +4179,8 @@ export function unifySynsem(
       ? bound.changes.concat(scheduled.eventChanges) : bound.changes ?? scheduled.eventChanges;
     result = publishSelectedActionOccurrences(result, method, instructionActions, eventChanges);
   }
+  if (right.cont.scopedAdministrations?.length && left.valence.prn)
+    result = bindPrnRepeatCadence(left, right, result);
   return completeSelectedAdministrationNominal(result, context.sourceText);
 }
 
