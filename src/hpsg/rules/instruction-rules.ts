@@ -32,9 +32,11 @@ import {
   AdviceFrame,
   AdvicePolarity,
   AdviceRelation,
-  CanonicalAdditionalInstructionExpr
+  CanonicalAdditionalInstructionExpr,
+  FhirPeriodUnit
 } from "../../types";
 import { mapIntervalUnit } from "../timing-lexicon";
+import { TIMING_CODE_DAILY_FREQUENCIES, timingCodeMeaning, timingCodingFromSig } from "../../timing-summary";
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
@@ -412,6 +414,83 @@ export function proceduralActionLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     }
     return signs;
   });
+}
+
+/** The completed cover distinguishes a prohibition's own trailing cadence
+ * from one that can still attach to a medication in the same clause. */
+export function standaloneProhibitionCadence(context: HpsgClauseContext, sign: HpsgSign): HpsgSign {
+  const { head, valence, cont } = sign.synsem;
+  const schedule = head.schedule;
+  if (!schedule?.timingCode || valence.instructions?.length !== 1 ||
+      head.method || head.route || head.dose || valence.site || valence.prn || valence.patientInstruction ||
+      context.inheritedAdministration || context.inheritedSite || cont.regimenAdjustment ||
+      cont.condition || cont.guard || cont.clinicalAdjunct || cont.scopedAdministrations?.length ||
+      cont.coordinationMarker || sign.synsem.nonlocal?.scopeRequirements?.length) return sign;
+  const row = valence.instructions[0], frame = row.frames?.[0];
+  if (!frame || row.frames?.length !== 1 || row.unresolvedMaximum || row.i18n ||
+      frame.polarity !== AdvicePolarity.Negate || frame.polaritySource || frame.modality ||
+      frame.args.length || frame.relation || schedule.attachmentClass === "procedure" ||
+      schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
+      schedule.frequency === undefined || !Number.isInteger(schedule.frequency)) return sign;
+  const program = getProceduralActionProgram(context);
+  if (program.frames.length !== 1 || program.frames[0] !== frame || program.opaqueSpans?.length) return sign;
+  const coding = timingCodingFromSig(schedule.timingCode);
+  if (!coding || timingCodeMeaning(coding) !== coding.code ||
+      TIMING_CODE_DAILY_FREQUENCIES[coding.code] !== schedule.frequency) return sign;
+
+  // Only the exact daily count and its optional measured duration may
+  // change attachment. No clocks, separate caps, ranges or inferred fields.
+  for (const field of Object.keys(schedule) as (keyof typeof schedule)[]) {
+    if (schedule[field] !== undefined && field !== "attachmentClass" && field !== "sourceRanges" &&
+        field !== "timingCode" && field !== "frequency" && field !== "period" && field !== "periodUnit" &&
+        field !== "duration" && field !== "durationUnit") return sign;
+  }
+  const daughters = sign.evidence.filter(e => e.scheduleFields?.length);
+  const cadence = daughters.find(e => e.scheduleFields!.indexOf("frequency") >= 0);
+  const duration = daughters.find(e => e.scheduleFields!.indexOf("duration") >= 0);
+  if (!cadence || cadence.scheduleDefault || cadence.scheduleFields!.length !== 4 ||
+      cadence.scheduleFields!.indexOf("timingCode") < 0 || cadence.scheduleFields!.indexOf("period") < 0 ||
+      cadence.scheduleFields!.indexOf("periodUnit") < 0 || daughters.length !== (duration ? 2 : 1) ||
+      duration && (duration.scheduleFields!.length !== 2 || duration.scheduleFields!.indexOf("durationUnit") < 0) ||
+      !duration && (schedule.duration !== undefined || schedule.durationUnit)) return sign;
+
+  // Both language orders already have selected lexical token indices.
+  // Require the original directive and its daughters to exhaust the input
+  // without crossing a separator or a separate instruction.
+  const { tokens, state: { input } } = context;
+  if (input.slice(0, frame.span.start).trim() || input.slice(frame.span.start, frame.span.end) !== frame.sourceText)
+    return sign;
+  const args: AdviceArgument[] = [];
+  let end = frame.span.end;
+  for (const daughter of [cadence, duration]) {
+    if (!daughter) continue;
+    const indices = daughter.tokenIndices;
+    const first = tokens[indices[0]], last = tokens[indices[indices.length - 1]];
+    if (!first || !last || indices.some((id, i) => id !== first.index + i || tokens[id]?.index !== id) ||
+        first.sourceStart < end || input.slice(end, first.sourceStart).trim()) return sign;
+    const span = { start: first.sourceStart, end: last.sourceEnd };
+    const text = input.slice(span.start, span.end);
+    if (daughter === cadence) args.push({ role: AdviceArgumentRole.Time, text, span, coding });
+    else {
+      if (!schedule.duration || schedule.duration <= 0 || !Number.isFinite(schedule.duration) || !schedule.durationUnit ||
+          resolveActionRelationSurface(normalizeTokenLower(first), ["temporal"]) !== AdviceRelation.For) return sign;
+      args.push({ role: AdviceArgumentRole.Duration, text, span, relation: AdviceRelation.For,
+        quantity: { value: schedule.duration, unit: schedule.durationUnit } });
+    }
+    end = span.end;
+  }
+  if (!isPunctuation(input.slice(end).trim())) return sign;
+  const span = { start: frame.span.start, end }, text = input.slice(span.start, end);
+  const selected = { ...frame, args, span, sourceText: text };
+  const instruction = { ...row, text, frames: [selected], evidence: [...row.evidence ?? [], {
+    rule: "hpsg.cx.prohibited-action-time", lexicalCategory: "instruction" as const, spans: [{ ...span, text }]
+  }] };
+  // Feature presence and the lexical daughters are unchanged. Use the same
+  // procedure attachment as other selected temporal complements.
+  return { ...sign, synsem: { ...sign.synsem,
+    head: { ...head, schedule: { ...schedule, attachmentClass: "procedure" } },
+    valence: { ...valence, instructions: [instruction] }
+  } };
 }
 
 function semanticActivityWindowStartsAt(context: HpsgClauseContext, start: number): boolean {

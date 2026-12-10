@@ -378,7 +378,7 @@ function describeAlternateEventCadenceEnglish(schedule: CanonicalScheduleExpr | 
   return undefined;
 }
 
-const EN_FREQUENCY_CODE_TEXT: Readonly<Record<string, string>> = {
+export const EN_FREQUENCY_CODE_TEXT: Readonly<Record<string, string>> = {
   BID: "twice daily", TID: "three times daily", QID: "four times daily", QD: "once daily",
   QOD: "every other day", WK: "once weekly", MO: "once monthly"
 };

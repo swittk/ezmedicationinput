@@ -37,6 +37,7 @@ import {
   instructionDirectivePrefixCoversSource,
   hasRelativeActivityRealization,
   realizeTimeArgument,
+  stockProhibitionWording,
   conditionWordingCoversTime,
   selectedConditionTimeWording,
   realizeDurationArgument,
@@ -140,7 +141,7 @@ import {
   primaryInstructionOwnership,
   sourceTextCoversFrameMeaning
 } from "./instruction-graph-ownership";
-import { resolveCourseLanguage } from "./i18n";
+import { resolveCourseLanguage, selectedProhibitionCadence, stockActionFrequencyText } from "./i18n";
 export { actionMatchAt, parseQuantityArgument, actionFrameHasEmbeddedModal, parseInstructionActions } from "./instruction-action-parser";
 export {
   frameActionDefinition,
@@ -1438,11 +1439,15 @@ function reconcileComposedAdviceCoding(
           const supporting = composedCodedAdviceActions(scopedFrames, definition.coding, sourceLocale);
           const frames = selected.frames.filter((_, index) => supporting.indexOf(scopedFrames[index]) >= 0);
           if (!frames.length) continue;
+          // A bare warning code still applies to the action. Its labels
+          // cannot replace a complete row that also owns the cadence.
+          const timed = frames.length === 1 && selected.frames.length === 1 &&
+            selected.text === frames[0].sourceText && selectedProhibitionCadence(frames[0]);
           coded.push({
             ...selected,
             frames,
-            text: definition.text ?? selected.text,
-            i18n: definition.i18n ? { ...selected.i18n, ...definition.i18n } : selected.i18n,
+            text: timed ? selected.text : definition.text ?? selected.text,
+            i18n: !timed && definition.i18n ? { ...selected.i18n, ...definition.i18n } : selected.i18n,
             coding: { ...definition.coding, i18n: definition.i18n ? { ...definition.i18n } : undefined }
           });
           for (const frame of frames) covered.add(frame);
@@ -2252,6 +2257,7 @@ function actionLabel(
 }
 
 type ActionRealizationContext = InstructionActionRealizationInput & {
+  stockDailyCadence?: true;
   selectedTime?: AdviceArgument;
   selectedManner?: AdviceArgument;
 };
@@ -2644,7 +2650,11 @@ function realizeAction(
   const result = first(AdviceArgumentRole.Result);
   const activity = first(AdviceArgumentRole.Activity);
   const timeArg = firstArguments[AdviceArgumentRole.Time];
-  const time = timeArg ? argumentText(timeArg, timeArg.relation ?? inheritedTimeRelation) : undefined;
+  const cadence = timeArg?.coding?.code && selectedProhibitionCadence(frame);
+  const stockCadence = cadence && stockProhibitionWording(locale);
+  const time = timeArg && cadence && stockCadence
+    ? localizedValue(timeArg.i18n, locale) ?? stockActionFrequencyText(cadence, locale) ?? timeArg.text
+    : timeArg ? argumentText(timeArg, timeArg.relation ?? inheritedTimeRelation) : undefined;
   const duration = first(AdviceArgumentRole.Duration);
   const material = objectArg?.role === AdviceArgumentRole.Material ? objectText : first(AdviceArgumentRole.Material);
   const manner = first(AdviceArgumentRole.Manner);
@@ -2661,6 +2671,9 @@ function realizeAction(
     translateArgumentConcept: (arg) => translatedArgumentConcept(arg, locale),
     translateQuantity: (quantity) => translatedQuantity(quantity, locale)
   };
+  // Only stock wording consumes this evidence. Keep the lexical adapter
+  // independent of the timing grammar's module initialization.
+  if (stockCadence) input.stockDailyCadence = true;
   const adapter = getInstructionActionLocaleAdapter(locale);
   input = adapter.selectLexicalRealization?.(input) ?? input;
   const negated = frame.polarity === AdvicePolarity.Negate;
@@ -3997,7 +4010,9 @@ function completeInstructionAdviceWordingBinding(
         !localizedValue(instruction.i18n, locale) && graph.opaqueSpans?.some(opaque =>
           opaque.start <= range!.start && range!.end <= opaque.end)) ||
         Boolean(actionIndices.length && completeRow &&
-          (externalCondition || actionIndices.length > 1 || !instruction.coding?.code));
+          (externalCondition || actionIndices.length > 1 || !instruction.coding?.code ||
+            !instruction.i18n && sourceOwnedProhibitionCadence(instruction, graph) &&
+            !hasRegisteredAdviceWording(locale) && stockProhibitionWording(locale)));
 }
 
 /** Use the formatter's selected row proof for the untranslated-text audit. */
@@ -4136,6 +4151,22 @@ function selectLocalizedInstructionAdviceOwners(
   return localizedOwnerByAction;
 }
 
+/** Only a complete, source-selected occurrence can replace a bare stock
+ * rendering. Independent row text or a separate condition keeps its owner. */
+function sourceOwnedProhibitionCadence(
+  instruction: CanonicalAdditionalInstructionExpr, graph: CanonicalInstructionGraph | undefined
+): boolean {
+  const frame = instruction.frames?.[0];
+  if (!frame || instruction.frames?.length !== 1 || !selectedProhibitionCadence(frame) ||
+      !instructionHasCompleteFrameEvidence(instruction) || instruction.text !== frame.sourceText ||
+      graph?.actions.length !== 1 || graph.relations?.length || graph.opaqueSpans?.length ||
+      graph.sourceText.slice(frame.span.start, frame.span.end) !== frame.sourceText ||
+      !selectedAdviceFrameMatchesGraph(frame, graph.actions[0])) return false;
+  const coding = instruction.coding;
+  return !coding?.code || composedCodedAdviceActions(instruction.frames, coding, graph.sourceLocale).length === 1 &&
+    !adviceTemplateRepresentedActions(instruction.frames, coding).length;
+}
+
 /** Generate only new row labels; complete selected groups retain their own
  * localization instead of competing with a partial single-action label. */
 export function generateInstructionAdviceTranslations(
@@ -4151,12 +4182,20 @@ export function generateInstructionAdviceTranslations(
     owners: Map<number, InstructionAdviceBinding> | undefined;
   }>();
   for (const instruction of instructions) {
-    if (!instruction.text?.trim() || instruction.i18n ||
-        instruction.coding?.code || instruction.frames?.length !== 1) continue;
+    if (!instruction.text?.trim() || instruction.i18n || instruction.frames?.length !== 1) continue;
     const frame = instruction.frames[0];
+    const timed = sourceOwnedProhibitionCadence(instruction, graph);
+    if (instruction.coding?.code && !timed) continue;
     const labels: Array<Record<string, string> | undefined> = [frame.predicate.i18n];
     for (const arg of frame.args) labels.push(arg.i18n);
+    // A stock predicate's default English display is not an i18n key.
+    const sourceLanguage = timed && baseLanguageTag(graph?.sourceLocale);
+    if (sourceLanguage && sourceLanguage !== "en" && frame.predicate.display &&
+        !hasRegisteredAdviceWording("en") && stockProhibitionWording("en"))
+      labels.push({ en: frame.predicate.display });
     for (const locale of localeKeys(...labels)) {
+      if (instruction.coding?.code && (hasRegisteredAdviceWording(locale) || !stockProhibitionWording(locale)))
+        continue;
       // A retained binding excludes actual administration/dose. Older
       // unbound graphs keep existing labels rather than guessing primary.
       if (graph?.primaryOwnership) {
@@ -4194,7 +4233,8 @@ export function generateInstructionAdviceTranslations(
               selected.owners?.has(binding.actionIndices[0])) continue;
         }
       }
-      const translated = realizeInstructionAction(frame, locale, graph);
+      const translated = sourceLanguage === locale && !hasRegisteredAdviceWording(locale) &&
+        stockProhibitionWording(locale) ? frame.sourceText : realizeInstructionAction(frame, locale, graph);
       if (translated) {
         let i18n = translations.get(instruction);
         if (!i18n) translations.set(instruction, i18n = {});

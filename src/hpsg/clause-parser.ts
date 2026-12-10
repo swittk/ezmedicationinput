@@ -32,6 +32,7 @@ import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } fro
 import {
   instructionLexicalRule,
   proceduralActionLexicalRule,
+  standaloneProhibitionCadence,
   workflowLexicalRule
 } from "./rules/instruction-rules";
 import {
@@ -335,7 +336,7 @@ function buildCompatibleSemanticCover(
     const combined = combineSigns(cover, candidate, context.deps, "hpsg.cover.unify-gap");
     if (combined) cover = combined;
   }
-  return cover;
+  return standaloneProhibitionCadence(context, cover);
 }
 
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {

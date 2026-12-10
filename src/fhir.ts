@@ -1,4 +1,4 @@
-import { resolveCourseLanguage, resolveSigWordingLocale } from "./i18n";
+import { resolveCourseLanguage, resolveSigWordingLocale, selectedProhibitionCadence } from "./i18n";
 import { localizedValue } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
@@ -1688,13 +1688,16 @@ export function serializeCanonicalContext(
     const text = instruction.text?.trim();
     if (!text) continue;
     let i18n = instruction.i18n;
-    if (options?.includeTranslationExtensions && !i18n && !instruction.coding?.code && instruction.frames?.length === 1) {
+    const timedWarning = instruction.coding?.code && instruction.frames?.length === 1 &&
+      selectedProhibitionCadence(instruction.frames[0]);
+    if (options?.includeTranslationExtensions && !i18n && (!instruction.coding?.code || timedWarning) &&
+        instruction.frames?.length === 1) {
       generatedLabels ??= generateInstructionAdviceTranslations(clause);
       i18n = generatedLabels.get(instruction);
     }
     // The selected row occurrence is independent of complete source coverage.
     // In particular, uncoded negative advice must retain its exact action frame.
-    let frames: AdviceFrame[] | undefined = !instruction.coding?.code && instruction.frames?.length
+    let frames: AdviceFrame[] | undefined = (!instruction.coding?.code || timedWarning) && instruction.frames?.length
       ? instruction.frames : undefined;
     if (!frames && instruction.frames?.some(frame => frame.modality !== undefined ||
         frame.force === AdviceForce.Warning && frame.polarity !== AdvicePolarity.Negate)) {
@@ -1703,7 +1706,7 @@ export function serializeCanonicalContext(
       frames = instruction.frames;
     }
     let coverage: CanonicalInstructionCoverage | undefined;
-    if (!instruction.coding?.code && instruction.frames?.length &&
+    if ((!instruction.coding?.code || timedWarning) && instruction.frames?.length &&
         instructionHasCompleteFrameEvidence(instruction)) {
       frames = instruction.frames;
       coverage = buildInstructionCoverage(frames, [], []);

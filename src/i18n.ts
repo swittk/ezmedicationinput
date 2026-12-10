@@ -1,5 +1,5 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
-import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish } from "./locales/clause/en";
+import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT } from "./locales/clause/en";
 import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
@@ -101,6 +101,7 @@ import {
   RouteCode
 } from "./types";
 import {
+  FHIR_GTS_TIMING_SYSTEM, TIMING_CODE_DAILY_FREQUENCIES, timingCodeMeaning,
   getMealTimingGroup,
   timingPreviewDescriptor,
   isCompactIntervalTimingCode,
@@ -1328,6 +1329,29 @@ const TH_FREQUENCY_CODE_TEXT: Readonly<Record<string, string>> = {
   BID: "วันละ 2 ครั้ง", TID: "วันละ 3 ครั้ง", QID: "วันละ 4 ครั้ง", QD: "วันละครั้ง",
   QOD: "วันเว้นวัน", WK: "สัปดาห์ละครั้ง", MO: "เดือนละครั้ง"
 };
+
+/** A selected daily frequency is not a point in time or a relative event. */
+export function selectedProhibitionCadence(frame: AdviceFrame): string | undefined {
+  if (frame.polarity !== AdvicePolarity.Negate || frame.polaritySource || frame.relation ||
+      frame.modality || !frame.args.length || frame.args.length > 2) return undefined;
+  const time = frame.args[0], duration = frame.args[1], coding = time.coding;
+  if (time.role !== AdviceArgumentRole.Time || time.relation || time.quantity || time.normalized ||
+      time.conceptId || !coding?.code || coding.system !== FHIR_GTS_TIMING_SYSTEM ||
+      timingCodeMeaning(coding) !== coding.code ||
+      !Number.isInteger(TIMING_CODE_DAILY_FREQUENCIES[coding.code])) return undefined;
+  if (duration && (duration.role !== AdviceArgumentRole.Duration || duration.relation !== AdviceRelation.For ||
+      !duration.quantity?.value || duration.quantity.value <= 0 || !Number.isFinite(duration.quantity.value) ||
+      !duration.quantity.unit ||
+      duration.quantity.range || duration.quantity.comparator)) return undefined;
+  return coding.code;
+}
+
+/** Reuse clause wording for a daily count already selected on an action. */
+export function stockActionFrequencyText(code: string, locale: string): string | undefined {
+  const language = getInstructionActionLocaleAdapter(locale).locale;
+  return language === "th" ? TH_FREQUENCY_CODE_TEXT[code]
+    : language === "en" ? EN_FREQUENCY_CODE_TEXT[code] : undefined;
+}
 
 function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage): string | undefined {
   const display = frequencyDisplay(schedule);

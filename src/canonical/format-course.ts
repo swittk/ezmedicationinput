@@ -979,12 +979,21 @@ export function soleAdviceWording(a: CanonicalAdministration, localization?: Sig
     ? row.text : undefined;
 }
 
+function memberDirectionTranslation(member: CanonicalAdministration, locale?: string): string | undefined {
+  return getPrimitiveTranslation(member.provenance?.data._text as FhirR6PrimitiveElement | undefined, locale);
+}
+
 /** Additional preview coverage is deliberately independent of source
  * agreement used when exporting a course. */
 export function previewNeedsAuthoredHeader(
-  course: CanonicalCourse, selected: string, localization?: SigLocalization, translated?: string
+  course: CanonicalCourse, selected: string, localization?: SigLocalization, translated?: string,
+  wordingLocale = localization?.locale
 ): boolean {
-  if (!courseNeedsAuthoredHeader(course, selected)) return false;
+  // A matching base cannot cover an explicit header translation when
+  // that member selects independent wording in the requested locale.
+  if (!courseNeedsAuthoredHeader(course, selected, translated !== undefined && wordingLocale !== undefined
+    ? member => (memberDirectionTranslation(member, wordingLocale) ?? member.text) === selected
+    : undefined)) return false;
   // Supplied header translations are independent even if they retain source wording.
   if (translated !== undefined) return true;
   if (course.stages.length !== 1 || course.stages[0].administrations.length !== 1) return true;
@@ -1180,8 +1189,7 @@ function formatCanonicalBaseNative(
   // replace the only authored dose, manner and cadence.
   const env = environment ?? courseEnvironment(options),
     words = env.words;
-  const memberTranslation = getPrimitiveTranslation(
-    a.provenance?.data._text as FhirR6PrimitiveElement | undefined, env.locale);
+  const memberTranslation = memberDirectionTranslation(a, env.locale);
   const selectedText = memberTranslation ?? a.text;
   // A translated header covers a repeated base only when the member
   // has no selected translation of its own.
@@ -1615,7 +1623,7 @@ export function formatCanonicalCourse(
     const repetition = formatCourseRepetition(oneOrCourse, words);
     const rendered = [trackText, ...policies, repetition].filter(Boolean).join(" ");
     const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, style, environment, "course", courseAction, customFormatter);
-    const headerDirections = headerInstruction && previewNeedsAuthoredHeader(oneOrCourse, headerInstruction, environment.localization, authored?.displayText)
+    const headerDirections = headerInstruction && previewNeedsAuthoredHeader(oneOrCourse, headerInstruction, environment.localization, authored?.displayText, environment.locale)
       ? headerInstruction : undefined;
     if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
     return headerDirections ? words.withAuthoredDirections(current, headerDirections) : current;
@@ -1632,9 +1640,14 @@ export function formatCanonicalCourse(
   }
   // A timing-only component cannot replace dose/manner directions owned only
   // by the header. Matching member text already carries those directions.
-  const headerDirections = headerInstruction && previewNeedsAuthoredHeader(oneOrCourse, headerInstruction, environment.localization, authored?.displayText)
+  const headerDirections = headerInstruction && previewNeedsAuthoredHeader(oneOrCourse, headerInstruction, environment.localization, authored?.displayText, environment.locale)
     ? headerInstruction : undefined;
-  if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.headerRendered = true;
+  if (headerDirections) {
+    // A direct preview also needs the displayed header to deduplicate a
+    // member translation that repeats an untranslated course instruction.
+    authored ??= { text: headerDirections, rendered: false };
+    if (authored.text === (oneOrCourse.instruction ?? "")) authored.headerRendered = true;
+  }
   const only = oneOrCourse.stages.length === 1 ? oneOrCourse.stages[0] : undefined;
   const administration = only?.administrations.length === 1 ? only.administrations[0] : undefined;
   if (

@@ -350,12 +350,15 @@ export interface CanonicalCourse {
 }
 /** Exact selected source ownership distinguishes generated course wording from
  * independently authored header directions across realization and interchange. */
-export function courseNeedsAuthoredHeader(course: CanonicalCourse, selectedHeader: string): boolean {
+export function courseNeedsAuthoredHeader(
+  course: CanonicalCourse, selectedHeader: string,
+  memberRetainsHeader: ((member: CanonicalAdministration) => boolean) | undefined = undefined
+): boolean {
   if (course.provenance?.sourceTextAgreed === true ||
       course.provenance?.format === "syntax" && course.instruction === selectedHeader) return false;
   for (const stage of course.stages) for (const administration of stage.administrations) {
     const syntax = administration.syntax, graph = syntax?.instructionGraph;
-    if (administration.text === selectedHeader ||
+    if (administration.text === selectedHeader && (memberRetainsHeader?.(administration) ?? true) ||
         graph?.coverage?.complete && graph.sourceText === selectedHeader) return false;
     if (syntax?.rawText === selectedHeader && syntax.raw.text === selectedHeader &&
         syntax.raw.start === 0 && syntax.raw.end === selectedHeader.length &&

@@ -3137,6 +3137,10 @@ describe("FULL6282200340 selected clinical wording and eligible phase coverage",
         kind: "all", conditions: [{ kind: "state", name: "knee swelling", expected: true, text },
           { kind: "state", name: "dizziness", expected: true }]
       });
+      expect(q628220.compareDosages(a, b).status).toBe("indeterminate");
+      expect(q628220.areDosagesEquivalent(a, b)).toBe(false);
+      expect(q628220.compareDosages(a, fresh(a)).status).toBe("equivalent");
+      expect(q628220.compareDosages(a, conditioned(text, false)).status).toBe("different");
       expect(q628220.compareDosages(a, b, exact).status).toBe("different");
       expect(q628220.areDosagesEquivalent(a, b, exact)).toBe(false);
       expect(q628220.compareDosages(a, conditioned(text, false), exact).status).toBe("different");
@@ -3201,6 +3205,47 @@ describe("FULL6282200340 selected clinical wording and eligible phase coverage",
       }
       expect(wire).toStrictEqual(saved);
     }
+  });
+
+  it("keeps an independently selected header when a member base repeats it", () => {
+    const coating = "Apply a light coating", site = "Apply on the left cheek";
+    for (const base of ["Apply a thin layer", coating]) {
+      for (const selected of [site, coating]) {
+        const wire: Wire = fresh({ renderedInstruction: base, _renderedInstruction: translation("en", coating),
+          step: [{ component: [{ text: coating, _text: translation("en", selected),
+            timing: { repeat: { timeOfDay: ["08:00:00"] } } }] }] });
+        const saved = structuredClone(wire);
+        const imported = q628220.fromFhir(wire, en);
+        for (const style of styles) {
+          const preview = style === "short" ? imported.shortText : imported.longText;
+          for (const text of [formatSig(wire, style, en), preview]) {
+            expect(text.split(coating)).toHaveLength(2);
+            expect(text.split(site)).toHaveLength(selected === site ? 2 : 1);
+            expect(text).not.toContain("Apply a thin layer");
+            expect(text).toContain(style === "short" ? "08:00" : "8:00 am");
+          }
+        }
+        expect(wire).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("shows a selected member matching the plain header once in both previews", () => {
+    const coating = "Apply a light coating";
+    const wire: Wire = fresh({ renderedInstruction: coating,
+      step: [{ component: [{ text: "Apply a thin layer", _text: translation("en", coating),
+        timing: { repeat: { timeOfDay: ["08:00:00"] } } }] }] });
+    const saved = structuredClone(wire);
+    const imported = q628220.fromFhir(wire, en);
+    for (const style of styles) {
+      const preview = style === "short" ? imported.shortText : imported.longText;
+      for (const text of [formatSig(wire, style, en), preview]) {
+        expect(text.split(coating)).toHaveLength(2);
+        expect(text).not.toContain("Apply a thin layer");
+        expect(text).toContain(style === "short" ? "08:00" : "8:00 am");
+      }
+    }
+    expect(wire).toStrictEqual(saved);
   });
 
   it("I08 keeps the bleeding restriction beside typed menstrual days and audits the same qualifier", () => {

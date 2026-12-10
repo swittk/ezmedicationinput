@@ -678,6 +678,7 @@ function suppliedTimeAnchor(
 /** Internal selection metadata; public locale inputs and callbacks stay unchanged. */
 type SelectedTimeInput = Pick<InstructionActionRealizationInput,
   "locale" | "time" | "timeRelation" | "timeWasRendered"> & {
+  stockDailyCadence?: true;
   selectedTime?: AdviceArgument;
   frame?: AdviceFrame;
 };
@@ -911,6 +912,14 @@ export function completeTimeArgumentWordingCovered(
   const first = normalizeTokenLower(context.tokens[0]);
   const start = (relation && resolveActionRelationSurface(first) === relation) || CLOCK_LEAD_TOKENS.has(first) ? 1 : 0;
   return selectedTimeAnchorEnd(context, selected.text, start, selected, locale, false) === context.limit;
+}
+
+/** Do not call a provider to decide whether a stock translation is possible. */
+export function stockProhibitionWording(locale: string): boolean {
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  const stock = adapter.locale === "th" ? TH_ADAPTER : adapter.locale === "en" ? EN_ADAPTER : undefined;
+  return Boolean(stock && adapter.renderNegated === stock.renderNegated && adapter.render === stock.render &&
+    adapter.directTime === stock.directTime && adapter.selectLexicalRealization === stock.selectLexicalRealization);
 }
 
 /** Consume the selected typed Time once; locale adapters own direct wording. */
@@ -1769,6 +1778,10 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       const localTime = renderedTime ? ` ${renderedTime}` : "";
       return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${localTime} ${relation} ${relationTarget}`;
     }
+    if (c.time && c.stockDailyCadence) {
+      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      return head + " " + c.time + (c.duration ? " " + realizeDurationArgument(c, "for ") : "");
+    }
     if (c.duration) return `${head} ${realizeDurationArgument(c, "for ")}`;
     const fallback = object === undefined ? c.activity ?? realizeTimeArgument(c) : undefined;
     return `${head}${fallback ? ` ${fallback}` : ""}`;
@@ -2009,6 +2022,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
       const localTime = c.activity ? realizeTimeArgument(c) ?? "" : "";
       return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${localTime}${relation}${relationTarget}`;
+    }
+    if (c.time && c.stockDailyCadence) {
+      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      return head + c.time + (c.duration ? " " + realizeDurationArgument(c, "เป็นเวลา ") : "");
     }
     if (c.duration) return `${head}${realizeDurationArgument(c, "เป็นเวลา ")}`;
     const fallback = object === undefined ? c.activity ?? realizeTimeArgument(c) : undefined;

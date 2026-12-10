@@ -5041,3 +5041,77 @@ describe("FULL6282200340 complete transition and cadence ownership", () => {
     }
   });
 });
+
+describe("standalone prohibition cadence ownership", () => {
+  const utc = {
+    from: "2026-11-23T00:00:00Z", orderedAt: "2026-11-23T00:00:00Z", timeZone: "UTC", limit: 20
+  };
+
+  for (const fixture of [
+    {"id": "w10", "source": "Do not shake twice daily", "options": {"locale": "en"}, "lemma": "shake", "time": "twice daily", "duration": null, "en": "Do not shake twice daily.", "th": "ห้ามเขย่าวันละ 2 ครั้ง."},
+    {"id": "w11", "source": "Do not swallow twice daily", "options": {"locale": "en"}, "lemma": "swallow", "time": "twice daily", "duration": null, "en": "Do not swallow twice daily.", "th": "ห้ามกลืนวันละ 2 ครั้ง."},
+    {"id": "w12", "source": "Do not shake twice daily for 5 days", "options": {"locale": "en"}, "lemma": "shake", "time": "twice daily", "duration": "for 5 days", "en": "Do not shake twice daily for 5 days.", "th": "ห้ามเขย่าวันละ 2 ครั้ง เป็นเวลา 5 วัน."},
+    {"id": "w13", "source": "ห้ามเขย่าวันละ 2 ครั้ง", "options": {"locale": "th"}, "lemma": "shake", "time": "วันละ 2 ครั้ง", "duration": null, "en": "Do not shake twice daily.", "th": "ห้ามเขย่าวันละ 2 ครั้ง."},
+    {"id": "w14", "source": "ห้ามเขย่าวันละ 2 ครั้ง เป็นเวลา 5 วัน", "options": {"locale": "th"}, "lemma": "shake", "time": "วันละ 2 ครั้ง", "duration": "เป็นเวลา 5 วัน", "en": "Do not shake twice daily for 5 days.", "th": "ห้ามเขย่าวันละ 2 ครั้ง เป็นเวลา 5 วัน."}
+  ] as const) it(fixture.id + " keeps the prohibition intact in " + fixture.source, () => {
+    const original = structuredClone(fixture);
+    const parsed = parseSig(fixture.source, fixture.options), saved = structuredClone(parsed);
+    for (const input of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], actions = member.syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0]).toMatchObject({ predicate: { lemma: fixture.lemma }, polarity: "negate" });
+      expect.soft(actions[0].args.map(arg => [arg.role, arg.text])).toEqual([
+        [AdviceArgumentRole.Time, fixture.time],
+        ...(fixture.duration ? [[AdviceArgumentRole.Duration, fixture.duration]] : [])
+      ]);
+      expect.soft(member.amounts ?? []).toHaveLength(0);
+      expect.soft(member.schedule?.recurrence).toBeUndefined();
+      expect.soft(nextDueDoses(input, utc)).toEqual([]);
+      expect.soft(() => calculateTotalUnits({ dosage: input, ...utc, durationValue: 7, durationUnit: "d" }))
+        .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+      expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(fixture.en);
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(fixture.th);
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+    expect(fixture).toStrictEqual(original);
+  });
+
+  for (const fixture of [
+    {"id": "separate-en", "source": "Take 1 tablet twice daily for 5 days. Do not chew.", "options": {"locale": "en"}, "finite": true, "warning": "chew"},
+    {"id": "separate-th", "source": "รับประทาน 1 เม็ด วันละ 2 ครั้ง เป็นเวลา 5 วัน ห้ามเคี้ยว", "options": {"locale": "th"}, "finite": true, "warning": "chew"},
+    {"id": "standing-en", "source": "Take 1 tablet twice daily", "options": {"locale": "en"}, "finite": false, "warning": null},
+    {"id": "standing-th", "source": "รับประทาน 1 เม็ด วันละ 2 ครั้ง", "options": {"locale": "th"}, "finite": false, "warning": null}
+  ] as const) it(fixture.id + " preserves the tablet order in " + fixture.source, () => {
+    const original = structuredClone(fixture);
+    const parsed = parseSig(fixture.source, fixture.options), saved = structuredClone(parsed);
+    const days = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27",
+      "2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02"];
+    const appointments = days.slice(0, fixture.finite ? 5 : 10)
+      .flatMap(day => [day + "T08:00:00+00:00", day + "T20:00:00+00:00"]);
+    for (const input of [fresh(parsed.meta.canonical.course!), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], recurrence = member.schedule?.recurrence;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(recurrence?.courseLength?.value).toBe(fixture.finite ? 5 : undefined);
+      const negative = (member.syntax?.instructionGraph?.actions ?? []).filter(action => action.polarity === "negate");
+      expect(negative.map(action => action.predicate.lemma)).toEqual(fixture.warning ? [fixture.warning] : []);
+      if (fixture.warning) {
+        expect(negative[0].args.some(arg => arg.role === AdviceArgumentRole.Time ||
+          arg.role === AdviceArgumentRole.Duration)).toBe(false);
+      }
+      expect(nextDueDoses(input, utc)).toEqual(appointments);
+      expect(calculateTotalUnits({ dosage: input, ...utc, durationValue: 7, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: fixture.finite ? 10 : 14, unit: "tab" });
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+    expect(fixture).toStrictEqual(original);
+  });
+});

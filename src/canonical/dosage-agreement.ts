@@ -360,7 +360,10 @@ function sameSelectedStateWording(
   if (state?.policy.unknownContent === "exact")
     return a.text === b.text && equalStructuredValues(a.wording, b.wording);
   if (state?.policy.unknownContent !== "indeterminate") return true;
-  const left = a.wording?.text ?? a.name, right = b.wording?.text ?? b.name;
+  // A state without a wording object can still qualify the observation
+  // in its own text (for example, left versus right knee swelling).
+  const left = a.wording?.text ?? a.text ?? a.name;
+  const right = b.wording?.text ?? b.text ?? b.name;
   if (left === right || left === a.name && right === b.name) return true;
   const firstLabels = a.wording?.i18n, secondLabels = b.wording?.i18n;
   if (firstLabels) for (const locale of Object.keys(firstLabels)) if (firstLabels[locale] === right) return true;
