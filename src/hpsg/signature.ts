@@ -360,6 +360,8 @@ export interface HpsgInstructionDirective {
   unresolvedCoordinationTail?: {
     argument: AdviceArgument; coordination: "conjunction" | "disjunction";
     sourceRange: TextRange; closed?: true;
+    /** This unresolved body already contains its own prohibitive prefix. */
+    explicitProhibition?: true;
     /** The exact opaque row produced by this completed constituent. */
     instruction?: CanonicalAdditionalInstructionExpr;
   };

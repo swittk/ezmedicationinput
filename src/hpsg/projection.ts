@@ -466,7 +466,7 @@ function projectScopedOpaqueInstruction(
       if (scope.condition.frames.some(frame => occurrences.current(frame) === owner))
         conditions.push(scope.condition);
     }
-    if (conditions.length) return scopeOpaqueDirectiveInstruction(instruction, owner, tail.argument, conditions);
+    if (conditions.length) return scopeOpaqueDirectiveInstruction(instruction, owner, tail.argument, conditions, tail.explicitProhibition);
   }
   return instruction;
 }

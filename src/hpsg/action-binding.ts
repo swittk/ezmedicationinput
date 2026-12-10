@@ -1941,7 +1941,7 @@ export function opaqueInstructionDaughters(
         normalized.push(normalizeTokenLower(token));
     }
     const argument = { ...tail.argument, text: argumentText, normalized: normalized.join(" "), span };
-    instruction = scopeOpaqueDirectiveInstruction(instruction, directive.frame, argument);
+    instruction = scopeOpaqueDirectiveInstruction(instruction, directive.frame, argument, undefined, tail.explicitProhibition);
     if (!completedDirectives) completedDirectives = directives.slice();
     completedDirectives[index] = { ...directive, unresolvedCoordinationTail: { ...tail,
       argument, sourceRange: { ...tail.sourceRange, end: opaque.sourceRange.end }, instruction } };

@@ -896,7 +896,12 @@ export function buildInstructionGraph(
     const instructionSource = range.kind === "instruction" ? trimOpaqueSpan(input, range.start, range.end) : undefined;
     const opaqueInstruction = instructionSource && (clause.additionalInstructions ?? []).some(instruction =>
       !instruction.coding?.code && !instruction.frames?.length &&
-      instruction.text?.trim().toLocaleLowerCase("en") === instructionSource.text.toLocaleLowerCase("en"));
+      (instruction.text?.trim().toLocaleLowerCase("en") === instructionSource.text.toLocaleLowerCase("en") ||
+       // A selected unresolved coordinate may own a leading delimiter.
+       // Its row keeps that punctuation while source accounting trims it.
+       instruction.evidence?.some(evidence => evidence.clinicalKind === "unresolved" &&
+         evidence.spans.some(span => span.start === range.start && span.end === range.end &&
+           span.text === instruction.text && span.text === input.slice(span.start, span.end)))));
     // Coverage is source accounting over selected constituents. An unresolved
     // remainder stays opaque even when its words resemble a registered action.
     if (range.kind === "workflow" || opaqueInstruction) {
@@ -2065,13 +2070,15 @@ type SelectedInstructionCondition = Omit<CanonicalInstructionRelation, "toAction
 
 export function realizeSelectedOpaqueDirective(
   frame: AdviceFrame, body: string, locale: string,
-  conditions?: readonly SelectedInstructionCondition[]
+  conditions?: readonly SelectedInstructionCondition[], explicitProhibition?: boolean
 ): string {
   const adapter = getInstructionActionLocaleAdapter(locale);
   const modalityText = hasRegisteredAdviceWording(locale, "realizeModality")
     ? getAdviceLocaleAdapter(locale).realizeModality(frame.modality) : undefined;
   let text: string;
-  if (frame.polarity !== AdvicePolarity.Negate) {
+  if (explicitProhibition) {
+    text = body;
+  } else if (frame.polarity !== AdvicePolarity.Negate) {
     text = adapter.applyPositiveModality(body, frame, modalityText);
   } else {
     const definition = frameActionDefinition(frame);

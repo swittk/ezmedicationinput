@@ -1,3 +1,5 @@
+import { hasRegisteredAdviceCallbacks } from "../../advice-locale-adapter";
+import { hasRegisteredInstructionActionCallbacks } from "../../instruction-action-locale-adapter";
 import { recurringEventLabels } from "../../locale-realization";
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { hasOpenInstructionDirective, scopeOpaqueDirectiveInstruction } from "../action-directives";
@@ -394,7 +396,11 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   const object = directive.directObjectCoordinations?.find(value =>
     value.right === argument && value.coordination === coordination &&
     original.args.indexOf(value.left) >= 0 && value.argument.span?.end === argument.span!.end);
-  const frame = object || directive.explicit ? preserveSelectedActionOrigin(original, { ...original,
+  // Retain the original owner passed to registered wording callbacks.
+  // For native opaque coordinates only the unframed row owns this
+  // source. Extending both the Action and the row renders it twice.
+  const native = !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks();
+  const frame = object || directive.explicit && !native ? preserveSelectedActionOrigin(original, { ...original,
     ...(object ? { args: original.args.map(value => value === object.left ? object.argument : value) } : {}),
     span: { start: original.span.start, end: tail.sourceRange.end },
     sourceText: context.state.input.slice(original.span.start, tail.sourceRange.end)
@@ -402,7 +408,13 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   const selected = frame === original ? head.synsem
     : publishSelectedActionOccurrences(head.synsem, head.synsem.head.method, [frame]);
   let instructions = selected.valence.instructions;
-  const scopedInstruction = object ? undefined : scopeOpaqueDirectiveInstruction(instruction, frame, argument);
+  // The unknown predicate remains opaque. Its own overt prohibition
+  // already carries the force that a bare operand would have inherited.
+  const explicitProhibition = native && !object && ACTION_COORDINATED_DIRECTIVE_PREFIXES.some(prefix =>
+    !prefix.complement && prefix.polarity === AdvicePolarity.Negate && prefix.parts.length < tokens.length &&
+    prefix.parts.every((part, index) => normalizeTokenLower(tokens[index]) === part));
+  const scopedInstruction = object ? undefined :
+    scopeOpaqueDirectiveInstruction(instruction, frame, argument, undefined, explicitProhibition);
   if (object) {
     // Replace only this constructor's own lexical row. The unknown nominal
     // stays in the Action argument; it has no independent directive wording.
@@ -413,6 +425,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
     instructionDirectives: selected.valence.instructionDirectives?.map(value =>
       value.frame === frame && value.unresolvedCoordinationTail === originalTail
         ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true,
+          ...(explicitProhibition ? { explicitProhibition: true as const } : {}),
           ...(scopedInstruction ? { instruction: scopedInstruction } : {}) } } : value),
     ...(instructions ? { instructions } : {})
   } };
