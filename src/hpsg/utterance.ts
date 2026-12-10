@@ -6157,17 +6157,48 @@ function negativeAdjunct(sign: HpsgSign): boolean {
   }
   return false;
 }
-function hasAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
+function hasIndependentAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
   return Boolean(schedule?.when?.length || schedule?.timeOfDay?.length || schedule?.activityTiming?.length ||
-    schedule?.eventAlternatives?.length || schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length ||
-    schedule?.calendarEvents?.length);
+    schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length || schedule?.calendarEvents?.length);
+}
+function hasAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
+  return Boolean(schedule?.eventAlternatives?.length) || hasIndependentAnchors(schedule);
+}
+/** An additional position can extend a coordinated administration whose
+ * only prior position is the same selected Event choice on every member.
+ * Equal clock values from separately authored Events do not license this. */
+function extendsSharedEventChoice(sign: HpsgSign, phrase: HpsgUtterance, phase: number): boolean {
+  const incoming = sign.synsem.head.schedule;
+  if (!incoming || !(incoming.when?.length || incoming.timeOfDay?.length) ||
+      incoming.eventAlternatives?.length || incoming.timingReference || phrase.pending) return false;
+  const edge = phrase.members[phrase.members.length - 1];
+  const alternatives = edge.synsem.head.schedule?.eventAlternatives;
+  if (!alternatives?.length || edge.phase !== phase) return false;
+  const event = edge.synsem.cont.eventSelections?.find(value => value.representation === "schedule" &&
+    value.timing?.schedule.eventAlternatives === alternatives);
+  if (!event || event.source.end > sourceRange(sign).start) return false;
+  let count = 0;
+  for (const member of phrase.members) {
+    if (member.phase !== phase) continue;
+    const synsem = member.synsem, schedule = synsem.head.schedule;
+    if (!synsem.head.dose || member.choice || schedule?.eventAlternatives !== alternatives ||
+        hasIndependentAnchors(schedule) ||
+        (synsem.cont.eventSelections?.indexOf(event) ?? -1) < 0) return false;
+    count++;
+  }
+  if (count < 2) return false;
+  for (const link of phrase.links)
+    if (phrase.members[link.from].phase === phase && phrase.members[link.to].phase === phase &&
+        (link.kind !== "coordination" || link.phaseBoundary)) return false;
+  return true;
 }
 function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): boolean {
   const s = sign.synsem;
   if (s.head.schedule?.timingReference === "previous-weekday-complement") return false;
   if (scheduleAdjunct(sign) || s.valence.temporal?.clocks?.some(clock => clock.selectedScope === "administration"))
     return !hasAnchors(s.head.schedule) ||
-    phrase.members.every(item => item.phase !== phase || !hasAnchors(item.synsem.head.schedule));
+    phrase.members.every(item => item.phase !== phase || !hasAnchors(item.synsem.head.schedule)) ||
+    extendsSharedEventChoice(sign, phrase, phase);
   return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
     Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) && !s.head.dose && !s.head.method;
 }
