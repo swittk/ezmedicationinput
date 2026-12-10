@@ -3471,6 +3471,8 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
   });
 }
 
+const COUNT_MARKER_COMPACT_DURATION = new RegExp("^[x*]([0-9]+(?:\\.[0-9]+)?)([\\p{L}-]+)$", "u");
+
 /**
  * A duration noun phrase contributes a quantity and a time dimension. Its
  * governing construction decides whether it is an active course, a rest
@@ -3518,7 +3520,7 @@ export function durationNominalAt(
     start + 1, compactPrefixed.value, courseDurationUnit(compactPrefixed.unitSurface),
     "hpsg.lex.schedule.duration.compactQuantity", 20
   );
-  const compact = lower.match(/^[x*]([0-9]+(?:\.[0-9]+)?)([\p{L}-]+)$/u);
+  const compact = lower.match(COUNT_MARKER_COMPACT_DURATION);
   if (compact) return make(
     start + 1, Number(compact[1]), courseDurationUnit(compact[2]),
     "hpsg.lex.schedule.duration.compact", 8

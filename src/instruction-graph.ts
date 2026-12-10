@@ -2839,6 +2839,9 @@ function conditionRelationBody(text: string, kind: AdviceRelation): string | und
   return relationHasGrammarFeature(kind, "conditionScope") ? adviceRelationBody(text, kind) : undefined;
 }
 
+const ADVICE_RELATION_WORD_END = new RegExp("[\\p{L}\\p{N}]$", "u");
+const ADVICE_RELATION_WORD_START = new RegExp("^[\\p{L}\\p{N}]", "u");
+
 function adviceRelationBody(text: string, kind: AdviceRelation): string | undefined {
   const trimmed = trimSemanticText(text);
   if (!trimmed) return undefined;
@@ -2850,7 +2853,7 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
     const candidate = normalizedSurface.toLowerCase();
     if (!source.startsWith(candidate)) continue;
     const remainder = body.slice(normalizedSurface.length);
-    const wordSurface = /[\p{L}\p{N}]$/u.test(normalizedSurface);
+    const wordSurface = ADVICE_RELATION_WORD_END.test(normalizedSurface);
     if (wordSurface && remainder && !/^[\s,;:()]/u.test(remainder) &&
         !shouldJoinAdjacentSourceTokens(normalizedSurface, remainder)) continue;
     body = remainder.trim();
@@ -3016,7 +3019,7 @@ function selectedConditionCoversRelationSource(
     const lead = surface.trim();
     if (!lead || !prefix.toLowerCase().endsWith(lead.toLowerCase())) continue;
     const before = prefix.slice(0, -lead.length);
-    if (before && /^[\p{L}\p{N}]/u.test(lead) && !/[\s,;:()]$/u.test(before) &&
+    if (before && ADVICE_RELATION_WORD_START.test(lead) && !/[\s,;:()]$/u.test(before) &&
         !shouldJoinAdjacentSourceTokens(before, lead)) continue;
     const predicate = conditionRelationBody(before, relation.kind);
     if (predicate && selectedConditionCoversBody(selected, predicate, sourceLocale)) return true;

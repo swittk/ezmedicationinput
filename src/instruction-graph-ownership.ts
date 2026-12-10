@@ -748,12 +748,15 @@ export function primaryAmountConflicts(
   return Boolean(amount?.quantity && (dose || removed) && (!dose || !quantityCoveredByDose(amount, dose)));
 }
 
+// Constructor form preserves the Unicode pattern within the ES2015 syntax target.
+const SOURCE_AMOUNT_WORD_CHARACTER = new RegExp("[\\p{L}\\p{N}]", "u");
+
 /** Locate an existing Amount label within its source nominal. */
 function sourceAmountLabelOffset(text: string, label: string): number {
   const at = label ? text.toLowerCase().indexOf(label.toLowerCase()) : -1;
   return at >= 0 &&
-    (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]) || shouldJoinAdjacentSourceTokens(text.slice(0, at), label)) &&
-    (at + label.length === text.length || !/[\p{L}\p{N}]/u.test(text[at + label.length]) || shouldJoinAdjacentSourceTokens(label, text.slice(at + label.length))) ? at : -1;
+    (at === 0 || !SOURCE_AMOUNT_WORD_CHARACTER.test(text[at - 1]) || shouldJoinAdjacentSourceTokens(text.slice(0, at), label)) &&
+    (at + label.length === text.length || !SOURCE_AMOUNT_WORD_CHARACTER.test(text[at + label.length]) || shouldJoinAdjacentSourceTokens(label, text.slice(at + label.length))) ? at : -1;
 }
 
 /** A located Amount is represented only by its exact selected source slice.
