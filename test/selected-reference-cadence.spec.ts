@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+import { parseClauseSign } from "../src/parser";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
 
 const prefix = "Take 2 tablets once, then take 1 tablet ";
 const anchor = "7 days after the first dose";
@@ -125,6 +126,102 @@ describe("selected reference cadence", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(th.indexOf(thai)).toBeGreaterThan(th.indexOf("หลังครั้งแรก"));
       expect(th).toContain("หลังครั้งแรก");
+    }
+  });
+});
+
+describe("selected reference PRN", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+  it.each([
+    ["as needed for pain", "as needed for pain", ""],
+    ["PRN pain for 3 days", "PRN pain", "3 วัน"],
+    ["for 3 days as needed for pain", "as needed for pain", "3 วัน"],
+    ["every morning as needed for pain", "as needed for pain", "ทุกเช้า"],
+    ["on Monday at 08:00 as needed for pain", "as needed for pain", "วันจันทร์"],
+    ["with water as needed for pain", "as needed for pain", "น้ำ"]
+  ])("keeps the entire indicated reason with its own follow-up, %s", (tail, wording, qualifier) => {
+    const source = prefix + anchor + " " + tail + ".";
+    const native = parseClauseSign(source).synsem;
+    const reference = native.valence.instructionReferences![0];
+    expect(native.valence.instructionActions!.some(frame => frame === reference.frame)).toBe(true);
+    expect(reference.frame.args.some(arg => arg === reference.argument)).toBe(true);
+    expect(reference.frame.sourceText).toContain(tail);
+    if (tail.includes("08:00")) {
+      expect(native.valence.temporal?.clocks?.[0].owner).toBe(reference.frame);
+      expect(native.valence.temporal?.clocks?.[0].selectedScope).toBe("procedure");
+    }
+    if (tail.startsWith("every") || tail.startsWith("with")) {
+      const event = native.cont.eventSelections![0];
+      expect(event.owner).toBe(reference.frame);
+      expect(event.instruction?.frames?.[0].sourceText).toBe(tail.slice(0, tail.indexOf(wording)).trim());
+    }
+    for (const input of forms(source)) {
+      const saved = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const initial = members[0];
+      expectInitialOnly(initial.schedule?.recurrence);
+      expect(initial.asNeeded).not.toBe(true);
+      expect(initial.predicate).toBeUndefined();
+      const followUp = initial.syntax!.instructionGraph!.actions.find(action =>
+        action.args.some(arg => arg.conceptId === "after-first-administration"))!;
+      const reasons = followUp.args.filter(arg => arg.role === "manner");
+      expect(reasons).toHaveLength(1);
+      const reason = reasons[0];
+      expect(source.slice(reason.span!.start, reason.span!.end)).toBe(wording);
+      expect(reason.components).toMatchObject([{ text: "pain", coding: { code: "22253000" } }]);
+      if (tail.includes("3 days")) expect(followUp.args.find(arg => arg.role === "duration")?.quantity)
+        .toEqual({ value: 3, unit: "d" });
+      if (tail.includes("08:00")) expect(followUp.args.filter(arg => arg.role === "time" && !arg.quantity)
+        .map(arg => arg.normalized)).toEqual(["mon", "08:00:00"]);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th.split("เมื่อปวด")).toHaveLength(2);
+      expect(th.indexOf("เมื่อปวด")).toBeGreaterThan(th.indexOf("หลังครั้งแรก"));
+      if (qualifier) expect(th).toContain(qualifier);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }))
+        .toThrowError(expect.objectContaining({ code: "timing-required", message: expect.stringContaining("relative follow-up dose") }));
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it.each(["PRN pain or nausea", "as needed for my usual symptoms"])("preserves the complete reason in %s", wording => {
+    for (const input of forms(prefix + anchor + " " + wording + ".")) {
+      const initial = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(initial.asNeeded).not.toBe(true);
+      const reason = initial.syntax!.instructionGraph!.actions[0].args.find(arg => arg.role === "manner");
+      expect(reason?.text).toBe(wording);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(wording);
+    }
+  });
+
+  it("keeps the next administration separate and blocks its unresolved start", () => {
+    for (const input of forms(prefix + anchor + " as needed for nausea, then take 1 tablet once.")) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      for (const member of members) {
+        expectInitialOnly(member.schedule?.recurrence);
+        expect(member.asNeeded).not.toBe(true);
+      }
+      expect(members[0].syntax!.instructionGraph!.actions[0].args.find(arg => arg.role === "manner")?.text)
+        .toBe("as needed for nausea");
+      expect(() => nextDueDoses(input, query)).toThrowError(/dependent treatment stage/u);
+    }
+  });
+
+  it("scopes a disjunction to the follow-up before an independent Stop", () => {
+    const source = "Take 3 capsules once, then take 2 capsules 6 days after the first dose PRN pain or nausea, then stop.";
+    for (const input of forms(source)) {
+      const initial = importCanonicalCourse(input).stages[0].administrations[0];
+      expectInitialOnly(initial.schedule?.recurrence);
+      expect(initial.asNeeded).not.toBe(true);
+      const actions = initial.syntax!.instructionGraph!.actions;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["take", "stop"]);
+      const manner = actions[0].args.find(arg => arg.role === "manner")!;
+      expect(manner.text).toBe("PRN pain or nausea");
+      expect(manner.components?.map(component => component.text)).toEqual(["pain", "nausea"]);
+      expect(actions[1].args).toEqual([]);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
     }
   });
 });
