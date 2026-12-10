@@ -5491,7 +5491,10 @@ function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): b
   }
   if (marker.tokens.length === 1 && (marker.tokens[0].original === "," || marker.tokens[0].original === ";") &&
       administrationMeasure(synsem)) return false;
-  if (synsem.head.schedule && !marker.synsem.cont.coordinationMarker ||
+  // A procedure's own temporal complement closes with its action. It
+  // contributes no independent schedule at an utterance boundary.
+  if (synsem.head.schedule && !marker.synsem.cont.coordinationMarker &&
+        !synsem.valence.instructionActions?.some(action => nestedProcedureTiming(synsem, action)) ||
       synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
       synsem.head.method?.headClass === "administration") return true;
   const actions = synsem.valence.instructionActions;
@@ -5616,9 +5619,8 @@ function hasUnownedMaterialBeforeSequence(source: HpsgSynsem): boolean {
         source.cont.coordinationMarker.sourceRange?.end === marker.sourceRange.end))));
 }
 
-/** A selected Activity can itself own an Event. Its sole procedure
- * timing, anchored to the actual inner argument and source, cannot
- * license detaching the complete outer Activity as a separate course. */
+/** The sole timing of a procedure must be anchored to its selected
+ * argument and source. It cannot license a separate course. */
 function nestedProcedureTiming(nested: HpsgSynsem, action: AdviceFrame): boolean {
   const schedule = nested.head.schedule, events = nested.cont.eventSelections;
   if (!schedule) return true;
