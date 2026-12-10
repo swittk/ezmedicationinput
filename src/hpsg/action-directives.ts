@@ -935,7 +935,7 @@ function hasBareHeadAt(
  * implicit comma marker or the boundary of two selected heads. Merging
  * directive lists only removes duplicates. Check both input lists because
  * a head and its selected occurrence may belong to different daughters. */
-function mayLinkImplicitDirectives(
+export function mayLinkImplicitDirectives(
   left: HpsgSign, right: HpsgSign, a: HpsgSynsem, b: HpsgSynsem,
   actions: readonly AdviceFrame[]
 ): boolean {

@@ -11,7 +11,7 @@ import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
-import { completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
+import { mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
@@ -6060,6 +6060,54 @@ function hasActionAdjunctOperands(left: HpsgSynsem, right: HpsgSynsem): boolean 
     b.instructionReferences?.length && (a.temporal?.recurrenceRanges?.length || a.temporal?.durations?.length || a.temporal?.clocks?.length));
 }
 
+/** Check a selected Amount against the actual Method source before building
+ * an Action product. A still-open reference or measured Event can change
+ * ownership. A disjoint affirmative sequence cannot change it by association. */
+function fixedAmountOwnerConflict(a: HpsgSign, b: HpsgSign): boolean {
+  const left = a.synsem, right = b.synsem;
+  const dose = left.head.dose ?? right.head.dose;
+  const method = left.head.method ?? right.head.method;
+  const binding = dose?.actionBinding;
+  if (!binding || !binding.preparation || binding.administration || dose.attachmentClass === "procedure" ||
+      !method || method.headClass !== "procedure" || method.doseReference || !method.sourceRange ||
+      left.head.dose && right.head.dose || left.head.method && right.head.method ||
+      doseBindingAcceptsMethod(dose, method) || selectedActionOwnsMethod(binding.frame, method) ||
+      hasScheduleRefinementOperands(left, right)) return false;
+  let end = -1, originEnd = -1;
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? left : right, v = side.valence;
+    const actions = v.instructionActions;
+    if (!actions?.length || v.instructionCoordinations?.length ||
+        v.instructionWithholding?.length || v.instructionCondition ||
+        v.instructionConditionAntecedents?.length || v.instructionReferences?.length ||
+        v.opaqueInstruction || v.prn || v.site?.treatmentLocus || side.cont.clinicalAdjunct ||
+        v.temporal?.constraints?.length || v.temporal?.independentCadence) return false;
+    if (v.instructionAmounts) for (const member of v.instructionAmounts)
+      if (member.dose !== dose) return false;
+    const events = side.cont.eventSelections;
+    if (events) for (const event of events) {
+      if (event.immediateBase) return false;
+      for (const child of event.daughters) if (child.nominal.actionSynsem) return false;
+      if (event.arguments) for (const arg of event.arguments) if (arg.quantity) return false;
+      if (event.timing) for (const arg of event.timing.arguments) if (arg.quantity) return false;
+    }
+    // Only disjoint occurrences retain both readings without refinement.
+    // A scoped warning may suppress its Method, leaving the Amount free.
+    for (const frame of actions) {
+      const origin = selectedActionOrigin(frame);
+      if (!(end <= frame.span.start && frame.span.start < frame.span.end &&
+          originEnd <= origin.span.start && origin.span.start < origin.span.end) ||
+          (frame.polarity === AdvicePolarity.Negate || frame.force === AdviceForce.Warning ||
+           frame.force === AdviceForce.Caution) && selectedActionOwnsMethod(frame, method)) return false;
+      end = frame.span.end;
+      originEnd = origin.span.end;
+    }
+  }
+  // A newly licensed directive edge could change the polarity of a
+  // previously independent action. Leave it to normal daughter selection.
+  return !mayLinkImplicitDirectives(a, b, left, right, left.valence.instructionActions!);
+}
+
 function prepareComplexCombineDaughters(
   left: HpsgSign,
   right: HpsgSign,
@@ -6597,6 +6645,10 @@ export function combineSigns(
   const target = leftHeads ? selectedLeftSign : selectedRightSign;
   const nonHead = leftHeads ? selectedRightSign : selectedLeftSign;
   const ls = left.synsem, rs = right.synsem;
+  const ordinary = operation === "unify" && selectedConstruction.motherType !== "site-coordination-phrase";
+  if (ordinary && !requiresPreparationUse &&
+      (ls.head.dose && rs.head.method || rs.head.dose && ls.head.method) &&
+      fixedAmountOwnerConflict(left, right) && canPlanNativeUnification(context)) return undefined;
   const needsPrepare = requiresPreparationUse || Boolean(
     ls.valence.opaqueInstruction || rs.valence.opaqueInstruction ||
     ls.valence.instructions?.length && rs.head.dose?.actionBinding ||
@@ -6623,7 +6675,6 @@ export function combineSigns(
   // Preparation may discharge a connector. After that selection ordinary
   // unification has just one unresolved connector slot. Neither Event binding
   // nor condition refinement can change it. Keep provider callbacks in order.
-  const ordinary = operation === "unify" && selectedConstruction.motherType !== "site-coordination-phrase";
   if (ordinary && prepared.selectedLeft.cont.coordinationMarker && prepared.selectedRight.cont.coordinationMarker &&
       !mergeCoordinationMarker(prepared.selectedLeft.cont.coordinationMarker, prepared.selectedRight.cont.coordinationMarker) &&
       canPlanNativeUnification(context)) return undefined;
