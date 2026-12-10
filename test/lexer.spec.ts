@@ -466,6 +466,14 @@ describe("review65 quantity-wire numeric boundary ownership", () => {
       .toMatchObject({ low: 1, high: 2 });
     expect(lexInput("Take 1 /2 tablet").find(token => token.kind === LexKind.Number)?.value).toBe(0.5);
   });
+  it("pairs only balanced parentheses with the bounds of their lexical content", () => {
+    const source = "hs ( 2 tabs (with food) hs ) (other";
+    const groups = lexInput(source).filter(token => token.parenthesis).map(token => {
+      const scope = token.parenthesis!;
+      return [token.original, source.slice(scope.start, scope.end), scope.previousEnd];
+    });
+    expect(groups).toEqual([["2", "2 tabs (with food) hs", 2], ["with", "with food", 11]]);
+  });
   it("keeps the sentence break after a closing parenthesis", () => {
     const source = "Take 1 tablet daily (with food).2 tablets at bedtime";
     expect(scanSurfaceTokens(source).filter(token => token.start >= source.indexOf(").") + 1).slice(0, 2)
