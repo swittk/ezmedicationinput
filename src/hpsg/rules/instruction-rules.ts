@@ -517,10 +517,10 @@ export const PROCEDURE_DURATION_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   }
 };
 
-/** A complete lexical Action still selects its governed Material daughter.
+/** A lexical Action still selects its complete governed Event daughter.
  * Compose that actual nominal through the ordinary Event rule rather than
  * consuming its source solely inside a flat instruction word. */
-function completeLexicalMaterialArgument(context: HpsgClauseContext, sign: HpsgSign): HpsgSign[] {
+function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgSign): HpsgSign[] {
   const actions = sign.synsem.valence.instructionActions;
   if (actions?.length !== 1 || !sign.tokens.length ||
       sign.tokens.some((token, index) => token.index !== sign.span.start + index)) return [sign];
@@ -555,6 +555,40 @@ function completeLexicalMaterialArgument(context: HpsgClauseContext, sign: HpsgS
     const results: HpsgSign[] = [];
     for (const daughter of daughters) {
       const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.material-complement");
+      if (complete) results.push(complete);
+    }
+    return results;
+  }
+  for (const argument of frame.args) {
+    if (argument.role !== AdviceArgumentRole.Duration || !argument.span || !argument.relation ||
+        !relationHasGrammarFeature(argument.relation, "includeDuration") ||
+        relationHasGrammarFeature(argument.relation, "durationLead")) continue;
+    const start = sign.tokens.findIndex(token => token.sourceStart === argument.span!.start);
+    if (start <= 0) continue;
+    const daughters = eventComplementCandidatesAt(context, sign.tokens[start].index).filter(candidate => {
+      const event = candidate.synsem.cont.eventSelections?.[0], daughter = event?.daughters[0];
+      return candidate.span.end >= sign.span.end && event?.representation === "instruction" &&
+        event.daughters.length === 1 && daughter?.unresolved && daughter.quantity &&
+        context.tokens[daughter.quantity.next - 1]?.sourceEnd === argument.span!.end &&
+        event.arguments?.length === 1 && event.arguments[0].role === AdviceArgumentRole.Time &&
+        !event.owner;
+    });
+    if (!daughters.length) continue;
+    const tokens = sign.tokens.slice(0, start);
+    const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
+      synsem: sign.synsem, score: sign.score - (sign.tokens.length - tokens.length) });
+    const results: HpsgSign[] = [];
+    for (const daughter of daughters) {
+      const event = daughter.synsem.cont.eventSelections![0];
+      // This head selects this complete Time daughter. Its actual owner is
+      // known before binding; a truncated lexical envelope is not authority to
+      // turn the Activity suffix into an independent command.
+      const selected = { ...event, owner: frame };
+      const synsem: HpsgSynsem = { ...daughter.synsem, cont: { ...daughter.synsem.cont,
+        eventSyntax: { kind: "phrase", selection: selected }, eventSelections: [selected] } };
+      const owned = { ...daughter, synsem, fs: { ...daughter.fs, features: { ...daughter.fs.features,
+        SYNSEM: synsemFeatureStructure(synsem) } } };
+      const complete = combineSigns(head, owned, context.deps, "hpsg.cx.action.measured-time-complement");
       if (complete) results.push(complete);
     }
     return results;
@@ -699,7 +733,7 @@ function matchProceduralActionAt(
               medicationNominal || !directNominal
                 ? { ...directive, requiredPolarity: AdvicePolarity.Negate } : directive)
           } };
-          if (synsem.valence.instructionDirectives?.length) signs.push(...completeLexicalMaterialArgument(context,
+          if (synsem.valence.instructionDirectives?.length) signs.push(...completeLexicalGovernedArgument(context,
             { ...candidate, synsem,
               fs: { ...candidate.fs, features: { ...candidate.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } }));
         }
@@ -1032,7 +1066,7 @@ function matchProceduralActionAt(
           evidence: [...sign.evidence, { rule: "hpsg.cx.treatmentPause", tokenIndices: tokens.map(token => token.index) }]
         };
       }
-      signs.push(...completeLexicalMaterialArgument(context, sign));
+      signs.push(...completeLexicalGovernedArgument(context, sign));
     }
     const heads = signs.slice();
     for (const head of heads) {
