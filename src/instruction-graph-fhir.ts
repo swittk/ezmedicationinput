@@ -412,6 +412,10 @@ function appendGraphSourceSpans(
     ];
     for (const tokenIndex of span.tokenIndices ?? []) fields.push({ url: "tokenIndex", valueInteger: tokenIndex });
     if (span.coordination) add(fields, valueCode("coordination", span.coordination));
+    if (url === "connector" && span.coordination && span.opaqueEndpoints) {
+      add(fields, valueInteger("opaqueLeftActionIndex", span.opaqueEndpoints.leftActionIndex));
+      add(fields, valueInteger("rightInstructionIndex", span.opaqueEndpoints.rightInstructionIndex));
+    }
     if (url === "connector" && span.coordination && span.actionEndpoints) {
       add(fields, valueInteger("leftActionIndex", span.actionEndpoints.leftActionIndex));
       add(fields, valueInteger("rightActionIndex", span.actionEndpoints.rightActionIndex));
@@ -1214,6 +1218,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalInstructionCon
   let tokens: number[] | undefined;
   let coordination: CanonicalSourceSpan["coordination"];
   let left: FhirExtension | undefined, right: FhirExtension | undefined, explicit: FhirExtension | undefined;
+  let owner: FhirExtension | undefined, row: FhirExtension | undefined;
   for (const field of extension.extension ?? []) {
     let valueKey: string | undefined;
     switch (field.url) {
@@ -1224,6 +1229,8 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalInstructionCon
         if (field.valueInteger !== undefined) (tokens ??= []).push(field.valueInteger);
         valueKey = "valueInteger";
         break;
+      case "opaqueLeftActionIndex": if (!owner) { owner = field; continue; } break;
+      case "rightInstructionIndex": if (!row) { row = field; continue; } break;
       case "leftActionIndex": if (!left) { left = field; continue; } break;
       case "rightActionIndex": if (!right) { right = field; continue; } break;
       case "explicitRight": if (!explicit) { explicit = field; continue; } break;
@@ -1253,6 +1260,15 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalInstructionCon
     if (right && (!span.actionEndpoints || hasFieldMetadata(right, "valueInteger"))) (sourceExtensions ??= []).push(right);
     if (explicit && (!span.actionEndpoints?.explicitRight || hasFieldMetadata(explicit, "valueBoolean")))
       (sourceExtensions ??= []).push(explicit);
+  }
+  if (owner || row) {
+    if (extension.url === "connector" && coordination && !span.actionEndpoints &&
+        owner?.valueInteger !== undefined && row?.valueInteger !== undefined &&
+        Number.isInteger(owner.valueInteger) && owner.valueInteger >= 0 &&
+        Number.isInteger(row.valueInteger) && row.valueInteger >= 0)
+      span.opaqueEndpoints = { leftActionIndex: owner.valueInteger, rightInstructionIndex: row.valueInteger };
+    if (owner && (!span.opaqueEndpoints || hasFieldMetadata(owner, "valueInteger"))) (sourceExtensions ??= []).push(owner);
+    if (row && (!span.opaqueEndpoints || hasFieldMetadata(row, "valueInteger"))) (sourceExtensions ??= []).push(row);
   }
   if (extension.id !== undefined) span.sourceId = extension.id;
   if (sourceExtensions) span.sourceExtensions = sourceExtensions;

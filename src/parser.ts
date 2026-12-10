@@ -1,3 +1,4 @@
+import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
@@ -439,7 +440,20 @@ export function parseClauseSign(input: string, options?: ParseOptions) {
 export function parseInstructionActions(input: string, baseOffset = 0, options?: ParseOptions): AdviceFrame[] {
   const sign = parseClauseSign(input, options);
   if (!sign) return [];
-  return selectedInstructionActions(sign.synsem).map((frame, sequenceIndex) => ({
+  const actions = selectedInstructionActions(sign.synsem), valence = sign.synsem.valence;
+  // The frame-only view has no separate channel for the opaque operand.
+  // Copy its explicit scope here, without widening the native Action used by
+  // the graph or turning an unresolved operand into an executable argument.
+  let projected: AdviceFrame[] | undefined;
+  for (const directive of valence.instructionDirectives ?? []) {
+    if (!directive.explicit || !directive.unresolvedCoordinationTail?.instruction) continue;
+    const edge = selectedOpaqueCoordination(valence, directive, selectedActionOccurrences(actions));
+    if (!edge) continue;
+    const frame = actions[edge.leftActionIndex], end = edge.tail.sourceRange.end;
+    if (end > frame.span.end) (projected ??= actions.slice())[edge.leftActionIndex] = { ...frame,
+      sourceText: input.slice(frame.span.start, end), span: { start: frame.span.start, end } };
+  }
+  return (projected ?? actions).map((frame, sequenceIndex) => ({
     ...frame, sequenceIndex, span: { start: frame.span.start + baseOffset, end: frame.span.end + baseOffset },
     args: frame.args.map(argument => ({ ...argument,
       ...(argument.span ? { span: { start: argument.span.start + baseOffset, end: argument.span.end + baseOffset } } : {}),

@@ -1,6 +1,6 @@
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
-import { preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin } from "./hpsg/action-binding";
+import { preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { authoredWarningOccurrence, rememberDisplayedWarning } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";
@@ -674,7 +674,7 @@ function conditionRelationsFromHpsgScopes(
 
 export function refreshInstructionGraphDerivedState(graph: CanonicalInstructionGraph): void {
   const previousActions = graph.relations?.length || graph.primaryOwnership ||
-    graph.connectorSpans?.some(span => span.actionEndpoints) ? graph.actions.slice() : undefined;
+    graph.connectorSpans?.some(span => span.actionEndpoints || span.opaqueEndpoints) ? graph.actions.slice() : undefined;
   graph.actions.sort((left, right) =>
     left.span.start - right.span.start || left.span.end - right.span.end
   );
@@ -692,6 +692,11 @@ export function refreshInstructionGraphDerivedState(graph: CanonicalInstructionG
       else delete ownership.dose;
     }
     for (const span of graph.connectorSpans ?? []) {
+      if (span.opaqueEndpoints) {
+        const left = indices.get(previousActions[span.opaqueEndpoints.leftActionIndex]);
+        if (left === undefined) delete span.opaqueEndpoints;
+        else span.opaqueEndpoints = { ...span.opaqueEndpoints, leftActionIndex: left };
+      }
       const pair = span.actionEndpoints;
       if (!pair) continue;
       const left = indices.get(previousActions[pair.leftActionIndex]);
@@ -1013,10 +1018,11 @@ export function buildInstructionGraph(
  * Both endpoints must survive as unique current occurrences. The source range
  * locates the already typed connector, never the Actions it coordinates. */
 function projectActionCoordinations(
-  graph: CanonicalInstructionGraph, valence?: HpsgSynsem["valence"]
+  graph: CanonicalInstructionGraph, clause: CanonicalSigClause, valence?: HpsgSynsem["valence"]
 ): void {
   const spans = graph.connectorSpans, edges = valence?.instructionCoordinations;
-  if (!spans?.length || !edges?.length) return;
+  if (!spans?.length || !valence || !edges?.length &&
+      !valence.instructionDirectives?.some(item => item.unresolvedCoordinationTail?.instruction)) return;
   const occurrences = selectedActionOccurrences(graph.actions.slice());
   // Preserve the first typed marker for a repeated occurrence. Endpoint
   // membership is always resolved on the selected Action array, not this key.
@@ -1027,12 +1033,28 @@ function projectActionCoordinations(
     const key = span.coordination + ":" + span.start + ":" + span.end;
     if (!positions.has(key)) positions.set(key, i);
   }
-  for (const directive of valence?.instructionDirectives ?? []) {
+  for (const directive of valence.instructionDirectives ?? []) {
+    const opaque = selectedOpaqueCoordination(valence, directive, occurrences);
+    if (opaque?.instruction.evidence && clause.additionalInstructions) {
+      // Projection copies row shells but borrows their actual evidence.
+      // Only that occurrence names the right operand. The marker locates
+      // its already selected connector, never either endpoint.
+      const { leftActionIndex, instruction, tail } = opaque;
+      const rightInstructionIndex = clause.additionalInstructions.findIndex(row =>
+        row.evidence === instruction.evidence && !row.frames?.length);
+      const body = tail.argument.span;
+      if (body && rightInstructionIndex >= 0 && graph.actions[leftActionIndex].span.end < tail.sourceRange.end) {
+        const position = spans.findIndex(span => span.coordination === tail.coordination &&
+          span.start === tail.sourceRange.start && span.end <= body.start);
+        if (position >= 0) spans[position] = { ...spans[position],
+          opaqueEndpoints: { leftActionIndex, rightInstructionIndex } };
+      }
+    }
     if (!directive.explicit || directive.dependent) continue;
     const index = occurrences.get(directive.frame);
     if (index !== undefined) explicitActions.add(index);
   }
-  for (const edge of edges) {
+  for (const edge of edges ?? []) {
     if (edge.implicit) continue;
     const leftActionIndex = occurrences.get(edge.left), rightActionIndex = occurrences.get(edge.right);
     if (leftActionIndex === undefined || rightActionIndex === undefined || leftActionIndex === rightActionIndex) continue;
@@ -1111,7 +1133,6 @@ function finalizeInstructionGraph(
     selectedRelations.sort((left, right) => left.span!.start - right.span!.start || left.span!.end - right.span!.end);
   graph.relations = selectedRelations.length ? selectedRelations : undefined;
   refreshInstructionGraphDerivedState(graph);
-  projectActionCoordinations(graph, selection.coordinationValence);
   // Source-selected rows may include structural daughters between their frames.
   // Carry the proved occurrence through the existing row coverage codec, rather
   // than asking each locale or imported view to recognize those words again.
@@ -1159,6 +1180,7 @@ function finalizeInstructionGraph(
     const remaining = clause.additionalInstructions!.filter(instruction => !relationRows!.has(instruction));
     clause.additionalInstructions = remaining.length ? remaining : undefined;
   }
+  projectActionCoordinations(graph, clause, selection.coordinationValence);
   // Selected advice already owns its complete typed action occurrence. A
   // separate patient-text projection is still needed for an unowned action
   // or a related program; supplied patient instructions remain unchanged.
@@ -3516,6 +3538,20 @@ function realizeInstructionGraphInternal(
   const targetLanguage = localeAdapter.locale;
   const sourceLocale = graph.sourceLocale ?? "en";
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
+  // A scoped opaque row has localized body wording of its own. Preserve
+  // the actual selected edge when emitting that row beside its Action.
+  // Raw opaque source already includes its marker. A prohibition shared
+  // by both operands continues to use separate complete prohibitions.
+  let opaqueLinks: Map<number, { rowIndex: number; connector: "and" | "or" }> | undefined;
+  if (preview) for (const span of graph.connectorSpans ?? []) {
+    const edge = span.opaqueEndpoints;
+    if (!edge || !span.coordination) continue;
+    const left = graph.actions[edge.leftActionIndex], right = preview.bindings[edge.rightInstructionIndex];
+    if (!left || left.polarity === AdvicePolarity.Negate || !right || right.actionIndices.length ||
+        right.instruction.frames?.length || !localizedValue(right.instruction.i18n, locale)) continue;
+    (opaqueLinks ??= new Map()).set(edge.leftActionIndex, { rowIndex: edge.rightInstructionIndex,
+      connector: span.coordination === "conjunction" ? "and" : "or" });
+  }
   let sourceScopedActions: Set<number> | undefined;
   const temporalOrder = instructionGraphTemporalOrder(graph);
   let temporalBeforePrimary: Set<number> | undefined;
@@ -3818,7 +3854,12 @@ function realizeInstructionGraphInternal(
     // of repeating the whole composite label at that warning.
     const composedWithCoveredPrimary = Boolean(binding?.codingProved && binding.actionIndices.length > 1 &&
       coveredPrimaryAction !== undefined && binding.actionIndices.indexOf(coveredPrimaryAction) >= 0);
-    let graphOwnsWording = binding?.graphOwnsWording || composedWithCoveredPrimary || rowAlreadyEmitted;
+    let graphOwnsWording = binding?.graphOwnsWording || composedWithCoveredPrimary || rowAlreadyEmitted ||
+      // A code on the selected head need not express its directive scope.
+      // The exact framed operand supplies that scope, including modality.
+      // An explicit row translation still wins below.
+      opaqueLinks?.has(actionIndex) && binding?.actionIndices.length === 1 &&
+        binding.instruction.frames?.length === 1 && selectedAdviceFrameMatchesGraph(binding.instruction.frames[0], sourceFrame);
     let explicitWording = binding && !binding.partlyDisplayed && !binding.derivedQualifier && !composedWithCoveredPrimary && !rowAlreadyEmitted
       ? localizedValue(binding.instruction.i18n, locale) : undefined;
     // Generated stock labels remain exported but do not freeze a registered
@@ -4267,6 +4308,9 @@ function realizeInstructionGraphInternal(
             coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
             !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part))));
         let actionConnector: string | undefined;
+        const opaque = previous.actionIndex !== undefined ? opaqueLinks?.get(previous.actionIndex) : undefined;
+        if (opaque && !node.understood && node.rowIndex === opaque.rowIndex)
+          actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[opaque.connector], locale) ?? opaque.connector;
         let affirmativePrefix = "";
         let completeSharedNegativeRow = false;
         // A preposed guard is the first emitted part of its action.

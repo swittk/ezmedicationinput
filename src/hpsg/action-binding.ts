@@ -327,6 +327,20 @@ export interface SelectedActionOccurrenceIndex {
   current(frame: AdviceFrame): AdviceFrame | undefined;
 }
 
+/** A closed coordination can select an unframed right operand. Both the
+ * Action and the row must still be actual daughters of the selected reading.
+ * Their reference proof is shared by the direct Action and graph projections. */
+export function selectedOpaqueCoordination(
+  valence: HpsgSynsem["valence"], directive: HpsgInstructionDirective,
+  occurrences: SelectedActionOccurrenceIndex
+) {
+  const tail = directive.unresolvedCoordinationTail, instruction = tail?.instruction;
+  if (!tail?.closed || !instruction || instruction.frames?.length ||
+      !valence.instructions || valence.instructions.indexOf(instruction) < 0) return undefined;
+  const leftActionIndex = occurrences.get(directive.frame);
+  return leftActionIndex === undefined ? undefined : { leftActionIndex, instruction, tail };
+}
+
 const selectedActionIndexes = new WeakMap<readonly AdviceFrame[], SelectedActionOccurrenceIndex>();
 
 /** The selected Event and the extended Action share the new owner. Keep the
