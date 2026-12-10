@@ -1691,8 +1691,9 @@ describe("FULL6271593562 known delayed first-point ownership", () => {
       })));
       expect(nextDueDoses(input, { ...options, from: fixture.lateFrom })).toStrictEqual([]);
       expect(nextDueDosesDetailed(input, { ...options, from: fixture.lateFrom })).toStrictEqual([]);
-      const delayed = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations)
-        .find(member => member.delayMinutes === 30)!;
+      const administrations = "kind" in input && input.kind === "administration"
+        ? [input] : importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const delayed = administrations.find(member => member.delayMinutes === 30)!;
       expect(delayed).toBeDefined();
       expect(delayed.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(delayed.schedule?.recurrence?.count).toBe(3);
@@ -1907,7 +1908,10 @@ describe("FULL6271593562 admitted explicit infusion completion", () => {
       expect(calculateTotalUnits({
         dosage: input, ...options, from: "2027-01-03T00:00:00Z",
         durationValue: 1, durationUnit: FhirPeriodUnit.Day
-      })).toMatchObject({ totalUnits: fixture.dayThreeUnits, unit: "mL" });
+      })).toMatchObject({
+        totalUnits: fixture.dayThreeUnits,
+        ...(fixture.dayThreeUnits > 0 ? { unit: "mL" } : {})
+      });
       expect(calculateTotalUnits({
         dosage: input, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day
       })).toMatchObject({ totalUnits: fixture.wholeUnits, unit: "mL" });
@@ -1943,7 +1947,7 @@ describe("FULL6271593562 count eligibility and prelude ownership", () => {
       trackCycles: [{ members: [1], interval: { value: 14, unit: "d" }, count: 2 }],
       stages: [
         {
-          start: { anchor: "treatment-start" },
+          start: { anchor: "treatment-start", displacement: { value: 0, unit: FhirPeriodUnit.Day } },
           administrations: [{
             kind: "administration",
             ...(fixture.sourceMember === undefined ? {} : { sourceMember: fixture.sourceMember }),

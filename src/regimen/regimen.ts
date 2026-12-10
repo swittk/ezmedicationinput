@@ -1149,13 +1149,32 @@ export function expandRegimenAdjustmentPhases(
       let replacedProjectedEvents: Array<{ state: ParserState; event: SequenceEventTiming }> | undefined;
       const hasTargetOffset = target.schedule?.offset !== undefined ||
         target.schedule?.offsetMin !== undefined || target.schedule?.offsetMax !== undefined;
+      const sameTargetOffset = (schedule: Pick<CanonicalScheduleExpr, "offset" | "offsetMin" | "offsetMax"> | undefined): boolean =>
+        schedule !== undefined && schedule.offset === target.schedule?.offset &&
+        schedule.offsetMin === target.schedule?.offsetMin && schedule.offsetMax === target.schedule?.offsetMax;
+      let selectExistingOffset = false;
       const matchesReplacementOffset = (schedule: Pick<CanonicalScheduleExpr, "offset" | "offsetMin" | "offsetMax"> | undefined): boolean =>
-        !hasTargetOffset || schedule !== undefined &&
-        schedule.offset === target.schedule?.offset && schedule.offsetMin === target.schedule?.offsetMin &&
-        schedule.offsetMax === target.schedule?.offsetMax;
+        !selectExistingOffset || sameTargetOffset(schedule);
       if (eventTarget && target.schedule) {
         const eventFamily = DOSE_TARGET_EVENT_MEMBERS.get(eventTarget) ??
           [...DOSE_TARGET_EVENT_MEMBERS.values()].find(members => members.indexOf(eventTarget) >= 0) ?? [eventTarget];
+        if (hasTargetOffset) {
+          // An offset already present on the named event selects that existing
+          // option. Otherwise it supplies the replacement's new timing; it must
+          // not discard the predecessor doses that the instruction changes.
+          const hasExactTargetEvent = previous.some(state => {
+            const schedule = state.primaryClause.schedule;
+            return (schedule?.when?.indexOf(eventTarget) ?? -1) >= 0 ||
+              schedule?.eventAlternatives?.some(option => (option.when?.indexOf(eventTarget) ?? -1) >= 0) === true;
+          });
+          const existingTargetOffset = (schedule: Pick<CanonicalScheduleExpr, "when" | "offset" | "offsetMin" | "offsetMax"> | undefined): boolean =>
+            sameTargetOffset(schedule) && schedule?.when?.some(event =>
+              hasExactTargetEvent ? event === eventTarget : eventFamily.indexOf(event) >= 0) === true;
+          selectExistingOffset = previous.some(state => {
+            const schedule = state.primaryClause.schedule;
+            return existingTargetOffset(schedule) || schedule?.eventAlternatives?.some(existingTargetOffset) === true;
+          });
+        }
         const matches: SequenceEventTiming[] = [];
         for (const state of previous) {
           const schedule = state.primaryClause.schedule;

@@ -716,8 +716,12 @@ describe("FULL626717 selected primitive wording and boundary labels", () => {
           expect(member.schedule?.recurrence).toMatchObject({
             frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"]
           });
-          expect(actual.short).toBe("1 เม็ด วันละครั้ง 08:00");
-          expect(actual.long).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00.");
+          // The companion direction identifies the bottle independently of
+          // the exact dose and clock. Neither authored owner replaces the other.
+          expect(actual.short).toContain("1 เม็ด วันละครั้ง 08:00");
+          expect(actual.long).toContain("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00");
+          expect(actual.short).toContain("ใช้ขวดสีฟ้า");
+          expect(actual.long).toContain("ใช้ขวดสีฟ้า");
         } else {
           const selected = locale === "en-GB" ? "Use the blue bottle" : "ใช้ขวดสีฟ้า";
           expect(actual).toEqual({ short: selected, long: selected });

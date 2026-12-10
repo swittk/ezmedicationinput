@@ -629,10 +629,11 @@ describe("FULL6271593562 complete selected directions and choice scope", () => {
     for (const style of ["short", "long"] as const) {
       const text = formatSig(input, style, formatOptions);
       expect(text).toContain("Apply a thin layer");
-      expect(text).toContain("08:00");
+      expect(text).toContain(style === "short" ? "08:00" : "8:00 am");
     }
     const member = importCanonicalCourse(input).stages[0].administrations[0];
     expect(member.amounts).toHaveLength(0);
+    expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
     expect(input).toStrictEqual(before);
   });
 
@@ -1098,7 +1099,7 @@ describe("FULL6271593562 complete minor clinical owners", () => {
       const before = structuredClone(supplied), completed = pack.apply(supplied, source);
       const retained = completed.find(token => token.sourceStart === selected.sourceStart && token.sourceEnd === selected.sourceEnd);
       expect(retained).toMatchObject({
-        original: "external_connector", lower: "external_connector", canonical: "or",
+        original: connector, lower: connector, canonical: "or",
         sourceStart: selected.sourceStart, sourceEnd: selected.sourceEnd
       });
       expect(supplied).toStrictEqual(before);

@@ -61,7 +61,7 @@ import {
   WORD_FREQUENCIES, ROUTE_TEXT
 } from "./maps";
 import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveMedicationConditionFinding } from "./prn";
-import { resolveSymptomDefinition } from "./symptom-terminology";
+import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
@@ -123,7 +123,9 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       const retainedFinding = wording && !wording.aspect && !wording.coding && !wording.i18n &&
         wording.normalized === undefined && !wording.measurement && !wording.quantity;
       const definition = (!wording || retainedFinding) && finding && words.conditionFindingName &&
-        resolveMedicationConditionFinding(condition.name, finding);
+        (resolveMedicationConditionFinding(condition.name, finding) ??
+          // This nominal supplements the retained whole qualifier; it never replaces it.
+          (retainedFinding ? findSymptomDefinitionByCoding(finding.system, finding.code) : undefined));
       const findingName = definition
         ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text)
         : undefined;
@@ -1635,8 +1637,8 @@ function applyRegisteredBodySiteNominalModifiersThai(
   head: string, modifiers: readonly string[] | undefined, sourceText: string
 ): string {
   if (!modifiers?.length) return head;
-  // A missing optional capability keeps the complete authored nominal.
-  return getInstructionActionLocaleAdapter("th").bodySiteNominalModifiers?.(head, modifiers) ?? sourceText;
+  // A missing or empty modifier fragment keeps the complete authored nominal.
+  return getInstructionActionLocaleAdapter("th").bodySiteNominalModifiers?.(head, modifiers) || sourceText;
 }
 
 function formatSiteThai(

@@ -565,7 +565,14 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     let overtConsequent = false;
     const elapsedInAlternative = Boolean(elapsedOwner && ownsGuardMarker && guard.alternative &&
       elapsedOwner.span.start >= guard.alternative.start);
-    const following = (elapsedInAlternative ? undefined : elapsedOwner) ?? frames.find(candidate => {
+    if (elapsedInAlternative) {
+      // The elapsed owner already proved a measured dose, its own cadence and
+      // a complete indication. An alternative directive cannot turn that
+      // indication into positive counseling or remove its PRN ownership.
+      owners.set(token.index, "procedure-prn");
+      continue;
+    }
+    const following = elapsedOwner ?? frames.find(candidate => {
       if (candidate.span.start < predicateEnd ||
           ownsGuardMarker && guard.alternative && candidate.span.start >= guard.alternative.start ||
           hasConditionalAdviceBoundary(context, token.sourceEnd, candidate.span.start, predicateEnd, token.index)) return false;

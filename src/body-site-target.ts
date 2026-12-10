@@ -403,7 +403,9 @@ export function bodySiteTextWithInheritedLaterality(
   if (!text || !inherited || normalizeBodySiteKey(text) === sourceHead) return text;
   const resolved = resolveBodySitePhrase(text, undefined, { allowTerminalModifierInheritance: true });
   const selectedHead = resolved?.resolutionCanonical ?? normalizeBodySiteKey(text);
-  if (splitBodySiteLaterality(selectedHead)) return text;
+  // Registered aliases can have a different lookup key from their sided anatomy.
+  if (splitBodySiteLaterality(selectedHead) ||
+      resolved && splitBodySiteLaterality(resolved.canonical)) return text;
   const coding = selectedCoding ?? resolved?.coding;
   if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return text;
   const selectedIdentity = bodySiteSelectionIdentity({ coding });

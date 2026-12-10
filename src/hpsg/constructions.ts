@@ -16,7 +16,7 @@ import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, 
 import { actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, courseContinuationDurationAt, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, courseContinuationDurationAt, DURATION_LEAD_TOKENS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { clinicalDurationAt, maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
@@ -898,6 +898,33 @@ export function scopeMedicationGuardSign(guard: ParsedMedicationGuard, scope: Hp
   return result;
 }
 
+/** A complete unmarked duration belongs to its single measurement observation.
+ * Retain that whole predicate as opaque; no treatment course or elapsed-history
+ * execution meaning follows from recognizing the duration's lexical extent. */
+function measurementObservationDuration(
+  context: GuardConstituentContext, tokens: Token[], start: number, end: number
+): ReturnType<typeof medicationConditionAtomLexeme> | undefined {
+  const boundary = tokens.findIndex(token => token.sourceStart >= end);
+  const limit = boundary < 0 ? tokens.length : boundary;
+  if (!limit || tokens[limit - 1].sourceEnd !== end) return undefined;
+  for (let index = limit - 2; index >= 0 && tokens[index].sourceStart > start; index--) {
+    const token = tokens[index];
+    if (!DURATION_LEAD_TOKENS.has(normalizeTokenLower(token))) continue;
+    const duration = clinicalDurationAt({ tokens, limit }, index + 1, true);
+    if (!duration || duration.end !== limit) continue;
+    const headText = context.source.slice(start, token.sourceStart).trim();
+    // An ordinary Boolean head keeps its original tree and independent scope.
+    if (conditionNegationPrefixLength(headText, context.lexicon) !== undefined ||
+        conditionSourceLexemes(context.source, start, token.sourceStart, context.lexicon)
+          .some(term => term.operator !== undefined)) continue;
+    const head = medicationConditionAtomLexeme(headText, context.lexicon).expression;
+    if (head?.kind !== "predicate" || head.value.kind !== "measurement") continue;
+    return { expression: { kind: "predicate",
+      value: { kind: "text", text: context.source.slice(start, end) } }, licensesBareIf: true };
+  }
+  return undefined;
+}
+
 /** Bounded predicate grammar driver. AND closes before OR; actual meanings and
  * ellipsis are contributed only by the typed phrase rules above. */
 function guardPredicateConstituent(
@@ -910,7 +937,8 @@ function guardPredicateConstituent(
   if (start >= end) return undefined;
   const tokenRange = (from: number, to: number) => tokens.filter(token => token.sourceStart < to && from < token.sourceEnd);
   const atom = (from: number, to: number, coordinated = false,
-    selected?: HpsgInstructionPredicateSelection): HpsgSign | undefined => {
+    selected?: HpsgInstructionPredicateSelection,
+    selectedGuard?: ReturnType<typeof medicationConditionAtomLexeme>): HpsgSign | undefined => {
     const members = tokenRange(from, to);
     if (!members.length) return undefined;
     if (coordinated) {
@@ -940,7 +968,7 @@ function guardPredicateConstituent(
         return GUARD_NEGATED_PREDICATE.combine(context, negator, complement);
       }
     }
-    const guard = medicationConditionAtomLexeme(text, context.lexicon);
+    const guard = selectedGuard ?? medicationConditionAtomLexeme(text, context.lexicon);
     // Intrinsic predicate wording belongs to the guard daughter in either scope.
     if (guard.expression?.kind === "predicate" &&
         (guard.expression.value.kind === "state" || guard.expression.value.kind === "text")) {
@@ -990,6 +1018,8 @@ function guardPredicateConstituent(
   const whole = medicationConditionAtomLexeme(surface, context.lexicon);
   if (whole.licensesBareIf && whole.expression?.kind === "predicate" &&
       whole.expression.value.kind === "text" && !whole.expression.dayInvariant) return atom(start, end);
+  const observation = !whole.licensesBareIf && measurementObservationDuration(context, tokens, start, end);
+  if (observation) return atom(start, end, false, undefined, observation);
   const terms = conditionSourceLexemes(context.source, start, end, context.lexicon);
   // Only a procedural list with an overt, uniform closing coordinator can
   // license unmarked members. Every member must be an exact coded predicate;

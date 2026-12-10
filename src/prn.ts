@@ -358,7 +358,10 @@ export function resolveMedicationConditionFinding(
 ): SymptomDefinition | undefined {
   if (!coding?.code) return undefined;
   const text = name.trim();
-  if (!text || text === coding.code) return findSymptomDefinitionByCoding(coding.system, coding.code);
+  if (!text || text === coding.code) {
+    const system = codingSystemWithSnomedDefault(coding);
+    return system === undefined ? undefined : findSymptomDefinitionByCoding(system, coding.code);
+  }
   const registered = resolveWholePrnSymptom(text);
   if (!registered?.coding?.code || registered.coding.code !== coding.code ||
       codingSystemWithSnomedDefault(registered.coding) !== codingSystemWithSnomedDefault(coding)) return undefined;

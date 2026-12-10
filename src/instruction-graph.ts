@@ -3625,9 +3625,19 @@ function instructionGraphCondition(
           selectedInlineBody = measured && measured !== selected
             ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : selected;
         } else if (condition && !("operator" in condition) && condition.measurement) {
-          selectedInlineBody = realizeCodedCondition({
-            ...condition, i18n: { ...condition.i18n, [targetLocale]: selected }
-          }, targetLocale);
+          if (measurementConditionWordingCovered(condition, targetLocale, selected)) {
+            // The complete selected relation already states this live comparison.
+            selectedInlineBody = selected;
+          } else {
+            const conditionWording = localizedValue(condition.i18n, targetLocale);
+            const measured = realizeCodedCondition(conditionWording === undefined ? {
+              ...condition, i18n: { ...condition.i18n, [targetLocale]: selected }
+            } : condition, targetLocale);
+            // A partial inline label cannot displace the condition owner's complete wording.
+            selectedInlineBody = conditionWording !== undefined && conditionWording !== selected &&
+                measured && measured !== selected
+              ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : measured ?? selected;
+          }
         } else selectedInlineBody = selected;
         if (condition && !("operator" in condition) && condition.aspect && !condition.measurement) {
           const adapter = getInstructionActionLocaleAdapter(targetLocale);

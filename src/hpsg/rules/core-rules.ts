@@ -538,10 +538,15 @@ export function configuredRouteCoveringSplit(
     for (const suffix of right.evidence) {
       if (suffix.routeLexeme !== route.code || suffix.tokenIndices[0] !== boundary) continue;
       const end = suffix.tokenIndices[suffix.tokenIndices.length - 1] + 1;
-      const compound = candidates.find(sign => sign.span.end === end && sign.evidence[0].configuredRoute &&
-        sign.synsem.head.route?.code === route.code &&
-        sign.synsem.head.route.attachmentClass === route.attachmentClass &&
-        !sign.synsem.nonlocal?.scopeRequirements?.length);
+      const compound = candidates.find(sign => {
+        const candidateRoute = sign.synsem.head.route;
+        // A complete governed route owns its selected meaning over lexical fragments.
+        // Ungoverned aliases still need the same code before their split is discounted.
+        return sign.span.end === end && sign.evidence[0].configuredRoute && candidateRoute &&
+          (candidateRoute.code === route.code || ROUTE_GOVERNORS.has(normalizeTokenLower(sign.tokens[0]))) &&
+          candidateRoute.attachmentClass === route.attachmentClass &&
+          !sign.synsem.nonlocal?.scopeRequirements?.length;
+      });
       if (compound) return compound;
     }
   }
