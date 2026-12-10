@@ -1121,6 +1121,51 @@ function selectedRecipientNominal(
   return false;
 }
 
+/** A preparation can close through two local Event views. Neither alone is
+ * the complete instruction. Offer their actual shared Action to the existing
+ * scoped matcher, retaining the local Event daughters as source evidence. */
+function completedPreparationRows(
+  selected: HpsgSynsem, actions: readonly AdviceFrame[], rows: CanonicalAdditionalInstructionExpr[], locale?: string
+): CanonicalAdditionalInstructionExpr[] {
+  const events = selected.cont.eventSelections;
+  if (!events || events.length < 2) return rows;
+  for (const event of events) {
+    const owner = event.owner;
+    if (owner?.predicate.semanticClass !== "prepare" || actions.indexOf(owner) < 0 ||
+        event.arguments?.[0]?.role !== AdviceArgumentRole.Activity || !event.instruction) continue;
+    // A supplied, coded or independently worded instruction is not a local
+    // placeholder. The nominal argument must be shared by reference throughout.
+    const ownsComplement = (candidate: typeof event): boolean => {
+      if (candidate.owner !== owner || candidate.kind !== "complement" ||
+          candidate.representation !== "instruction" || candidate.arguments?.length !== 1 ||
+          owner.args.indexOf(candidate.arguments[0]) < 0) return false;
+      const row = candidate.instruction;
+      return !row || row.attachment === "administration" && !row.coding && !row.i18n &&
+        !row.unresolvedMaximum && rows.indexOf(row) >= 0 && row.frames?.length === 1 &&
+        row.frames[0].args.length === 1 && row.frames[0].args[0] === candidate.arguments[0];
+    };
+    if (!ownsComplement(event)) continue;
+    const material = events.find(value =>
+      value.arguments?.[0]?.role === AdviceArgumentRole.Substance && ownsComplement(value));
+    if (!material || rows.some(row => (row.frames?.indexOf(owner) ?? -1) >= 0)) continue;
+    const frames = [owner], scoped = selectedAdviceCodingFrames(frames, selected);
+    if (!scoped) continue;
+    const complete = { ...event.instruction, text: owner.sourceText, frames };
+    if (material.instruction?.evidence)
+      complete.evidence = material.instruction.evidence.concat(complete.evidence ?? []);
+    const [coded] = partitionSelectedAdviceInstruction(complete, locale, scoped);
+    if (!coded?.coding?.code) continue;
+    const first = material.instruction ?? event.instruction;
+    const next: CanonicalAdditionalInstructionExpr[] = [];
+    for (const row of rows) {
+      if (row === first) next.push(coded);
+      else if (row !== event.instruction) next.push(row);
+    }
+    rows = next;
+  }
+  return rows;
+}
+
 /** Only the actual full selected Action rows receive support partitions here.
  * Local Event views and independently supplied rows keep their own authority. */
 function completeSelectedDirectiveRows(
@@ -1128,9 +1173,10 @@ function completeSelectedDirectiveRows(
   left?: HpsgSynsem, right?: HpsgSynsem
 ): HpsgSynsem {
   const selected = changedArguments ? publishSelectedActionOccurrences(synsem) : synsem;
-  const rows = selected.valence.instructions, actions = selected.valence.instructionActions;
-  if (!rows?.length || !actions?.length) return selected;
-  let result: CanonicalAdditionalInstructionExpr[] | undefined;
+  const original = selected.valence.instructions, actions = selected.valence.instructionActions;
+  if (!original?.length || !actions?.length) return selected;
+  const rows = completedPreparationRows(selected, actions, original, locale);
+  let result: CanonicalAdditionalInstructionExpr[] | undefined = rows === original ? undefined : [];
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index], frames = row.frames;
     if (!frames?.length && selectedRecipientNominal(row, selected, actions)) {
