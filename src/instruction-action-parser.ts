@@ -1,4 +1,5 @@
 import { parseInstructionActions as selectedInstructionActions } from "./parser";
+import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import type { HpsgInstructionDirective } from "./hpsg/signature";
 import { governedActionComplement } from "./hpsg/action-complements";
@@ -1184,8 +1185,17 @@ export function coordinatedTypedArgumentFromParts(
     const canonical = parts.slice(member.start, member.end).map(key).join(" ");
     const argument = internalArgument(canonical, text, options) ?? codingFromSite(text, options) ??
       resolveAdviceNominalArgument(canonical, text) ?? modifiedMaterial(parts, member.start, member.end, input, options);
-    if (!argument) return undefined;
-    daughters.push({ argument, connector: member.connector });
+    if (argument) {
+      daughters.push({ argument, connector: member.connector });
+      continue;
+    }
+    // A relative clause is local to this selected daughter. It provides
+    // a typed Site without coding the whole phrase as its bare head.
+    // An additional lexical probe must never call a registered provider.
+    if (!nativeGrammarCallbacks()) return undefined;
+    const qualified = qualifiedSiteArgumentFromParts(parts, member.start, member.end, input, options);
+    if (!qualified) return undefined;
+    daughters.push({ argument: qualified, connector: member.connector, qualifiedSite: true });
   }
   return coordinateInstructionNominals(
     trimSemanticText(sourceFor(parts, start, endExclusive, input)), daughters);

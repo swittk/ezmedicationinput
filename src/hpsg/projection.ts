@@ -400,10 +400,21 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
     };
   }
   if (site.coordination) {
+    // The nominal head range remains local. The coordination also owns
+    // the last daughter's postnominal restrictions.
+    const range = { ...site.coordination.range };
+    const members = site.coordination.targets;
+    const tail = members[members.length - 1]?.restrictions;
+    if (tail) for (const restriction of tail) {
+      if (restriction.range && restriction.range.end > range.end) range.end = restriction.range.end;
+    }
+    const sourceText = range.end === site.coordination.range.end
+      ? site.coordination.sourceText : state.input.slice(range.start, range.end);
+    if (!site.i18n?.en) state.siteText = sourceText;
     state.administrationTargetGroup = {
       coordination: site.coordination.coordination,
-      sourceText: site.coordination.sourceText,
-      range: { ...site.coordination.range },
+      sourceText,
+      range,
       targets: site.coordination.targets.map((target) => ({
         text: target.text,
         i18n: target.i18n ? { ...target.i18n } : undefined,

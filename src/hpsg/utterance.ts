@@ -1,5 +1,6 @@
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
-import { canPlanNativeUnification } from "./native-unification-context";
+import { hasAdviceArgumentFacts } from "../advice";
+import { canPlanNativeUnification, nativeGrammarCallbacks } from "./native-unification-context";
 import { LexKind } from "../lexer/token-types";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
@@ -81,7 +82,19 @@ function closedValence(s: HpsgSynsem, lateralComplement = false): boolean {
     (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
 }
 function closed(sign: HpsgSign, lateralComplement = false): boolean {
-  return closedWithholding(sign) && closedValence(sign.synsem, lateralComplement);
+  if (!closedWithholding(sign) || !closedValence(sign.synsem, lateralComplement)) return false;
+  // A selected recipient can begin with a complete anatomical noun.
+  // The head's own Site slot remains open until the daughter includes
+  // the whole selected complement, including any local restriction.
+  const site = sign.synsem.valence.site;
+  if (site?.actionOwner && site.range) for (const arg of site.actionOwner.args) {
+    if (arg.role === AdviceArgumentRole.Site && arg.span && arg.span.start <= site.range.start &&
+        site.range.end <= arg.span.end && arg.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd &&
+        // A governor can provisionally select raw text across the next
+        // Amount. Only facts of the nominal itself license its full span.
+        hasAdviceArgumentFacts({ ...arg, relation: undefined }) && nativeGrammarCallbacks()) return false;
+  }
+  return true;
 }
 function administrationDaughter(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;

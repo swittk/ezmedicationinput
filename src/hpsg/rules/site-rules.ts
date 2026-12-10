@@ -293,7 +293,9 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
     isPerDoseMarker(lower) ||
     (DURATION_LEAD_TOKENS.has(lower) || DURATION_ARGUMENT_LEAD_TOKENS.has(lower)) ||
     SITE_TRAILING_INSTRUCTION_WORDS.has(lower) ||
-    (!allowRelativeMarker && SITE_RELATIVE_MARKERS.has(lower)) ||
+    // A lexical surface can license a relative marker even when its
+    // normalized form names a different locative relation.
+    (!allowRelativeMarker && (SITE_RELATIVE_MARKERS.has(token.lower) || SITE_RELATIVE_MARKERS.has(lower))) ||
     SITE_SCOPE_BOUNDARY_WORDS.has(lower) ||
     INSTRUCTION_START_WORDS.has(lower) ||
     resolveMedicationInstructionAction(lower, context.options) ||

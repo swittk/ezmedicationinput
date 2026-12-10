@@ -1869,8 +1869,9 @@ function translateSiteThai(
     if (wording) wording.spatialRelation = spatialRelation ?? resolvedPhrase?.spatialRelation;
     return qualified(spatial);
   }
-  const composed = (value: string): string => qualified(
-    spatial && !value.includes(spatial) ? value + spatial : value);
+  const withSpatial = (value: string): string =>
+    spatial && !value.includes(spatial) ? value + spatial : value;
+  const composed = (value: string): string => qualified(withSpatial(value));
   const nominal = resolvedPhrase?.nominalModifiers?.length ? resolvedPhrase.resolutionCanonical : normalized;
   const exactTranslation = THAI_SITE_DEFINITION_TRANSLATIONS[nominal] ?? THAI_SITE_TRANSLATIONS[nominal];
   const lateralized = exactTranslation ? undefined : splitBodySiteLaterality(nominal);
@@ -1910,7 +1911,9 @@ function translateSiteThai(
       definitionTranslation, resolvedPhrase?.nominalModifiers
     ));
   }
-  return composed(site);
+  // The verbatim label already includes its lexical qualifier. Only a
+  // translated head needs the qualifier composed back onto it.
+  return withSpatial(site);
 }
 
 function formatIsoCalendarDateThai(value: string | undefined): string | undefined {

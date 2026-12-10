@@ -8,6 +8,8 @@ export interface SelectedInstructionNominal {
   argument: AdviceArgument;
   /** The lexical connective introducing this daughter; empty for the head. */
   connector: string;
+  /** The anatomical head and its own relative predicate were selected together. */
+  qualifiedSite?: true;
 }
 
 /** A homogeneous nominal coordination combines selected lexical daughters.
@@ -22,7 +24,8 @@ export function coordinateInstructionNominals(
   ].indexOf(first.role) < 0) return undefined;
   for (const daughter of daughters) {
     const argument = daughter.argument;
-    if (argument.role !== first.role || !(argument.conceptId || argument.coding?.code)) return undefined;
+    if (argument.role !== first.role || !(argument.conceptId || argument.coding?.code ||
+        argument.role === AdviceArgumentRole.Site && daughter.qualifiedSite)) return undefined;
   }
   const i18n = composeLocalizedRecords(daughters.map(daughter => daughter.argument.i18n),
     (values, locale) => {

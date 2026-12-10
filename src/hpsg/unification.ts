@@ -21,7 +21,7 @@ import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preserve
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
-import { formBodySiteRestriction } from "../body-site-grammar";
+import { formBodySiteRestriction, realizeBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
 import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind } from "./lexical-classes";
@@ -326,11 +326,24 @@ function coordinatedSite(
   const connectorKey = marker === "disjunction" ? "or" : "and";
   const connector = { en: connectorKey, ...ACTION_COORDINATION_CONNECTOR_I18N[connectorKey] };
   const memberDisplay = (site: HpsgSiteFeature): Record<string, string> => {
-    const display: Record<string, string> = { en: site.text ?? "", ...(site.i18n ?? {}) };
+    const display: Record<string, string> = site.coordination
+      ? { ...site.i18n } : { en: site.text ?? "", ...site.i18n };
     for (const locale of Object.keys(connector)) {
       // An untranslated custom site keeps its own name inside the localized
       // coordination instead of forcing the whole phrase back to its source.
-      if (!display[locale]) display[locale] = site.text ?? "";
+      if (!display[locale] && !site.coordination) display[locale] = site.text ?? "";
+      // A choice keeps one Site label. Each relative clause belongs
+      // inside its selected daughter, never to the group as a whole.
+      if (site.restrictions) for (const restriction of site.restrictions) {
+        const local = restriction.predicate.lemma && canPlanNativeUnification(context)
+          ? realizeBodySiteRestriction(restriction, locale) : undefined;
+        // A verbatim predicate is not evidence of a translated label.
+        if (!local) {
+          delete display[locale];
+          break;
+        }
+        display[locale] = joinLocalizedTokens(locale, [display[locale], local]);
+      }
     }
     return display;
   };

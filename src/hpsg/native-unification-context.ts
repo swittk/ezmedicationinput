@@ -23,8 +23,13 @@ export function isNativeUnificationContext(context: HpsgUnificationContext): boo
 /** Native deduction planning may defer work only with these actual owned
  * callbacks. Registered providers retain their original per-source boundary. */
 export function canPlanNativeUnification(context: HpsgUnificationContext): boolean {
-  return isNativeUnificationContext(context) &&
-    !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks() &&
+  return isNativeUnificationContext(context) && nativeGrammarCallbacks();
+}
+
+/** Shared by early lexical selection and deduction. An additional lexical
+ * probe may invoke detector, qualifier or realization callbacks. */
+export function nativeGrammarCallbacks(): boolean {
+  return !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks() &&
     !hasRegisteredMaterialQualifier() && !hasRegisteredLocaleDetectors() && !hasRegisteredMedicationLexerCallbacks() &&
     !hasRegisteredMedicationSurfaceCallbacks();
 }
