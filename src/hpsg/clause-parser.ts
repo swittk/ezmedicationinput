@@ -1364,8 +1364,64 @@ function leftDependentProcedure(context: HpsgClauseContext, left: HpsgSign): boo
     left.type === "site-sign" && context.clinicalCache.localProcedureSites?.has(left));
 }
 
+/** A prefix composed of lexical daughters must retain at least the
+ * least outstanding argument extent of any such cover. A continuation
+ * that already carries an independent overt head cannot supply that
+ * argument after the two heads have met. Use token indices only for
+ * graph positions. Argument extents are authored source offsets. */
+function requiredArgumentEnds(lexical: readonly HpsgSign[]): number[] {
+  const ends: number[] = [0];
+  for (let i = 0; i < lexical.length; i++) {
+    const sign = lexical[i], start = sign.span.start, end = sign.span.end;
+    let required = ends[start];
+    if (required === undefined) continue;
+    const heads = selectedDirectiveClosure(sign).heads;
+    if (heads.length) {
+      for (let j = 0; j < heads.length; j++) {
+        const { frame } = heads[j];
+        for (let k = 0; k < frame.args.length; k++) {
+          const range = frame.args[k].span;
+          if (range && range.end > required) required = range.end;
+        }
+      }
+    }
+    if (ends[end] === undefined || required < ends[end]) ends[end] = required;
+  }
+  return ends;
+}
+
+function independentHeadBeyond(sign: HpsgSign, required: number): boolean {
+  const heads = selectedDirectiveClosure(sign).heads;
+  for (let i = 0; i < heads.length; i++) if (heads[i].head.start >= required) return true;
+  return false;
+}
+
 const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.unify-adjacent",
+  outside(context, lexical) {
+    if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
+        !nativeDependencyOptions(context)) return;
+    const ends = requiredArgumentEnds(lexical);
+    // Every closed analysis in a contiguous chart has a lexical
+    // path on both exterior sides of each daughter. The forward pass
+    // has already marked reachable starts, including zero valence.
+    if (ends[context.limit] === undefined) return;
+    const suffix = new Uint8Array(context.limit + 1);
+    suffix[context.limit] = 1;
+    for (let i = lexical.length - 1; i >= 0; i--) {
+      const span = lexical[i].span;
+      if (suffix[span.end]) suffix[span.start] = 1;
+    }
+    for (let i = 1; i < context.limit; i++) {
+      if (ends[i] !== undefined && suffix[i] && ends[i] <= context.tokens[i].sourceStart) continue;
+      return (left, right) => {
+        const extent = ends[left.span.start];
+        if (extent === undefined || !suffix[right.span.end]) return false;
+        return extent <= left.tokens[0].sourceStart ||
+          !(independentHeadBeyond(right, extent) || independentHeadBeyond(left, extent));
+      };
+    }
+  },
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
   combine(context, left, right, acceptMother) {
     const bounds = context.clinicalCache.calendarArguments;

@@ -525,6 +525,66 @@ interface ChartAdmission {
   replacement: number;
 }
 
+function hasClosedRoot(entries: ChartEntry[] | undefined, limit: number): boolean {
+  for (const entry of entries ?? []) {
+    const sign = entry.sign;
+    if (sign && sign.span.end === limit && sign.consumedTokenIndices.length === limit &&
+        !openSelection(sign) && !hasOpenActionDose(sign.synsem) &&
+        !sign.synsem.nonlocal?.scopeRequirements?.length) return true;
+  }
+  return false;
+}
+
+function truncatePostings(index: (ChartEntry[] | undefined)[], length: number): void {
+  for (let i = 0; i < index.length; i++) {
+    const entries = index[i];
+    if (entries) while (entries.length && entries[entries.length - 1].agendaIndex >= length) entries.pop();
+  }
+}
+
+/** Reverse only admissions after the first delayed visit. Active indexes
+ * keep the same entry identities. A promoted cell can stay indexed. */
+function rewindAgenda<TContext>(
+  undo: { turn: number; length: number }, agenda: ChartEntry[], signs: HpsgSign[],
+  replaced: Map<number, { entry: ChartEntry; sign: HpsgSign }> | undefined,
+  stride: number, flat: (ChartCell | undefined)[] | undefined, sparse: Map<number, ChartCell> | undefined,
+  cells: Map<string, ChartCell>, hashes: NativeRelationAdmissionHash, starts: (ChartEntry[] | undefined)[],
+  ends: (ChartEntry[] | undefined)[], retrievals: DaughterRetrieval<TContext>[],
+  requests: Map<number, { owner: ChartEntry }[]>
+): void {
+  while (agenda.length > undo.length) {
+    const entry = agenda.pop()!, sign = entry.sign!, span = sign.span;
+    const phrase = sign.type === "phrase-sign" || HPSG_TYPE_SYSTEM.isSubtype(sign.type, "phrase-sign");
+    const position = span.start * stride + span.end;
+    const cell = phrase ? (flat ? flat[position] : sparse!.get(position)) : cells.get(`${sign.type}|${span.start}|${span.end}`);
+    const bucket = Array.isArray(cell) ? cell : cell!.get(hashes.hash(sign.synsem))!;
+    const old = replaced?.get(entry.agendaIndex);
+    if (old) {
+      old.entry.sign = old.sign;
+      old.entry.slot = entry.slot;
+      signs[entry.slot] = old.sign;
+      bucket[bucket.indexOf(entry)] = old.entry;
+    } else {
+      bucket.pop();
+      signs.pop();
+    }
+  }
+  for (let i = undo.turn; i < agenda.length; i++) {
+    agenda[i].leftVisitedUntil = 0;
+    agenda[i].rightVisitedUntil = 0;
+  }
+  truncatePostings(starts, undo.length);
+  truncatePostings(ends, undo.length);
+  for (const view of retrievals) {
+    truncatePostings(view.byStart, undo.length);
+    truncatePostings(view.byEnd, undo.length);
+  }
+  for (const [pos, bucket] of requests) {
+    while (bucket.length && bucket[bucket.length - 1].owner.agendaIndex >= undo.turn) bucket.pop();
+    if (!bucket.length) requests.delete(pos);
+  }
+}
+
 function promoteBucketToHash(
   bucket: ChartEntry[],
   meaningHashes: NativeRelationAdmissionHash,
@@ -818,6 +878,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number;
   }[]>();
 
+  let outside: Map<HpsgPhraseRule<TContext>, (left: HpsgSign, right: HpsgSign) => boolean> | undefined;
+  let replaced: Map<number, { entry: ChartEntry; sign: HpsgSign }> | undefined;
+  let turnStart = 0, resume: { turn: number; length: number } | undefined;
+
   const prepareEnqueue = (
     type: HpsgType, start: number, end: number, synsem: HpsgSynsem,
     consumedTokenCount: number, score: number, evidenceCount: number,
@@ -870,6 +934,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     // structure and complete derivation have actually been materialized.
     if (replacement >= 0) {
       const existing = bucket![replacement];
+      if (outside) (replaced ??= new Map()).set(agenda.length, { entry: existing, sign: existing.sign! });
       existing.slot = -1;
       existing.sign = undefined;
     }
@@ -953,15 +1018,22 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // One synchronous pending insertion reuses the exact packing decision. It
   // holds no second meaning index and is discarded if materialization fails.
   let pendingAdmission: ChartAdmission | undefined;
-  const acceptNativeMother: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
-    pendingAdmission = prepareEnqueue(type, start, end, synsem, consumed, score, evidence, relations);
-    return pendingAdmission !== undefined;
-  };
   const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
-  const acceptMother = Object.assign(acceptNativeMother, { nativeInstructionRelations: true as const,
-    resolvesLocalJoins: resolve ? true as const : undefined });
+  const makeAcceptance = (): HpsgMotherAcceptance => {
+    const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
+      pendingAdmission = prepareEnqueue(type, start, end, synsem, consumed, score, evidence, relations);
+      return pendingAdmission !== undefined;
+    };
+    return Object.assign(accept, { nativeInstructionRelations: true as const,
+      resolvesLocalJoins: resolve ? true as const : undefined });
+  };
+  let acceptMother = makeAcceptance();
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
     if (!canCombine(rule, left, right)) return;
+    if (rule.outside && outside?.get(rule)?.(left, right) === false) {
+      resume ??= { turn: agendaCursor - 1, length: turnStart };
+      return;
+    }
     pendingAdmission = undefined;
     const combined = recordingOrder && stagedRules.has(rule)
       ? rule.restricted!.seed?.(context, left, right, acceptMother)
@@ -1022,6 +1094,13 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     applyChartLexicalClosure(context, modifiers ?? [], lexicalClosure, daughterRetrievals, agenda, byStart, byEnd, combineRule);
   }
 
+  // Only adjacent native best-root charts can exclude disconnected
+  // exterior boundaries. Staged, provider and gap charts remain eager.
+  if (resolve && projectRootRanks) for (const rule of adjacentRules) {
+    const accepts = rule.outside?.(context, signs);
+    if (accepts) (outside ??= new Map()).set(rule, accepts);
+  }
+
   // Every admitted live mother must be visited. Exact semantic packing handles
   // repeated derivations; pending distinct meanings cannot be discarded.
   const hasSelectedRules = selectedRules.length > 0;
@@ -1030,6 +1109,22 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   let resolving = resolve;
   while (agendaCursor < agenda.length || resolving) {
     if (agendaCursor === agenda.length) {
+      const undo = resume;
+      outside = undefined;
+      if (undo && (requestedDaughters.size || !hasClosedRoot(byStart[0], limit))) {
+        // An early weaker derivation can license a daughter use before
+        // replacement. Replaying only the skipped pairs would lose it.
+        // Retain lexical closure and every agenda turn before this one.
+        rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
+          cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
+        agendaCursor = undo.turn;
+        resume = undefined;
+        replaced = undefined;
+        // The new admission identity also invalidates any accelerated
+        // join index holding references to the discarded suffix.
+        acceptMother = makeAcceptance();
+        continue;
+      }
       const complete = resolving!(context, byStart, byEnd, combineRule);
       resolving = undefined;
       if (complete) break;
@@ -1037,6 +1132,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
     const current = agenda[agendaCursor++], currentSign = current.sign;
     if (current.slot < 0 || !currentSign) continue;
+    if (outside) turnStart = agenda.length;
     processing = currentSign; processingPhase = 0; processingSerial = 0;
 
     // A selected head requests an exact daughter span once. Later daughters

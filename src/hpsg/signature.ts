@@ -969,6 +969,10 @@ export interface HpsgPhraseRule<TContext> {
   restricted?: HpsgRestrictedProduction<TContext>;
   /** Local necessary keys; undeclared rules retain unrestricted retrieval. */
   daughterKeys?: readonly HpsgPhraseDaughterKeys[];
+  /** Necessary outside constraints on this rule for a closed root.
+   * Partial parses still see the complete set of actual operands. */
+  outside?(context: TContext, lexical: readonly HpsgSign[]):
+    ((left: HpsgSign, right: HpsgSign) => boolean) | undefined;
   /** Exact valence daughters nominated by the selected lexical owner. */
   selectedDaughters?(context: TContext, owner: HpsgSign): readonly { start: number; end: number }[];
   /** Closed fragments may coexist around tokens lacking any lexical analysis. */
