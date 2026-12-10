@@ -4805,6 +4805,29 @@ export function generalConstructionDaughter(sign: HpsgSign): boolean {
     !sign.synsem.valence.maximumBound;
 }
 
+/** A coordination daughter can carry a leading comma into the list
+ * that selects it. The same token also has a sequence reading; only
+ * its coordination feature can join these overt prohibitions. */
+function explicitWarningList(marker: HpsgSign, daughter: HpsgSign): boolean {
+  const boundary = marker.synsem.cont.coordinationMarker;
+  if (!boundary?.implicit || boundary.coordination !== "conjunction" ||
+      marker.span.end !== daughter.span.start) return false;
+  const { valence, head, cont } = daughter.synsem;
+  const actions = valence.instructionActions, links = valence.instructionCoordinations;
+  if (!actions || actions.length < 2 || links?.length !== actions.length - 1 ||
+      head.dose || head.method || valence.prn || valence.instructionCondition || cont.scopedAdministrations ||
+      head.schedule && head.schedule.attachmentClass !== "procedure") return false;
+  const closure = selectedDirectiveClosure(daughter);
+  if (!closure.closed || closure.heads.length !== actions.length) return false;
+  const occurrences = selectedActionOccurrences(actions);
+  for (const directive of closure.heads) {
+    if (!directive.explicit || directive.dependent || directive.complementRelation ||
+        occurrences.current(directive.frame)?.polarity !== AdvicePolarity.Negate) return false;
+  }
+  for (const edge of links) if (!edge.implicit) return true;
+  return false;
+}
+
 function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): boolean {
   const links = marker.synsem.cont.instructionRelationMarkers;
   if (!links?.length) return false;
@@ -4827,7 +4850,7 @@ function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): b
     hasImplicitThen = true;
     break;
   }
-  if (!hasImplicitThen) return false;
+  if (!hasImplicitThen || !carried && explicitWarningList(marker, daughter)) return false;
   const synsem = daughter.synsem;
   if (carried) {
     // Only a completed administration guard/exclusion closes the earlier
