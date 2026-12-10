@@ -265,26 +265,18 @@ const BOUND_LEXICAL_RULES = LEXICAL_RULES.map(rule => withLexicalArguments(rule)
 function withConfiguredRouteOwnership(
   grammar: HpsgGrammar<HpsgClauseContext>
 ): HpsgGrammar<HpsgClauseContext> {
-  let configuredRoutes: Map<number, HpsgSign[]> | undefined;
   return {
-    lexicalRules: grammar.lexicalRules.map(rule => rule.id !== ROUTE_RULE.id ? rule : {
-      ...rule,
-      match(context, start) {
-        const signs = rule.match(context, start);
-        if (signs.some(sign => sign.evidence[0].configuredRoute && sign.tokens.length > 1))
-          (configuredRoutes ??= new Map()).set(start, signs);
-        return signs;
-      }
-    }),
-    phraseRules: grammar.phraseRules.map(rule => rule !== PHRASE_RULES[0] ? rule : {
+    ...grammar,
+    phraseRules: grammar.phraseRules.map(rule => rule.id !== UNIFY_ADJACENT.id ? rule : {
       ...rule,
       combine(context, left, right, acceptMother) {
-        const compound = configuredRoutes && configuredRouteCoveringSplit(configuredRoutes, left, right);
-        const combined = rule.combine(context, left, right, compound ? undefined : acceptMother);
-        // A covering compound changes the score, so chart admission follows
-        // that adjustment. Unaffected joins retain their early admission.
-        if (combined && compound) combined.score -= compound.score - compound.tokens.length + 1;
-        return combined;
+        // Two fragments of one configured route are not independently
+        // authored mentions. The lexical compound supplies its complete code
+        // and evidence regardless of which side has already taken a rate.
+        const routes = context.clinicalCache.routeLookahead;
+        if (routes && left.synsem.head.route && right.synsem.head.route &&
+            configuredRouteCoveringSplit(routes, left, right)) return undefined;
+        return rule.combine(context, left, right, acceptMother);
       }
     })
   };

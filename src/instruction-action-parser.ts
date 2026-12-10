@@ -6037,9 +6037,10 @@ export function instructionActionLexicalCandidates(
         }
       }
       // The complete measured nominal has closed this head's Object slot.
-      // A registered PRN or marked count remains its own lexical daughter.
+      // A licensed Route, PRN or marked count remains its own lexical daughter.
       if (primaryAmount?.unit && primaryAmount.end === index &&
           (isExplicitPrnClauseLead(parts, index) ||
+           !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate && hasGovernedRouteAt(parts, index, options) ||
            markedCountNominalAt({ tokens: parts, options, limit: end }, index))) {
         end = index;
         break;
