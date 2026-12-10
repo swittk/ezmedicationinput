@@ -1,5 +1,5 @@
 import { inferMedicationLocale } from "./locale-detection";
-import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
+import { applyBodySiteNominalModifiersEnglish, getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
 import { localizedValue } from "./localization";
 import type { Token } from "./parser-state";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
@@ -1240,8 +1240,17 @@ export function resolveBodySiteLexeme(
     for (const adapter of registeredInstructionActionLocaleAdapters()) {
       if (!adapter.bodySiteNominalModifiers || siteI18n?.[adapter.locale] !== undefined) continue;
       const head = localizedValue(definition.i18n, adapter.locale);
-      if (head) (siteI18n ??= {})[adapter.locale] =
-        adapter.bodySiteNominalModifiers(head, terminal.modifiers);
+      if (!head) continue;
+      // The modifier list contains semantic words only. When the same English
+      // head follows its selected modifiers, their complete nominal still
+      // carries the author's list separators and conjunction.
+      const originalOrder = adapter.locale === "en" &&
+        adapter.bodySiteNominalModifiers === applyBodySiteNominalModifiersEnglish &&
+        head === terminal.canonical && terminal.modifiers.length > 1 &&
+        !terminal.modifiers.some(word => BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word));
+      (siteI18n ??= {})[adapter.locale] = originalOrder
+        ? finalDisplayText.replace(/\s+,/gu, ",")
+        : adapter.bodySiteNominalModifiers(head, terminal.modifiers);
     }
   }
   const coding = buildBodySiteCoding(definition);
