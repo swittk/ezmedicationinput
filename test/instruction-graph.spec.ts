@@ -6257,6 +6257,17 @@ it("round72 keeps authored priming before the freshly edited administration", ()
 
 
 describe("round73 selected negated site attachment", () => {
+  it("keeps an explicitly supplied English site label under the stock action", () => {
+    const actions = parseInstructionActions("Do not wash skin", 0, { siteCodeMap: {
+      skin: { coding: { code: "181469002", system: "http://snomed.info/sct", display: "Entire skin" },
+        i18n: { en: "skin as marked", th: "ผิวหนังที่ทำเครื่องหมาย" } }
+    } });
+    expect(realizeInstructionAction(actions[0], "en")).toBe("Do not wash skin as marked");
+    const extension = buildInstructionGraphExtension({ sourceText: "Do not wash skin", actions })!;
+    const restored = parseInstructionGraphExtension([JSON.parse(JSON.stringify(extension))])!;
+    expect(realizeInstructionAction(restored.actions[0], "en")).toBe("Do not wash skin as marked");
+  });
+
   it.each(["clinic-wash", "apply"])("keeps Wash attachment when its registered code is %s", code => {
     const definition = { ...getMedicationInstructionAction("wash")!, code };
     const options: ParseOptions = { instructionActionMap: { wash: definition }, locale: "th" };
