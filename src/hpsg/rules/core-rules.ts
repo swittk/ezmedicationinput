@@ -1,7 +1,7 @@
 import { selectedRegimenEventNominal } from "../event-constituents";
 import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
-import { quantityTokenAvailable } from "../quantity-lexicon";
+import { doseUnitIndexAfter, quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
@@ -1165,8 +1165,10 @@ function unitAfter(context: HpsgClauseContext, start: number): UnitMatch | undef
   }
   const lower = normalizeTokenLower(token);
   if (DOSE_UNIT_CONNECTORS.has(lower)) {
-    const nested = unitAfter(context, start + 1);
-    return nested ? { unit: nested.unit, tokens: [token, ...nested.tokens] } : undefined;
+    const noun = doseUnitIndexAfter(context, start);
+    if (noun === undefined) return undefined;
+    const nested = unitAfter(context, noun);
+    return nested ? { unit: nested.unit, tokens: context.tokens.slice(start, noun + nested.tokens.length) } : undefined;
   }
   const compound = matchCompoundDoseUnit(context, start, lower);
   if (compound) {

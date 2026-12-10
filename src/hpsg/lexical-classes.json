@@ -790,6 +790,7 @@
     "eleven": 11,
     "twelve": 12
   },
+  "dosePartitiveConnectors": ["of"],
   "doseUnitConnectors": [
     "of",
     "a",

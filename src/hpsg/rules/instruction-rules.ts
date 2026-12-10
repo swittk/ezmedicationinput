@@ -2811,6 +2811,9 @@ function matchLicensedInstructionBody(
     // and quantities still keep their existing boundaries below.
     const unresolvedSeparatedBody = (consumed.length > 0 || unresolvedTail) && !firstBodyAction &&
       !selectedFrame && (!bodyRelation || unresolvedCircumstance) && !isScheduleLead(context, cursor);
+    const fractionNoun = unresolvedSeparatedBody && bodyStart > 0 &&
+      coordinationConnectorKind(normalizeTokenLower(context.tokens[bodyStart - 1])) === "conjunction"
+      ? unresolvedFractionNoun(context, bodyStart) : undefined;
     const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
     // A complete application manner already has a lexical daughter bound
     // to its actual predicate. A second bare instruction here would separate
@@ -2919,7 +2922,8 @@ function matchLicensedInstructionBody(
       // constituent the same dependency stays local to that constituent.
       const localGovernor = opaqueBody && bodyTokens.length > 1
         ? bodyTokens[bodyTokens.length - 1] : undefined;
-      const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor) &&
+      const scheduleLead = !unresolvedCourseBody && !temporalBoundMember &&
+        (fractionNoun === undefined || cursor >= fractionNoun) && isScheduleLead(context, cursor) &&
         !(localGovernor && relationHasGrammarFeature(
           resolveActionRelationSurface(normalizeTokenLower(localGovernor)), "timeComplement"));
       // A licensed detached directive or complete nominal owns its local
@@ -2993,9 +2997,7 @@ function matchLicensedInstructionBody(
     // A local indication or clock qualifying the unresolved conjunct
     // cannot supply a second administration time or make the preceding
     // dose conditional. Retain the complete selected qualification.
-    if (unresolvedSeparatedBody && cursor < context.limit && bodyStart > 0 &&
-        coordinationConnectorKind(normalizeTokenLower(context.tokens[bodyStart - 1])) === "conjunction" &&
-        unresolvedFractionNoun(context, bodyStart) !== undefined) {
+    if (fractionNoun !== undefined && cursor < context.limit) {
       const adjuncts = isExplicitPrnClauseLead(context.tokens, cursor, context.state.consumed)
         ? prnAt(context, cursor) : CLOCK_COMPLEMENT_RULE.match(context, cursor);
       const readings: HpsgSign[] = [];

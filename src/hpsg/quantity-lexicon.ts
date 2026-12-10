@@ -8,7 +8,8 @@ import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
   quantityTokenAvailable, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
-  DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
+  DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_FRACTION_DENOMINATOR_WORDS,
+  DOSE_PARTITIVE_CONNECTORS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
   ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS
 } from "./lexical-classes";
 
@@ -64,6 +65,17 @@ export function plainClinicalNumberAt(context: QuantityLexicalContext, start: nu
 /** The optional article or partitive belongs to the following medication unit. */
 export function doseUnitIndexAfter(context: QuantityLexicalContext, start: number): number | undefined {
   let cursor = start;
+  // A singular determiner under a partitive realizes the unit of the
+  // selected proper fraction. A second measured number is not an article.
+  if (quantityTokenAvailable(context, start) && DOSE_PARTITIVE_CONNECTORS.has(normalizeTokenLower(context.tokens[start])) &&
+      quantityTokenAvailable(context, start + 1) && doseNumberValue(context.tokens[start + 1]) === 1 &&
+      quantityTokenAvailable(context, start - 1)) {
+    const denominator = DOSE_FRACTION_DENOMINATOR_WORDS.has(normalizeTokenLower(context.tokens[start - 1]));
+    const numeral = denominator && quantityTokenAvailable(context, start - 2) &&
+      doseNumberValue(context.tokens[start - 2]) !== undefined ? start - 2 : start - 1;
+    const fraction = plainClinicalNumberAt(context, numeral);
+    if (fraction && fraction.numericIndex === start - 1 && fraction.value > 0 && fraction.value < 1) cursor += 2;
+  }
   while (quantityTokenAvailable(context, cursor) &&
       DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
   return quantityTokenAvailable(context, cursor) ? cursor : undefined;

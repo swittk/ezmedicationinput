@@ -371,6 +371,7 @@ export const DOSE_FRACTION_ARTICLES = setOf(source.doseFractionArticles);
 export const DOSE_NUMBER_WORDS = new Map<string, number>(
   numberEntries(source.doseNumberWords as Record<string, number>)
 );
+export const DOSE_PARTITIVE_CONNECTORS = setOf(source.dosePartitiveConnectors);
 export const DOSE_UNIT_CONNECTORS = setOf(source.doseUnitConnectors);
 
 /** Canonical introducer of the actual Amount, never a medication Object. */
