@@ -188,8 +188,11 @@ function pushSplitParts(
 
   for (const part of parts) {
     const lowerPart = part.toLowerCase();
-    const pattern = new RegExp(escapeRegExp(lowerPart), "i");
-    const relative = sourceLower.slice(searchOffset).search(pattern);
+    // Aligned parts already have an exact source span. Retain the
+    // case-insensitive search for noncontiguous or transformed parts.
+    const relative = sourceLower.startsWith(lowerPart, searchOffset)
+      ? 0
+      : sourceLower.slice(searchOffset).search(new RegExp(escapeRegExp(lowerPart), "i"));
     if (relative === -1) {
       output.push(buildToken(part, [surface], input, undefined, undefined, true));
       continue;

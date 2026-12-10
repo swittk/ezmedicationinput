@@ -76,8 +76,7 @@ function segmenterForChar(char: string): MedicationSurfaceSegmenter | undefined 
   return SEGMENTERS.find((segmenter) => segmenter.script.test(char));
 }
 
-function scriptClass(char: string): string | undefined {
-  const segmenter = segmenterForChar(char);
+function scriptClass(char: string, segmenter: MedicationSurfaceSegmenter | undefined): string | undefined {
   if (segmenter) return `locale:${segmenter.locale}`;
   if (/[A-Za-z]/u.test(char)) return "latin";
   return undefined;
@@ -91,16 +90,19 @@ export function splitMedicationScriptRuns(value: string): Array<{
   if (!value) return [];
   const runs: Array<{ text: string; offset: number; segmenter?: MedicationSurfaceSegmenter }> = [];
   let start = 0;
+  let segmenter = segmenterForChar(value[0]);
+  let previous = scriptClass(value[0], segmenter);
   for (let index = 1; index < value.length; index += 1) {
-    const previous = scriptClass(value[index - 1]);
-    const current = scriptClass(value[index]);
+    const provider = segmenterForChar(value[index]);
+    const current = scriptClass(value[index], provider);
     if (previous && current && previous !== current) {
-      const text = value.slice(start, index);
-      runs.push({ text, offset: start, segmenter: segmenterForChar(text[0] ?? "") });
+      runs.push({ text: value.slice(start, index), offset: start, segmenter });
       start = index;
+      segmenter = provider;
     }
+    // A neutral character interrupts adjacency but keeps the run's original provider.
+    previous = current;
   }
-  const text = value.slice(start);
-  runs.push({ text, offset: start, segmenter: segmenterForChar(text[0] ?? "") });
+  runs.push({ text: value.slice(start), offset: start, segmenter });
   return runs;
 }
