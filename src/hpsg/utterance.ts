@@ -5725,6 +5725,9 @@ function applyExtendPendingRight(
   const pending = value.pending!, s = adjunct.synsem;
   const frontedInstruction = pending.kind === "coordination" && pending.implicit === true &&
     frontedAdministrationInstruction(adjunct) && sourceRange(adjunct).end <= pending.sourceRange.start;
+  // A completed independent warning retains its own selected Action before
+  // the following administration; its delimiter does not extend the prohibition.
+  const frontedWarning = pending.kind === "independent" && terminalInstruction(adjunct);
   // A fronted Course or relative interval owns its actual comma before
   // the selected administration. Neither delimiter introduces another phase.
   const interval = s.valence.relativeInterval;
@@ -5749,7 +5752,7 @@ function applyExtendPendingRight(
   // An affirmed, complete material or device preparation owns its local procedural Time. The
   // actual sentence delimiter marks the following administration daughter;
   // ordinary adjunct composition then retains both authored Actions.
-  if (!frontedSchedule && !frontedInstruction) {
+  if (!frontedSchedule && !frontedInstruction && !frontedWarning) {
     if (pending.kind !== "independent" || !completeAffirmedPreparation(adjunct)) return undefined;
   }
   const connector = connectiveSigns.get(pending), prior = value.members[0], target = memberSigns.get(prior)!;
@@ -5757,7 +5760,8 @@ function applyExtendPendingRight(
       connector.span.end !== target.span.start) return undefined;
   const synsem = frontedSchedule || frontedInstruction
     ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
-  const marked = synsem && clauseMother(connector, target, synsem, frontedInstruction
+  const marked = synsem && clauseMother(connector, target, synsem, frontedWarning
+    ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
     ? "hpsg.cx.utterance.fronted-instruction-delimiter" : frontedSchedule
       ? frontedInterval ? "hpsg.cx.utterance.fronted-relative-interval-delimiter"
         : "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
@@ -6913,7 +6917,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       scheduleAdjunct(sign) && (s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
         s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
-      completeAffirmedPreparation(sign)
+      completeAffirmedPreparation(sign) || terminalInstruction(sign)
     );
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
