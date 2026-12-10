@@ -3906,35 +3906,35 @@ describe("parseSig core scenarios", () => {
 
   it("cuts PRN reasons at structured warning tails and codes drowsiness warnings across modal variants", () => {
     const cases = [
-      "take 10 ml prn dizziness, may cause drowsiness",
-      "take 10 ml prn dizziness, can cause drowsiness",
-      "take 10 ml prn dizziness, might cause drowsiness",
-      "take 10 ml prn dizziness, could cause drowsiness"
-    ];
+      ["take 10 ml prn dizziness, may cause drowsiness", "May"],
+      ["take 10 ml prn dizziness, can cause drowsiness", "Can"],
+      ["take 10 ml prn dizziness, might cause drowsiness", "Might"],
+      ["take 10 ml prn dizziness, could cause drowsiness", "Could"]
+    ] as const;
 
-    for (const input of cases) {
+    for (const [input, modality] of cases) {
       const result = parseSig(input);
       expect(result.fhir.asNeededFor?.[0]?.text).toBe("dizziness");
       expect(result.fhir.additionalInstruction?.[0]?.coding?.[0]?.code).toBe("418639000");
       expect(result.meta.normalized.additionalInstructions?.[0]?.coding?.code).toBe("418639000");
       expect(result.meta.leftoverText).toBeUndefined();
-      expect(result.longText).toBe("Take 10 mL orally as needed for dizziness. May cause drowsiness.");
+      expect(result.longText).toBe(`Take 10 mL orally as needed for dizziness. ${modality} cause drowsiness.`);
     }
   });
 
   it("treats leading modal drowsiness warnings after PRN as additional instructions without punctuation", () => {
     const cases = [
-      "1 tab po prn may drowsy",
-      "1 tab po prn can drowsy",
-      "1 tab po prn might drowsy",
-      "1 tab po prn could drowsy",
-      "1 tab po prn may cause drowsiness",
-      "1 tab po prn can cause drowsiness",
-      "1 tab po prn might cause drowsiness",
-      "1 tab po prn could cause drowsiness"
-    ];
+      ["1 tab po prn may drowsy", "May"],
+      ["1 tab po prn can drowsy", "Can"],
+      ["1 tab po prn might drowsy", "Might"],
+      ["1 tab po prn could drowsy", "Could"],
+      ["1 tab po prn may cause drowsiness", "May"],
+      ["1 tab po prn can cause drowsiness", "Can"],
+      ["1 tab po prn might cause drowsiness", "Might"],
+      ["1 tab po prn could cause drowsiness", "Could"]
+    ] as const;
 
-    for (const input of cases) {
+    for (const [input, modality] of cases) {
       const result = parseSig(input, { context: TAB_CONTEXT });
       expect(result.fhir.asNeeded).toBe(true);
       expect(result.fhir.asNeededFor).toBeUndefined();
@@ -3943,7 +3943,7 @@ describe("parseSig core scenarios", () => {
       expect(result.meta.leftoverText).toBeUndefined();
       expect(result.fhir.additionalInstruction).toHaveLength(1);
       expect(result.meta.canonical.clauses[0]?.patientInstruction).toBeUndefined();
-      expect(result.longText).toBe("Take 1 tablet orally as needed. May cause drowsiness.");
+      expect(result.longText).toBe(`Take 1 tablet orally as needed. ${modality} cause drowsiness.`);
     }
   });
 

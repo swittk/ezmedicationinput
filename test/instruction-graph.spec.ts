@@ -8321,6 +8321,7 @@ describe("coded warning frame ownership on fresh interchange", () => {
   it.each([AdviceModality.May, AdviceModality.Can, AdviceModality.Might, AdviceModality.Could])(
     "retains the selected %s warning beside its standard coding", modality => {
       const source = `take 10 ml prn dizziness, ${modality} cause drowsiness`;
+      const label = modality.charAt(0).toUpperCase() + modality.slice(1) + " cause drowsiness";
       const parsed = parsePublicSig(source);
       const expected = { modality, force: AdviceForce.Warning,
         predicate: { lemma: "cause", semanticClass: "effect" },
@@ -8336,7 +8337,7 @@ describe("coded warning frame ownership on fresh interchange", () => {
         expect(member.syntax?.additionalInstructions?.[0].frames?.[0]).toMatchObject(expected);
         expect(member.syntax?.instructionGraph?.sourceText).toBe(source);
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(
-          "Take 10 mL orally as needed for dizziness. May cause drowsiness.");
+          `Take 10 mL orally as needed for dizziness. ${label}.`);
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })
           .match(/อาจทำให้ง่วงซึม/gu)).toHaveLength(1);
         const projected = projectCanonicalCourse(native);
@@ -8349,7 +8350,7 @@ describe("coded warning frame ownership on fresh interchange", () => {
           expect(row.asNeededFor?.[0]?.text).toBe("dizziness");
           expect(row.additionalInstruction).toHaveLength(1);
           expect(row.additionalInstruction?.[0].coding?.[0].code).toBe("418639000");
-          expect(row.additionalInstruction?.[0].text).toBe("May cause drowsiness");
+          expect(row.additionalInstruction?.[0].text).toBe(label);
           const carrier = row.additionalInstruction?.[0].extension?.find(field =>
             field.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
           expect(carrier?.extension?.map(field => field.url)).toEqual(["action", "attachment"]);
