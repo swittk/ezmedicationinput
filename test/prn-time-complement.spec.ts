@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 function views(source: string, options?: ParseOptions) {
   const parsed = parseSig(source, options);
@@ -62,5 +62,41 @@ describe("PRN time complements", () => {
       expect(row.syntax?.prn?.reason?.text).toBe("pain");
       expect(row.schedule?.recurrence?.anchors).toEqual([phrase.includes("morning") ? "MORN" : "HS"]);
     }
+  });
+
+  it.each([
+    ["Take 1 tablet after intercourse PRN for pain.", "after", "intercourse", "pain"],
+    ["Take 1 tablet as needed after intercourse.", "after", "intercourse", undefined],
+    ["Take 1 tablet if needed before exercise.", "before", "exercise", undefined],
+    ["Take 1 tablet 30 minutes before exercise prn", "before", "exercise", undefined],
+    ["กิน 1 เม็ด หลังมีเพศสัมพันธ์ เมื่อจำเป็น", "after", "intercourse", undefined],
+    ["กิน 1 เม็ด เมื่อจำเป็น ก่อนออกกำลังกาย", "before", "exercise", undefined]
+  ] as const)("separates the Activity from the indication in %s", (source, relation, activity, reason) => {
+    for (const input of views(source)) {
+      const row = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(row.asNeeded).toBe(true);
+      expect(row.syntax?.prn?.reason?.text).toBe(reason);
+      expect(row.schedule?.recurrence?.activityTiming).toEqual([
+        expect.objectContaining({ relation, activity: expect.objectContaining({ text: activity }) })
+      ]);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.split(relation + " " + activity)).toHaveLength(2);
+      expect(text.split("as needed")).toHaveLength(2);
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
+        .toThrow(source.includes("30 minutes") ? "The measured activity has no resolved administration times."
+          : "The dosage has no executable frequency or dosing time for supply calculation.");
+    }
+  });
+
+  it("keeps only the full registered Activity inside its lexical action", () => {
+    const source = "Take 1 tablet after intercourse PRN for pain.";
+    const clause = parseSig(source).meta.canonical.clauses[0];
+    const action = clause.instructionGraph?.actions[0];
+    expect(action?.sourceText).toBe("Take 1 tablet after intercourse");
+    const actual = action?.args.find(arg => arg.role === "activity");
+    expect(actual).toMatchObject({ conceptId: "intercourse", text: "intercourse" });
+    expect(source.slice(actual!.span!.start, actual!.span!.end)).toBe("intercourse");
+    expect(clause.prn?.reason?.text).toBe("pain");
   });
 });
