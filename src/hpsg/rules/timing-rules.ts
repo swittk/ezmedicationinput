@@ -1,3 +1,4 @@
+import { timingCodeForDailyFrequency } from "../timing-lexicon";
 import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
@@ -147,21 +148,6 @@ import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLi
 import { getDoseUnitKind, normalizeUnit } from "../../unit-lexicon";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface } from "../../relation-terminology";
 import lexicalClasses from "../lexical-classes.json";
-
-function timingCodeForDailyFrequency(value: number): string | undefined {
-  switch (value) {
-    case 1:
-      return "QD";
-    case 2:
-      return "BID";
-    case 3:
-      return "TID";
-    case 4:
-      return "QID";
-    default:
-      return undefined;
-  }
-}
 
 const MONTHLY_WEEKDAY_ORDINALS = lexicalClasses.monthlyWeekdayOrdinals as
   Readonly<Record<string, 1 | 2 | 3 | 4 | -1>>;
@@ -1004,9 +990,9 @@ export function timingAbbreviationAt(token: Token, lower: string) {
 }
 
 /** Keep the existing boundary selection and its still-open event obligation. */
-function cadenceBoundaryNominalAt(
+export function cadenceBoundaryNominalAt(
   context: QuantityLexicalContext, start: number
-): Pick<CadenceNominal, "end" | "eventStart" | "unresolved"> | undefined {
+): Pick<CadenceNominal, "end" | "eventStart" | "unresolved" | "schedule"> | undefined {
   if (!quantityTokenAvailable(context, start)) return undefined;
   const lower = normalizeTokenLower(context.tokens[start]);
   const cadenceFirst = cadenceFirstFrequencyAt(context, start);
@@ -1014,7 +1000,10 @@ function cadenceBoundaryNominalAt(
   const count = countFrequencyNominalAt(context, start);
   if (count?.unresolved || count?.schedule.period !== undefined && count.schedule.periodUnit) return count;
   const descriptor = timingAbbreviationAt(context.tokens[start], lower);
-  if (descriptor?.period !== undefined && descriptor.periodUnit || WORD_FREQUENCIES[lower]) return { end: start + 1 };
+  if (descriptor?.period !== undefined && descriptor.periodUnit)
+    return { end: start + 1, schedule: { ...descriptor, timingCode: descriptor.code } };
+  const word = WORD_FREQUENCIES[lower];
+  if (word) return { end: start + 1, schedule: { ...word, period: 1 } };
   const interval = EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start);
   const alternate = alternateEventCadenceAt(context, start);
   return alternate && (!interval || alternate.end > interval.end) ? alternate : interval;

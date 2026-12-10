@@ -1497,7 +1497,14 @@ export function selectedDoseArgumentBinding(
     dose.value === action.dose?.value && dose.unit === action.dose?.unit &&
     dose.comparator === action.dose?.comparator && equalStructuredValues(dose.range, action.dose?.range);
   if (preparedTheme) return { ...dose, attachmentClass: action.dose!.attachmentClass, actionBinding: binding };
-  if (complement && binding?.argument === complement.argument) return { ...dose, actionBinding: binding };
+  if (complement && binding?.argument === complement.argument) {
+    // The numeric realization of a dependent administration inherits its
+    // local license. A preparation's Amount instead remains available to
+    // the prepared-use binder, which selects its consuming administration.
+    if (!binding.preparation && action.dose?.attachmentClass === "procedure")
+      return { ...dose, attachmentClass: action.dose.attachmentClass, actionBinding: binding };
+    return { ...dose, actionBinding: binding };
+  }
   // This actual Amount belongs to a procedure without an administration
   // dose license. Retain its selected quantity locally instead of admitting
   // the independent numeric reading as a medication dose.

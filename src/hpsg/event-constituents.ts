@@ -1,3 +1,4 @@
+import { selectedCadenceTimeArgument } from "./cadence-argument";
 import type { HpsgLexicalClosure } from "./chart";
 import { equalStructuredValues } from "../stable-structure";
 import {
@@ -7,10 +8,9 @@ import {
 } from "../types";
 import { LexKind } from "../lexer/token-types";
 import { hasTimingAbbreviationMeaning, hasDayOfWeekMeaning, hasRouteMeaning, hasPrnMeaning } from "../lexer/meaning";
-import { EVENT_TIMING_TOKENS, WORD_FREQUENCIES, TIMING_ABBREVIATIONS } from "../maps";
+import { EVENT_TIMING_TOKENS, WORD_FREQUENCIES } from "../maps";
 import { normalizeUnit } from "../unit-lexicon";
 import { inferMedicationLocale } from "../locale-detection";
-import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM } from "../timing-coding";
 import { actionMatchAt } from "../instruction-action-parser";
 import { resolveAdviceNominalArgument, resolveCompoundAdviceNominalAt, selectAdditionalInstructionFromFrames, resolveSelectedRelationAlternativeInstruction } from "../advice";
 import {
@@ -1260,26 +1260,8 @@ function combineEventLeftWithClinicalRight(
           if (args === action.args) args = args.slice();
           args.push(selected);
         };
-        const cadence = right.synsem.head.schedule, cadenceCode = cadence?.timingCode;
-        const codedCadence = cadenceCode && FHIR_GTS_TIMING_CODES.has(cadenceCode)
-          ? TIMING_ABBREVIATIONS[cadenceCode.toLowerCase()] : undefined;
-        // This actual recurrence owns its standard code only when the complete
-        // selected cadence and its single source agree with that declared meaning.
-        const completeCadence = recurrences?.length === 1 && temporal?.independentFrequency &&
-          codedCadence?.period && codedCadence.periodUnit && !codedCadence.when?.length &&
-          cadence?.frequencyMax === undefined && cadence?.periodMax === undefined &&
-          !cadence?.frequencyWithinDay &&
-          (cadence?.frequency ?? 1) === (codedCadence.frequency ?? 1) &&
-          cadence?.period === codedCadence.period && cadence.periodUnit === codedCadence.periodUnit &&
-          cadence.sourceRanges?.some(source => source.start === recurrences[0].start &&
-            source.end === recurrences[0].end) &&
-          !args.some(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
-            argument.span.start < recurrences[0].end && recurrences[0].start < argument.span.end);
-        for (const recurrence of recurrences ?? []) retainTime({
-          role: AdviceArgumentRole.Time, text: context.state.input.slice(recurrence.start, recurrence.end), span: recurrence,
-          ...(completeCadence ? { normalized: cadenceCode,
-            coding: { system: FHIR_GTS_TIMING_SYSTEM, code: cadenceCode } } : {})
-        });
+        for (const recurrence of recurrences ?? []) retainTime(selectedCadenceTimeArgument(
+          right.synsem, recurrence, args, context.state.input.slice(recurrence.start, recurrence.end)));
         for (const clock of clocks ?? []) for (const argument of clock.arguments ?? [])
           retainTime(argument);
         if (args !== action.args) args.sort((left, right) =>

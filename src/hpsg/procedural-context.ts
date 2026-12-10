@@ -102,9 +102,7 @@ export function localProcedureDurationSpan(
   return frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.span;
 }
 
-/** Quantified heads and their supported dose-led counterpart prove the
- * preceding medication. A linked trailing procedure may also follow a
- * cadence-only phase; neither proof borrows a selected procedure's arguments. */
+/** Only a selected measured Time can make a dose reference dependent. */
 function hasMeasuredFirstAdministrationReference(frame: AdviceFrame): boolean {
   return frame.args.some(argument => argument.quantity !== undefined && isFirstAdministrationReference(argument));
 }
@@ -147,7 +145,11 @@ function actionDoseValence(
   return {
     actionBinding: { frame, argument: amount,
       ...(preparation ? { preparation: amount.role === AdviceArgumentRole.Theme ? "theme" as const : "amount" as const } : {}) },
-    attachmentClass: definition?.definesDose ? "administration" : "procedure",
+    // A measured reference keeps its Amount on the dependent action. The
+    // existing reference binder may select an earlier administration; this
+    // intrinsic Amount alone cannot create another executable dosage.
+    attachmentClass: definition?.definesDose && !hasMeasuredFirstAdministrationReference(frame)
+      ? "administration" : "procedure",
     value: amount.quantity.value,
     range: amount.quantity.range ? { ...amount.quantity.range } : undefined,
     unit: amount.quantity.unit,
@@ -187,7 +189,11 @@ export function prepareInstructionCandidates(context: HpsgClauseContext): Action
   const state = actionValenceCandidates(context);
   if (state.registered) return state.selection;
   for (const action of state.selection.actions) {
-    const localDuration = action.definition?.procedural && localProcedureDurationSpan(action.frame, action.definition)
+    // The duration of a referenced administration belongs to that action,
+    // even if its method can also head a standalone medication course.
+    const dependent = action.dose?.attachmentClass === "procedure" && !action.dose.actionBinding?.preparation &&
+      hasMeasuredFirstAdministrationReference(action.frame);
+    const localDuration = dependent || action.definition?.procedural && localProcedureDurationSpan(action.frame, action.definition)
       ? action.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)
       : undefined;
     registerActionLexicalValence(action.frame, action.dose, localDuration);

@@ -25,7 +25,8 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { cadenceTimeArgument } from "./hpsg/cadence-argument";
+import { cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -1722,12 +1723,19 @@ function canonicalTokenRange(parts: readonly Lexeme[], start: number, end: numbe
 
 function doseHeadCoversPrefix(
   c: Pick<ActionArgumentParseContext, "parts" | "argumentStart" | "offset" | "amount">,
-  endExclusive: number
+  endExclusive: number, preceding?: AdviceArgument
 ): boolean {
   const span = c.amount?.span;
   const { parts, argumentStart, offset } = c;
-  if (!span || endExclusive <= argumentStart || span.end !== offset + parts[endExclusive - 1].sourceEnd)
-    return false;
+  if (!span || endExclusive <= argumentStart) return false;
+  const end = offset + parts[endExclusive - 1].sourceEnd;
+  if (span.end !== end) {
+    const prefixSpan = preceding?.span;
+    const prefixStart = prefixSpan &&
+      partIndexForAbsoluteSourceStart(parts, prefixSpan.start, offset);
+    if (!prefixSpan || prefixSpan.end !== end || prefixStart === undefined ||
+        prefixStart <= argumentStart || offset + parts[prefixStart - 1].sourceEnd !== span.end) return false;
+  }
   const start = OCCURRENCE_COUNT_MODIFIERS.has(key(parts[argumentStart])) ? argumentStart + 1 : argumentStart;
   return span.start === offset + parts[start].sourceStart;
 }
@@ -1749,7 +1757,8 @@ function firstAdministrationAnchorAt(
  * Any following complement starts outside that Time's source span. */
 function measuredFirstDoseArgument(
   c: Pick<ActionArgumentParseContext, "parts" | "argumentStart" | "segmentEnd" | "input" |
-    "offset" | "options" | "duration" | "amount">
+    "offset" | "options" | "duration" | "amount">,
+  preceding?: AdviceArgument
 ): AdviceArgument | undefined {
   const { parts, argumentStart, segmentEnd, input, offset, options, duration } = c;
   if (!duration?.span || !duration.quantity || duration.relation || !c.amount?.span) return undefined;
@@ -1757,12 +1766,12 @@ function measuredFirstDoseArgument(
   if (durationStart === undefined || durationStart <= argumentStart ||
       relationHasGrammarFeature(actionArgumentRelation(key(parts[durationStart])), "includeDuration") ||
       relationHasGrammarFeature(actionArgumentRelation(key(parts[durationStart])), "durationComplement")) return undefined;
-  const endsBeforeAnchor = doseHeadCoversPrefix(c, durationStart);
+  const endsBeforeAnchor = doseHeadCoversPrefix(c, durationStart, preceding);
   const anchorStart = endsBeforeAnchor
     ? partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset)
-    : partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, offset);
+    : partIndexAfterAbsoluteSourceEnd(parts, preceding?.span?.end ?? c.amount.span.end, offset);
   if (anchorStart === undefined || anchorStart >= segmentEnd ||
-      !endsBeforeAnchor && (anchorStart >= durationStart || !doseHeadCoversPrefix(c, anchorStart))) return undefined;
+      !endsBeforeAnchor && (anchorStart >= durationStart || !doseHeadCoversPrefix(c, anchorStart, preceding))) return undefined;
   const anchor = firstAdministrationAnchorAt(parts, anchorStart,
     endsBeforeAnchor ? segmentEnd : durationStart, options);
   if (!anchor || !endsBeforeAnchor && anchor.end !== durationStart) return undefined;
@@ -1797,13 +1806,28 @@ function directionQualifier(c: ActionArgumentParseContext, text: string) {
 
 function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
   const { parts, segmentEnd, input, offset, options } = c;
-  const time = c.firstAdministrationTime ?? measuredFirstDoseArgument(c);
+  let time = c.firstAdministrationTime ?? measuredFirstDoseArgument(c);
+  let precedingDuration: AdviceArgument | undefined;
+  // A separately governed Duration can precede the complete measured Time.
+  // Reuse both typed constituents; their source ranges must close directly
+  // after this actual Amount, so unowned intervening wording stays unparsed.
+  if (!time && c.duration?.span &&
+      (relationHasGrammarFeature(c.duration.relation, "includeDuration") ||
+       relationHasGrammarFeature(c.duration.relation, "durationComplement"))) {
+    const afterDuration = partIndexAfterAbsoluteSourceEnd(parts, c.duration.span.end, offset);
+    const following = afterDuration === undefined ? undefined
+      : parseAnyDurationArgument(parts, afterDuration, segmentEnd, input, offset);
+    if (following) {
+      time = measuredFirstDoseArgument({ ...c, duration: following }, c.duration);
+      if (time) precedingDuration = c.duration;
+    }
+  }
   if (!time?.span) return undefined;
   const end = partIndexAfterAbsoluteSourceEnd(parts, time.span.end, offset);
   if (end === undefined) return undefined;
   const tail = semanticArgumentBounds(parts, end, segmentEnd);
   const tailRelation = tail.start < tail.endExclusive ? actionArgumentRelation(key(parts[tail.start])) : undefined;
-  const args = [time];
+  const args = precedingDuration ? [time, precedingDuration] : [time];
   const duration = parseAnyDurationArgument(parts, tail.start, tail.endExclusive, input, offset);
   let durationStart: number | undefined;
   if (duration?.span) {
@@ -5738,6 +5762,8 @@ export function instructionActionLexicalCandidates(
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let governedNominal: ReturnType<typeof buildActionFrame>;
     let completedValence: ReturnType<typeof buildActionFrame>;
+    let measuredReference: AdviceArgument | undefined;
+    let referenceCadence: AdviceArgument | undefined;
     let activityRelationStart: number | undefined;
     let accompanimentRelationStart: number | undefined;
     let quantifiedActivity: ReturnType<typeof quantifiedWorkflowActivityAt>;
@@ -5929,8 +5955,30 @@ export function instructionActionLexicalCandidates(
         end = index;
         break;
       }
-      const cadenceEnd = cadenceNominalEnd({ tokens: parts, options }, index);
-      if (cadenceEnd === undefined) continue;
+      const nominal = cadenceBoundaryNominalAt({ tokens: parts, options }, index);
+      if (!nominal) continue;
+      const cadenceEnd = nominal.end;
+      // The measured reference can follow a complete cadence. Only the
+      // exact Amount + cadence + measured Time licenses this local order;
+      // ordinary recurring doses and opaque intervening text stay separate.
+      if (primaryAmount?.unit && primaryAmount.end === index && cadenceEnd < end &&
+          !nominal.unresolved && nominal.eventStart === undefined && !nominal.schedule.when?.length &&
+          prefix?.polarity !== AdvicePolarity.Negate) {
+        const duration = durationArgumentAt(parts, cadenceEnd, end, sourceText, 0);
+        if (duration) {
+          const cadence = cadenceTimeArgument(nominal.schedule, rangeFor(parts, index, cadenceEnd, 0),
+            sourceFor(parts, index, cadenceEnd, sourceText));
+          const amount = parseQuantityArgument(parts, argumentStart, index, sourceText, 0, options);
+          const time = measuredFirstDoseArgument({ parts, argumentStart, segmentEnd: end, input: sourceText,
+            offset: 0, options, duration, amount }, cadence);
+          if (time) {
+            measuredReference = time;
+            referenceCadence = cadence;
+            index = cadenceEnd - 1;
+            continue;
+          }
+        }
+      }
       // An explicit measured target and its registered ocular Site complete
       // this withholding head's nominal before a homographic cadence can split it.
       const targetSite = definition.argumentParserConfig?.medicationConditionEffect
@@ -5980,8 +6028,10 @@ export function instructionActionLexicalCandidates(
       end = argumentStart;
     }
     const built = completedValence ?? buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
-      options, prefix, undefined, undefined, elapsed, match);
+      options, prefix, measuredReference, undefined, elapsed, match);
     if (!built) continue;
+    if (referenceCadence && measuredReference && built.frame.args.indexOf(measuredReference) >= 0)
+      built.frame.args.push(referenceCadence);
     const candidates: Array<NonNullable<typeof built> & {
       unresolvedCoordinationTail?: HpsgInstructionDirective["unresolvedCoordinationTail"];
       directObjectCoordinations?: HpsgInstructionDirective["directObjectCoordinations"];

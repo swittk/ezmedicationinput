@@ -310,6 +310,8 @@ export function administrationFromClause(
   const doseAllocation = doseAllocationForTargets(
     clause.dose?.unitIdentity ?? clause.dose?.unit, targetCount, clause.dose?.allocation);
   if (doseAllocation !== undefined) administration.doseAllocation = doseAllocation;
+  if (administration.amounts?.length && clause.instructionGraph?.primaryOwnership?.unresolvedFollowUpDose)
+    administration.unresolvedFollowUpDose = true;
   if (clause.clinicalAdjuncts?.conditionTarget?.allocationUnresolved) {
     administration.conditionAllocationUnresolved = true;
     administration.conditionTarget = clause.clinicalAdjuncts.conditionTarget;

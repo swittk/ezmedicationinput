@@ -127,6 +127,22 @@ function maybeAssignTimingCode(
   }
 }
 
+/** Standard code for a selected exact daily count, shared by lexical and local cadence. */
+export function timingCodeForDailyFrequency(value: number): string | undefined {
+  switch (value) {
+    case 1:
+      return "QD";
+    case 2:
+      return "BID";
+    case 3:
+      return "TID";
+    case 4:
+      return "QID";
+    default:
+      return undefined;
+  }
+}
+
 function deriveDefaultTimingForPeriod(
   value: number,
   unit: FhirPeriodUnit,

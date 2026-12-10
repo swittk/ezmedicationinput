@@ -1,7 +1,7 @@
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { clonePrimitiveElement, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
 import { resolveCourseLanguage } from "../i18n";
-import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
+import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, parseInstructionGraphExtension, projectFollowUpStatus } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
 import { projectR6ModifierWrapper, reconcileLiftedR5Safety, R5_EXPRESSION_SLOT_SOURCE_URL, getDosageSourceTextAgreement, sourceOwnership, isSourceAgreementMarker } from "../dosage-course";
@@ -158,6 +158,7 @@ import {
 } from "../fhir-quantity-operator";
 import { equalStructuredValues } from "../stable-structure";
 import { clauseForAdministration } from "../canonical/compile";
+import { isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { getStandardDoseUnitCoding, getDoseQuantityUnit } from "../maps";
 import { getMedicationInstructionAction } from "../instruction-action-terminology";
 import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame } from "../types";
@@ -951,7 +952,27 @@ function baseAdministration(
     // label to presentation; native amounts still own every dose/rate value.
     if (carrier?.carrierMaterial) output.syntax.clinicalQuantity = carrier;
   }
-  const graph = output.syntax?.instructionGraph;
+  // Execution-only imports omit syntax. Decode the same typed graph for a
+  // measured administration, without rebuilding a clause from its text.
+  const graph = output.syntax?.instructionGraph ??
+    (!sourceContext && hasInstructionGraph && amounts?.length ? parseInstructionGraphExtension(raw.extension) : undefined);
+  if (graph && amounts?.length) {
+    const ownership = graph.primaryOwnership;
+    if (ownership?.unresolvedFollowUpDose) output.unresolvedFollowUpDose = true;
+    else if (ownership?.unresolvedFollowUpDose === undefined &&
+        (graph.primaryAdministrationSpan || ownership?.administrationActionIndex !== undefined)) {
+      // Earlier graph exports retain both typed operands without the sparse
+      // marker. Decode only explicit owners, never the source wording.
+      for (let i = 0; i < graph.actions.length; i++) {
+        if (i === ownership?.administrationActionIndex || i === ownership?.dose?.actionIndex) continue;
+        if (isMeasuredFollowUpAdministration(graph.actions[i])) {
+          output.unresolvedFollowUpDose = true;
+          if (sourceContext) output.provenance!.sourceUnresolvedFollowUpDose = true;
+          break;
+        }
+      }
+    }
+  }
   if (format === "r5" && sourceTextVerified === false && !amounts?.length && graph && !graph.primaryAdministrationSpan) {
     const owner = savedR5DoseOwner(input, graph);
     if (owner) output.syntax!.instructionGraph = {
@@ -2304,7 +2325,23 @@ function administrationToWire(
     let kept: FhirExtension[] | undefined;
     for (let i = 0; i < priorExtensions.length; i++) {
       const e = priorExtensions[i];
-      if (e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) projectedGraph = true;
+      if (e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) {
+        projectedGraph = true;
+        // The clinical course is authoritative. Only a changed status
+        // replaces the retained evidence. A missing historical field alone
+        // cannot be interpreted as an instruction to clear pending review.
+        const prior = a.syntax?.instructionGraph?.primaryOwnership?.unresolvedFollowUpDose ??
+          a.provenance?.sourceUnresolvedFollowUpDose;
+        const pending = a.unresolvedFollowUpDose === true;
+        if ((prior === true) !== pending) {
+          const edited = projectFollowUpStatus(e, pending);
+          if (edited !== e) {
+            if (!kept) kept = priorExtensions.slice(0, i);
+            kept.push(edited);
+            continue;
+          }
+        }
+      }
       if (isRenderedInstructionMarker(e) || isSourceAgreementMarker(e)) {
         if (!kept) kept = priorExtensions.slice(0, i);
         if (hasUnrecognizedEditMetadata(e))

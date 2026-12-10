@@ -5,6 +5,9 @@ import { cloneStructuredValue } from "./stable-structure";
 import {
   AdviceArgument,
   AdviceArgumentRole,
+  AdviceForce,
+  AdvicePolarity,
+  type AdviceFrame,
   AdviceRelation,
   FhirCoding,
   MedicationInstructionConceptDefinition,
@@ -24,6 +27,20 @@ export function isAuthoredMeasuredTime(argument: AdviceArgument): boolean {
 export function isFirstAdministrationReference(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Time &&
     (argument.conceptId === "after-first-administration" || isAuthoredMeasuredTime(argument));
+}
+
+/** Both quantities must be arguments of this exact selected administration.
+ * A course duration, caution, or undosed instruction is not a second dose. */
+export function isMeasuredFollowUpAdministration(action: AdviceFrame): boolean {
+  if (action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate ||
+      action.predicate.semanticClass !== "administration") return false;
+  let amount = false, reference = false;
+  for (const arg of action.args) {
+    if (!arg.quantity) continue;
+    if (arg.role === AdviceArgumentRole.Amount) amount = true;
+    else if (isFirstAdministrationReference(arg)) reference = true;
+  }
+  return amount && reference;
 }
 
 export function isMedicationDosageFormConcept(conceptId: string | undefined): boolean {

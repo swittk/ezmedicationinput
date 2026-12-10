@@ -435,6 +435,8 @@ export function buildInstructionGraphExtension(
   add(nested, valueInteger("primaryAdministrationEnd", graph.primaryAdministrationSpan?.end));
   if (graph.primaryOwnership) {
     const ownership: FhirExtension[] = [{ url: "resolved", valueBoolean: true }];
+    if (graph.primaryOwnership.unresolvedFollowUpDose !== undefined)
+      ownership.push({ url: "unresolvedFollowUpDose", valueBoolean: graph.primaryOwnership.unresolvedFollowUpDose });
     add(ownership, valueInteger("administrationActionIndex", graph.primaryOwnership.administrationActionIndex));
     add(ownership, valueInteger("doseActionIndex", graph.primaryOwnership.dose?.actionIndex));
     add(ownership, valueInteger("doseArgumentIndex", graph.primaryOwnership.dose?.argumentIndex));
@@ -444,7 +446,7 @@ export function buildInstructionGraphExtension(
       let index = -1;
       for (let i = 0; i < activeFields; i++) if (ownership[i].url === field.url) { index = i; break; }
       if (index >= 0) ownership[index] = { ...field, ...ownership[index] };
-      else if (field.url === "resolved" || field.url === "administrationActionIndex" ||
+      else if (field.url === "resolved" || field.url === "unresolvedFollowUpDose" || field.url === "administrationActionIndex" ||
           field.url === "doseActionIndex" || field.url === "doseArgumentIndex" || field.url === "dosePreparation")
         ownership.push({ url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [field] });
       else ownership.push(field);
@@ -1270,7 +1272,26 @@ function parseGraphCoverage(extension: FhirExtension): CanonicalInstructionCover
   return coverage;
 }
 
+/** Project a real change to the current clinical review status. The source
+ * graph, Amount, Time, annotations and sibling extensions remain untouched. */
+export function projectFollowUpStatus(graph: FhirExtension, pending: boolean): FhirExtension {
+  const fields = graph.extension;
+  if (!fields) return graph;
+  const index = fields.findIndex(field => field.url === "primaryOwnership");
+  const owner = fields[index], children = owner?.extension;
+  if (!children?.some(field => field.url === "resolved" && field.valueBoolean === true)) return graph;
+  const position = children.findIndex(field => field.url === "unresolvedFollowUpDose");
+  if (position >= 0 && children[position].valueBoolean === pending) return graph;
+  const active = children.slice();
+  if (position < 0) active.push({ url: "unresolvedFollowUpDose", valueBoolean: pending });
+  else active[position] = { ...children[position], valueBoolean: pending };
+  const updated = fields.slice();
+  updated[index] = { ...owner, extension: active };
+  return { ...graph, extension: updated };
+}
+
 function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGraph["primaryOwnership"] {
+  let unresolvedFollowUpDose: boolean | undefined;
   let resolved: FhirExtension | undefined, administration: FhirExtension | undefined,
     doseAction: FhirExtension | undefined, doseArgument: FhirExtension | undefined,
     dosePreparation: FhirExtension | undefined;
@@ -1279,6 +1300,12 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
     case "resolved":
       if (!resolved) resolved = field;
       if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
+      break;
+    case "unresolvedFollowUpDose":
+      if (typeof field.valueBoolean === "boolean" && unresolvedFollowUpDose === undefined)
+        unresolvedFollowUpDose = field.valueBoolean;
+      if (typeof field.valueBoolean !== "boolean" || hasFieldMetadata(field, "valueBoolean"))
+        (sourceExtensions ??= []).push(field);
       break;
     case "administrationActionIndex":
       if (!administration) administration = field;
@@ -1303,6 +1330,7 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
   const ownership: NonNullable<CanonicalInstructionGraph["primaryOwnership"]> = {};
   if (extension.id !== undefined) ownership.sourceId = extension.id;
   if (sourceExtensions) ownership.sourceExtensions = sourceExtensions;
+  if (unresolvedFollowUpDose !== undefined) ownership.unresolvedFollowUpDose = unresolvedFollowUpDose;
   if (administration?.valueInteger !== undefined) ownership.administrationActionIndex = administration.valueInteger;
   if (doseAction?.valueInteger !== undefined && doseArgument?.valueInteger !== undefined) {
     ownership.dose = { actionIndex: doseAction.valueInteger, argumentIndex: doseArgument.valueInteger };

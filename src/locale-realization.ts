@@ -21,6 +21,18 @@ const DEFAULT_PROFILE: LocaleRealizationProfile = {
 };
 
 const PROFILES = source.locales as Record<string, Partial<LocaleRealizationProfile>>;
+/** Use only translations of the complete selected reason. A missing
+ * label leaves the authored wording available for that locale. */
+export function localAsNeededLabels(reason?: Readonly<Record<string, string>>): Record<string, string> {
+  if (!reason) return { ...source.localAsNeeded };
+  const labels: Record<string, string> = {};
+  const patterns: Record<string, string> = source.localAsNeededFor;
+  for (const locale of Object.keys(patterns)) {
+    if (reason[locale]) labels[locale] = patterns[locale].replace("{reason}", reason[locale]);
+  }
+  return labels;
+}
+
 const TIME_ARGUMENTS = source.timeArguments as Record<string, Record<string, string>>;
 const CADENCE_ARGUMENTS = source.cadenceArguments as Record<string, Record<string, string>>;
 const MEDICATION_DOSE_SLOT_NOMINALS = source.medicationDoseSlotNominals as Record<string, Record<string, string>>;

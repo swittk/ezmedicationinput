@@ -5999,12 +5999,24 @@ interface GuardedClockAdmission {
   handled: boolean;
 }
 
+/** Supply may settle a dependent reference only if its one real first
+ * administration was explicitly withheld. Keep this private observation
+ * outside caller options, including the evaluator's receiver. */
+interface InitialEligibility {
+  condition: CanonicalAdministration["predicate"];
+  excluded: boolean;
+}
+
 /** A supplied evaluator owns this candidate's clinical condition. Missing
  * evaluators retain the public opportunity-only scheduling contract. */
 function conditionAllowsAdministration(
-  condition: CanonicalAdministration["predicate"], options: NextDueDoseOptions, at: string
+  condition: CanonicalAdministration["predicate"], options: NextDueDoseOptions, at: string,
+  initial?: InitialEligibility
 ): boolean {
-  return !condition || !options.evaluateCondition || !!options.evaluateCondition(condition, at);
+  if (!condition || !options.evaluateCondition) return true;
+  const allowed = options.evaluateCondition(condition, at);
+  if (initial && initial.condition === condition && allowed === false) initial.excluded = true;
+  return !!allowed;
 }
 function requiresCompleteSupplyTiming(options: NextDueDoseOptions): boolean {
   const phase = options as PhaseCountOptions;
@@ -6122,6 +6134,16 @@ function advancePreludeInterval(
     throw new MedicationQuantityCalculationError("repeat-cycle-unresolved", "The track opening cannot advance by its authored cycle interval.");
   return { end, point: point ?? undefined, intervalSteps: steps };
 }
+/** A dated or treatment-relative stage owns its opening. Other successors
+ * consume the preceding completion, including explicit NEXT anchors. */
+function stageUsesPreviousCompletion(stage: CanonicalStage): boolean {
+  if (stage.start) return isPreviousPhaseAnchor(stage.start.anchor);
+  for (const member of stage.administrations)
+    if (!member.phaseOrigin && (!member.phaseStart || isPreviousPhaseAnchor(member.phaseStart.anchor)) &&
+        !member.schedule?.recurrence?.calendarWindow?.start) return true;
+  return false;
+}
+
 /** Resolve an omitted leading stage once before projecting independent tracks.
  * Its administrations remain in their own view, never in the repeated track. */
 function independentExecutionTracks<T extends NextDueDoseOptions>(course: CanonicalCourse, options: T):
@@ -6133,10 +6155,7 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
   let lastNeededStage = 0;
   for (let index = 0; index < tracks.length; index++) {
     const stage = tracks[index].stages[0];
-    if (firstStages[index] > 0 && (stage.start ? isPreviousPhaseAnchor(stage.start.anchor)
-      : stage.administrations.some(member => !member.phaseOrigin &&
-        (!member.phaseStart || isPreviousPhaseAnchor(member.phaseStart.anchor)) &&
-        !member.schedule?.recurrence?.calendarWindow?.start))) {
+    if (firstStages[index] > 0 && stageUsesPreviousCompletion(stage)) {
       needed.add(firstStages[index]);
       lastNeededStage = firstStages[index];
     }
@@ -6402,7 +6421,8 @@ export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: Ne
 }
 
 function scheduleDue(
-  dosage: CanonicalScheduleInput, options: NextDueDoseOptions, detail?: DetailedExecution
+  dosage: CanonicalScheduleInput, options: NextDueDoseOptions, detail?: DetailedExecution,
+  initial?: InitialEligibility
 ): Occurrence[] {
   if (Array.isArray(dosage))
     return scheduleDue(courseFromCanonicalRows(dosage), options, detail);
@@ -6441,7 +6461,7 @@ function scheduleDue(
     if (!selectedAlternativeMembership(choice, options, "scheduling")) return [];
     const execution = { ...one, choice: undefined, choiceIssue: undefined };
     if (detail) detail.owners.set(execution, dueOwner(detail, one));
-    return scheduleDue(execution, options, detail);
+    return scheduleDue(execution, options, detail, initial);
   }
   requireConsistentTimingCode(one.schedule);
   if (administrationRequiresCourseContext(one))
@@ -6650,7 +6670,7 @@ function scheduleDue(
       // the clinician's evaluator for a second decision on the same dose.
       let conditionEligibleTimes: Set<number> | undefined;
       const acceptsCondition = (at: string): boolean => {
-        if (!conditionAllowsAdministration(guard, options, at)) return false;
+        if (!conditionAllowsAdministration(guard, options, at, initial)) return false;
         if (allocationUnresolved) requireResolvedConditionAllocation(one, options, at);
         return true;
       };
@@ -8745,7 +8765,8 @@ function requireExecutableCourseContext(
   course: CanonicalCourse,
   operation: "scheduling" | "calculating",
   options: Pick<NextDueDoseOptions, "from" | "orderedAt" | "timeZone" | "config" | "evaluateCondition">,
-  cycleIndex?: number
+  cycleIndex?: number,
+  scalarSupply?: CanonicalAdministration
 ): void {
   if (course.cycleCountUnresolved)
     throw new MedicationQuantityCalculationError("course-cycle-count-unresolved",
@@ -8769,7 +8790,14 @@ function requireExecutableCourseContext(
     anchor ??= coerceDate(options.orderedAt ?? options.from, options.orderedAt === undefined ? "from" : "orderedAt");
     treatmentRelativeInstant(boundary, anchor, zone);
   };
+  let incompletePredecessor = false;
   for (const stage of course.stages) {
+    // The primary schedule remains usable on its own. Its last occurrence
+    // cannot establish completion of a distinct review-only follow-up.
+    if (incompletePredecessor && stageUsesPreviousCompletion(stage))
+      throw new MedicationQuantityCalculationError("timing-required",
+        "Resolve the relative follow-up dose before scheduling a dependent treatment stage.");
+    incompletePredecessor = false;
     if (stage.countUnresolved)
       throw new MedicationQuantityCalculationError("step-repeat-unresolved",
         "The authored treatment step count is unknown. Resolve that count before " + operation +
@@ -8778,6 +8806,12 @@ function requireExecutableCourseContext(
     checkBoundary(stage.end);
     for (const member of stage.administrations) {
       requireResolvedOccurrenceCount(member);
+      if (member.unresolvedFollowUpDose) {
+        // Scalar supply can prove that an evaluated one-time first dose
+        // never occurred. Aggregate stage totals have no such local proof.
+        if (operation === "calculating" && member !== scalarSupply) unresolvedFollowUpSupply();
+        incompletePredecessor = true;
+      }
       if (operation === "calculating") requireResolvedConditionAllocation(member, options);
       checkBoundary(member.phaseStart);
       checkBoundary(member.phaseEnd);
@@ -9586,6 +9620,11 @@ function remainingLifetimeSupply(
   }
   return remaining;
 }
+function unresolvedFollowUpSupply(): never {
+  throw new MedicationQuantityCalculationError("timing-required",
+    "The prescribed quantity includes a relative follow-up dose whose timing requires review.");
+}
+
 function calculateTotalUnitsSingle(
   options: Omit<CanonicalSupplyOptions, "dosage"> & {
     dosage: CanonicalAdministration;
@@ -9607,6 +9646,11 @@ function calculateTotalUnitsSingle(
   const { dosage: sourceDosage, roundToMultiple, context } = options;
   requireConsistentTimingCode(sourceDosage.schedule);
   requireResolvedOccurrenceCount(sourceDosage);
+  const followUp = sourceDosage.unresolvedFollowUpDose;
+  if (followUp && (!sourceDosage.predicate || options.priorCount ||
+      options.priorDoseTimes?.length || !sourceDosage.schedule?.recurrence ||
+      !isSingleAdministrationRepeat(sourceDosage.schedule.recurrence, sourceDosage.schedule.explicitEvents)))
+    unresolvedFollowUpSupply();
   requireResolvedConditionAllocation(sourceDosage, options);
   requireResolvedCycleDays(sourceDosage);
   const providedConfig = options.config;
@@ -9781,6 +9825,7 @@ function calculateTotalUnitsSingle(
     acceptedEventCount === undefined && supplyAccounting?.acceptedQuantity === undefined &&
     !supplyAccounting?.acceptedTimes ? rangePlan : undefined;
   let count: number;
+  const initial = followUp ? { condition: conditional, excluded: false } : undefined;
   let measuredRangeQuantity: number | undefined;
   let selectedTimes: string[] | undefined;
   const capacityAllocations = capacityOnly && (supplyAccounting?.acceptedTimes || rangePlan)
@@ -9847,14 +9892,14 @@ function calculateTotalUnitsSingle(
       schedule: { ...(dosage.schedule ?? {}), recurrence: boundedRepeat },
     };
     const maximumCandidates = 10000;
-    const scheduled = nextDueDoses(bounded, {
+    const scheduled = scheduleDue(bounded, {
       ...options,
       quantityEstimation: true,
       from: countFrom,
       limit: maximumCandidates,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,
       evaluateCondition: options.evaluateCondition ?? (() => true),
-    } as PhaseCountOptions);
+    } as PhaseCountOptions, undefined, initial) as string[];
     if (
       scheduled.length === maximumCandidates &&
       Date.parse(scheduled[scheduled.length - 1]) < endDay.getTime()
@@ -9956,6 +10001,8 @@ function calculateTotalUnitsSingle(
       if (supplyAccounting?.acceptedTimes) selectedTimes = upperBoundTimes;
     }
   }
+  // An empty query window alone cannot prove the first dose was withheld.
+  if (initial && (!initial.excluded || count !== 0)) unresolvedFollowUpSupply();
   if (rangePlan && capacityAllocations) {
     measuredRangeQuantity = 0;
     let remaining = count;
@@ -11085,7 +11132,7 @@ export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnits
       }
       return calculateCourseTotalUnits(course, options);
     }
-    requireExecutableCourseContext(course, "calculating", options);
+    requireExecutableCourseContext(course, "calculating", options, undefined, single);
     requireCourseSupplyTimeZone(options);
     const measuredUnit: SupplyUnitResult = {};
     const total = calculateTotalUnitsSingle({ ...options, dosage: single }, undefined, undefined, measuredUnit);

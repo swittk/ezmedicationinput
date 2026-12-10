@@ -52,6 +52,7 @@ export class ParserState {
   selectedAdministrationHead?: import("./types").AdviceFrame;
   selectedAdministrationHeadRange?: import("./types").TextRange;
   selectedAdministrationHeadRanges?: import("./types").TextRange[];
+  unresolvedFollowUpDose?: true;
   selectedInstructionDoseBinding?: import("./hpsg/signature").HpsgDoseFeature["actionBinding"];
 
   administrationDurationValence?: import("./hpsg/signature").HpsgAdministrationDurationValence;

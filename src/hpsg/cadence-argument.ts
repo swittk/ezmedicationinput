@@ -1,0 +1,64 @@
+import { timingCodeForDailyFrequency } from "./timing-lexicon";
+import { AdviceArgumentRole, type AdviceArgument, type TextRange } from "../types";
+import { TIMING_ABBREVIATIONS } from "../maps";
+import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM } from "../timing-coding";
+import type { HpsgScheduleFeature, HpsgSynsem } from "./signature";
+
+/** One actual recurrence contributes one local Time argument. A standard code
+ * belongs to it only when the selected schedule and complete source agree.
+ * Both embedded Events and direct adjuncts use this same constructor. */
+export function selectedCadenceTimeArgument(
+  source: HpsgSynsem, recurrence: TextRange, args: readonly AdviceArgument[], text: string
+): AdviceArgument {
+  const temporal = source.valence.temporal, recurrences = temporal?.recurrenceRanges;
+  const cadence = source.head.schedule;
+  if (recurrences?.length !== 1 || !temporal?.independentCadence || !cadence ||
+      !cadence.sourceRanges?.some(range => range.start === recurrence.start && range.end === recurrence.end) ||
+      args.some(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
+        argument.span.start < recurrence.end && recurrence.start < argument.span.end))
+    return { role: AdviceArgumentRole.Time, text, span: recurrence };
+  return cadenceTimeArgument(cadence, recurrence, text);
+}
+
+/** A closed lexical cadence and a selected chart recurrence use the same
+ * typed quantity and coding test. Neither re-parses the other's wording. */
+export function cadenceTimeArgument(
+  cadence: HpsgScheduleFeature, recurrence: TextRange, text: string
+): AdviceArgument {
+  const cadenceCode = cadence.timingCode ?? (cadence?.period === 1 && cadence.periodUnit === "d" &&
+    cadence.frequency !== undefined ? timingCodeForDailyFrequency(cadence.frequency) : undefined);
+  const codedCadence = cadenceCode && FHIR_GTS_TIMING_CODES.has(cadenceCode)
+    ? TIMING_ABBREVIATIONS[cadenceCode.toLowerCase()] : undefined;
+  const complete = cadence.period !== undefined && cadence.periodUnit && !cadence.frequencyWithinDay;
+  // An interval need not have a GTS code. Preserve its quantity and
+  // recurrence meaning without fabricating a standard abbreviation.
+  const completeCadence = complete && codedCadence?.period && codedCadence.periodUnit &&
+    !codedCadence.when?.length && cadence.frequencyMax === undefined && cadence.periodMax === undefined &&
+    (cadence.frequency ?? 1) === (codedCadence.frequency ?? 1) &&
+    cadence.period === codedCadence.period && cadence.periodUnit === codedCadence.periodUnit;
+  // An explicit count per calendar unit is not an evenly spaced interval.
+  // Retain the count separately from the period without inventing a GTS code.
+  if (complete && !completeCadence && cadence.frequency !== undefined && cadence.frequency > 1 &&
+      cadence.period === 1 && cadence.periodMax === undefined && !cadence.dayOfWeek?.length &&
+      !cadence.when?.length && !cadence.timeOfDay?.length &&
+      (cadence.periodUnit === "d" || cadence.periodUnit === "wk" ||
+        cadence.periodUnit === "mo" || cadence.periodUnit === "a")) {
+    const quantity = cadence.frequencyMax === undefined ? { value: cadence.frequency }
+      : { range: { low: cadence.frequency, high: cadence.frequencyMax } };
+    return { role: AdviceArgumentRole.Time, text, span: recurrence,
+      normalized: "frequency/" + cadence.periodUnit, quantity };
+  }
+  if (complete && !completeCadence && (cadence.frequency ?? 1) === 1 &&
+      cadence.frequencyMax === undefined && !cadence.dayOfWeek?.length &&
+      !cadence.when?.length && !cadence.timeOfDay?.length) {
+    const quantity = cadence.periodMax !== undefined
+      ? { range: { low: cadence.period, high: cadence.periodMax }, unit: cadence.periodUnit }
+      : { value: cadence.period, unit: cadence.periodUnit };
+    return { role: AdviceArgumentRole.Time, text, span: recurrence, normalized: "recurrence-interval", quantity };
+  }
+  return {
+    role: AdviceArgumentRole.Time, text, span: recurrence,
+    ...(completeCadence ? { normalized: cadenceCode,
+      coding: { system: FHIR_GTS_TIMING_SYSTEM, code: cadenceCode } } : {})
+  };
+}

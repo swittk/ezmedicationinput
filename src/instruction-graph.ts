@@ -809,6 +809,7 @@ export function buildInstructionGraph(
     administrationHeadSpan?: TextRange;
     administrationSpans?: readonly TextRange[];
     clocks?: readonly HpsgClockDaughter[];
+    unresolvedFollowUpDose?: true;
     dose?: HpsgDoseFeature["actionBinding"];
     relations?: readonly HpsgInstructionRelation[];
     coordinationValence?: HpsgSynsem["valence"];
@@ -1042,16 +1043,7 @@ function finalizeInstructionGraph(
   primaryAdministrationSpan: TextRange | undefined,
   projectedAdministrationRange: TextRange | undefined,
   selectedPrimaryAction: AdviceFrame | null,
-  selection: {
-    primaryAdministrationSpan?: TextRange;
-    administrationHead?: AdviceFrame;
-    administrationHeadSpan?: TextRange;
-    administrationSpans?: readonly TextRange[];
-    clocks?: readonly HpsgClockDaughter[];
-    dose?: HpsgDoseFeature["actionBinding"];
-    relations?: readonly HpsgInstructionRelation[];
-    coordinationValence?: HpsgSynsem["valence"];
-  }
+  selection: Parameters<typeof buildInstructionGraph>[5]
 ): CanonicalInstructionGraph {
   // HPSG evidence can own the entire ", but <instruction>" span while the
   // action frame correctly begins at the verb. Retain the closed-class
@@ -1200,6 +1192,7 @@ function finalizeInstructionGraph(
   // graph order, matching quantities and source wording cannot create them.
   const ownership: NonNullable<CanonicalInstructionGraph["primaryOwnership"]> = {};
   graph.primaryOwnership = ownership;
+  if (selection.unresolvedFollowUpDose) ownership.unresolvedFollowUpDose = true;
   const binding = selection.dose;
   const administration = binding?.administration ?? selectedPrimaryAction;
   const administrationOrigin = administration && selectedActionOrigin(administration);
@@ -1939,8 +1932,14 @@ function realizeAction(
         if (!registeredWording) recordRenderedClock(coverage, frame, adjunct, clause);
       }
     }
-    if (temporalPhrases.length) complete = joinLocalizedTokens(locale, [complete,
-      temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases)]);
+    if (temporalPhrases.length) {
+      const phrase = temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases);
+      // Separate independent Time adjuncts from an already measured anchor.
+      complete = complete && timeArg?.quantity && temporalAdjuncts.some(arg =>
+        arg.role === AdviceArgumentRole.Time && !arg.relation)
+        ? complete + localeRealizationProfile(locale).quantitySeparator + phrase
+        : joinLocalizedTokens(locale, [complete, phrase]);
+    }
   }
   for (const argument of relationChoices) {
     const nominal = argument.role === AdviceArgumentRole.Time

@@ -267,6 +267,9 @@ export interface CanonicalAdministration {
   predicate?: MedicationCondition;
   /** Selected-site conditions cannot allocate an undivided authored amount. */
   conditionAllocationUnresolved?: boolean;
+  /** A separately measured dose follows this administration but its relative
+   * timing is retained for review. It contributes no executable occurrence. */
+  unresolvedFollowUpDose?: true;
   /** Selective allowance retained separately from a whole-administration predicate. */
   conditionTarget?: CanonicalClinicalAdjuncts["conditionTarget"];
   calendarPredicate?: MedicationCondition;
@@ -295,6 +298,9 @@ export interface CanonicalAdministration {
     sourceTextAgreed?: boolean;
     /** Original primary schedule clock ownership; independent graph clocks remain source facts. */
     sourceHasStructuredClocks?: boolean;
+    /** A legacy wire graph supplied a pending follow-up without the status
+     * field. Only its later clinical removal licenses explicit resolution. */
+    sourceUnresolvedFollowUpDose?: true;
     /** Original primary schedule anchor ownership; independent graph events remain source facts. */
     sourceHasStructuredEvents?: boolean;
     /** Original structured primary site ownership; graph-only sites remain independent facts. */

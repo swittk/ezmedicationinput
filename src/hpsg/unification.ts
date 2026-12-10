@@ -1,3 +1,4 @@
+import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument } from "../types";
 import { composeAdministrationTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
@@ -4491,6 +4492,21 @@ function actionCoordinationSynsem(
  * binding or an already selected administration head; existing binding closure
  * still requires that exact head in the completed mother. */
 function selectedCountCadenceAcceptsAmount(amount: HpsgSign, cadence: HpsgSign): boolean {
+  // A local count immediately followed by its count-selecting period cannot
+  // close early and donate the period to a different administration. Test
+  // actual adjacent daughters, including a larger right-hand constituent.
+  if (amount.synsem.valence.instructionReferences?.length && amount.span.end === cadence.span.start &&
+      cadence.synsem.valence.temporal?.countCadences?.some(range =>
+        range.start === cadence.tokens[0]?.sourceStart)) {
+    const last = amount.tokens[amount.tokens.length - 1];
+    for (const prior of amount.synsem.valence.temporal?.constraints ?? []) {
+      if (prior.selectedScope !== "procedure" || !prior.owner || !prior.argument ||
+          prior.sourceRange.end !== last?.sourceEnd || prior.sourceRange.start !== last.sourceStart ||
+          prior.value.frequency === undefined || prior.value.period === undefined ||
+          prior.value.periodUnit === undefined) continue;
+      if (countFrequencyNominalAt({ tokens: [last, cadence.tokens[0]] }, 0)?.end === 2) return false;
+    }
+  }
   const dose = amount.synsem.head.dose;
   if (!dose || dose.unit || dose.actionBinding || amount.synsem.head.method ||
       amount.tokens.length !== 1 ||
@@ -5054,6 +5070,15 @@ function hasScheduleRefinementOperands(left: HpsgSynsem, right: HpsgSynsem): boo
     left.valence.temporal?.weeklySelectorFrequency || right.valence.temporal?.weeklySelectorFrequency);
 }
 
+/** The simple preparation path may skip adjunct selection only when the
+ * ordinary constructor has no operands. Keep both paths on one predicate. */
+function hasActionAdjunctOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  const a = left.valence, b = right.valence;
+  return Boolean(a.prn || b.prn || a.temporal?.constraints?.length || b.temporal?.constraints?.length ||
+    a.instructionReferences?.length && (b.temporal?.recurrenceRanges?.length || b.temporal?.durations?.length || b.temporal?.clocks?.length) ||
+    b.instructionReferences?.length && (a.temporal?.recurrenceRanges?.length || a.temporal?.durations?.length || a.temporal?.clocks?.length));
+}
+
 function prepareComplexCombineDaughters(
   left: HpsgSign,
   right: HpsgSign,
@@ -5131,9 +5156,7 @@ function prepareComplexCombineDaughters(
   if (withholdingCalendar === null) return undefined;
   let selectedLeft = withholdingCalendar?.left ?? wcLeft;
   let selectedRight = withholdingCalendar?.right ?? wcRight;
-  const actionAdjunct = operation === "unify" &&
-      (selectedLeft.valence.prn || selectedRight.valence.prn ||
-       selectedLeft.valence.temporal?.constraints?.length || selectedRight.valence.temporal?.constraints?.length)
+  const actionAdjunct = operation === "unify" && hasActionAdjunctOperands(selectedLeft, selectedRight)
     ? selectedActionAdjunctDaughters(left, right, selectedLeft, selectedRight, context.sourceText) : undefined;
   selectedLeft = actionAdjunct?.left ?? selectedLeft;
   selectedRight = actionAdjunct?.right ?? selectedRight;
@@ -5172,10 +5195,9 @@ function prepareCombineDaughters(
       ls.valence.site?.treatmentLocus || ls.head.dose?.actionBinding?.preparation ||
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||
-      ls.valence.temporal?.constraints?.length || rs.valence.temporal?.constraints?.length ||
+      hasActionAdjunctOperands(ls, rs) ||
       ls.valence.instructionActions?.length && rs.cont.clinicalAdjunct?.calendarDayCondition ||
       rs.valence.instructionActions?.length && ls.cont.clinicalAdjunct?.calendarDayCondition ||
-      ls.valence.prn || rs.valence.prn ||
       (ls.cont.instructionRelationMarkers?.length || rs.cont.instructionRelationMarkers?.length) &&
         (ls.valence.temporal?.recurrenceRanges?.length || rs.valence.temporal?.recurrenceRanges?.length)) {
     return prepareComplexCombineDaughters(left, right, selectedConstruction, leftHeads, requiresPreparationUse, context);

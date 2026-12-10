@@ -1,3 +1,6 @@
+import { localAsNeededLabels } from "../locale-realization";
+import { defaultSymptomTextTranslations } from "../symptom-terminology";
+import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { realizeSelectedInstructionAction } from "../instruction-graph";
@@ -126,25 +129,76 @@ export function selectedActionAttachment(
   return "procedure";
 }
 
-/** Actual explicit PRN/count daughters fill the adjacent local action's
+/** Actual PRN, count and cadence daughters fill the adjacent local action's
  * manner valence. Their selected owner determines execution before projection. */
 export function selectedActionAdjunctDaughters(
   left: HpsgSign, right: HpsgSign, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
   sourceText?: (start: number, end: number) => string
 ): { left: HpsgSynsem; right: HpsgSynsem; consumedTokenIndices: number[] } | undefined {
   const bind = (targetSign: HpsgSign, adjunctSign: HpsgSign, target: HpsgSynsem, adjunct: HpsgSynsem) => {
-    const prn = adjunct.valence.prn;
-    const constraints = adjunct.valence.temporal?.constraints;
-    if (!prn?.instructionArguments?.length && !constraints?.some(value => value.argument && !value.owner))
-      return undefined;
+    const prn = adjunct.valence.prn, temporal = adjunct.valence.temporal;
+    let constraints = temporal?.constraints;
+    const schedule = adjunct.head.schedule;
+    const references = target.valence.instructionReferences;
+    const clocks = references?.length && temporal?.clocks?.length === 1 &&
+      !temporal.clocks[0].owner && !temporal.clocks[0].relation &&
+      temporal.clocks[0].arguments?.length ? temporal.clocks[0] : undefined;
+    const cadences = references?.length && temporal?.independentCadence && schedule?.period !== undefined &&
+      schedule.periodUnit !== undefined && !schedule.when?.length && (!schedule.timeOfDay?.length || clocks)
+      ? temporal.recurrenceRanges : undefined;
+    const duration = temporal?.durations?.length === 1 ? temporal.durations[0] : undefined;
+    const bound = references?.length && duration?.kind === "duration" && !duration.selectedScope && !duration.followsCourse &&
+      !duration.phaseOrigin && !duration.treatmentOrigin && duration.relation === AdviceRelation.For &&
+      schedule?.duration !== undefined && schedule.durationUnit !== undefined &&
+      (!schedule.durationMaxUnit || schedule.durationMaxUnit === schedule.durationUnit)
+      ? duration : undefined;
+    if (!prn?.instructionArguments?.length && !constraints?.some(value => value.argument && !value.owner) &&
+        !cadences?.length && !bound && !clocks) return undefined;
     if (!sourceText || targetSign.span.end !== adjunctSign.span.start ||
-        adjunct.head.method || adjunct.head.dose || adjunct.valence.instructionActions?.length ||
+        adjunct.head.method || adjunct.head.dose ||
         adjunct.valence.site || adjunct.cont.condition) return undefined;
-    const arguments_ = [
-      ...(constraints?.filter(value => value.argument && !value.owner).map(value => value.argument!) ?? []),
-      ...(prn?.instructionArguments ?? [])
-    ].sort((a, b) => (a.span?.start ?? 0) - (b.span?.start ?? 0));
-    const first = arguments_[0]?.span;
+    const arguments_: AdviceArgument[] = [];
+    for (const value of constraints ?? []) if (value.argument && !value.owner) arguments_.push(value.argument);
+    for (const argument of prn?.instructionArguments ?? []) {
+      // A PRN can be localized only when its entire reason is known.
+      // A single coded subphrase does not license removing the remainder.
+      if (references?.length && prn?.enabled && !prn.conditional && argument.role === AdviceArgumentRole.Manner) {
+        const component = argument.components?.length === 1 ? argument.components[0] : undefined;
+        const labels = !prn.reasonText && !component ? localAsNeededLabels()
+          : component?.coding && component.text === prn.reasonText && prn.reasons?.length === 1
+          ? defaultSymptomTextTranslations(component.coding.system, component.coding.code, component.text) : undefined;
+        if (labels) {
+          const { authoredPhrase, ...selected } = argument;
+          arguments_.push({ ...selected, i18n: component ? localAsNeededLabels(labels) : labels });
+          continue;
+        }
+      }
+      arguments_.push(argument);
+    }
+    if (cadences?.length && schedule) {
+      constraints = constraints?.slice() ?? [];
+      for (const recurrence of cadences) {
+        const argument = selectedCadenceTimeArgument(adjunct, recurrence, arguments_,
+          sourceText(recurrence.start, recurrence.end));
+        arguments_.push(argument);
+        constraints.push({ sourceRange: recurrence, argument, value: {
+          frequency: schedule.frequency, frequencyMax: schedule.frequencyMax,
+          period: schedule.period, periodMax: schedule.periodMax, periodUnit: schedule.periodUnit
+        } });
+      }
+    }
+    if (bound && schedule) {
+      const span = bound.sourceRange;
+      const quantity: NonNullable<AdviceArgument["quantity"]> = schedule.durationMax !== undefined
+        ? { range: { low: schedule.duration!, high: schedule.durationMax }, unit: schedule.durationUnit }
+        : { value: schedule.duration, unit: schedule.durationUnit };
+      if (schedule.durationComparator) quantity.comparator = schedule.durationComparator;
+      arguments_.push({ role: AdviceArgumentRole.Duration, relation: bound.relation, quantity,
+        text: sourceText(span.start, span.end), span });
+    }
+    arguments_.sort((a, b) => (a.span?.start ?? 0) - (b.span?.start ?? 0));
+    const clockSpan = clocks?.sourceRange;
+    const first = arguments_[0]?.span ?? clockSpan;
     if (!first) return undefined;
     const actions = target.valence.instructionActions;
     let owner: AdviceFrame | undefined;
@@ -153,18 +207,75 @@ export function selectedActionAdjunctDaughters(
     }
     if (!owner || selectedActionAttachment(owner, target.head.dose, target.head.method) !== "procedure")
       return undefined;
+    // A reference makes this measured Action dependent on another actual
+    // administration. Ordinary procedures can accompany a separately scheduled
+    // medication; proximity alone never moves their neighboring cadence.
+    if (cadences?.length || bound || clocks) {
+      const origin = selectedActionOrigin(owner);
+      let selected = false;
+      for (const reference of references ?? []) {
+        if (selectedActionOrigin(reference.frame) === origin && owner.args.indexOf(reference.argument) >= 0) {
+          selected = true;
+          break;
+        }
+      }
+      if (!selected) return undefined;
+    } else if (adjunct.valence.instructionActions?.length) return undefined;
+    // Only an actual local recurrence licenses its following course bound.
+    // The prior selected owner and the same-mother recurrence are equivalent;
+    // neither a neighboring procedure nor a bare enclosing frame suffices.
+    if (bound || clocks) {
+      if (bound && owner.args.some(argument => argument.role === AdviceArgumentRole.Duration)) return undefined;
+      const boundary = bound?.sourceRange ?? clocks!.sourceRange;
+      const origin = selectedActionOrigin(owner);
+      const ownsCadence = cadences?.some(range => range.end <= boundary.start) ||
+        target.valence.temporal?.constraints?.some(value => value.owner &&
+          selectedActionOrigin(value.owner) === origin && value.selectedScope === "procedure" &&
+          value.sourceRange.end === owner.span.end && value.value.period !== undefined &&
+          value.value.periodUnit !== undefined);
+      if (!ownsCadence) return undefined;
+    }
     let end = owner.span.end;
     for (const argument of arguments_) {
       if (!argument.span || argument.span.start < end || sourceText(end, argument.span.start).trim())
         return undefined;
       end = argument.span.end;
     }
+    // A coordinated Clock has a single lexical envelope including its
+    // governor and conjunction. Retain its individual selected Time arguments.
+    if (clocks && clockSpan) {
+      if (end > clockSpan.start || sourceText(end, clockSpan.start).trim()) return undefined;
+      for (const argument of clocks.arguments!) {
+        if (!argument.span || argument.span.start < clockSpan.start || argument.span.end > clockSpan.end ||
+            !argument.normalized || clocks.values.indexOf(argument.normalized) < 0) return undefined;
+        arguments_.push(argument);
+      }
+      end = clockSpan.end;
+    }
+    // A later action may share the right constituent but never the adjunct.
+    for (const action of adjunct.valence.instructionActions ?? [])
+      if (action.span.start < end) return undefined;
+    let selectedHead = adjunct.head;
+    if (bound && schedule) {
+      // Discharge only this exact local Duration. Keep independently selected
+      // schedule/constraint daughters available to ordinary unification.
+      const remaining = { ...schedule };
+      delete remaining.duration; delete remaining.durationUnit; delete remaining.durationMax;
+      delete remaining.durationMaxUnit; delete remaining.durationComparator;
+      remaining.sourceRanges = schedule.sourceRanges?.filter(range =>
+        range.start !== bound.sourceRange.start || range.end !== bound.sourceRange.end);
+      const hasValue = Object.keys(remaining).some(key =>
+        key !== "sourceRanges" && key !== "attachmentClass" && key !== "timingCode" &&
+        remaining[key as keyof HpsgScheduleFeature] !== undefined);
+      selectedHead = { ...adjunct.head, schedule: hasValue ? remaining : undefined };
+    }
     const span = { start: owner.span.start, end };
     const frame = preserveSelectedActionOrigin(owner, { ...owner,
       args: [...owner.args, ...arguments_], span, sourceText: sourceText(span.start, span.end) });
     const origin = selectedActionOrigin(owner);
     const replace = (value: AdviceFrame) => selectedActionOrigin(value) === origin ? frame : value;
-    const consumedTokenIndices = adjunctSign.tokens.filter(token => arguments_.some(argument =>
+    const consumedTokenIndices = adjunctSign.tokens.filter(token =>
+      clockSpan && clockSpan.start <= token.sourceStart && token.sourceEnd <= clockSpan.end || arguments_.some(argument =>
       argument.span!.start <= token.sourceStart && token.sourceEnd <= argument.span!.end))
       .map(token => token.index);
     return {
@@ -173,10 +284,13 @@ export function selectedActionAdjunctDaughters(
         instructionActions: actions!.map(replace),
         instructions: target.valence.instructions?.map(value => value.frames
           ? { ...value, frames: value.frames.map(replace) } : value) } },
-      adjunct: { ...adjunct, valence: { ...adjunct.valence,
+      adjunct: { ...adjunct, head: selectedHead, valence: { ...adjunct.valence,
         prn: prn?.instructionArguments?.length ? undefined : prn,
-        ...(constraints?.length ? { temporal: { ...adjunct.valence.temporal,
-          constraints: constraints.map(value => value.argument && !value.owner
+        ...(constraints?.length || bound ? { temporal: { ...temporal,
+          ...(bound ? { durations: undefined } : {}),
+          ...(cadences?.length ? { recurrenceRanges: undefined, independentFrequency: undefined,
+            independentCadence: undefined } : {}),
+          constraints: constraints?.map(value => value.argument && !value.owner
             ? { ...value, owner: frame, selectedScope: "procedure" as const } : value) } } : {}) } }
     };
   };
@@ -2349,6 +2463,12 @@ export function selectedActionEventsCompatible(
   if (durations) for (const duration of durations) {
     if (duration.kind !== "duration" || duration.selectedScope === "administration") continue;
     for (const action of actions) for (const argument of action.args) {
+      // The complete measured Time already owns its elapsed quantity. A smaller
+      // duration daughter inside that exact constituent cannot also bound a course.
+      // A separately authored duration remains available outside the Time span.
+      if (argument.role === AdviceArgumentRole.Time && argument.quantity && argument.span &&
+          argument.span.start <= duration.sourceRange.start && duration.sourceRange.end <= argument.span.end)
+        return false;
       if (argument.role !== AdviceArgumentRole.Duration || !argument.quantity || !argument.span ||
           duration.sourceRange.start > argument.span.start || argument.span.end > duration.sourceRange.end) continue;
       const localDuration = selectedActionLocalDuration(action);

@@ -45,7 +45,14 @@
     "WK": {"en": "once weekly", "th": "สัปดาห์ละครั้ง"},
     "MO": {"en": "once monthly", "th": "เดือนละครั้ง"}
   },
+  "localAsNeededFor": { "en": "as needed for {reason}", "th": "เมื่อ{reason}" },
+  "localAsNeeded": { "en": "as needed", "th": "เมื่อจำเป็น" },
   "timeArguments": {
+    "frequency/d": { "en": "{count} times daily", "th": "วันละ {count} ครั้ง" },
+    "frequency/wk": { "en": "{count} times weekly", "th": "สัปดาห์ละ {count} ครั้ง" },
+    "frequency/mo": { "en": "{count} times monthly", "th": "เดือนละ {count} ครั้ง" },
+    "frequency/a": { "en": "{count} times yearly", "th": "ปีละ {count} ครั้ง" },
+    "recurrence-interval": { "en": "every", "th": "ทุก" },
     "CM": {
       "en": "breakfast",
       "th": "อาหารเช้า"

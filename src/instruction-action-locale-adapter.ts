@@ -906,6 +906,15 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
 function directCadenceTime(
   time: string, selected: AdviceArgument | undefined, relation: AdviceRelation | undefined, locale: string
 ): string | undefined {
+  if (!relation && !selected?.authoredPhrase && selected?.quantity && selected.normalized?.startsWith("frequency/")) {
+    const pattern = localizedValue(selected.i18n, locale) ?? localizedTimeArgument(selected.normalized, locale);
+    return pattern ? pattern.replace("{count}", time) : selected.text;
+  }
+  if (!relation && !selected?.authoredPhrase && selected?.normalized === "recurrence-interval" &&
+      selected.quantity && getQuantityDurationUnit(selected.quantity)) {
+    const prefix = localizedValue(selected.i18n, locale) ?? localizedTimeArgument(selected.normalized, locale);
+    return prefix ? prefix + localeRealizationProfile(locale).quantitySeparator + time : selected.text;
+  }
   if (relation || selected?.authoredPhrase || selected?.quantity || !selected?.normalized ||
       selected.coding?.code !== selected.normalized ||
       !isStandardTimingCoding(selected.coding)) return undefined;

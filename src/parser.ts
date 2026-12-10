@@ -339,6 +339,7 @@ function finalizeClause(
       administrationHead: state.selectedAdministrationHead,
       administrationHeadSpan: state.selectedAdministrationHeadRange,
       dose: state.selectedInstructionDoseBinding,
+      unresolvedFollowUpDose: state.unresolvedFollowUpDose,
       relations: state.selectedInstructionRelations,
       coordinationValence: state.selectedHpsgSign?.synsem.valence,
       administrationSpans: state.selectedAdministrationHeadRanges,

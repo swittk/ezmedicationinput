@@ -1,3 +1,4 @@
+import { isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesOpaqueDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -290,6 +291,23 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem): re
   return result;
 }
 
+/** The first Dose and its later, independently measured Action can share
+ * a clause. A scoped condition can discharge the open reference carrier
+ * while the actual Time and Amount remain on that selected Action. */
+export function selectedReviewOnlyFollowUp(
+  synsem: HpsgSynsem, actions: readonly AdviceFrame[]
+): true | undefined {
+  const dose = synsem.head.dose, binding = dose?.actionBinding;
+  if (!binding || dose?.attachmentClass === "procedure" || actions.length < 2) return undefined;
+  const primary = selectedActionOccurrences(actions).current(binding.administration ?? binding.frame);
+  if (!primary) return undefined;
+  for (const action of actions) {
+    if (action === primary || action.args.indexOf(binding.argument) >= 0) continue;
+    if (isMeasuredFollowUpAdministration(action)) return true;
+  }
+  return undefined;
+}
+
 export function mergeInstructionReferences(
   left: readonly HpsgInstructionReference[] | undefined, right: readonly HpsgInstructionReference[] | undefined
 ): readonly HpsgInstructionReference[] | undefined {
@@ -427,8 +445,8 @@ export function scopeScheduleConstraints(
   // Procedure constraints can only remove these schedule values. Source ranges
   // are adjusted only after a value was removed, so an unrelated schedule is
   // already the exact result and needs no partition arrays.
-  const sourceCadence = schedule.frequency !== undefined && schedule.period !== undefined &&
-    schedule.periodUnit !== undefined && Boolean(schedule.sourceRanges?.length);
+  const sourceCadence = schedule.period !== undefined && schedule.periodUnit !== undefined &&
+    Boolean(schedule.sourceRanges?.length);
   if (!schedule.dayOfWeek?.length && schedule.count === undefined &&
       schedule.countMax === undefined && schedule.occurrenceCap === undefined &&
       schedule.maxDosePerPeriod === undefined && !sourceCadence) return schedule;
@@ -445,16 +463,17 @@ export function scopeScheduleConstraints(
       selected.dayOfWeek = days.length ? days : undefined;
     }
   }
-  // A recurring calendar nominal owns its complete cadence contribution.
-  // Independently authored cadence has its own source or admitted daughter.
-  const calendarCadence = sourceCadence &&
+  // An actual selected local daughter owns its complete cadence contribution.
+  // Independently authored cadence keeps its own source or admitted daughter.
+  const localCadence = sourceCadence &&
     schedule.sourceRanges!.every(range => local.some(member =>
-      member.value.dayOfWeek?.length && sameRange(member.sourceRange, range))) &&
-    local.find(member => member.value.dayOfWeek?.length &&
+      member.value.period !== undefined && member.value.periodUnit !== undefined &&
+      sameRange(member.sourceRange, range))) &&
+    local.find(member =>
       member.value.frequency === schedule.frequency && member.value.frequencyMax === schedule.frequencyMax &&
       member.value.period === schedule.period && member.value.periodMax === schedule.periodMax &&
       member.value.periodUnit === schedule.periodUnit);
-  if (calendarCadence && !admitted.some(member =>
+  if (localCadence && !admitted.some(member =>
       member.value.frequency === schedule.frequency && member.value.frequencyMax === schedule.frequencyMax &&
       member.value.period === schedule.period && member.value.periodMax === schedule.periodMax &&
       member.value.periodUnit === schedule.periodUnit)) {
@@ -592,7 +611,13 @@ export function scopeClockSchedule(
     ["timeOfDay", "attachmentClass", "sourceRanges", "timingCode"].indexOf(key) < 0 &&
     schedule[key as keyof HpsgScheduleFeature] !== undefined);
   if (!values.length && !otherMeaning) return { ...schedule, attachmentClass: "procedure" };
-  return { ...schedule, timeOfDay: values.length ? values : undefined, attachmentClass: "administration" };
+  // The Clock no longer contributes these values. Retaining its envelope
+  // here would make an independently scoped cadence look shared.
+  const ranges = schedule.sourceRanges?.filter(range => !clocks.some(clock =>
+    clock.selectedScope === "procedure" && sameRange(range, clock.sourceRange) &&
+    clock.values.every(value => !admitted.has(value))));
+  return { ...schedule, timeOfDay: values.length ? values : undefined,
+    sourceRanges: ranges?.length ? ranges : undefined, attachmentClass: "administration" };
 }
 
 

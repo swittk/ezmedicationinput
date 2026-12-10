@@ -1,3 +1,4 @@
+import { selectedReviewOnlyFollowUp } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
 import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOccurrences } from "./action-binding";
@@ -628,6 +629,8 @@ export function projectHpsgSignToState(
 
   if (dose && dose.attachmentClass !== "procedure") {
     state.selectedInstructionDoseBinding = dose.actionBinding;
+    if (selectedReviewOnlyFollowUp(sign.synsem, selectedActions))
+      state.unresolvedFollowUpDose = true;
     const clinical = dose.clinicalQuantity;
     if (clinical) {
       state.primaryClause.clinicalQuantity = cloneClinicalQuantity(clinical);

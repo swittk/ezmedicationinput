@@ -2255,6 +2255,9 @@ export interface CanonicalInstructionGraph {
    * An absent binding has no retained graph owner; source wording and quantity
    * similarity do not supply a missing relationship. */
   primaryOwnership?: {
+    /** True marks a measured secondary dose pending review. False records an
+     * explicit resolution. An older graph can omit this field altogether. */
+    unresolvedFollowUpDose?: boolean;
     administrationActionIndex?: number;
     dose?: {
       actionIndex: number;
