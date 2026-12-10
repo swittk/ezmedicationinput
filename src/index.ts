@@ -625,6 +625,14 @@ function* iterateCoordinatedSegmentStates(
       { start: segment.start, end: segment.end }, sourceTokens[index]);
     const member = members[index];
     const selectedSite = member.synsem.valence.site, selectedDose = member.synsem.head.dose;
+    // A shared condition can extend one member's source envelope across
+    // a sibling. Its complete text cannot be replayed as the first dose alone.
+    const following = members[index + 1];
+    if (selectedDose && member.synsem.cont.clinicalAdjunct?.condition &&
+        following?.synsem.head.dose && following.synsem.head.dose !== selectedDose &&
+        following.authored !== false && segment.start < segments[index + 1].start &&
+        segments[index + 1].start < segment.end)
+      for (const clause of state.clauses) clause.sourceProjectionVerified = false;
     // Distinct recipients of one actual bound Amount retain the same authored
     // Site range. Its complete source cannot stand for either individual row.
     if (selectedDose?.actionBinding && selectedSite?.coding?.code && selectedSite.range &&
