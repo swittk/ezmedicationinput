@@ -4612,6 +4612,49 @@ function selectMeasuredRepeat(
     valence: site === scoped.valence.site ? scoped.valence : { ...scoped.valence, site } });
 }
 
+/** The two dated replacements own their start and cadence independently.
+ * A shared or inherited time cannot establish this disjunction domain. */
+function datedReplacementHead(
+  item: HpsgUtteranceMember, standing: HpsgSynsem, context: HpsgClauseContext
+): boolean {
+  const { head } = item.synsem, amount = head.dose?.actionBinding?.argument.span;
+  if (!head.schedule?.boundsStart || !amount || amount.start < item.sourceRange.start ||
+      head.method?.headClass !== "administration" || head.method.verb !== standing.head.method?.verb ||
+      head.route?.code !== standing.head.route?.code || head.dose?.unit !== standing.head.dose?.unit ||
+      !recurringAmount(item.synsem, amount, item.sourceRange.end)) return false;
+  const site = item.synsem.valence.site, target = standing.valence.site;
+  if (site || target) {
+    if (!site?.coding?.code || site.coding.code !== target?.coding?.code ||
+        site.coding.system !== target.coding.system || site.coordination || target.coordination ||
+        site.spatialRelation !== target.spatialRelation || !equalStructuredValues(site.restrictions, target.restrictions)) return false;
+  }
+  const selected = memberSigns.get(item)!;
+  if (!administration(selected)) return false;
+  for (const record of selected.evidence) {
+    if (!record.scheduleFields || record.scheduleFields.indexOf("boundsStart") < 0) continue;
+    const [date] = evidenceRanges([record], context);
+    if (!date || date.start < item.sourceRange.start || date.end > item.sourceRange.end) continue;
+    for (const range of head.schedule.sourceRanges ?? [])
+      if (range.start === date.start && range.end === date.end) return true;
+  }
+  return false;
+}
+/** A sequence outside the choice keeps its standing regimen executable up
+ * to the selected replacement. Reject only a branch containing that shared
+ * predecessor. A leading operator can instead scope a whole course. */
+function absorbsSharedPredecessor(
+  standing: HpsgUtteranceMember, first: HpsgUtteranceMember, second: HpsgUtteranceMember,
+  context: HpsgClauseContext
+): boolean {
+  const choice = standing.choice;
+  if (!choice || first.choice?.groupId !== choice.groupId || first.choice.branchId !== choice.branchId ||
+      second.choice?.groupId !== choice.groupId || second.choice.branchId === choice.branchId ||
+      !first.synsem.head.schedule?.boundsStart || !second.synsem.head.schedule?.boundsStart) return false;
+  const { head } = standing.synsem, dose = head.dose?.actionBinding?.argument.span;
+  return head.method?.headClass === "administration" && head.method.sourceRange?.start === standing.sourceRange.start &&
+    Boolean(dose && recurringAmount(standing.synsem, dose, standing.sourceRange.end)) &&
+    datedReplacementHead(first, standing.synsem, context) && datedReplacementHead(second, standing.synsem, context);
+}
 function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
@@ -4636,6 +4679,14 @@ function composeUtteranceDaughters(
   for (let index = 0; index < sourceMembers.length; index++) {
     let current = sourceMembers[index];
     const link = adjacent[index];
+    // The right Start can be a later adjunct. Both derivations must respect
+    // the same constituent boundary once their actual dated heads close.
+    if (link?.kind === "alternative" && !link.condition) {
+      const sequence = adjacent[link.from];
+      if (sequence?.kind === "sequence" && sequence.phaseBoundary &&
+          absorbsSharedPredecessor(sourceMembers[sequence.from], sourceMembers[link.from], current, context))
+        return undefined;
+    }
     // A later authored Time may complete the right daughter after its first
     // join. Refine the same selected complements once all source is present;
     // the early OR refinement still precedes inherited alternative Time.
