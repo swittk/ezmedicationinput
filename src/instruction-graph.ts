@@ -3306,6 +3306,11 @@ function selectLocalizedInstructionAdviceOwners(
   return localizedOwnerByAction;
 }
 
+function hasSelectedProhibitionTime(frame: AdviceFrame): boolean {
+  return frame.polarity === AdvicePolarity.Negate &&
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Time && (arg.coding?.code || arg.quantity));
+}
+
 /** A stock code for the bare action need not encode the selected
  * recurrence. Only an unlabelled row requires generated wording. */
 export function needsInstructionAdviceTranslation(instruction: CanonicalAdditionalInstructionExpr): boolean {
@@ -3316,8 +3321,7 @@ export function needsInstructionAdviceTranslation(instruction: CanonicalAddition
   const system = codingSystemWithSnomedDefault(instruction.coding);
   if (system === undefined || !findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code)) return false;
   const frame = instruction.frames[0];
-  return frame.polarity === AdvicePolarity.Negate &&
-    frame.args.some(arg => arg.role === AdviceArgumentRole.Time && (arg.coding?.code || arg.quantity)) &&
+  return hasSelectedProhibitionTime(frame) &&
     !adviceTemplateRepresentedActions(instruction.frames, instruction.coding).length;
 }
 
@@ -3346,6 +3350,12 @@ export function generateInstructionAdviceTranslations(
     const sourceLabels = withMedicationSourceI18n(instruction.text, undefined);
     const sourceLanguage = graph?.sourceLocale &&
       (baseLanguageTag(graph.sourceLocale) ?? graph.sourceLocale.toLowerCase());
+    // A selected stock predicate has an English display in addition to
+    // its localized labels. It can supply a full English row when the
+    // original is in another language, including the selected cadence.
+    if (instruction.coding?.code && frame.predicate.display && sourceLanguage && sourceLanguage !== "en" &&
+        !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks())
+      labels.push({ en: frame.predicate.display });
     for (const locale of localeKeys(...labels, sourceLabels)) {
       // Undetected default English keeps its authored row on a fresh wire;
       // independently supplied row translations still win above.
@@ -3946,6 +3956,17 @@ function realizeInstructionGraphInternal(
       if (explicitWording === ordinaryLabel && actionLabel(frame, locale, definition, true) !== ordinaryLabel)
         explicitWording = undefined;
     }
+    // A bare stock label cannot express a selected Time. The complete
+    // framed row can supply it when its text and selected occurrence
+    // cover exactly the same source. Explicit translations keep priority.
+    if (!explicitWording && targetLanguage !== sourceLanguage && binding?.completeRow &&
+        binding.actionIndices.length === 1 && binding.range?.start === sourceFrame.span.start &&
+        binding.range.end === sourceFrame.span.end && binding.instruction.text === sourceFrame.sourceText &&
+        !uncoveredExternalRelation && hasSelectedProhibitionTime(sourceFrame) &&
+        needsInstructionAdviceTranslation(binding.instruction) &&
+        selectedAdviceFrameMatchesGraph(binding.instruction.frames![0], sourceFrame) &&
+        !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks())
+      explicitWording = realizeSelectedInstructionAction(binding.instruction.frames![0], locale, graph);
     let direct = explicitWording ?? (binding && !graphOwnsWording
       ? preview!.render(binding.instruction) : undefined);
     if (direct && binding && !binding.range && binding.actionIndices.length > 1 &&
