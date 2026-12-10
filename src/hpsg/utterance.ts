@@ -6023,7 +6023,10 @@ function join(
   if (connective.kind === "independent" && connective.implicit && rightValue.members.length === 1 &&
       !next.choice && !next.allowance && nextMethod?.procedureHead &&
       !next.synsem.head.dose && !next.synsem.head.schedule && !next.synsem.valence.prn &&
-      !next.synsem.cont.clinicalAdjunct) {
+      // A later warning can leave just its delimiter on the procedure.
+      // It does not give that Method its own medication administration.
+      (!next.synsem.cont.clinicalAdjunct || unqualifiedProcedureRecipient(next.synsem,
+        selectedMethodAction(next.synsem.valence.instructionActions ?? [], nextMethod)))) {
     const pActs = prior.synsem.valence.instructionActions, nActs = next.synsem.valence.instructionActions;
     const combinedActs = pActs && nActs ? pActs.concat(nActs) : (pActs ?? nActs ?? []);
     if (selectedMethodScopePair(nextMethod, prior.synsem.head.dose, undefined, combinedActs)?.headClass === "procedure") return undefined;

@@ -420,6 +420,10 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
     consumedTokenIndices: [...head.consumedTokenIndices, ...marker.consumedTokenIndices, ...nominal.consumedTokenIndices],
     span: { start: head.span.start, end: nominal.span.end },
     evidence: [...head.evidence, ...marker.evidence, ...nominal.evidence,
+      // The selected unframed row owns its marker and operand together.
+      // The known head and a discharged Object are not opaque source.
+      ...(scopedInstruction ? [{ rule: "hpsg.cx.unresolved-directive", lexicalCategory: "instruction" as const,
+        tokenIndices: [...marker.consumedTokenIndices, ...nominal.consumedTokenIndices] }] : []),
       { rule: object ? "hpsg.cx.action.nominal-coordinate" : "hpsg.cx.action.opaque-coordinate", tokenIndices: [...head.consumedTokenIndices,
         ...marker.consumedTokenIndices, ...nominal.consumedTokenIndices] }],
     score: head.score + marker.score + nominal.score,
