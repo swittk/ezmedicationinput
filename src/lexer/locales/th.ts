@@ -451,11 +451,12 @@ const THAI_UNTIL_RELATION_SUFFIXES = Object.keys(THAI_LEXEME_ALIASES)
  * Only final normalization emits independently owned tokens before reindexing;
  * avoiding repeated spreads is safe because no intermediate pass mutates them.
  */
-function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): LexToken[] {
-  const result: LexToken[] = [];
-  for (const token of tokens) {
+function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): readonly LexToken[] {
+  let result: LexToken[] | undefined;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
     if (token.kind !== LexKind.Word || isKnownThaiDomainTerm(token.lower)) {
-      result.push(token);
+      result?.push(token);
       continue;
     }
     let prefix = THAI_GRAMMAR_PREFIXES.find((candidate) =>
@@ -470,15 +471,17 @@ function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): LexToken[] {
       if (suffix) prefix = token.lower.slice(0, -suffix.length);
     }
     if (!prefix) {
-      result.push(token);
+      result?.push(token);
       continue;
     }
     const remainder = token.lower.slice(prefix.length);
     const remainderCanonical = canonicalLocaleLexeme(remainder);
     if (!isKnownThaiDomainTerm(remainder) && !remainderCanonical) {
-      result.push(token);
+      result?.push(token);
       continue;
     }
+    // Everything before the first split still belongs to the readonly input.
+    result ??= tokens.slice(0, index);
     const splitAt = token.sourceStart + prefix.length;
     result.push({
       ...token,
@@ -501,7 +504,7 @@ function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): LexToken[] {
       derived: true
     });
   }
-  return result;
+  return result ?? tokens;
 }
 
 function thaiSlashStartBefore(tokens: readonly LexToken[], end: number): number | undefined {
@@ -582,34 +585,40 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
   result.push(numeric);
 }
 
-function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): LexToken[] {
-  const result: LexToken[] = [];
+function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): readonly LexToken[] {
+  let result: LexToken[] | undefined;
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
     const numericParts = splitThaiCompactNumericToken(tokens, index, input);
     if (numericParts) {
+      result ??= tokens.slice(0, index);
       for (const part of numericParts) appendThaiQuantityToken(result, part, input);
       continue;
     }
     const prefix = token.kind !== LexKind.Word ? undefined : token.lower.startsWith("ละ") ? "ละ" :
       token.lower.startsWith("ครึ่ง") ? "ครึ่ง" : undefined;
-    if (!prefix || token.lower.length === prefix.length) {
-      appendThaiQuantityToken(result, token, input);
-      continue;
+    if (prefix && token.lower.length > prefix.length) {
+      const unitSurface = token.lower.slice(prefix.length);
+      const canonicalUnit = canonicalLocaleLexeme(unitSurface) ?? normalizeUnit(unitSurface);
+      if (canonicalUnit && DOSE_UNIT_CANONICALS.has(canonicalUnit.toLowerCase())) {
+        result ??= tokens.slice(0, index);
+        const splitAt = token.sourceStart + prefix.length;
+        appendThaiQuantityToken(result, fragmentToken(token, input, token.sourceStart, splitAt), input);
+        const unit = fragmentToken(token, input, splitAt, token.sourceEnd);
+        unit.canonical = canonicalUnit;
+        appendThaiQuantityToken(result, unit, input);
+        continue;
+      }
     }
-    const unitSurface = token.lower.slice(prefix.length);
-    const canonicalUnit = canonicalLocaleLexeme(unitSurface) ?? normalizeUnit(unitSurface);
-    if (!canonicalUnit || !DOSE_UNIT_CANONICALS.has(canonicalUnit.toLowerCase())) {
-      appendThaiQuantityToken(result, token, input);
-      continue;
+    if (!result) {
+      // A later fold can reach back across a point or an edge slash.
+      // Preserve the entire prefix before emitting the first such token.
+      if (token.original !== "." && !token.original.startsWith("/") && !token.original.endsWith("/")) continue;
+      result = tokens.slice(0, index);
     }
-    const splitAt = token.sourceStart + prefix.length;
-    appendThaiQuantityToken(result, fragmentToken(token, input, token.sourceStart, splitAt), input);
-    const unit = fragmentToken(token, input, splitAt, token.sourceEnd);
-    unit.canonical = canonicalUnit;
-    appendThaiQuantityToken(result, unit, input);
+    appendThaiQuantityToken(result, token, input);
   }
-  return result;
+  return result ?? tokens;
 }
 
 const THAI_EXCLUDED_WEEKDAY = new RegExp("^เว้น\\s*วัน\\s*(" +

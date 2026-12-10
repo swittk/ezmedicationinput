@@ -335,8 +335,13 @@ export function actionMatchAt(
   // A matched prefix already owns its final token, including relation-shaped words.
   const governingRelation = previous && index !== directivePrefixEnd
     ? resolveActionRelationSurface(key(previous)) : undefined;
-  const maxSpan = Math.min(medicationInstructionActionSpanLimit(key(current), options), endExclusive - index);
   const afterSequence = Boolean(previous && ACTION_SEQUENCE_MARKERS.has(key(previous)));
+  // A joined spelling can cross lexical token boundaries, and a sequence
+  // has its own aliases. Neither can be ruled out by a spaced lead.
+  const spacedOriginal = !afterSequence && current && (!next || current.sourceEnd !== next.sourceStart)
+    ? current.original : undefined;
+  const maxSpan = Math.min(medicationInstructionActionSpanLimit(key(current), options, spacedOriginal),
+    endExclusive - index);
   for (let length = maxSpan; length >= 1; length -= 1) {
     const candidates = actionPhraseCandidates(parts, index, length);
     const selected = options?.instructionActionMap

@@ -169,12 +169,27 @@ for (const definition of DEFAULT_ACTIONS) {
   }
 }
 
+function canLeadDefaultAction(surface: string): boolean {
+  const normalized = normalizeActionSurface(surface);
+  // An empty surface can disappear before a later word. A token may
+  // itself contain more than one word of a registered phrase.
+  if (!normalized) return true;
+  const space = normalized.indexOf(" ");
+  return DEFAULT_SPAN_BY_LEAD.has(space < 0 ? normalized : normalized.slice(0, space));
+}
+
 /** Bound phrase matching by the declared lexicon without widening unrelated scans.
- * @param lead Normalized first token of a possible instruction action.
+ * Supply the original token only when the two spaced forms exhaust the candidates.
  */
-export function medicationInstructionActionSpanLimit(lead: string, options?: ParseOptions): number {
-  let limit = DEFAULT_SPAN_BY_LEAD.get(lead) ?? 4;
+export function medicationInstructionActionSpanLimit(
+  lead: string, options?: ParseOptions, spacedOriginal?: string
+): number {
+  const declared = DEFAULT_SPAN_BY_LEAD.get(lead);
   const customMap = options?.instructionActionMap;
+  if (!customMap && declared === undefined && spacedOriginal !== undefined &&
+      !canLeadDefaultAction(lead) && (spacedOriginal === lead || !canLeadDefaultAction(spacedOriginal)))
+    return 0;
+  let limit = declared ?? 4;
   if (!customMap) return limit;
   for (const surface of Object.keys(customMap)) {
     const input = customMap[surface];
