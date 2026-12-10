@@ -103,11 +103,22 @@ describe("selected site adjunct daughters", () => {
     expect(parsed.longText).toMatch(/do not reapply/i);
   });
 
-  it("does not split an unresolved site merely because its final word is a manner", () => {
+  it("keeps an uncoded qualifier on the registered area noun, separate from its manner", () => {
     const source = "Reapply 1 g to the marked area gently";
     const action = parseInstructionActionProgram(source).frames.find(frame => frame.predicate.lemma === "reapply");
     const site = action?.args.find(arg => arg.role === Role.Site);
-    expect(site).toMatchObject({ text: "the marked area gently", relation: "to" });
+    expect(site).toMatchObject({ text: "the marked area", relation: "to" });
+    expect(site?.coding).toBeUndefined();
+    expect(site?.conceptId).toBeUndefined();
+    expect(action?.args.some(arg => arg.role === Role.Object)).toBe(false);
+    expect(action?.args.find(arg => arg.role === Role.Manner)).toMatchObject({ text: "gently", conceptId: "gently" });
+  });
+
+  it("does not split an unresolved site without a recognized nominal head", () => {
+    const source = "Reapply 1 g to the Zorbix gently";
+    const action = parseInstructionActionProgram(source).frames.find(frame => frame.predicate.lemma === "reapply");
+    const site = action?.args.find(arg => arg.role === Role.Site);
+    expect(site).toMatchObject({ text: "the Zorbix gently", relation: "to" });
     expect(site?.coding).toBeUndefined();
     expect(site?.conceptId).toBeUndefined();
     expect(action?.args.some(arg => arg.role === Role.Object || arg.role === Role.Manner)).toBe(false);
