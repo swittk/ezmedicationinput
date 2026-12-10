@@ -1481,7 +1481,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const timingParts: LongAdministrationTimingParts = {
       frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
       clockWindow: describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING),
-      activities: formatActivityTimingEnglish(schedule, locale,
+      activities: formatActivityTimingEnglish(schedule, options?.i18n?.locale ?? options?.locale ?? locale,
         richPrimaryGraphText ? richPrimaryCoverage?.activityTimings : undefined), calendarEvents: calendarEventPart,
       dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
       count: countPart, administrationDuration: administrationDurationPart,

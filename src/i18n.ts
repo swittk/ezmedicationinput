@@ -1436,13 +1436,13 @@ function formatEventOffsetQuantityThai(minutes: number, maximum?: number): strin
 }
 
 function formatActivityTimingThai(
-  schedule: CanonicalScheduleExpr | undefined,
+  schedule: CanonicalScheduleExpr | undefined, locale: string,
   covered?: NonNullable<CanonicalScheduleExpr["activityTiming"]>
 ): string[] {
   const result: string[] = [];
   for (const timing of schedule?.activityTiming ?? []) {
     if (covered && covered.indexOf(timing) >= 0) continue;
-    const activity = localizedInstructionConceptText(timing.activity, "th");
+    const activity = localizedInstructionConceptText(timing.activity, locale);
     const relation = timing.relation === "before" ? "ก่อน" : "หลัง";
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
       result.push(`${relation}${activity} ${formatEventOffsetQuantityThai(timing.offsetMin, timing.offsetMax)}`);
@@ -2230,7 +2230,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (events.length) {
     parts.push(events.join(" "));
   }
-  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingThai(schedule));
+  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingThai(schedule, requestedLocale));
   const eventWindow = describeEventWindowThai(schedule, words);
   if (eventWindow) parts.push(eventWindow);
   if (schedule.timeOfDay?.length) {
@@ -2498,7 +2498,7 @@ function formatLongThai(
   const timingParts = {
     frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
     clockWindow: describeClockWindow(schedule, THAI_CLAUSE_TIMING),
-    activities: formatActivityTimingThai(schedule,
+    activities: formatActivityTimingThai(schedule, conditionLocale,
       richPrimaryGraphText ? richPrimaryCoverage?.activityTimings : undefined), calendarEvents: calendarEventPart,
     dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
     count: countPart, administrationDuration: administrationDurationPart,

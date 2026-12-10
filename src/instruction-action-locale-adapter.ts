@@ -1,5 +1,5 @@
 import { nativeCallbackFieldsMatch } from "./native-callbacks";
-import { eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+import { EVERY_INTERVAL_TOKENS_DATA, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { selectedActionSiteRelation } from "./hpsg/action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
@@ -535,6 +535,15 @@ export function conditionWordingCoversTime(
   return false;
 }
 
+/** A weekday can qualify either a meal or a clock without supplying
+ * the selected Time's measured displacement. */
+function suppliedWeekdayQualifier(
+  { tokens, limit }: ReturnType<typeof suppliedTimeContext>, start: number
+): boolean {
+  return start + 2 === limit && EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(tokens[start])) &&
+    WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[start + 1]));
+}
+
 function suppliedTimeAnchor(
   label: string, normalized: string, locale: string, quantity?: AdviceArgument["quantity"], relation?: AdviceRelation
 ): string | undefined {
@@ -558,6 +567,7 @@ function suppliedTimeAnchor(
     // anchor. Other supplied wording can already express the complete Time.
     const qualifierStart = tokens[end]?.lower === "," ? end + 1 : end;
     const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
+    if (quantity && suppliedWeekdayQualifier(context, qualifierStart)) return anchorLabel;
     return qualifierStart + 1 < limit &&
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
       ? anchorLabel : undefined;
@@ -583,6 +593,7 @@ function suppliedTimeAnchor(
     const qualifierStart = tokens[clockEnd]?.lower === "," ? clockEnd + 1 : clockEnd;
     const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
     if (!quantity || qualifierStart + 1 >= limit ||
+        !suppliedWeekdayQualifier(context, qualifierStart) &&
         !relationHasSemanticClass(qualifier, "locative") && !relationHasSemanticClass(qualifier, "accompaniment"))
       return undefined;
     // A later displacement retains complete authored Time wording. This reader
