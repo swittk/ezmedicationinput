@@ -5289,19 +5289,6 @@ function finalizeCombinedSynsem(
   const relationRight = prepared.hasRelationOverride
     ? Object.assign({}, right, { synsem: selectedRight }) : right;
   if (selectedConstruction.construction.kind === "procedure-sequence") {
-    // A registered medication pronoun with its own Time selects the
-    // preceding measured administration. An instruction-only sibling cannot
-    // discard that Method obligation and consume the Time as a procedure.
-    const dose = synsem.head.dose, binding = dose?.actionBinding;
-    const actions = synsem.valence.instructionActions;
-    if (binding && !binding.preparation && !binding.administration && !dose?.defaulted &&
-        dose?.attachmentClass !== "procedure" && actions?.length === 2 &&
-        actions[0] === binding.frame && actions[0].polarity !== AdvicePolarity.Negate &&
-        actions[1].predicate.semanticClass === "ingest" && actions[1].force === AdviceForce.Sequence &&
-        actions[1].polarity !== AdvicePolarity.Negate && !actions[1].modality &&
-        actions[0].span.end <= actions[1].span.start && actions[1].args.length === 2 &&
-        actions[1].args[1].role === AdviceArgumentRole.Time &&
-        registeredMedicationMaterialReference(actions[1].args[0])) return undefined;
     const completed = completeImplicitProcedureSequence(relationLeft, relationRight, synsem, inheritedRelations);
     if (completed !== synsem) {
       synsem = completed;
@@ -5340,6 +5327,30 @@ function finalizeCombinedSynsem(
       : composeInstructionRelations(relationLeft, relationRight, synsem, inheritedRelations);
     if (!composedSynsem) return undefined;
     synsem = composedSynsem;
+  }
+  // A timed medication pronoun following the very same measured Action
+  // on an implicit sequence needs the reference Method reading. Reject only
+  // the unbound procedure alternative. Explicit sequences retain their scope.
+  if (selectedConstruction.construction.kind === "procedure-sequence") {
+    const dose = synsem.head.dose, binding = dose?.actionBinding;
+    const actions = synsem.valence.instructionActions;
+    if (binding && !binding.preparation && !binding.administration && !dose?.defaulted &&
+        dose?.attachmentClass !== "procedure" && actions?.length === 2 &&
+        binding.frame.force === AdviceForce.Sequence && binding.frame.polarity !== AdvicePolarity.Negate &&
+        binding.frame.args.indexOf(binding.argument) >= 0 && actions.indexOf(binding.frame) >= 0) {
+      const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+      for (let index = 0; index < count; index++) {
+        const relation = relationView ? relationView.relationAtSlot(index) : synsem.cont.instructionRelations![index];
+        if (relation?.kind !== AdviceRelation.Then || !relation.implicit || relation.from.action !== binding.frame) continue;
+        const target = relation.to.action;
+        if (target?.predicate.semanticClass !== "ingest" || target === binding.frame || actions.indexOf(target) < 0 ||
+            target.force !== AdviceForce.Sequence || target.polarity === AdvicePolarity.Negate || target.modality ||
+            target.args.length !== 2) continue;
+        const first = target.args[0], second = target.args[1];
+        if (first.role === AdviceArgumentRole.Time && registeredMedicationMaterialReference(second) ||
+            second.role === AdviceArgumentRole.Time && registeredMedicationMaterialReference(first)) return undefined;
+      }
+    }
   }
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
   // Shared directives may close through an ordinary procedure mother as well
