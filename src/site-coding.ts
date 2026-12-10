@@ -11,7 +11,7 @@ import {
 } from "./types";
 import { objectEntries, objectFromEntries } from "./utils/object";
 import { baseLanguageTag } from "./localization";
-import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, siteTranslationWording } from "./instruction-action-locale-adapter";
 import { lexInput } from "./lexer/lex";
 import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithInheritedLaterality } from "./body-site-target";
@@ -319,9 +319,10 @@ function applySiteDefinition(
       ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => {
         const adapter = getInstructionActionLocaleAdapter(locale);
         const registered = adapter.locale === (baseLanguageTag(locale) ?? locale.toLowerCase());
-        let wholeText = registered && adapter.bodySiteLaterality
+        const wording = registered && siteTranslationWording(adapter);
+        let wholeText = wording
           ? bodySiteTextWithInheritedLaterality(
-            text, coding, internal.siteLookupRequest?.canonical, adapter) ?? text
+            text, coding, internal.siteLookupRequest?.canonical, wording) ?? text
           : text;
         if (registered && modifiers?.length && adapter.bodySiteNominalModifiers) {
           const selected = resolveBodySitePhrase(wholeText, undefined, { allowTerminalModifierInheritance: true });

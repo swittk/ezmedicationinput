@@ -839,8 +839,15 @@ export function scopeSequentialPhaseSemantics(
         schedule.frequencyWithinDay === undefined && schedule.timingCode === undefined &&
         schedule.frequency === (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) &&
         schedule.frequency > 0);
-    if (projectedDaily)
-      cadence.frequency = alternativeAnchorCount + (recurringAnchors?.length ?? 0) + (donorTimes?.length ?? 0);
+    if (projectedDaily) {
+      const independentCount = (recurringAnchors?.length ?? 0) + (donorTimes?.length ?? 0);
+      // Keep a shared local cadence when it already covers each whole option
+      // and the independent positions. Repartitioning it would add a timing
+      // code mask. Equal daughter frequencies alone do not prove this after a split.
+      if ((independentCount > 0 && independentCount !== alternativeAnchorCount) ||
+          schedules.some(schedule => schedule?.frequency !== alternativeAnchorCount))
+        cadence.frequency = alternativeAnchorCount + independentCount;
+    }
     const cadenceKeys = Object.keys(cadence) as (keyof typeof cadence)[];
     const sharedCadence = schedules.every(schedule => cadenceKeys.every(key =>
       key === "frequency" && projectedDaily ? true :

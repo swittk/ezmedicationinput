@@ -1880,8 +1880,10 @@ export function applyBodySiteNominalModifiersThai(
   return prefixes.join("") + translatedBase + sides.join("") + THAI_COURSE.joinList(attributes);
 }
 
-const TH_ADAPTER: InstructionActionLocaleAdapter = {
-  locale: "th",
+/** Stock anatomical inflection belongs to selected Site translations.
+ * Keep it separate from the registered adapter's public capabilities. */
+type SiteTranslationWording = Pick<InstructionActionLocaleAdapter, "bodySiteLaterality" | "bodySiteNominalModifiers">;
+const THAI_SITE_TRANSLATION_WORDING: SiteTranslationWording = {
   bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
   bodySiteLaterality(text, laterality) {
     // Apply the registered suffix only to a known Thai nominal. A supplied
@@ -1891,6 +1893,21 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const suffix = BODY_SITE_LATERALITIES.find(side => side.textPrefix === laterality)?.localeSuffixes.th[0];
     return suffix && !text.endsWith(suffix) ? text + suffix : text;
   },
+};
+
+/** A registered hook keeps the actual adapter as its receiver. An explicit
+ * opt-out or a different nominal provider never inherits stock inflection. */
+export function siteTranslationWording(
+  adapter: InstructionActionLocaleAdapter
+): SiteTranslationWording | undefined {
+  if ("bodySiteLaterality" in adapter) return adapter.bodySiteLaterality ? adapter : undefined;
+  return adapter.locale === TH_ADAPTER.locale && adapter.bodySiteNominalModifiers === applyBodySiteNominalModifiersThai
+    ? THAI_SITE_TRANSLATION_WORDING : undefined;
+}
+
+const TH_ADAPTER: InstructionActionLocaleAdapter = {
+  locale: "th",
+  bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
   composeAttributiveSite: (head, qualifiers) => `${head}ที่${qualifiers.join("และ")}`,
   bodySiteRestriction({ restriction, relation, predicateTranslation, conditionTranslation, symptomTranslation }) {
     const predicate = restriction.predicate;
