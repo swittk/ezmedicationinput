@@ -4,7 +4,7 @@ import expectedJson from "./real-world-fuzz-2026-oracles.json";
 import {
   calculateTotalUnits, fromFhirDosage, getDosageCondition,
   getDosageAlternativeChoice, nextDueDoses, parseSig, toFhirR5Dosages,
-  formatSig, formatSigBatch, fromFhir, toDosageDetails
+  formatSig, formatSigBatch, fromFhir, importCanonicalCourse, toDosageDetails
 } from "../src";
 import type { FhirR6DosageInstruction } from "../src";
 import { cloneStructuredValue } from "../src/stable-structure";
@@ -701,11 +701,15 @@ describe("source-relative onset survives edits to an earlier phase", () => {
   it.each([
     {
       input: "Take 1 tablet at 08:00 and 20:00 daily. From week 2 add half a tablet at 14:00 daily.",
-      weekTwoClocks: ["08:00", "14:00", "20:00"]
+      weekTwoClocks: ["08:00", "14:00", "20:00"],
+      secondDoses: [[1, ["08:00:00", "20:00:00"]], [0.5, ["14:00:00"]]],
+      editedTotal: 27.5
     },
     {
       input: "Take 1 tablet at 08:00 and 20:00 daily; from week 2 increase only the 20:00 dose to 2 tablets daily.",
-      weekTwoClocks: ["08:00", "20:00"]
+      weekTwoClocks: ["08:00", "20:00"],
+      secondDoses: [[1, ["08:00:00"]], [2, ["20:00:00"]]],
+      editedTotal: 31
     }
   ])("does not advance an explicitly week-two operation when the prior phase is edited: $input", spec => {
     const parsed = parseSig(spec.input);
@@ -714,10 +718,13 @@ describe("source-relative onset survives edits to an earlier phase", () => {
     // Its explicit R6 meaning must survive a later clinician edit to that phase.
     expect(parsed.fhirNext.step[1]?.start?.offsetDuration?.value).toBe(7);
     const edited = cloneStructuredValue(parsed.fhirNext);
-    const firstDuration = edited.step[0]?.component[0]?.timing?.repeat?.boundsDuration;
-    expect(firstDuration?.value).toBe(7);
-    if (firstDuration) firstDuration.value = 5;
-
+    // Week two is the next step's own onset. Add a shorter limit to the
+    // earlier row without moving that independently authored start.
+    const first = edited.step[0]?.component[0]?.timing?.repeat;
+    expect(first?.boundsDuration).toBeUndefined();
+    if (!first) throw new Error("Missing first administration timing");
+    first.boundsDuration = { value: 5, unit: "d", code: "d", system: "http://unitsofmeasure.org" };
+    expect(edited.step[1]?.start?.offsetDuration).toMatchObject({ value: 7, code: "d" });
     for (const dosage of [edited, toFhirR5Dosages(edited)]) {
       const on = (date: string) => nextDueDoses(dosage, {
         orderedAt, from: date + "T00:00:00+07:00",
@@ -726,6 +733,13 @@ describe("source-relative onset survives edits to an earlier phase", () => {
       expect(on("2026-11-07")).toEqual([]);
       expect(on("2026-11-08")).toEqual([]);
       expect(on("2026-11-09")).toEqual(spec.weekTwoClocks);
+      const next = importCanonicalCourse(dosage).stages[1];
+      expect(next.administrations.map(a => [
+        a.amounts?.[0]?.quantity?.value, a.schedule?.recurrence?.clocks
+      ])).toEqual(spec.secondDoses);
+      expect(calculateTotalUnits({ dosage, orderedAt, from: orderedAt,
+        timeZone: "Asia/Bangkok", durationValue: 14, durationUnit: "d"
+      }).totalUnits).toBe(spec.editedTotal);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(spec.input);
   });

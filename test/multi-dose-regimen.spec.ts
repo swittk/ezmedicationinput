@@ -1401,19 +1401,24 @@ describe("fronted treatment-relative ADD source ownership", () => {
     const source = "Take 1 tablet at 08:00 and 20:00 daily. From week 2 add half a tablet at 14:00 daily.";
     const parsed = parseSig(source);
     expect(parsed.fhirNext.step[1]?.start?.offsetDuration?.value).toBe(7);
-    const firstCourse = parsed.fhirNext.step[0]?.component[0]?.timing?.repeat?.boundsDuration;
-    expect(firstCourse?.value).toBe(7);
-    if (!firstCourse) throw new Error("The initial finite phase was not structured.");
-    // R6 editing permits changing the first phase without changing the
-    // independent author-specified FROM WEEK 2 onset of the added dose.
-    firstCourse.value = 5;
+    // Week two is the next step's own onset. Add a shorter limit to the
+    // earlier row without moving that independently authored start.
+    const first = parsed.fhirNext.step[0]?.component[0]?.timing?.repeat;
+    expect(first?.boundsDuration).toBeUndefined();
+    if (!first) throw new Error("Missing first administration timing");
+    first.boundsDuration = { value: 5, unit: "d", code: "d", system: "http://unitsofmeasure.org" };
+    expect(parsed.fhirNext.step[1]?.start?.offsetDuration).toMatchObject({ value: 7, code: "d" });
     for (const dosage of [parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
       const on = (day: string) => nextDueDoses(dosage, {
         orderedAt, from: day + "T00:00:00+07:00",
         timeZone: "Asia/Bangkok", limit: 8
       }).filter(value => value.startsWith(day)).map(value => value.slice(11, 16));
       expect(on("2026-11-07")).toEqual([]);
+      expect(on("2026-11-08")).toEqual([]);
       expect(on("2026-11-09")).toEqual(["08:00", "14:00", "20:00"]);
+      expect(calculateTotalUnits({ dosage, orderedAt, from: orderedAt,
+        timeZone: "Asia/Bangkok", durationValue: 14, durationUnit: "d"
+      }).totalUnits).toBe(27.5);
     }
   });
 
@@ -5140,7 +5145,17 @@ describe("shared guard and explicit onset ownership", () => {
         expect(recurrence?.calendarWindow).toBeUndefined();
         expect(recurrence?.courseLength).toMatchObject({ value: 3 });
       } else {
-        expect(recurrence?.calendarWindow).toEqual({ start: "2026-12-21", end: "2026-12-23" });
+        // The prior inclusive end supplies the next day. No second date
+        // or fixed start was specified on the three-day successor.
+        expect(course.stages[0].administrations[0].schedule?.recurrence?.calendarWindow?.end).toBe("2026-12-20");
+        expect(next.start).toBeUndefined();
+        expect(recurrence?.calendarWindow).toBeUndefined();
+        expect(recurrence?.courseLength?.value).toBe(3);
+        expect(nextDueDoses(input, {
+          orderedAt: "2026-12-04T00:00:00Z", from: "2026-12-21T00:00:00Z", timeZone: "UTC", limit: 4
+        })).toEqual([
+          "2026-12-21T09:00:00+00:00", "2026-12-22T09:00:00+00:00", "2026-12-23T09:00:00+00:00"
+        ]);
       }
       const query = { dosage: input, orderedAt: "2026-12-04T00:00:00Z", timeZone: "UTC", durationValue: 3, durationUnit: "d" as const };
       expect(calculateTotalUnits({ ...query, from: "2026-12-21T00:00:00Z" }).totalUnits).toBe(relative ? 0 : 6);
