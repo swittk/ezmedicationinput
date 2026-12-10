@@ -89,7 +89,6 @@ function singleConditionMatch(pattern: RegExp): RegExp {
 
 const ADAPTERS = new Map<string, AdviceLocaleAdapter>();
 const STOCK_WORDING_ADAPTERS = new Map<string, AdviceLocaleAdapter>();
-const NATIVE_CALLBACK_FIELDS = new Map<string, AdviceLocaleAdapter>();
 let adapterRevision = 0;
 const registeredCallbackLocales = new Set<string>();
 
@@ -170,7 +169,7 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
     referentIdentity: adapter.referentIdentity ?? previous?.referentIdentity,
     siteCoordination: adapter.siteCoordination ?? previous?.siteCoordination
   });
-  const native = NATIVE_CALLBACK_FIELDS.get(locale);
+  const native = STOCK_WORDING_ADAPTERS.get(locale);
   if (native && nativeCallbackFieldsMatch(ADAPTERS.get(locale)!, native)) registeredCallbackLocales.delete(locale);
   else registeredCallbackLocales.add(locale);
   adapterRevision++;
@@ -472,6 +471,5 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
 
 for (const adapter of [EN_ADAPTER, TH_ADAPTER]) {
   STOCK_WORDING_ADAPTERS.set(adapter.locale, adapter);
-  NATIVE_CALLBACK_FIELDS.set(adapter.locale, { ...adapter });
   registerAdviceLocaleAdapter(adapter);
 }
