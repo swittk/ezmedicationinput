@@ -1646,6 +1646,8 @@ function combineEventTail(
     // Qualified/opaque AND daughters with their own governors are independent
     // clauses; only an actual alternative or a licensed material/negative list
     // forms one non-executable event constituent.
+    // A shared WITH head retains its individual complement valence: registered
+    // substances/materials and unresolved nominal daughters stay in that list.
     const governedActivities = daughters.every(daughter =>
       daughter.nominal.argument?.role === AdviceArgumentRole.Activity &&
       (daughter.relation === "before" || daughter.relation === "after"));
@@ -1653,7 +1655,9 @@ function combineEventTail(
         !daughters.every(daughter => daughter.nominal.kind === "event") &&
         !daughters.every(daughter => daughter.relation === "without") &&
         !daughters.every(daughter => daughter.relation === "with" &&
-          daughter.nominal.argument?.role === AdviceArgumentRole.Substance)) return undefined;
+          (daughter.nominal.argument?.role === AdviceArgumentRole.Substance ||
+            daughter.nominal.argument?.role === AdviceArgumentRole.Material ||
+            daughter.nominal.kind === "opaque"))) return undefined;
     if (daughters.some(daughter => !daughter.timing && !acceptsNominal(daughter, daughter.nominal))) return undefined;
     const selected = selection(context, left.span.start, right.span.end, daughters,
       "coordination", r.coordination);
