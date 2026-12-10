@@ -971,6 +971,19 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     const withholding = hasWithholdingOrigin(leftSynsem.valence.instructionWithholding, fromOrigin) ||
       hasWithholdingOrigin(rightSynsem.valence.instructionWithholding, fromOrigin);
     if (scope === "directive" && edge.coordination === "conjunction" && withholding && isFollowUpAction(to)) continue;
+    // An independently measured administration with its own cadence can
+    // follow a complete negative procedure. It is not an elliptical second
+    // object of that procedure or a withheld dose alternative.
+    if (scope === "directive" && !withholding && edge.coordination === "conjunction" && !edge.implicit &&
+        !directive.dependent && to.polarity !== AdvicePolarity.Negate &&
+        from.predicate.semanticClass !== to.predicate.semanticClass &&
+        from.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.authoredPhrase &&
+          arg.span && arg.span.end === from.span.end && arg.span.end <= edge.sourceRange.start) &&
+        rightSynsem.head.method?.headClass === "administration" &&
+        selectedActionOwnsMethod(to, rightSynsem.head.method) &&
+        rightSynsem.head.dose?.actionBinding?.frame === to &&
+        rightSynsem.valence.temporal?.independentCadence &&
+        rightSynsem.valence.temporal.recurrenceRanges?.some(range => range.start >= to.span.end)) continue;
     directiveScope.set(toOrigin, scope);
     if (to.polarity !== AdvicePolarity.Negate || to.polaritySource !== "shared" || !to.modality && from.modality)
       selected.set(toOrigin, preserveSelectedActionOrigin(to, Object.assign({}, to, {

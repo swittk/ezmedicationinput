@@ -2276,6 +2276,13 @@ function selectedWithholdingCalendar(
   return frames.length ? { adjunct, frames } : undefined;
 }
 
+function selectsProhibitionCadence(value: HpsgSynsem): boolean {
+  return Boolean(value.valence.instructionWithholding?.some(member => !member.requiresNegation ||
+      member.frame.polarity === AdvicePolarity.Negate) ||
+    value.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
+      d.frame.polarity === AdvicePolarity.Negate));
+}
+
 /** An adjacent complete calendar phrase fills its selected Action's Time.
  * Medication withholding retains its target operation; an ordinary procedure
  * owns the same authored constituent without conditioning another Dose. */
@@ -2302,7 +2309,7 @@ function selectedActionCalendarDaughters(
       !temporal.durations[0].selectedScope && schedule?.duration && schedule.durationUnit
         ? temporal.durations[0].sourceRange : undefined;
     const cadence = !weekdays && !adjunct && !constraints?.length &&
-      targetSign.span.end === calendarSign.span.start && target.valence.instructionWithholding?.length &&
+      targetSign.span.end === calendarSign.span.start && selectsProhibitionCadence(target) &&
       schedule?.period && schedule.periodUnit && schedule.sourceRanges?.length === (duration ? 2 : 1) &&
       (!duration || schedule.sourceRanges[0].end <= duration.start &&
         schedule.sourceRanges[1].start === duration.start && schedule.sourceRanges[1].end === duration.end) &&
@@ -2338,6 +2345,11 @@ function selectedActionCalendarDaughters(
       const predecessor = selectedActionPredecessor(member.frame);
       action = actions.length === 1 ? actions[0]
         : occurrences.current(member.frame) ?? (predecessor && occurrences.current(predecessor));
+    } else if (cadence && actions.length === 1 && actions[0].polarity === AdvicePolarity.Negate &&
+        target.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
+          occurrences.current(d.frame) === actions[0])) {
+      if (actions[0].args.some(arg => arg.role === AdviceArgumentRole.Time && arg.authoredPhrase)) return undefined;
+      action = actions[0];
     } else if (activityDay && equalStructuredValues(activityDay.condition, activityDay.calendarDayCondition)) {
       // An ordinary procedure has no medication-withholding target. Its actual
       // edge Action may select this Day phrase, never a preceding Dose owner.
@@ -2357,7 +2369,7 @@ function selectedActionCalendarDaughters(
     const localHead = actions.length === 1 && targetSign.tokens.every(token => /^[,;.!?:]$/u.test(token.original) ||
       action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end);
     if (cadence) {
-      if (!member || member.requiresNegation && action.polarity !== AdvicePolarity.Negate ||
+      if ((!member || member.requiresNegation) && action.polarity !== AdvicePolarity.Negate ||
           action.span.end !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd ||
           !tokens.every(token => cadence.start <= token.sourceStart && token.sourceEnd <= cadence.end ||
             duration && duration.start <= token.sourceStart && token.sourceEnd <= duration.end)) return undefined;
@@ -2512,7 +2524,8 @@ function selectedActionCalendarDaughters(
           const frames = value.frames.map(replace);
           // This constructor owns the newly completed Time and source extent.
           // Explicit translations/coding retain their existing authority.
-          if ((choice || cadence) && frames.length === 1 && frames[0] === frame && !value.coding && !value.i18n)
+          if ((choice || cadence) && frames.length === 1 && frames[0] === frame && !value.i18n &&
+              (!value.coding || cadence && !member && value.text === action!.sourceText))
             return { ...value, frames, text: frame.sourceText, evidence: [...value.evidence ?? [], {
               rule: cadence ? "hpsg.cx.prohibited-action-time" : "hpsg.cx.calendar-choice-time", lexicalCategory: "instruction" as const,
               spans: [{ ...frame.span, text: frame.sourceText }]
@@ -5262,7 +5275,7 @@ function prepareComplexCombineDaughters(
   const wcLeft = recurringProcedure?.left ?? recLeft;
   const wcRight = recurringProcedure?.right ?? recRight;
   const withholdingCalendar = operation === "unify" &&
-      (wcLeft.valence.instructionWithholding?.length && wcRight.valence.temporal?.independentCadence ||
+      (wcRight.valence.temporal?.independentCadence && selectsProhibitionCadence(wcLeft) ||
        wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length ||
        wcLeft.cont.clinicalAdjunct?.calendarDayCondition || wcRight.cont.clinicalAdjunct?.calendarDayCondition)
     ? selectedActionCalendarDaughters(left, right, wcLeft, wcRight, context)
@@ -5310,9 +5323,7 @@ function prepareCombineDaughters(
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||
       hasActionAdjunctOperands(ls, rs) ||
-      ls.valence.instructionWithholding?.length && rs.valence.temporal?.independentCadence &&
-        ls.valence.instructionWithholding.some(member => !member.requiresNegation ||
-          member.frame.polarity === AdvicePolarity.Negate) ||
+      rs.valence.temporal?.independentCadence && selectsProhibitionCadence(ls) ||
       ls.valence.instructionActions?.length && rs.cont.clinicalAdjunct?.calendarDayCondition ||
       rs.valence.instructionActions?.length && ls.cont.clinicalAdjunct?.calendarDayCondition ||
       (ls.cont.instructionRelationMarkers?.length || rs.cont.instructionRelationMarkers?.length) &&
@@ -5510,12 +5521,18 @@ function finalizeCombinedSynsem(
   // executable schedule. Bind the entire cadence on its actual adjacent
   // Action first. A preceding prescription keeps its own source ranges.
   const retained = synsem.valence.instructionActions;
-  if (synsem.valence.instructionWithholding?.length && synsem.head.schedule &&
-      retained?.length && !synsem.cont.condition && !synsem.cont.guard) {
+  if (synsem.head.schedule && retained?.length && !synsem.cont.condition && !synsem.cont.guard) {
     const owner = retained[retained.length - 1], temporal = synsem.valence.temporal;
-    for (const member of synsem.valence.instructionWithholding) {
-      if (member.requiresNegation || member.calendarAdviceOnly ||
-          selectedActionOrigin(member.frame) !== selectedActionOrigin(owner)) continue;
+    const withholding = synsem.valence.instructionWithholding?.some(member =>
+      !member.requiresNegation && !member.calendarAdviceOnly &&
+      selectedActionOrigin(member.frame) === selectedActionOrigin(owner));
+    // A lone explicit prohibition has no separate administration to
+    // receive the remainder of its own authored Time.
+    const negativeHead = retained.length === 1 && !synsem.head.dose &&
+      owner.polarity === AdvicePolarity.Negate &&
+      synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
+        selectedActionOccurrences(retained).current(d.frame) === owner);
+    if (withholding || negativeHead) {
       const local = (range: TextRange) => {
         if (range.start <= owner.span.start) return false;
         const count = relationView?.markerSlots ?? synsem.cont.instructionRelationMarkers?.length ?? 0;
