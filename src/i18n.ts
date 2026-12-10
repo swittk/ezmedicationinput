@@ -2619,11 +2619,17 @@ function prepareRichThaiInstructions(
     omitRenderedAction: richPrimaryGraphAction,
     displayedWarnings
   }, instruction => {
+    const suffix = richPrimaryGraphText && integratedQualifiers.get(instruction);
+    if (suffix) return formatPatientInstructionSentence(baseVerb + suffix, false);
     const independent = independentTemporalInstructions?.get(instruction);
     return independent === undefined ? formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale)
       : formatPatientInstructionSentence(independent, false);
   },
-    [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
+    // A rich primary supplies its own verb. Only the plain administration
+    // verb carries the integrated suffixes. Leave other selected qualifiers
+    // to their actual graph or instruction owner.
+    [...(richPrimaryGraphText ? [] : integratedQualifiers.keys()), ...(temporalQualifiers?.keys() ?? [])],
+    formatPatientInstructionSentence);
   return {
     richPrimaryGraphAction, richPrimaryCoverage, amountOwner, richPrimaryPreparations,
     richPrimaryGraphText, richPrimaryCoversSingleEvent, primaryConditions, instructionPreview

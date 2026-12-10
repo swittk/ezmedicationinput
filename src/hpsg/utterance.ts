@@ -4425,10 +4425,37 @@ function fuseSupportMembers(
   return result;
 }
 
-/** A repeated temporal head restricts the preceding measured administration.
+/** A second, unmeasured occurrence of the same Method can supply a
+ * missing Site and Manner. Both arguments must belong to that occurrence.
+ * Independent timing, products, choices and changed recipients stay separate. */
+function repeatedMannerSite(a: HpsgSynsem, b: HpsgSynsem) {
+  const manners = b.valence.instructionManners, site = b.valence.site;
+  if (manners?.length !== 1 || !site?.range || a.valence.site || a.valence.instructionManners?.length ||
+      b.head.dose || b.head.schedule || b.valence.prn || b.valence.temporal || b.cont.clinicalAdjunct ||
+      b.cont.guard || b.cont.scopedAdministrations?.length || b.cont.eventSelections?.length ||
+      b.valence.instructionActions?.length !== 1 || b.valence.instructions?.length !== 1) return undefined;
+  const manner = manners[0], frame = manner.frame, binding = a.head.dose?.actionBinding, range = site.range;
+  const method = a.head.method, repeated = b.head.method;
+  if (!binding || binding.preparation || binding.administration && binding.administration !== binding.frame ||
+      !method || !repeated || method.headClass !== "administration" || repeated.headClass !== "administration" ||
+      !method.verb || method.verb !== repeated.verb || method.doseReference || repeated.doseReference ||
+      (a.head.route?.code ?? method.defaultRoute) !== (b.head.route?.code ?? site.routeHint ?? repeated.defaultRoute) ||
+      binding.frame.predicate.lemma !== frame.predicate.lemma || !selectedActionOwnsMethod(binding.frame, method) ||
+      binding.frame.args.some(arg => arg.role === AdviceArgumentRole.Manner ||
+        arg.role === AdviceArgumentRole.Object && arg.quantity && arg.span?.start !== binding.argument.span?.start) ||
+      !selectedActionOwnsMethod(frame, repeated) || frame !== b.valence.instructionActions[0] ||
+      frame.polarity === AdvicePolarity.Negate || frame.modality || frame.force !== AdviceForce.Sequence ||
+      frame.args.length !== 2 || frame.args.indexOf(manner.argument) < 0 ||
+      manner.instruction !== b.valence.instructions[0] || manner.instruction.attachment !== "administration" ||
+      site.actionOwner !== frame || !frame.args.some(arg => arg.role === AdviceArgumentRole.Site &&
+        arg.span && arg.span.start <= range.start && arg.span.end === range.end)) return undefined;
+  return manner;
+}
+
+/** A repeated qualifying head restricts the preceding measured administration.
  * The same actual marked daughter unifies here as in ordinary adjunction, so a
  * clause boundary cannot create a second Amount-less administration. */
-function fuseRepeatedEventMembers(
+function fuseRepeatedQualifierMembers(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
   context: HpsgClauseContext
 ): HpsgUtteranceMember | undefined {
@@ -4439,7 +4466,9 @@ function fuseRepeatedEventMembers(
   const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   const connector = connectiveSigns.get(link);
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
-      !closed(first) || !closed(second) || !repeatedEventHeadAdjunct(second)) return undefined;
+      !closed(first) || !closed(second)) return undefined;
+  const manner = link.implicit && repeatedMannerSite(first.synsem, second.synsem);
+  if (!manner && !repeatedEventHeadAdjunct(second)) return undefined;
   // The link retains its typed polarity even when its actual connector is
   // the composed punctuation-plus-linker daughter.
   const connective = link;
@@ -4453,10 +4482,13 @@ function fuseRepeatedEventMembers(
   // This construction selects the actual delimiter as the adjunct marker.
   // Ordinary independent utterance daughters remain available to other heads.
   const marked = clauseMother(connector, second, second.synsem,
-    "hpsg.cx.utterance.marked-event-choice");
+    manner ? "hpsg.cx.utterance.marked-manner-site" : "hpsg.cx.utterance.marked-event-choice");
   const selected = marked && combineSigns(first, marked, context.deps,
-    "hpsg.cx.utterance.repeated-event-administration");
+    manner ? "hpsg.cx.utterance.repeated-manner-site" : "hpsg.cx.utterance.repeated-event-administration");
   if (!selected || !closed(selected) || selected.synsem.head.dose !== dose) return undefined;
+  if (manner && (selected.synsem.valence.site?.actionOwner !== manner.frame ||
+      (selected.synsem.valence.instructionManners?.indexOf(manner) ?? -1) < 0 ||
+      (selected.synsem.valence.instructions?.indexOf(manner.instruction) ?? -1) < 0)) return undefined;
   if (generic && (!accompaniment || first.synsem.head.schedule?.when?.length)) {
     const owner = dose.actionBinding && selectedActionOrigin(dose.actionBinding.frame);
     // This is the existing selected generic-to-specific Event refinement,
@@ -4884,7 +4916,7 @@ function composeUtteranceDaughters(
         (completeSource ? fuseSupplementalHydrationAdvice(members[members.length - 1], current, link, context) : undefined) ??
         (completeSource ? fuseMedicationReferenceAdvice(members[members.length - 1], current, link, context) : undefined) ??
         fuseSupportMembers(members[members.length - 1], current, link, context) ??
-        fuseRepeatedEventMembers(members[members.length - 1], current, link, context) ??
+        fuseRepeatedQualifierMembers(members[members.length - 1], current, link, context) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context) : undefined;
     if (fused) { members[members.length - 1] = fused; changed = true; }

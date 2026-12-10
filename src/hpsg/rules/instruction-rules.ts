@@ -2810,6 +2810,17 @@ function matchLicensedInstructionBody(
     if (!instructions.length) {
       return [];
     }
+    // A registered style licensed by its actual Action is the nominal
+    // daughter's argument. A second bare coded row would shed that link.
+    const local = !consumed.length && instructions.length === 1 && instructions[0].attachment === "administration" &&
+      instructions[0].frames?.length === 1 ? instructions[0].frames[0] : undefined;
+    if (local?.args.length === 1 && local.args[0].role === AdviceArgumentRole.Manner &&
+        local.args[0].span?.start === range.start && local.args[0].span.end === range.end) {
+      const owner = selectedActionOrigin(local);
+      if (owner !== local && owner.args.indexOf(local.args[0]) >= 0 &&
+          (resolveAdviceStyleAt(context.tokens, bodyStart)?.end ?? administrationStyleNominalEnd(context, bodyStart)) === cursor)
+        return [];
+    }
     const hasStructuredInstruction = instructions.some((instruction) =>
       instruction.coding?.code || instruction.frames?.length
     );
