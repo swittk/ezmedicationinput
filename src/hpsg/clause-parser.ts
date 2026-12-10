@@ -1,3 +1,5 @@
+import { hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
+import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { getMedicationInstructionAction } from "../instruction-action-terminology";
 import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-parser";
@@ -9,7 +11,9 @@ import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
-import { parseHpsgChart } from "./chart";
+import { parseHpsgChart, type HpsgLexicalClosure } from "./chart";
+import { canPlanNativeUnification, nativeDependencyOptions } from "./native-unification-context";
+import { frameActionDefinition } from "../instruction-graph-ownership";
 import { eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
@@ -17,7 +21,7 @@ import { eventTimingExpressionAt } from "../event-timing-expression";
 import { doseAllocationForTargets } from "../body-site-target";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { combineSigns, generalConstructionDaughter } from "./unification";
+import { combineSigns, generalConstructionDaughter, selectedDirectiveClosure } from "./unification";
 import { generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -73,7 +77,7 @@ import {
 import { HpsgClauseContext, tokensAvailable } from "./rule-context";
 import {
   PAIRED_DOSE_SCOPE_MARKERS, ACTION_SEQUENCE_MARKERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, coordinationConnectorKind,
-  HARD_SEGMENT_BOUNDARY_TOKENS, NEGATIVE_ACTION_DIRECTIVE_LEADS, normalizeTokenLower
+  HARD_SEGMENT_BOUNDARY_TOKENS, NEGATIVE_ACTION_DIRECTIVE_LEADS, isPerDoseMarker, normalizeTokenLower
 } from "./lexical-classes";
 import { resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../relation-terminology";
 import { TokenWordClass } from "../lexer/meaning";
@@ -403,6 +407,13 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
   const candidates = prepareInstructionCandidates(context);
+  // Only stock lexical dependencies are invariant during this chart. Caller
+  // entries and registered readers must still receive every original query.
+  if (canPlanNativeUnification(context.deps)) {
+    let stock = true;
+    for (const key in context.options) if (key !== "locale") stock = false;
+    if (stock) context.clinicalCache.eventDaughters = { words: [] };
+  }
   const base = candidates.governedElapsedNominals ? ELAPSED_GRAMMAR :
     candidates.hasDurationNominal ? DURATION_GRAMMAR : BASE_GRAMMAR;
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement &&
@@ -504,6 +515,11 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
           !((argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
             !argument.coding && !argument.codings?.length && !argument.conceptId && !argument.relation)) continue;
       const span = tokenSpanForSource(context, argument.span);
+      // A per-dose marker introduces this very Amount; it cannot be an
+      // intervening nominal. The adjacent construction retains its evidence.
+      if (span && span.start === owner.span.end + 1 && argument.role === AdviceArgumentRole.Amount &&
+          isPerDoseMarker(normalizeTokenLower(context.tokens[owner.span.end])) &&
+          !context.state.consumed.has(owner.span.end) && canPlanNativeUnification(context.deps)) continue;
       // Ordinary adjacency already licenses the adjacent head/Amount pair.
       if (span && owner.span.end < span.start &&
           !spans.some(selected => selected.start === span.start && selected.end === span.end)) spans.push(span);
@@ -707,12 +723,626 @@ function unifyAdjacentDaughter(sign: HpsgSign): boolean {
     !sign.synsem.valence.instructionSiteEllipsis;
 }
 
+/** Only a bare nominal entirely represented by the direct object is
+ * redundant. Treatment sites may be shared with a later application. */
+function ownsProcedureSite(context: HpsgClauseContext, head: HpsgSign, full: HpsgSign, nominal: HpsgSign): boolean {
+  const { head: nominalHead, valence } = nominal.synsem;
+  const site = valence.site;
+  if (!site?.coding?.code || !site.range || site.source !== "text" ||
+      site.treatmentLocus || site.coordination || site.locativeGovernor || site.spatialRelation ||
+      site.restrictions?.length || site.lateralComplement || site.lateralComplementRequired ||
+      site.administrationTargetCount || site.locationOnly || site.nominalRange ||
+      nominalHead.route || nominalHead.method || nominalHead.dose || nominalHead.schedule ||
+      valence.instructionActions || nominal.warnings?.length) return false;
+
+  const actions = head.synsem.valence.instructionActions;
+  if (actions?.length !== 1 || full.type !== "instruction-sign" || full.span.end !== nominal.span.end ||
+      full.tokens.length !== full.span.end - full.span.start || full.selectedScheduleDaughters?.length ||
+      full.synsem.valence.instructionActions?.length !== 1 || full.synsem.valence.instructionActions[0] !== actions[0] ||
+      full.synsem.valence.instructions?.length || full.synsem.head.dose) return false;
+  const frame = actions[0], directive = intrinsicActionDirective(frame);
+  if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality || frame.args.length !== 1 ||
+      frame.span.start !== head.tokens[0].sourceStart || frame.span.end !== site.range.end ||
+      !directive || directive.head.start !== frame.span.start ||
+      directive.head.end !== head.tokens[head.tokens.length - 1].sourceEnd) return false;
+  const definition = frameActionDefinition(frame, context.options);
+  if (!definition?.procedural || definition.administrationMethod || definition.primaryAdministrationHead) return false;
+  const argument = frame.args[0];
+  if (argument.role !== AdviceArgumentRole.Site || argument.relation ||
+      argument.span?.start !== site.range.start || argument.span.end !== site.range.end ||
+      site.range.start !== nominal.tokens[0].sourceStart ||
+      site.range.end !== nominal.tokens[nominal.tokens.length - 1].sourceEnd ||
+      argument.text !== site.text) return false;
+  for (const coding of argument.codings ?? [])
+    if (coding.system === site.coding.system && coding.code === site.coding.code) return true;
+  return false;
+}
+
+/** A procedural frame can include both lexical arguments and instruction
+ * rows. Every row must be the actual Event selected by this same frame. */
+function closedProcedure(context: HpsgClauseContext, sign: HpsgSign): boolean {
+  const { head, valence } = sign.synsem;
+  if (valence.instructionActions?.length !== 1 || head.dose || head.schedule ||
+      valence.patientInstruction || valence.instructionCondition || sign.synsem.nonlocal?.scopeRequirements?.length ||
+      sign.warnings?.length || hasOpenInstructionDirective(sign.synsem)) return false;
+  const frame = valence.instructionActions[0];
+  if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+      frame.span.start !== sign.tokens[0].sourceStart ||
+      frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !frame.args.length || !frameActionDefinition(frame, context.options)?.procedural) return false;
+  for (const row of valence.instructions ?? []) {
+    const event = sign.synsem.cont.eventSelections?.find(e => e.instruction === row);
+    if (!event || event.owner !== frame || !event.arguments?.length ||
+        !event.arguments.every(arg => frame.args.indexOf(arg) >= 0)) return false;
+  }
+  for (const arg of frame.args)
+    if (!arg.conceptId || !arg.span || arg.quantity) return false;
+  return true;
+}
+
+/** A preparation Destination can be an anatomical Site too. The complete
+ * lexical sibling and its separate Amount must select the same actual
+ * binding. A coding match without matching governor and extent is insufficient. */
+function ownsPreparationDestination(amount: HpsgSign, nominal: HpsgSign, full: HpsgSign): boolean {
+  const binding = amount.synsem.head.dose?.actionBinding, site = nominal.synsem.valence.site;
+  if (!binding || binding.preparation !== "amount" || binding.nominal || binding.administration ||
+      full.synsem.head.dose?.actionBinding !== binding || full.synsem.valence.instructionActions?.length !== 1 ||
+      full.synsem.valence.instructionActions[0] !== binding.frame || hasOpenInstructionDirective(full.synsem) ||
+      full.synsem.head.method || full.synsem.head.schedule || full.selectedScheduleDaughters?.length ||
+      full.warnings?.length || nominal.warnings?.length || !site?.locativeGovernor || !site.range ||
+      !site.coding?.code || site.source !== "text" || site.treatmentLocus || site.coordination ||
+      site.spatialRelation || site.lateralComplement || site.lateralComplementRequired ||
+      site.restrictions?.length || site.administrationTargetCount || site.locationOnly) return false;
+  const { frame, argument } = binding;
+  if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+      frame.span.start !== full.tokens[0].sourceStart || frame.span.end !== site.range.end ||
+      argument.role !== AdviceArgumentRole.Amount || !argument.quantity || !argument.span ||
+      argument.span.start !== amount.tokens[0].sourceStart ||
+      argument.span.end !== amount.tokens[amount.tokens.length - 1].sourceEnd ||
+      nominal.tokens.length < 2 || nominal.tokens[nominal.tokens.length - 1].sourceEnd !== site.range.end ||
+      full.tokens.length !== full.span.end - full.span.start) return false;
+  let destination = false;
+  for (const arg of frame.args) {
+    if (arg.role !== AdviceArgumentRole.Destination) continue;
+    if (destination || arg.relation !== site.locativeGovernor ||
+        arg.coding?.system !== site.coding.system || arg.coding?.code !== site.coding.code ||
+        arg.span?.start !== nominal.tokens[1].sourceStart || arg.span.end !== site.range.end ||
+        arg.span.start > site.range.start) return false;
+    destination = true;
+  }
+  return destination;
+}
+
+/** Some argument suffixes can look like independent instruction text or
+ * a product. They remain usable by the enclosing Action. A subsequent
+ * procedure cannot take the suffix as its own instruction or route. */
+function ownsProcedureFragment(owner: HpsgSign, part: HpsgSign): boolean {
+  if (part.span.start <= owner.span.start || part.warnings?.length || part.synsem.nonlocal?.scopeRequirements?.length ||
+      part.synsem.head.dose || part.synsem.head.method || part.synsem.head.schedule ||
+      part.synsem.valence.site || part.synsem.valence.instructionActions?.length) return false;
+  const action = owner.synsem.valence.instructionActions![0], args = action.args;
+  const route = part.synsem.head.route;
+  if (route) {
+    const result = args[0];
+    return args.length === 1 && result.role === AdviceArgumentRole.Result && !!result.conceptId &&
+      result.conceptId === route.productFormKey && !!result.span && !!route.sourceRange &&
+      result.span.start === route.sourceRange.start && result.span.end === route.sourceRange.end &&
+      result.span.start === part.tokens[0].sourceStart && result.span.end === action.span.end;
+  }
+  if (args.length !== 2) return false;
+  const amount = args[0].role === AdviceArgumentRole.Amount ? args[0] : args[1];
+  const material = args[0] === amount ? args[1] : args[0];
+  if (amount.role !== AdviceArgumentRole.Amount || amount.quantity || !amount.span ||
+      material.role !== AdviceArgumentRole.Substance || !material.span ||
+      !amount.relation || amount.relation !== material.relation ||
+      amount.span.end > material.span.start || material.span.end !== action.span.end) return false;
+  const start = part.tokens[0].sourceStart;
+  const rows = part.synsem.valence.instructions;
+  if (rows?.length !== 1 || rows[0].coding || rows[0].attachment !== "administration") return false;
+  if (part.type === "instruction-sign") return !rows[0].frames?.length &&
+    amount.span.start <= start && start < amount.span.end;
+  const events = part.synsem.cont.eventSelections;
+  if (part.type !== "event-complement-phrase" || events?.length !== 1 || events[0].owner ||
+      events[0].daughters.length !== 1 || events[0].instruction !== rows[0]) return false;
+  const daughter = events[0].daughters[0];
+  return daughter.nominal.kind === "opaque" && !daughter.nominal.adjuncts?.length &&
+    daughter.relation === amount.relation && daughter.nominal.start === part.span.start + 1 &&
+    part.tokens[1]?.sourceStart === amount.span.start && events[0].source.end === material.span.end;
+}
+
+type LexicalBoundaries = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
+
+/** Defer only a complete lexical cover by closed procedures. In particular
+ * an otherwise eligible prefix followed by a free Time must remain in FIFO
+ * order: even a resumed pair can change the winner of an equal-rank tie.
+ * Event refinements at the very end remain distinct native daughters. */
+function closedProcedureCover(context: HpsgClauseContext, starts: LexicalBoundaries): boolean {
+  let start = 0;
+  while (start < context.limit) {
+    const entries = starts[start];
+    if (!entries) return false;
+    let full: HpsgSign | undefined;
+    for (const { sign } of entries) {
+      if (!sign || !closedProcedure(context, sign)) continue;
+      if (full && (full.span.end !== context.limit || sign.span.end !== context.limit)) return false;
+      full = sign;
+    }
+    if (!full) return false;
+    const end = full.span.end;
+    for (const { sign } of entries) {
+      if (!sign || sign === full) continue;
+      const body = sign.synsem.valence.instructionActions;
+      if (body?.length !== 1 || body[0].span.start !== full.tokens[0].sourceStart ||
+          body[0].span.end !== full.tokens[full.tokens.length - 1].sourceEnd) return false;
+      if (sign.span.end === end && end === context.limit &&
+          sign.synsem.cont.eventSelections?.length) continue;
+      if (sign.span.end >= end || selectedDirectiveClosure(sign).closed) return false;
+    }
+    for (let i = start + 1; i < end; i++) {
+      for (const { sign } of starts[i] ?? []) {
+        if (!sign) continue;
+        const { head, valence, cont } = sign.synsem;
+        if (sign.span.end > end || head.dose || head.schedule || head.method ||
+            valence.site && !context.clinicalCache.localProcedureSites?.has(sign) ||
+            head.route && !context.clinicalCache.leftDependentFragments?.has(sign) ||
+            valence.instructionActions?.length || valence.prn || valence.instructionCondition ||
+            cont.utterance || cont.condition || cont.scopedAdministrations || cont.coordinationMarker) return false;
+      }
+    }
+    if (end === context.limit) return start > 0;
+    const marker = soleSequenceLink(starts[end]);
+    if (!marker || !marker.synsem.cont.instructionRelationMarkers![0].implicit ||
+        marker.span.end !== end + 1) return false;
+    start = marker.span.end;
+  }
+  return false;
+}
+
+/** A separate coordination reading can leave the preceding argument open. */
+function soleSequenceLink(entries: LexicalBoundaries[number]): HpsgSign | undefined {
+  if (entries?.length !== 1) return;
+  const sign = entries[0].sign;
+  if (sign?.type !== "connector-sign" || sign.synsem.cont.coordinationMarker) return;
+  const links = sign.synsem.cont.instructionRelationMarkers;
+  return links?.length === 1 && links[0].kind === AdviceRelation.Then ? sign : undefined;
+}
+
+/** A bare Method selected by a required Event head is still available
+ * for the Activity construction. It cannot instead govern the next
+ * procedure across an independent sequence boundary. Require the full
+ * coded Activity and the sole incoming head at the same source. */
+function bindActivityMethod(
+  context: HpsgClauseContext, start: number, starts: LexicalBoundaries, ends: LexicalBoundaries
+): void {
+  const readings = starts[start];
+  if (readings?.length !== 2) return;
+  const head = readings[0].sign?.type === "event-head-sign" ? readings[0].sign : readings[1].sign;
+  const phrase = readings[0].sign === head ? readings[1].sign : readings[0].sign;
+  if (head?.type !== "event-head-sign" || phrase?.type !== "event-complement-phrase" ||
+      ends[head.span.end]?.length !== 1 || phrase.warnings?.length) return;
+  const syntax = head.synsem.cont.eventSyntax, events = phrase.synsem.cont.eventSelections;
+  if (syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+      events?.length !== 1 || events[0].daughters.length !== 1) return;
+  const daughter = events[0].daughters[0], nominal = daughter.nominal;
+  if (nominal.kind !== "activity" || nominal.start !== head.span.end || nominal.end !== phrase.span.end ||
+      daughter.relation !== syntax.heads[0].relation || nominal.argument?.role !== AdviceArgumentRole.Activity ||
+      !nominal.argument.codings?.length) return;
+  const link = soleSequenceLink(starts[nominal.end]);
+  if (!link || !starts[link.span.end]?.some(({ sign }) => {
+    const action = sign?.synsem.valence.instructionActions?.[0];
+    return sign && action && action.span.start === sign.tokens[0].sourceStart &&
+      action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd && !hasOpenInstructionDirective(sign.synsem);
+  })) return;
+  for (const { sign } of starts[nominal.start] ?? []) {
+    if (sign?.type !== "method-sign" || sign.span.end !== nominal.end || sign.warnings?.length ||
+        sign.synsem.nonlocal?.scopeRequirements?.length) continue;
+    const { head, valence } = sign.synsem, action = valence.instructionActions?.[0];
+    if (valence.instructionActions?.length !== 1 || !action || action.modality || action.polarity ||
+        action.args.length || head.schedule || head.dose || valence.site || valence.instructions?.length ||
+        action.span.start !== sign.tokens[0].sourceStart || action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        head.method?.sourceRange?.start !== action.span.start || head.method.sourceRange.end !== action.span.end) continue;
+    for (const code of nominal.argument.codings) {
+      if (code.code && action.predicate.codings?.some(c => c.system === code.system && c.code === code.code)) {
+        (context.clinicalCache.leftDependentFragments ??= new Set()).add(sign);
+        break;
+      }
+    }
+  }
+}
+
+/** A selected anatomical hold can expose several suffixes of its Site
+ * and an unowned Calendar. At an explicit sequence boundary those local
+ * arguments cannot become recipients of the next withholding Action.
+ * Require the actual locative, weekday and complete selected roles. */
+function bindCalendarArguments(
+  context: HpsgClauseContext, sign: HpsgSign, starts: LexicalBoundaries, ends: LexicalBoundaries
+): void {
+  const v = sign.synsem.valence, action = v.instructionActions?.[0];
+  if (!action || v.instructionWithholding?.length !== 1 || sign.warnings?.length ||
+      selectedActionOrigin(v.instructionWithholding[0].frame) !== selectedActionOrigin(action) ||
+      action.predicate.semanticClass !== "withhold-administration" || action.modality || action.polarity ||
+      action.force !== AdviceForce.Sequence || action.span.start !== sign.tokens[0].sourceStart ||
+      action.args.length !== 3 || action.args[0].role !== AdviceArgumentRole.Object) return;
+  const [, site, time] = action.args;
+  if (site.role !== AdviceArgumentRole.Site || !site.span || !site.coding || !site.relation ||
+      site.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      time.role !== AdviceArgumentRole.Time || time.relation !== AdviceRelation.On ||
+      !time.span || time.span.end !== action.span.end) return;
+  for (const entry of starts[sign.span.start] ?? []) {
+    const other = entry.sign?.synsem.valence.instructionActions;
+    if (other && (other.length !== 1 || other[0] !== action)) return;
+  }
+  let anchor: HpsgSign | undefined, governor: HpsgSign | undefined;
+  for (const { sign: part } of ends[sign.span.end] ?? []) {
+    const target = part?.synsem.valence.site;
+    if (!part || part.type !== "site-sign" || !target?.locativeGovernor) continue;
+    if (anchor || target.locativeGovernor !== site.relation || target.coordination || target.treatmentLocus ||
+        !target.coding?.code || target.coding.code !== site.coding.code || target.coding.system !== site.coding.system ||
+        part.tokens[1]?.sourceStart !== site.span.start) return;
+    anchor = part;
+  }
+  if (!anchor) return;
+  for (const { sign: part } of starts[sign.span.end] ?? []) {
+    const syntax = part?.synsem.cont.eventSyntax;
+    if (syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+        syntax.heads[0].argumentRelation !== time.relation) continue;
+    if (governor) return;
+    governor = part;
+  }
+  if (!governor) return;
+  const days = starts[governor.span.end], day = days?.length === 1 && days[0].sign;
+  if (!day || day.type !== "schedule-sign" || day.warnings?.length ||
+      time.span.start !== day.tokens[0].sourceStart || time.span.end !== day.tokens[day.tokens.length - 1].sourceEnd ||
+      day.synsem.valence.temporal?.constraints?.length !== 1) return;
+  const constraint = day.synsem.valence.temporal.constraints[0];
+  if (constraint.owner || constraint.value.dayOfWeek?.length !== 1 ||
+      constraint.value.dayOfWeek[0] !== time.normalized) return;
+  for (const { sign: marker } of starts[day.span.end] ?? []) {
+    const links = marker?.synsem.cont.instructionRelationMarkers;
+    if (marker?.type !== "connector-sign" || links?.length !== 1 || links[0].implicit ||
+        links[0].kind !== AdviceRelation.Then || !starts[marker.span.end]?.some(({ sign }) =>
+          sign?.synsem.valence.instructionWithholding?.length)) continue;
+    const argumentsByEnd = context.clinicalCache.calendarArguments ??= new Map();
+    argumentsByEnd.set(sign.span.end, anchor.span.start);
+    const object = action.args[0].span;
+    let start = sign.span.end;
+    if (object) for (const token of sign.tokens)
+      if (token.sourceStart === object.start) { start = token.index; break; }
+    argumentsByEnd.set(day.span.end, start);
+    // A selected weekday may take the connector itself. That larger
+    // daughter still owes its Time to the original withholding head.
+    argumentsByEnd.set(marker.span.end, start);
+    break;
+  }
+}
+
+/** Pair a generic support head with its registered temporal noun at
+ * exactly the same lexical occurrence. Leave the Action itself available
+ * for target selection, independent administration and WITHOUT. */
+function bindSupportActivity(
+  context: HpsgClauseContext, nominalSign: HpsgSign, starts: LexicalBoundaries
+): void {
+  const syntax = nominalSign.synsem.cont.eventSyntax;
+  if (syntax?.kind !== "nominal") return;
+  const nominal = syntax.nominal, argument = nominal.argument;
+  if (nominal.kind !== "activity" || !nominal.temporalActivity || nominal.siteValence !== "action" ||
+      nominal.eventPhase || nominal.adjuncts || nominal.locations || nominal.actionSynsem ||
+      nominal.specificity === 4 || argument?.role !== AdviceArgumentRole.Activity ||
+      !argument.conceptId || !argument.codings?.length) return;
+  for (const { sign } of starts[nominal.start] ?? []) {
+    if (sign?.type !== "method-sign" || sign.span.end !== nominal.end || sign.warnings?.length ||
+        sign.synsem.nonlocal?.scopeRequirements?.length) continue;
+    const { head, valence } = sign.synsem, method = head.method;
+    const action = valence.instructionActions?.[0];
+    if (!method?.supportVerb || !method.sourceRange || method.procedureHead || method.doseReference ||
+        head.route || head.dose || head.schedule || valence.site || valence.prn ||
+        valence.instructions?.length || valence.instructionActions?.length !== 1 ||
+        !action || action.args.length || action.modality || action.polarity ||
+        action.span.start !== method.sourceRange.start || action.span.end !== method.sourceRange.end ||
+        action.span.start !== sign.tokens[0].sourceStart || action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        !argument.codings.some(code => code.code && action.predicate.codings?.some(value =>
+          value.system === code.system && value.code === code.code))) continue;
+    const index = context.clinicalCache.supportActivities ??= new Map();
+    index.set(sign, index.has(sign) ? null : nominalSign);
+  }
+}
+
+const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
+  ...lexicalSubstanceClosure,
+  resolve(context, starts, ends, offer) {
+    const table = context.clinicalCache.procedureSpans;
+    if (!table?.pending?.length) return false;
+    return resolveProcedurePairs(table, context.limit, starts, ends,
+      sign => closedProcedure(context, sign),
+      sign => !unifyAdjacentDaughter(sign) || leftDependentProcedure(context, sign),
+      sign => !selectedDirectiveClosure(sign).closed,
+      (left, right) => offer(UNIFY_ADJACENT, left, right));
+  },
+  pending: context => !!context.clinicalCache.temporalWorkflows,
+  apply(modifiers, limit, starting, ending, offer, context) {
+    lexicalSubstanceClosure.apply(modifiers, limit, starting, ending, offer, context);
+    const fallbacks = context.clinicalCache.temporalWorkflows;
+    if (!fallbacks || !canPlanNativeUnification(context.deps)) return;
+    if (!nativeDependencyOptions(context)) return;
+    // Keep a competing Action reading open. A head whose arguments extend
+    // beyond its tokens cannot establish a complete source by itself.
+    const procedure = (entries: ReturnType<typeof starting>): HpsgSign | undefined => {
+      let candidate: HpsgSign | undefined;
+      for (const entry of entries ?? []) {
+        if (entry.agendaIndex >= limit) break;
+        if (!entry.sign || !closedProcedure(context, entry.sign)) continue;
+        if (candidate) return undefined;
+        candidate = entry.sign;
+      }
+      return candidate;
+    };
+    // A longer fallback can share the very same closed suffix. Resolve the
+    // lexical dependencies from right to left without moving their owners.
+    for (let index = fallbacks.length - 1; index >= 0; index--) {
+      const fallback = fallbacks[index], { start, end } = fallback.span;
+      const boundary = starting(start);
+      if (!boundary || !boundary.some(entry => entry.sign === fallback) || !procedure(ending(start))) continue;
+      let head: HpsgSign | undefined;
+      for (const entry of boundary) {
+        if (entry.sign?.type !== "event-head-sign") continue;
+        if (head) { head = undefined; break; }
+        head = entry.sign;
+      }
+      const syntax = head?.synsem.cont.eventSyntax;
+      if (!head || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+          syntax.heads[0].relation !== "before" && syntax.heads[0].relation !== "after") continue;
+      const candidate = procedure(starting(head.span.end));
+      if (!candidate || candidate.span.end > end) continue;
+      // A coordination may extend the object. Leave the fallback available
+      // unless another complete procedure independently starts the conjunct.
+      if (candidate.span.end === end && end < context.limit && !starting(end)?.some(({ sign }) =>
+          sign?.type === "connector-sign" && sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+          procedure(starting(sign.span.end)))) continue;
+      if (candidate.span.end < end) {
+        let closed = false;
+        for (const entry of starting(candidate.span.end) ?? []) {
+          const next = entry.sign;
+          if (!next || next.span.end !== end) continue;
+          if (context.clinicalCache.boundWorkflows?.has(next)) closed = true;
+          const markers = next.synsem.cont.instructionRelationMarkers;
+          if (next.type === "connector-sign" && markers?.length === 1 && !markers[0].implicit &&
+              markers[0].kind === AdviceRelation.Then && starting(end)?.some(({ sign }) =>
+                sign?.synsem.head.method?.headClass === "administration" &&
+                sign.synsem.valence.instructionActions?.length === 1 &&
+                !hasOpenInstructionDirective(sign.synsem))) closed = true;
+        }
+        if (!closed) continue;
+      }
+      // The existing Event construction checks selected ranges, governors
+      // and complete source. Only a live admitted Activity can discharge
+      // fallback demand. Its Action and all other typed readings remain.
+      const mother = offer(head, candidate);
+      const daughters = mother?.synsem.cont.eventSelections?.[0].daughters;
+      if (daughters?.length === 1 && daughters[0].nominal.kind === "activity" &&
+          daughters[0].nominal.actionSynsem === candidate.synsem) {
+        (context.clinicalCache.boundWorkflows ??= new Set()).add(fallback);
+        const events = candidate.synsem.cont.eventSelections;
+        if (!events?.length) continue;
+        (context.clinicalCache.activityComplements ??= new Map()).set(head, candidate);
+        // A fully selected Activity can expose a second unowned reading of
+        // its Material after modifier closure. It can still join its own
+        // Method, but cannot start a new instruction on the following Action.
+        const event = events[0], part = event.daughters[0], owner = event.owner;
+        if (events.length !== 1 || event.daughters.length !== 1 || !owner ||
+            owner.args.length !== 1 || event.arguments?.length !== 1 || event.arguments[0] !== owner.args[0] ||
+            part.nominal.kind !== "substance" || !part.nominal.argument || part.end !== candidate.span.end) continue;
+        recordDependentObject(context, part.start, candidate);
+        // A free-text workflow may restart at the material noun and
+        // run through the next Activity. Both parts must already be
+        // discharged, including the entire governed suffix.
+        if (!starting(part.end)?.some(({ sign }) => sign?.span.end === end &&
+            context.clinicalCache.boundWorkflows?.has(sign))) continue;
+        for (const { sign } of starting(part.nominal.start) ?? []) {
+          if (sign?.type !== "instruction-sign" || sign.span.end !== end || sign.warnings?.length ||
+              sign.synsem.nonlocal?.scopeRequirements?.length) continue;
+          const text = sign.synsem.valence.patientInstruction?.text;
+          if (text && sign.evidence.length === 1 && sign.evidence[0].lexicalCategory === "workflow" &&
+              sign.tokens[0].sourceStart === part.nominal.argument.span?.start &&
+              sign.tokens.length === end - part.nominal.start && equalStructuredValues(sign.synsem, {
+                head: {}, valence: { patientInstruction: { text } }, cont: { clauseKind: "administration" }
+              })) context.clinicalCache.boundWorkflows.add(sign);
+        }
+      }
+    }
+  },
+  bindArguments(context, candidates, starts, ends) {
+    if (!canPlanNativeUnification(context.deps)) return;
+    if (!nativeDependencyOptions(context)) return;
+    let procedure = false;
+    for (const entry of candidates) {
+      const nominal = entry.sign;
+      if (nominal?.type === "event-nominal-sign") { bindSupportActivity(context, nominal, starts); continue; }
+      if (nominal?.type === "instruction-sign") {
+        if (nominal.synsem.valence.instructionWithholding) bindCalendarArguments(context, nominal, starts, ends);
+        if (starts[nominal.span.end]?.length === 2 && closedProcedure(context, nominal))
+          bindActivityMethod(context, nominal.span.end, starts, ends);
+        const next = soleSequenceLink(starts[nominal.span.end]);
+        if (!next || !closedProcedure(context, nominal) || !starts[next.span.end]?.some(({ sign }) =>
+              sign?.type === "instruction-sign" && closedProcedure(context, sign))) continue;
+        if (nominal.span.start === 0 && next.synsem.cont.instructionRelationMarkers![0].implicit)
+          procedure = true;
+        const frame = nominal.synsem.valence.instructionActions![0];
+        if (starts[nominal.span.start]?.some(({ sign }) => sign && sign !== nominal &&
+            sign.span.end >= nominal.span.end && sign.synsem.valence.instructionActions?.[0] !== frame)) continue;
+        for (const { sign } of ends[nominal.span.end] ?? []) {
+          if (!sign || !ownsProcedureFragment(nominal, sign)) continue;
+          (context.clinicalCache.leftDependentFragments ??= new Set()).add(sign);
+          if (sign.type === "event-complement-phrase") recordDependentObject(context, sign.span.start, sign);
+        }
+        continue;
+      }
+      if (!nominal || starts[nominal.span.start]?.length !== 1) continue;
+      // Require exactly the incomplete head and its complete sibling at
+      // this source. A competing governor or nominal keeps all readings.
+      const incoming = ends[nominal.span.start];
+      if (incoming?.length !== 1 || !incoming[0].sign) continue;
+      const head = incoming[0].sign, siblings = starts[head.span.start];
+      if (head.type === "dose-sign") {
+        const next = soleSequenceLink(starts[nominal.span.end]);
+        if (!next) continue;
+        const binding = head.synsem.head.dose?.actionBinding;
+        if (!binding || binding.preparation !== "amount") continue;
+        for (const { sign } of ends[nominal.span.end] ?? []) {
+          if (sign?.type === "instruction-sign" && ownsPreparationDestination(head, nominal, sign)) {
+            (context.clinicalCache.preparationDestinations ??= new Map()).set(nominal, binding);
+            for (const { sign: part } of ends[nominal.span.end] ?? []) {
+              if (part && sameDestinationNominal(nominal, part))
+                (context.clinicalCache.leftDependentFragments ??= new Set()).add(part);
+            }
+            break;
+          }
+        }
+        continue;
+      }
+      if (siblings?.length !== 2) continue;
+      const full = siblings[siblings[0].sign === head ? 1 : 0].sign;
+      if (!full || !ownsProcedureSite(context, head, full, nominal)) continue;
+
+      // A following locative, relative clause or coordination could still
+      // extend this object. Only a relation with no such reading closes it.
+      const following = starts[nominal.span.end];
+      if (!following) continue;
+      let relation = false, open = false;
+      for (const next of following) {
+        const sign = next.sign;
+        if (!sign) continue;
+        if (sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker &&
+            sign.synsem.cont.instructionRelationMarkers?.length) relation = true;
+        else if (sign.type !== "event-head-sign" &&
+            !(sign.type === "instruction-sign" && sign.synsem.valence.patientInstruction)) {
+          open = true;
+          break;
+        }
+      }
+      // The nominal remains available to dedicated Site and Event rules.
+      // Generic adjacency cannot use it as another head's free recipient.
+      if (relation && !open) (context.clinicalCache.localProcedureSites ??= new Set()).add(nominal);
+    }
+    // Every local Site and form-dependent Route has now seen its sibling.
+    if (procedure && closedProcedureCover(context, starts)) context.clinicalCache.closedProcedureCover = true;
+  }
+};
+
+/** The locative phrase and its article or bare head can share the
+ * same coded nominal. Neither can be the following procedure's Site
+ * in isolation. Keep independently qualified and differently coded Sites. */
+function sameDestinationNominal(owner: HpsgSign, part: HpsgSign): boolean {
+  if (owner.span.start >= part.span.start || part.type !== "site-sign" ||
+      part.warnings?.length || part.synsem.nonlocal?.scopeRequirements?.length) return false;
+  const { head, valence } = part.synsem, selected = owner.synsem.valence.site!, site = valence.site;
+  return !!site && site.source === "text" && !site.attachmentClass && !head.dose && !head.method && !head.route && !head.schedule && !valence.instructionActions?.length &&
+    !site.treatmentLocus && !site.locativeGovernor && !site.coordination && !site.spatialRelation &&
+    !site.restrictions?.length && !site.lateralComplement && !site.lateralComplementRequired &&
+    !site.locationOnly && !site.actionOwner && !site.administrationOwner && !site.administrationTargetCount &&
+    site.range?.start === selected.range?.start && site.range?.end === selected.range?.end &&
+    site.coding?.code === selected.coding!.code && site.coding?.system === selected.coding!.system;
+}
+
+function recordDependentObject(context: HpsgClauseContext, start: number, source: HpsgSign): void {
+  const objects = context.clinicalCache.dependentEventObjects ??= new Map();
+  objects.set(start, objects.has(start) ? null : source);
+}
+
+/** The same unheaded Object can be derived after lexical closure by
+ * adding modifiers to a Substance one at a time. Require the actual
+ * admitted argument fragment, including its complete instruction row.
+ * Coded or extended alternatives keep their own continuation. */
+function dependentEventObject(context: HpsgClauseContext, sign: HpsgSign): boolean {
+  const source = context.clinicalCache.dependentEventObjects?.get(sign.span.start);
+  if (!source || source.span.end !== sign.span.end || sign.warnings?.length ||
+      sign.synsem.nonlocal?.scopeRequirements?.length) return false;
+  const events = sign.synsem.cont.eventSelections, original = source.synsem.cont.eventSelections![0];
+  if (events?.length !== 1 || events[0].owner || events[0].daughters.length !== 1 ||
+      events[0].instruction !== sign.synsem.valence.instructions?.[0]) return false;
+  const event = events[0], daughter = event.daughters[0], nominal = daughter.nominal;
+  if (original.owner) {
+    const { head, valence } = sign.synsem;
+    return !head.method && !head.dose && !head.schedule && !head.route && !valence.site &&
+      !valence.instructionActions?.length && !valence.patientInstruction && valence.instructions?.length === 1 &&
+      nominal.argument === original.daughters[0].nominal.argument &&
+      equalStructuredValues(event.daughters, original.daughters) && equalStructuredValues(event.source, original.source);
+  }
+  return nominal.kind === "substance" && !nominal.argument && !nominal.adjuncts?.length &&
+    !nominal.action && !nominal.actionSynsem && !nominal.event && !nominal.locations?.length &&
+    nominal.start === sign.span.start + 1 && nominal.end === sign.span.end &&
+    daughter.relation === original.daughters[0].relation &&
+    equalStructuredValues(sign.synsem.valence, source.synsem.valence) &&
+    equalStructuredValues(event.arguments, original.arguments) &&
+    equalStructuredValues(event.source, original.source);
+}
+
+function leftDependentProcedure(context: HpsgClauseContext, left: HpsgSign): boolean {
+  return !!(context.clinicalCache.leftDependentFragments?.has(left) ||
+    left.type === "event-complement-phrase" && dependentEventObject(context, left) ||
+    left.type === "instruction-sign" && context.clinicalCache.boundWorkflows?.has(left) ||
+    left.type === "site-sign" && context.clinicalCache.localProcedureSites?.has(left));
+}
+
 const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.unify-adjacent",
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
-  combine: (context, left, right, acceptMother) =>
-    combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother,
-      left.span.start === 0 && right.span.end === context.limit ? context.limit : undefined)
+  combine(context, left, right, acceptMother) {
+    const bounds = context.clinicalCache.calendarArguments;
+    if (bounds && !left.synsem.valence.instructionActions?.length && !left.synsem.head.method &&
+        !left.synsem.head.dose && (left.synsem.valence.site ||
+          left.synsem.valence.temporal?.constraints?.length && right.synsem.valence.instructionWithholding?.length)) {
+      // The Calendar can still take its own marker before joining the
+      // Action. The locative can always combine to its left with its head.
+      const start = bounds.get(left.span.end);
+      if (start !== undefined && left.span.start >= start) return undefined;
+    }
+    if (leftDependentProcedure(context, left) ||
+        right.type === "instruction-sign" && context.clinicalCache.boundWorkflows?.has(right) ||
+        right.type === "site-sign" && context.clinicalCache.localProcedureSites?.has(right)) return undefined;
+    // Preserve the explicit Site reading on its preparation. The nominal
+    // cannot combine forward into an unrelated following procedure or be
+    // consumed by the Amount alone before its actual governor is present.
+    if (left.type === "site-sign" && context.clinicalCache.preparationDestinations?.has(left)) return undefined;
+    if (right.type === "site-sign") {
+      const owner = context.clinicalCache.preparationDestinations?.get(right);
+      if (owner && left.synsem.head.dose?.actionBinding === owner &&
+          !left.synsem.valence.instructionActions?.length) return undefined;
+    }
+    let table = context.clinicalCache.procedureSpans;
+    if (table?.accept !== acceptMother) table = undefined;
+    if (!table && acceptMother?.nativeInstructionRelations && left.type === "connector-sign" &&
+        left.synsem.cont.instructionRelationMarkers?.[0].implicit &&
+        right.type === "instruction-sign" && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
+      table = context.clinicalCache.procedureSpans = {
+        accept: acceptMother, runs: new Map(), admitted: new Map(), tails: new Map(),
+        // A chart that can delay a local series must use its original
+        // lexical interface for the entire chart, even during replay.
+        shareQualifiedEdges: !context.clinicalCache.closedProcedureCover,
+        pending: acceptMother.resolvesLocalJoins && context.clinicalCache.closedProcedureCover ? [] : undefined
+      };
+    }
+    const key = left.span.start * (context.limit + 1) + right.span.end;
+    if (table?.pending && deferProcedurePair(table, left, right)) return undefined;
+    const spans = table?.admitted.get(key);
+    if (table && spans) {
+      const a = procedureRun(table, left);
+      if (a && !a.tail) {
+        const b = procedureRun(table, right);
+        if (b && Boolean(a.lastMarker) !== Boolean(b.firstMarker))
+          for (const run of spans) if (hasProcedureSpan(a, b, run)) return undefined;
+      }
+    }
+    const result = combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother,
+      left.span.start === 0 && right.span.end === context.limit ? context.limit : undefined);
+    if (table && result && (result.type === "head-marker-phrase" || result.type === "procedure-sequence-phrase")) {
+      const run = procedureRun(table, result);
+      if (run) {
+        if (spans) spans.push(run);
+        else table.admitted.set(key, [run]);
+      }
+    }
+    return result;
+  }
 };
 const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [utterancePhraseRule(), UNIFY_ADJACENT,
   MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
@@ -740,7 +1370,12 @@ const DURATION_GRAMMAR = durationGrammar(unifyAdjacentDaughter);
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {
   const result = parseHpsgChart(context, buildGrammar(context), {
     limit: context.limit
-  }, lexicalSubstanceClosure, true);
+  }, lexicalClosure, true);
+  // The admission callback closes over this chart. Its witnesses have no
+  // lifetime in projection or a later chart on the same lexical context.
+  if (context.clinicalCache.eventDaughters) context.clinicalCache.eventDaughters = undefined;
+  if (context.clinicalCache.procedureSpans) context.clinicalCache.procedureSpans = undefined;
+  if (context.clinicalCache.closedProcedureCover) context.clinicalCache.closedProcedureCover = undefined;
   const best = result.best;
   // Every selected fragment, including a licensed discontinuous daughter,
   // is already a chart mother. Projection never assembles another reading.

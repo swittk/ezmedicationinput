@@ -228,13 +228,59 @@ export function selectedMethodScopePair(
   return method;
 }
 
+function selectAmountMethod(
+  member: HpsgInstructionAmount, leftMethod: HpsgMethodFeature | undefined,
+  rightMethod: HpsgMethodFeature | undefined
+): HpsgInstructionAmount {
+  const binding = member.dose.actionBinding!;
+  const owner = selectedActionOrigin(binding.administration ?? binding.frame);
+  const method = leftMethod && selectedActionOwnsMethod(owner, leftMethod)
+    ? leftMethod
+    : rightMethod && selectedActionOwnsMethod(owner, rightMethod)
+      ? rightMethod
+      : undefined;
+  if (!method || method === member.method) return member;
+  let sources: TextRange[] | undefined;
+  const methodSources = method.sourceRanges;
+  if (methodSources) {
+    for (let s = 0; s < methodSources.length; s++) {
+      const range = methodSources[s];
+      if (owner.span.start <= range.start && range.end <= owner.span.end) {
+        (sources ??= []).push(range);
+      }
+    }
+  } else if (method.sourceRange && owner.span.start <= method.sourceRange.start &&
+      method.sourceRange.end <= owner.span.end) {
+    sources = [method.sourceRange];
+  }
+  const nextMethod = sources?.length
+    ? Object.assign({}, method, { sourceRange: sources[0], sourceRanges: sources })
+    : method;
+  return { ...member, method: nextMethod };
+}
+
 /** Preserve actual measured daughters across association; never rebuild a dose
  * from action arguments after a competing head has occupied the canonical slot. */
-export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem): readonly HpsgInstructionAmount[] | undefined {
+export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, native = false): readonly HpsgInstructionAmount[] | undefined {
   const leftAmounts = left.valence.instructionAmounts, rightAmounts = right.valence.instructionAmounts;
   const leftDose = left.head.dose, rightDose = right.head.dose;
   if (!leftAmounts?.length && !rightAmounts?.length && !leftDose?.actionBinding && !rightDose?.actionBinding)
     return undefined;
+  const leftMethod = left.head.method, rightMethod = right.head.method;
+  // An inherited measured daughter already contains every bound operand
+  // if both heads supply only that very Dose. Different wrappers, even
+  // with the same numeric value, require the normal owner reconciliation.
+  if (native) {
+    const inherited = !rightAmounts?.length ? leftAmounts : !leftAmounts?.length ? rightAmounts : undefined;
+    if (inherited?.length === 1) {
+      const member = inherited[0];
+      if (member.dose.actionBinding && (!leftDose?.actionBinding || leftDose === member.dose) &&
+          (!rightDose?.actionBinding || rightDose === member.dose)) {
+        const projected = selectAmountMethod(member, leftMethod, rightMethod);
+        return member === projected ? inherited : [projected];
+      }
+    }
+  }
   const result: HpsgInstructionAmount[] = [];
   const add = (member: HpsgInstructionAmount) => {
     const binding = member.dose.actionBinding;
@@ -260,36 +306,9 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem): re
   if (leftDose?.actionBinding) add({ dose: leftDose });
   if (rightDose?.actionBinding) add({ dose: rightDose });
   if (!result.length) return undefined;
-  const leftMethod = left.head.method, rightMethod = right.head.method;
   if (!leftMethod && !rightMethod) return result;
-  for (let i = 0; i < result.length; i++) {
-    const member = result[i];
-    const binding = member.dose.actionBinding!;
-    const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-    const method = leftMethod && selectedActionOwnsMethod(owner, leftMethod)
-      ? leftMethod
-      : rightMethod && selectedActionOwnsMethod(owner, rightMethod)
-        ? rightMethod
-        : undefined;
-    if (!method || method === member.method) continue;
-    let sources: TextRange[] | undefined;
-    const methodSources = method.sourceRanges;
-    if (methodSources) {
-      for (let s = 0; s < methodSources.length; s++) {
-        const range = methodSources[s];
-        if (owner.span.start <= range.start && range.end <= owner.span.end) {
-          (sources ??= []).push(range);
-        }
-      }
-    } else if (method.sourceRange && owner.span.start <= method.sourceRange.start &&
-        method.sourceRange.end <= owner.span.end) {
-      sources = [method.sourceRange];
-    }
-    const nextMethod = sources?.length
-      ? Object.assign({}, method, { sourceRange: sources[0], sourceRanges: sources })
-      : method;
-    result[i] = Object.assign({}, member, { method: nextMethod });
-  }
+  for (let i = 0; i < result.length; i++)
+    result[i] = selectAmountMethod(result[i], leftMethod, rightMethod);
   return result;
 }
 

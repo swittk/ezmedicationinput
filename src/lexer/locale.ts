@@ -1,3 +1,4 @@
+import { nativeCallbackFieldsMatch } from "../native-callbacks";
 import { compileMedicationDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
 import { baseLanguageTag, localizedConfig } from "../localization";
 import { inferMedicationLocale } from "../locale-detection";
@@ -42,6 +43,11 @@ export interface MedicationLexerLocalePack {
 const LOCALE_PACKS = new Map<string, MedicationLexerLocalePack>();
 const JOINED_METHOD_LOCALES = new Map<string, Set<string>>();
 let localePackRevision = 0;
+const NATIVE_PACKS = new Map<string, MedicationLexerLocalePack>();
+const registeredCallbackLocales = new Set<string>();
+
+export function hasRegisteredMedicationLexerCallbacks(): boolean { return registeredCallbackLocales.size !== 0; }
+
 
 export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
   const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
@@ -74,7 +80,16 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
       }
     }
   }
+  const native = NATIVE_PACKS.get(locale);
+  if (native && nativeCallbackFieldsMatch(LOCALE_PACKS.get(locale)!, native)) registeredCallbackLocales.delete(locale);
+  else registeredCallbackLocales.add(locale);
   localePackRevision += 1;
+}
+
+function registerNativeMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
+  const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
+  NATIVE_PACKS.set(locale, { ...NATIVE_PACKS.get(locale), ...pack, locale });
+  registerMedicationLexerLocalePack(pack);
 }
 
 export function getJoinedMedicationMethodLocales(lead: string): ReadonlySet<string> | undefined {
@@ -134,11 +149,11 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
   return result;
 }
 
-registerMedicationLexerLocalePack({
+registerNativeMedicationLexerLocalePack({
   locale: "en", apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
 });
 
-registerMedicationLexerLocalePack({
+registerNativeMedicationLexerLocalePack({
   locale: "th",
   clockSuffixSequences: lexicalSource.clockSuffixSequences,
   joinedMethodAuxiliaries: ["use"],

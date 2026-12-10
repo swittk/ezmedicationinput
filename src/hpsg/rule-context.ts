@@ -65,7 +65,7 @@ import {
   WORKFLOW_EVENT_PHASE_CONNECTORS
 } from "./lexical-classes";
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
-import { HpsgLexicalRule, HpsgSign } from "./signature";
+import { type HpsgDoseFeature, HpsgLexicalRule, HpsgSign } from "./signature";
 import { HpsgProjectionDeps } from "./projection";
 import { HpsgUnificationContext } from "./unification";
 
@@ -89,6 +89,9 @@ export interface HpsgClauseContext {
     distributionMarkers?: Map<number, HpsgSign>;
     /** Lexical inventory gates; neither flag selects a source constituent. */
     eventLexiconEnabled?: boolean;
+    /** Every lexical reading at a position remains available to the chart.
+     * Head/complement combinations are computed by each requesting rule. */
+    eventDaughters?: { words: (HpsgSign[] | undefined)[] };
     accompanimentEventLexemes?: boolean;
     boundedEventLexemes?: boolean;
     /** Existing lexical matches requested early by instruction body lookahead. */
@@ -110,6 +113,26 @@ export interface HpsgClauseContext {
     siteLookahead?: Map<number, HpsgSign[]>;
     /** Anchored Site daughters requested by an earlier measured action. */
     anchoredSiteLookahead?: Map<number, HpsgSign[]>;
+    /** Actual admitted procedure chains within this chart only. */
+    procedureSpans?: import("./procedure-spans").ProcedureSpans;
+    closedProcedureCover?: boolean;
+    /** Bare Site daughters already discharged by their unique full Action. */
+    localProcedureSites?: Set<HpsgSign>;
+    /** A measured preparation still needs its own Destination as a Site. */
+    preparationDestinations?: Map<HpsgSign, NonNullable<HpsgDoseFeature["actionBinding"]>>;
+    /** Fallback daughters awaiting the actual native Activity construction. */
+    temporalWorkflows?: HpsgSign[];
+    boundWorkflows?: Set<HpsgSign>;
+    /** Unique intrinsic temporal noun for this actual unqualified support Method. */
+    supportActivities?: Map<HpsgSign, HpsgSign | null>;
+    /** Exact temporal heads whose Activity has a selected governed argument. */
+    activityComplements?: Map<HpsgSign, HpsgSign>;
+    /** An argument fragment may still combine to its left with its owner. */
+    leftDependentFragments?: Set<HpsgSign>;
+    /** Only a unique selected Object constrains later Event closure. */
+    dependentEventObjects?: Map<number, HpsgSign | null>;
+    /** Local argument starts indexed by the end of each actual daughter. */
+    calendarArguments?: Map<number, number>;
     /** The actual local marker and predicate candidates reused by lexical consumers. */
     conditionMarkerLookahead?: Map<number, IntrinsicConditionMarker | undefined>;
     conditionLookahead?: Map<number, HpsgSign[]>;

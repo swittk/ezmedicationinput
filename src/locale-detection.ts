@@ -10,12 +10,18 @@ export interface MedicationLocaleDetector {
 }
 
 const DETECTORS: MedicationLocaleDetector[] = [];
+const NATIVE_TESTS = new Map<string, MedicationLocaleDetector["test"]>();
+const registeredCallbackLocales = new Set<string>();
+
+export function hasRegisteredLocaleDetectors(): boolean { return registeredCallbackLocales.size !== 0; }
 const DETECTOR_INDEX = new Map<string, { position: number; priority: number }>();
 
 export function registerMedicationLocaleDetector(detector: MedicationLocaleDetector): void {
   const locale = baseLanguageTag(detector.locale) ?? detector.locale.toLowerCase();
   const normalized: MedicationLocaleDetector = Object.assign({}, detector);
   normalized.locale = locale;
+  if (NATIVE_TESTS.get(locale) === normalized.test) registeredCallbackLocales.delete(locale);
+  else registeredCallbackLocales.add(locale);
   const previous = DETECTOR_INDEX.get(locale),
     priority = normalized.priority ?? 0;
   if (previous) {
@@ -61,9 +67,11 @@ export function withMedicationSourceI18n(
 
 // Built-in Thai detector preserves historical auto-detection. Other languages can
 // register detectors without changing parser/HPSG core.
-registerMedicationLocaleDetector({
+const nativeThaiDetector: MedicationLocaleDetector = {
   locale: "th",
   priority: 100,
   joinsAdjacentSourceTokens: true,
   test: (text) => /[\u0E00-\u0E7F]/u.test(text),
-});
+};
+NATIVE_TESTS.set(nativeThaiDetector.locale, nativeThaiDetector.test);
+registerMedicationLocaleDetector(nativeThaiDetector);

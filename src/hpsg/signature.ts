@@ -904,12 +904,24 @@ export type HpsgMotherAcceptance = ((
 ) => boolean) & {
   /** Only these consumers compare deferred native relation fields exactly. */
   readonly nativeInstructionRelations?: true;
+  readonly resolvesLocalJoins?: true;
 };
 
 /** Active filtering state of a grammar-owned terminal constraint family.
  * Constructive values remain attached to correlated daughter edges. */
 export interface HpsgActiveConstraint { key: string }
 export interface HpsgRestrictedProduction<TContext> {
+  /** Whether the current callable capabilities permit leaving unrelated partial
+   * deductions deferred after every complete dependency has been exhausted. */
+  canDeferPartial?(context: TContext): boolean;
+  /** This constructed right operand can still combine with original
+   * daughters but has no production accepting a constructed left operand. */
+  needsNativeLeft?(right: HpsgSign): boolean;
+  /** A complete native proof may discharge a local obligation before its
+   * narrower alternatives cross other constituents. The original leaves
+   * remain available to the full forest and partial-parse consumers. */
+  closedDependencies?(context: TContext, complete: HpsgSign, demanded: Iterable<HpsgSign>):
+    ((alternative: HpsgSign) => boolean) | undefined;
   /** Compile a necessary condition for complete readings from the native leaf inventory.
    * Partial/diagnostic enumeration resumes every deferred deduction; undefined keeps the original path. */
   prepareContinuation?(context: TContext, signs: readonly HpsgSign[], memberFeatures?: number):

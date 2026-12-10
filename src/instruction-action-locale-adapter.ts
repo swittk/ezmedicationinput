@@ -234,11 +234,23 @@ const registeredCallbackLocales = new Set<string>();
 
 export function hasRegisteredInstructionActionCallbacks(): boolean { return registeredCallbackLocales.size !== 0; }
 
+/** Material composition is a nested callback. Native chart planning
+ * may defer lexical work only when this actual provider is native too.
+ * Wording and unrelated adapter capabilities remain independent. */
+const registeredMaterialQualifiers = new Set<string>();
+
+export function hasRegisteredMaterialQualifier(): boolean {
+  return registeredMaterialQualifiers.size !== 0;
+}
+
 export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
   // Wording replacements retain omitted optional language capabilities.
   ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter, locale });
   const native = NATIVE_ADAPTERS.get(locale);
+  const qualifier = ADAPTERS.get(locale)!.materialQualifier;
+  if (qualifier && qualifier.compose !== native?.materialQualifier?.compose) registeredMaterialQualifiers.add(locale);
+  else registeredMaterialQualifiers.delete(locale);
   if (native && nativeCallbackFieldsMatch(ADAPTERS.get(locale)!, native)) registeredCallbackLocales.delete(locale);
   else registeredCallbackLocales.add(locale);
   adapterRevision += 1;
@@ -1081,6 +1093,18 @@ function durationActivityTargetRelation(c: InstructionActionRealizationInput): A
   return selected?.relation ?? c.frame.relation;
 }
 
+/** Keep a selected cadence before its own following duration. Other
+ * elapsed-action and point-time readings keep their local word order. */
+function cadenceBeforeDuration(input: InstructionActionRealizationInput & SelectedTimeInput): boolean {
+  const time = input.selectedTime;
+  if (!time?.span || !input.duration || input.activity || input.timeRelation ||
+      !time.normalized || !(time.normalized.startsWith("frequency/") ||
+        time.normalized === "recurrence-interval" ||
+        time.coding && isStandardTimingCoding(time.coding))) return false;
+  const duration = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+  return Boolean(duration?.span && time.span.end <= duration.span.start);
+}
+
 function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
   switch (realizer) {
     case "source-faithful": {
@@ -1591,6 +1615,10 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       const localTime = renderedTime ? ` ${renderedTime}` : "";
       return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${localTime} ${relation} ${relationTarget}`;
     }
+    if (cadenceBeforeDuration(c)) {
+      const time = realizeTimeArgument(c);
+      if (time) return head + " " + time + " " + realizeDurationArgument(c, "for ");
+    }
     if (c.duration) return `${head} ${realizeDurationArgument(c, "for ")}`;
     const fallback = object === undefined ? c.activity ?? realizeTimeArgument(c) : undefined;
     return `${head}${fallback ? ` ${fallback}` : ""}`;
@@ -1832,6 +1860,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
       const localTime = c.activity ? realizeTimeArgument(c) ?? "" : "";
       return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${localTime}${relation}${relationTarget}`;
+    }
+    if (cadenceBeforeDuration(c)) {
+      const time = realizeTimeArgument(c);
+      if (time) return head + time + " " + realizeDurationArgument(c, "เป็นเวลา ");
     }
     if (c.duration) return `${head}${realizeDurationArgument(c, "เป็นเวลา ")}`;
     const fallback = object === undefined ? c.activity ?? realizeTimeArgument(c) : undefined;

@@ -3306,6 +3306,21 @@ function selectLocalizedInstructionAdviceOwners(
   return localizedOwnerByAction;
 }
 
+/** A stock code for the bare action need not encode the selected
+ * recurrence. Only an unlabelled row requires generated wording. */
+export function needsInstructionAdviceTranslation(instruction: CanonicalAdditionalInstructionExpr): boolean {
+  if (instruction.i18n || instruction.frames?.length !== 1) return false;
+  if (!instruction.coding?.code) return true;
+  // An unknown code has no stock template. Its author owns the label,
+  // even when the associated action carries a selected recurrence.
+  const system = codingSystemWithSnomedDefault(instruction.coding);
+  if (system === undefined || !findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code)) return false;
+  const frame = instruction.frames[0];
+  return frame.polarity === AdvicePolarity.Negate &&
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Time && (arg.coding?.code || arg.quantity)) &&
+    !adviceTemplateRepresentedActions(instruction.frames, instruction.coding).length;
+}
+
 /** Generate only new row labels; complete selected groups retain their own
  * localization instead of competing with a partial single-action label. */
 export function generateInstructionAdviceTranslations(
@@ -3321,9 +3336,8 @@ export function generateInstructionAdviceTranslations(
     owners: Map<number, InstructionAdviceBinding> | undefined;
   }>();
   for (const instruction of instructions) {
-    if (!instruction.text?.trim() || instruction.i18n ||
-        instruction.coding?.code || instruction.frames?.length !== 1) continue;
-    const frame = instruction.frames[0];
+    if (!instruction.text?.trim() || !needsInstructionAdviceTranslation(instruction)) continue;
+    const frame = instruction.frames![0];
     const labels: Array<Record<string, string> | undefined> = [frame.predicate.i18n];
     for (const arg of frame.args) labels.push(arg.i18n);
     // Registered source-language wording is already a complete row label.

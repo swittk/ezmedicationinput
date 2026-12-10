@@ -62,6 +62,7 @@ import {
   OCULAR_ROUTE_CODES,
   PRN_LEADS,
   PRN_STANDALONE_REASON_LEADS,
+  isPerDoseMarker,
   SITE_ANCHORS,
   ROUTE_SITE_PREPOSITIONS,
   SITE_DISPLAY_FILLERS,
@@ -289,7 +290,7 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
     PRN_LEADS.has(lower) ||
     PRN_STANDALONE_REASON_LEADS.has(lower) ||
     // The selected per-dose marker introduces the amount, outside the site.
-    lower === "per-dose" ||
+    isPerDoseMarker(lower) ||
     (DURATION_LEAD_TOKENS.has(lower) || DURATION_ARGUMENT_LEAD_TOKENS.has(lower)) ||
     SITE_TRAILING_INSTRUCTION_WORDS.has(lower) ||
     (!allowRelativeMarker && SITE_RELATIVE_MARKERS.has(lower)) ||

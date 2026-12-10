@@ -29,7 +29,7 @@ import adviceRulesSource from "../../advice-rules.json";
 import meaningTerminologySource from "../meaning-terminology.json";
 import lexicalSource from "../../hpsg/lexical-classes.json";
 import { LexKind, LexToken } from "../token-types";
-import { registerIntlMedicationSurfaceSegmenter, registerMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
+import { registerIntlMedicationSurfaceSegmenter, registerNativeMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
@@ -492,7 +492,7 @@ if (typeof Intl !== "undefined" && (Intl as { Segmenter?: unknown }).Segmenter) 
   registerIntlMedicationSurfaceSegmenter("th", thaiScript);
 } else {
   const segment = lexicalThaiSegmenter();
-  registerMedicationSurfaceSegmenter({ locale: "th", script: thaiScript, segment });
+  registerNativeMedicationSurfaceSegmenter({ locale: "th", script: thaiScript, segment });
 }
 
 const THAI_UNTIL_RELATION_SUFFIXES = Object.keys(THAI_LEXEME_ALIASES)

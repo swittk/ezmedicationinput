@@ -1,6 +1,8 @@
 import { hasRegisteredAdviceCallbacks } from "../../advice-locale-adapter";
 import { hasRegisteredInstructionActionCallbacks } from "../../instruction-action-locale-adapter";
 import { recurringEventLabels } from "../../locale-realization";
+import { canPlanNativeUnification, nativeDependencyOptions } from "../native-unification-context";
+import { selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { hasOpenInstructionDirective, scopeOpaqueDirectiveInstruction } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
@@ -10,7 +12,7 @@ import { isMedicationDosageFormConcept } from "../../instruction-concept-termino
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
-import { selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
+import { bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
 import { negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
@@ -1727,6 +1729,11 @@ function workflowInstructionAt(
     },
     score: 12 + bodyTokens.length
   });
+  // Only complete, unprefixed temporal fallbacks can have the same source
+  // as a native Activity. Keep the actual sign for the lexical closure.
+  if (!consumed.length && !hasPendingEvent &&
+      (temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After))
+    (context.clinicalCache.temporalWorkflows ??= []).push(sign);
   // The selected workflow consumes its leading list separators as structure,
   // not opaque instruction content. Retain that existing local ownership.
   if (consumed.length) sign.evidence.push({
@@ -2431,6 +2438,78 @@ function independentInstructionHeadAt(context: HpsgClauseContext, index: number)
   });
 }
 
+/** A lexical instruction may have stopped inside a selected Time. When
+ * every argument has an uninterrupted, unique Event daughter, the complete
+ * instruction owns its own Time valence. Keep the separate Method reading. */
+function selectedInstructionTimes(
+  context: HpsgClauseContext, frame: AdviceFrame, start: number, row: CanonicalAdditionalInstructionExpr
+) {
+  const directive = intrinsicActionDirective(frame);
+  if (!directive || directive.explicit || frame.modality || frame.polarity ||
+      frame.force !== AdviceForce.Sequence || !canPlanNativeUnification(context.deps)) return;
+  if (!nativeDependencyOptions(context)) return;
+  // A guard or further complement can still select an open instructional
+  // body. Only close it at its own source boundary or a separate Action.
+  if (start && (start < 2 || !isInstructionSeparator(context, start - 1) ||
+      !getProceduralFrames(context).some(action => action.span.end === context.tokens[start - 2].sourceEnd))) return;
+  const anchors = [], selections = [];
+  let cursor = start;
+  while (cursor < context.limit && context.tokens[cursor].sourceEnd <= directive.head.end) cursor++;
+  if (cursor === start || context.tokens[cursor - 1].sourceEnd !== directive.head.end) return;
+  for (const argument of frame.args) {
+    if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation ||
+        argument.quantity || !argument.normalized || cursor >= context.limit) return;
+    let selected: HpsgSign | undefined;
+    for (const sign of eventComplementCandidatesAt(context, cursor)) {
+      const events = sign.synsem.cont.eventSelections;
+      if (events?.length !== 1 || events[0].source.end !== argument.span.end) continue;
+      if (selected || events[0].daughters.length !== 1 || events[0].timing?.anchors?.length !== 1) return;
+      const part = events[0].daughters[0], nominal = part.nominal;
+      if (nominal.kind !== "event" || part.argumentRelation !== argument.relation ||
+          context.tokens[nominal.start].sourceStart !== argument.span.start ||
+          events[0].timing.anchors[0].event !== argument.normalized) return;
+      selected = sign;
+    }
+    if (!selected) return;
+    const timed = selectEventDaughters(selected.synsem, [frame], undefined, undefined).cont.eventSelections?.[0];
+    const anchor = selected.synsem.valence.temporal?.eventAnchors?.[0];
+    if (!anchor || timed?.owner !== frame || timed.representation !== "instruction") return;
+    // The lexical Time is the selected nominal. Its governing phrase
+    // includes the separate introducer and keeps its full Event range.
+    anchors.push({ ...anchor, sourceRange: argument.span });
+    selections.push(timed);
+    cursor = selected.span.end;
+  }
+  if (context.tokens[cursor - 1].sourceEnd !== frame.span.end) return;
+  if (cursor < context.limit) {
+    if (!isInstructionSeparator(context, cursor)) return;
+    const next = context.tokens[cursor + 1];
+    if (cursor + 1 < context.limit && !getProceduralFrames(context).some(action => {
+      const head = intrinsicActionDirective(action);
+      return action.span.start === next.sourceStart && head && !head.dependent && head.activityForm !== "nonfinite";
+    })) return;
+  }
+  // Use the regular Event binder to keep the actual nominal's coding,
+  // authored span and current Action identity together on both daughters.
+  const bound = bindSelectedActionEvents([frame], selections, undefined,
+    (a, b) => context.state.input.slice(a, b));
+  const owner = bound.actions?.[0], events = bound.events;
+  if (!owner || !events || owner.args.length !== anchors.length || events.length !== anchors.length) return;
+  const instruction = { ...row, frames: [owner] };
+  const current = [];
+  for (let i = 0; i < anchors.length; i++) {
+    const arg = owner.args[i], event = events[i];
+    if (event.owner !== owner || event.arguments?.length !== 1 || event.arguments[0] !== arg ||
+        arg.normalized !== anchors[i].event) return;
+    anchors[i].lexicalArgument = arg;
+    current.push({ ...event, instruction });
+  }
+  const selected = selectDirectEventAnchors(anchors, undefined, [owner], undefined, undefined);
+  if (!selected?.length || selected.some(anchor => anchor.owner !== owner || anchor.selectedScope !== "procedure")) return;
+  return { tokens: context.tokens.slice(start, cursor), temporal: { eventAnchors: selected },
+    selections: current, instruction };
+}
+
 function matchLicensedInstructionBody(
   context: HpsgClauseContext,
   start: number,
@@ -2924,15 +3003,20 @@ function matchLicensedInstructionBody(
         !boundedTemporalNominal && !unresolvedTail) {
       return [];
     }
+    const firstTime = selectedFrame?.args[0];
+    const owned = selectedInstruction && instructions.length === 1 && instructions[0] === selectedInstruction &&
+      !consumed.length && selectedFrame && firstTime?.role === AdviceArgumentRole.Time && firstTime.span &&
+      firstTime.span.start < range.end && range.end < firstTime.span.end
+      ? selectedInstructionTimes(context, selectedFrame, bodyStart, selectedInstruction) : undefined;
     const head = lexicalSign({
       type: "instruction-sign",
       rule: "hpsg.lex.instruction",
       lexicalCategory: "instruction",
-      tokens: [...consumed, ...bodyTokens],
+      tokens: owned?.tokens ?? [...consumed, ...bodyTokens],
       synsem: {
         head: {},
-        valence: { instructions },
-        cont: { clauseKind: "administration" }
+        valence: owned ? { instructions: [owned.instruction], temporal: owned.temporal } : { instructions },
+        cont: owned ? { clauseKind: "administration", eventSelections: owned.selections } : { clauseKind: "administration" }
       },
       score: 8 + instructions.length
     });

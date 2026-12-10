@@ -32,10 +32,21 @@ interface LiveDaughter {
 
 export interface HpsgLexicalClosure<TContext> {
   rule: HpsgPhraseRule<TContext>;
+  /** Resolve local valence against the live lexical inventory, before any
+   * phrase is attempted. Other grammars need no extra dependency pass. */
+  bindArguments?(context: TContext, candidates: readonly LiveDaughter[],
+    starts: readonly (readonly LiveDaughter[] | undefined)[],
+    ends: readonly (readonly LiveDaughter[] | undefined)[]): void;
+  /** Resolve deferred joins after the local agenda is saturated. Resume
+   * this same agenda for every new mother if its domain remains open. */
+  resolve?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
+    ends: readonly (readonly LiveDaughter[] | undefined)[],
+    offer: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => HpsgSign | undefined): boolean;
+  pending?(context: TContext): boolean;
   apply(modifiers: readonly LiveDaughter[], lexicalEnd: number,
     starting: (start: number) => readonly LiveDaughter[] | undefined,
     ending: (end: number) => readonly LiveDaughter[] | undefined,
-    offer: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined): void;
+    offer: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined, context: TContext): void;
 }
 
 export interface HpsgChartOptions {
@@ -324,6 +335,30 @@ function openSelection(sign: HpsgSign): boolean {
     sign.synsem.cont.eventSyntax && sign.synsem.cont.eventSyntax.kind !== "phrase");
 }
 
+/** Distinct scoped heads each select their own complete Event. The
+ * widest Event of a different action must not hide an unattached or
+ * decomposed Activity on this one. Count one extent per actual owner;
+ * multiple fragments of a single complement cannot add their widths. */
+function guardedEventExtent(sign: HpsgSign): number {
+  const { scopedAdministrations: scopes, eventSelections: events } = sign.synsem.cont;
+  if (!scopes || scopes.length < 2 || !events || events.length < 2) return 0;
+  const widths = new Map<import("../types").AdviceFrame, number>();
+  for (const scope of scopes) for (const action of scope.condition.frames) widths.set(action, 0);
+  if (widths.size < 2) return 0;
+  let extent = 0;
+  for (const event of events) {
+    if (!event.owner || event.condition || event.representation !== "instruction") continue;
+    const previous = widths.get(event.owner);
+    if (previous === undefined) continue;
+    const width = event.source.end - event.source.start;
+    if (width > previous) {
+      extent += width - previous;
+      widths.set(event.owner, width);
+    }
+  }
+  return extent;
+}
+
 function isBetterSign(
   candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number
 ): boolean {
@@ -363,6 +398,8 @@ function isBetterSign(
       Math.max(length, event.source.end - event.source.start), 0);
     const candidateWidestEvent = widestEvent(candidate), bestWidestEvent = widestEvent(best);
     if (candidateWidestEvent !== bestWidestEvent) return candidateWidestEvent > bestWidestEvent;
+    const candidateExtent = guardedEventExtent(candidate), bestExtent = guardedEventExtent(best);
+    if (candidateExtent !== bestExtent) return candidateExtent > bestExtent;
     const eventSpecificity = (sign: HpsgSign) => (sign.synsem.cont.eventSelections ?? []).reduce((total, event) =>
       total + event.daughters.reduce((value, daughter) => value + daughter.nominal.specificity, 0), 0);
     const candidateEventSpecificity = eventSpecificity(candidate), bestEventSpecificity = eventSpecificity(best);
@@ -525,7 +562,7 @@ function populateUnparsedGaps(
 }
 
 function applyChartLexicalClosure<TContext extends HpsgChartContext>(
-  modifiers: ChartEntry[],
+  context: TContext, modifiers: ChartEntry[],
   lexicalClosure: HpsgLexicalClosure<TContext>,
   daughterRetrievals: DaughterRetrieval<TContext>[],
   agenda: ChartEntry[],
@@ -545,7 +582,7 @@ function applyChartLexicalClosure<TContext extends HpsgChartContext>(
     const prior = agenda.length;
     combineRule(rule, left, right);
     return agenda.length > prior ? agenda[prior].sign : undefined;
-  });
+  }, context);
   const advancedPairs = visited;
   if (advancedPairs) {
     // Only this parse's registered Event retrieval advances these pairs.
@@ -759,6 +796,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const agenda: ChartEntry[] = [];
   let agendaCursor = 0;
   let modifiers: ChartEntry[] | undefined;
+  let argumentsToBind: ChartEntry[] | undefined;
   const byStart: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
   const byEnd: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
   const adjacentRules = grammar.phraseRules.filter(rule => !rule.selectedDaughters && !rule.acrossUnparsed);
@@ -877,6 +915,15 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       for (let matchIndex = 0; matchIndex < matches.length; matchIndex++) {
         const sign = matches[matchIndex];
         enqueue(sign);
+        if (lexicalClosure?.bindArguments && (sign.type === "site-sign" &&
+            (byEnd[sign.span.start]?.[0].sign?.type === "instruction-sign" ||
+             byEnd[sign.span.start]?.[0].sign?.type === "dose-sign") ||
+            sign.type === "event-nominal-sign" && sign.synsem.cont.eventSyntax?.kind === "nominal" &&
+            sign.synsem.cont.eventSyntax.nominal.siteValence === "action" ||
+            sign.type === "instruction-sign" && sign.tokens.length > 1 &&
+            sign.synsem.valence.instructionActions?.length === 1) &&
+            agenda[agenda.length - 1]?.sign === sign)
+          (argumentsToBind ??= []).push(agenda[agenda.length - 1]);
         const syntax = sign.synsem.cont.eventSyntax;
         if (syntax?.kind === "modifier" && !syntax.article && lexicalClosure &&
             agenda.length && agenda[agenda.length - 1].sign === sign)
@@ -888,6 +935,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       }
     }
   }
+  if (argumentsToBind) lexicalClosure!.bindArguments!(context, argumentsToBind, byStart, byEnd);
   // Staging serves a consumer that can stop under a declared rank bound.
   // When the lexical family already excludes that bound, execute the original
   // production in this same agenda and avoid a second execution structure.
@@ -909,7 +957,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     pendingAdmission = prepareEnqueue(type, start, end, synsem, consumed, score, evidence, relations);
     return pendingAdmission !== undefined;
   };
-  const acceptMother = Object.assign(acceptNativeMother, { nativeInstructionRelations: true as const });
+  const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
+  const acceptMother = Object.assign(acceptNativeMother, { nativeInstructionRelations: true as const,
+    resolvesLocalJoins: resolve ? true as const : undefined });
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
     if (!canCombine(rule, left, right)) return;
     pendingAdmission = undefined;
@@ -927,6 +977,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       } else enqueue(combined, admission);
     }
     processingSerial++;
+    return combined;
   };
   const combinePair = (
     left: HpsgSign, right: HpsgSign, rules: readonly HpsgPhraseRule<TContext>[]
@@ -967,8 +1018,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     combineAdjacentMulti(cursors, current.agendaIndex, currentSign, neighborsOnLeft, combineRule);
   };
 
-  if (modifiers && lexicalClosure && !recordingOrder) {
-    applyChartLexicalClosure(modifiers, lexicalClosure, daughterRetrievals, agenda, byStart, byEnd, combineRule);
+  if (!recordingOrder && lexicalClosure && (modifiers || lexicalClosure.pending?.(context))) {
+    applyChartLexicalClosure(context, modifiers ?? [], lexicalClosure, daughterRetrievals, agenda, byStart, byEnd, combineRule);
   }
 
   // Every admitted live mother must be visited. Exact semantic packing handles
@@ -976,7 +1027,14 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const hasSelectedRules = selectedRules.length > 0;
   const hasPriorGaps = beforeUnparsed.size > 0;
   const hasFollowingGaps = nextAfterUnparsed.size > 0;
-  while (agendaCursor < agenda.length) {
+  let resolving = resolve;
+  while (agendaCursor < agenda.length || resolving) {
+    if (agendaCursor === agenda.length) {
+      const complete = resolving!(context, byStart, byEnd, combineRule);
+      resolving = undefined;
+      if (complete) break;
+      continue;
+    }
     const current = agenda[agendaCursor++], currentSign = current.sign;
     if (current.slot < 0 || !currentSign) continue;
     processing = currentSign; processingPhase = 0; processingSerial = 0;

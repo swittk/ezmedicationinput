@@ -6,7 +6,7 @@ import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
-import { eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -2571,7 +2571,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       (c.amount.span.start === offset + parts[argumentStart]?.sourceStart ||
        // A per-dose connector introduces the Amount. It is not an Object.
        !object.conceptId && !object.coding && !object.components?.length &&
-       key(parts[argumentStart]) === "per-dose" && argumentStart + 1 < objectEnd &&
+       isPerDoseMarker(key(parts[argumentStart])) && argumentStart + 1 < objectEnd &&
        c.amount.span.start === offset + parts[argumentStart + 1].sourceStart));
   const args = parsedArgs(amountOnly ? undefined : object, finalManner, directSite);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);

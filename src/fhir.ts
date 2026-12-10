@@ -18,7 +18,7 @@ import {
   selectAdditionalInstructionCoding,
   findAdditionalInstructionDefinitionByCoding
 } from "./advice";
-import { realizeSelectedInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
+import { realizeSelectedInstructionAction, generateInstructionAdviceTranslations, needsInstructionAdviceTranslation, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import {
   buildBodySiteAdministrationTargetCountExtension,
@@ -1733,7 +1733,7 @@ export function serializeCanonicalContext(
     const text = instruction.text?.trim();
     if (!text) continue;
     let i18n = instruction.i18n;
-    if (options?.includeTranslationExtensions && !i18n && !instruction.coding?.code && instruction.frames?.length === 1) {
+    if (options?.includeTranslationExtensions && needsInstructionAdviceTranslation(instruction)) {
       generatedLabels ??= generateInstructionAdviceTranslations(clause);
       i18n = generatedLabels.get(instruction);
     }

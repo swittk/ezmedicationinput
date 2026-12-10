@@ -10,6 +10,18 @@ export interface MedicationSurfaceSegmenter {
 }
 
 const SEGMENTERS: MedicationSurfaceSegmenter[] = [];
+const nativeSegmentFunctions = new WeakSet<MedicationSurfaceSegmenter["segment"]>();
+const registeredCallbackLocales = new Set<string>();
+
+export function hasRegisteredMedicationSurfaceCallbacks(): boolean { return registeredCallbackLocales.size !== 0; }
+
+/** ICU and the built-in lexical segmenter own pure input-to-segment functions.
+ * Other registrations remain observable callbacks. */
+export function registerNativeMedicationSurfaceSegmenter(segmenter: MedicationSurfaceSegmenter): void {
+  nativeSegmentFunctions.add(segmenter.segment);
+  registerMedicationSurfaceSegmenter(segmenter);
+}
+
 const SEGMENTER_INDEX=new Map<string,number>();
 
 export function registerMedicationSurfaceSegmenter(segmenter: MedicationSurfaceSegmenter): void {
@@ -20,6 +32,8 @@ export function registerMedicationSurfaceSegmenter(segmenter: MedicationSurfaceS
   normalized.script = script.global || script.sticky
     ? new RegExp(script.source, script.flags.replace(/[gy]/g, "")) : script;
   const locale = normalized.locale;
+  if (nativeSegmentFunctions.has(normalized.segment)) registeredCallbackLocales.delete(locale);
+  else registeredCallbackLocales.add(locale);
   const existing=SEGMENTER_INDEX.get(locale);
   if(existing!==undefined)SEGMENTERS[existing]=normalized;
   else{SEGMENTER_INDEX.set(locale,SEGMENTERS.length);SEGMENTERS.push(normalized);}
@@ -56,7 +70,7 @@ export function registerIntlMedicationSurfaceSegmenter(locale: string, script: R
     let segmenter=intlSegmenters.get(locale);
     if(!segmenter){segmenter=new Segmenter(locale,{granularity:"word"});intlSegmenters.set(locale,segmenter);}
     const resolved=segmenter;
-    registerMedicationSurfaceSegmenter({locale,script,segment:(input)=>resolved.segment(input)});
+    registerNativeMedicationSurfaceSegmenter({locale,script,segment:(input)=>resolved.segment(input)});
   } catch {
     // Locale segmentation is optional; lexical parsing still has a non-segmented fallback.
   }

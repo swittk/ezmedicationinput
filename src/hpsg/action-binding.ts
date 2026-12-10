@@ -15,6 +15,8 @@ import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
 import type { HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
+import type { HpsgUnificationContext } from "./unification";
+import { canPlanNativeUnification } from "./native-unification-context";
 
 /** A relative clause extends the anatomical complement, without extending
  * the lexical head. A provisional untyped Object is refined only when its
@@ -2406,6 +2408,13 @@ function measuredComplementDose(
   frame: AdviceFrame, event: HpsgEventSelection, selectedAmounts?: readonly HpsgInstructionAmount[]
 ): HpsgDoseFeature | undefined {
   if (event.representation !== "instruction") return undefined;
+  // A Dose witness needs an actual measured argument with an authored
+  // source. Avoid resolving lexical and selected owners without one.
+  let measured = false;
+  if (event.arguments) for (const argument of event.arguments) {
+    if (argument?.quantity && argument.span) { measured = true; break; }
+  }
+  if (!measured) return undefined;
   const closed = intrinsicActionDirective(frame)?.accompanimentAmounts?.find(candidate =>
     frame.args.indexOf(candidate.amount) >= 0);
   const lexicalDose = actionLexicalValences.get(selectedActionOrigin(frame))?.dose ??
@@ -2574,10 +2583,42 @@ function completeBoundEvent(
   return { ...event, instruction: selectedInstruction, owner: frame };
 }
 
+/** Publishing a complete Action row may replace the local Event row.
+ * That is not a second selection of the same arguments. Require the actual
+ * owner in both views, the original typed daughters and a fixed point for
+ * the argument splice. Origin, wording or overlap alone do not suffice. */
+function retainedEventArguments(
+  frame: AdviceFrame, event: HpsgEventSelection, previous: HpsgEventSelection
+): boolean {
+  const row = event.instruction, selected = event.arguments;
+  if (row?.attachment !== "independent" || row.frames?.length !== 1 || row.frames[0] !== frame ||
+      event.owner !== frame || frame.force === AdviceForce.Warning ||
+      event.representation !== "instruction" || !selected?.length ||
+      previous.kind !== event.kind || previous.start !== event.start || previous.end !== event.end ||
+      previous.sourceText !== event.sourceText || previous.coordination !== event.coordination ||
+      previous.immediateBase !== event.immediateBase || previous.initialActivity !== event.initialActivity ||
+      previous.alternativeDaughters !== event.alternativeDaughters ||
+      previous.representation !== event.representation || previous.arguments !== selected ||
+      previous.source !== event.source || previous.daughters !== event.daughters ||
+      previous.timing !== event.timing || previous.condition !== event.condition ||
+      previous.administration !== event.administration || previous.inheritedAdministration !== event.inheritedAdministration ||
+      frame.span.start > event.source.start || event.source.end > frame.span.end) return false;
+  let matched = 0;
+  for (const argument of frame.args) {
+    if (!argument.span || !overlaps(argument.span, event.source)) {
+      if (matched && matched < selected.length) return false;
+      continue;
+    }
+    if (argument.quantity || argument !== selected[matched]) return false;
+    matched++;
+  }
+  return matched === selected.length;
+}
+
 function bindEvent(
   frame: AdviceFrame, event: HpsgEventSelection,
   sourceText?: (start: number, end: number) => string,
-  ownerInstruction?: CanonicalAdditionalInstructionExpr
+  ownerInstruction?: CanonicalAdditionalInstructionExpr, context?: HpsgUnificationContext
 ): AdviceFrame {
   const actionEvent = event.daughters.some(daughter => daughter.nominal.action || daughter.nominal.administrationRange);
   const registeredAdvice = !event.arguments?.length && hasRegisteredEventAdvice(event);
@@ -2603,6 +2644,14 @@ function bindEvent(
   }
   const previous = prior?.events.find(value =>
     value.source.start === event.source.start && value.source.end === event.source.end);
+  const eventRelation = event.daughters.length === 1 &&
+    event.daughters[0].nominal.argument?.role === AdviceArgumentRole.Activity &&
+    (event.daughters[0].relation === "before" || event.daughters[0].relation === "after")
+      ? event.daughters[0].relation as AdviceRelation : undefined;
+  if (previous && context && !ownerInstruction && !actionEvent && prior?.sourceText === sourceText &&
+      (frame.relation !== undefined || !eventRelation) &&
+      retainedEventArguments(frame, event, previous) && canPlanNativeUnification(context) &&
+      (!sourceText || sourceText(frame.span.start, frame.span.end) === frame.sourceText)) return frame;
   const supersededArguments = previous && previous.representation !== event.representation
     ? previous.arguments : undefined;
   const selectedAmount = measuredComplementDose(frame, event)?.actionBinding?.argument;
@@ -2658,10 +2707,6 @@ function bindEvent(
   // Each selected complement owns its relation. A later event cannot impose
   // its governor on an unrelated Time. Only a registered choice that discharged
   // the sole owner of the provisional governor also clears that summary.
-  const eventRelation = event.daughters.length === 1 &&
-    event.daughters[0].nominal.argument?.role === AdviceArgumentRole.Activity &&
-    (event.daughters[0].relation === "before" || event.daughters[0].relation === "after")
-      ? event.daughters[0].relation as AdviceRelation : undefined;
   const relation = dischargedRelation && !retainedRelation ? undefined : frame.relation ?? eventRelation;
   let span = actionEvent && !withoutActivity ? frame.span : { start: Math.min(frame.span.start, event.source.start),
     end: Math.max(frame.span.end, event.source.end) };
@@ -2767,10 +2812,29 @@ function removeSelectedInstruction(
   return next ?? rows;
 }
 
+/** For disjoint positive-width Actions, the first end past a source
+ * position bounds every possible overlap. Keep the cursor for local
+ * Events. An out-of-order argument can still select any earlier owner. */
+function firstActionPast(actions: readonly AdviceFrame[], position: number, cursor: number): number {
+  let low = 0, high = actions.length;
+  if (cursor && actions[cursor - 1].span.end > position) high = cursor;
+  else {
+    if (cursor === high || actions[cursor].span.end > position) return cursor;
+    low = cursor + 1;
+    if (low === high || actions[low].span.end > position) return low;
+  }
+  while (low < high) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (actions[middle].span.end <= position) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 export function selectedActionEventsCompatible(
   actions: readonly AdviceFrame[] | undefined, events: readonly HpsgEventSelection[] | undefined,
   dose?: HpsgDoseFeature, method?: HpsgMethodFeature,
-  durations?: readonly HpsgDurationComplement[]
+  durations?: readonly HpsgDurationComplement[], ordered = false
 ): boolean {
   if (!actions?.length) return true;
   if (durations) for (const duration of durations) {
@@ -2800,6 +2864,7 @@ export function selectedActionEventsCompatible(
       if (selectedActionOrigin(actions[i]) === origin) { consumingHead = actions[i]; break; }
     }
   }
+  let first = 0;
   for (const event of events) {
     // A fronted Activity cannot acquire a head from the previous sentence.
     if (event.initialActivity && event.owner && selectedActionOrigin(event.owner).span.end <= event.source.start)
@@ -2822,7 +2887,10 @@ export function selectedActionEventsCompatible(
         }
       }
     }
-    for (const action of actions) {
+    if (ordered) first = firstActionPast(actions, event.source.start, first);
+    for (let index = first; index < actions.length; index++) {
+      const action = actions[index];
+      if (ordered && action.span.start >= event.source.end) break;
       if (!overlaps(action.span, event.source)) continue;
       let measuredEvent = false;
       const daughters = event.daughters;
@@ -2889,7 +2957,7 @@ export function selectedActionEventsCompatible(
 
 /** The actual current owner has already discharged this exact Event. A local
  * clock reading remains open only where the original Time selector can refine it. */
-function selectedEventBindingClosed(frame: AdviceFrame, event: HpsgEventSelection): boolean {
+export function selectedEventBindingClosed(frame: AdviceFrame, event: HpsgEventSelection): boolean {
   if (event.owner !== frame) return false;
   const prior = bindings.get(frame);
   if (!prior || prior.events.indexOf(event) < 0) return false;
@@ -2910,7 +2978,7 @@ export function bindSelectedActionEvents(
   events: readonly HpsgEventSelection[] | undefined,
   instructions: CanonicalAdditionalInstructionExpr[] | undefined,
   sourceText?: (start: number, end: number) => string,
-  selectedAmounts?: readonly HpsgInstructionAmount[]
+  selectedAmounts?: readonly HpsgInstructionAmount[], ordered = false, context?: HpsgUnificationContext
 ): { actions: AdviceFrame[] | undefined; instructions: CanonicalAdditionalInstructionExpr[] | undefined;
   doses?: HpsgDoseFeature[]; events?: readonly HpsgEventSelection[]; changes?: readonly SelectedEventChange[] } {
   if (!actions?.length || !events?.length) return { actions, instructions, events };
@@ -2925,14 +2993,33 @@ export function bindSelectedActionEvents(
   let selected = actions;
   let rows = instructions;
   let selectedEvents = events;
-  const occurrences = selectedActionOccurrences(actions), changes: SelectedEventChange[] = [];
+  let first = 0;
+  let unresolvedOwner = false;
+  let occurrences: SelectedActionOccurrenceIndex | undefined;
+  const changes: SelectedEventChange[] = [];
   let doses: HpsgDoseFeature[] | undefined;
   for (const event of events) {
     const actionEvent = eventHasActionDaughter(event);
     if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" &&
-        !hasRegisteredEventAdvice(event)) continue;
+        !hasRegisteredEventAdvice(event)) {
+      if (event.owner) unresolvedOwner = true;
+      continue;
+    }
     let ownerIndex = -1;
-    if (event.owner) ownerIndex = occurrences.get(event.owner) ?? -1;
+    if (event.owner) {
+      // A unique actual member is authoritative even when another
+      // constructor refers to it as a predecessor. Always consult the
+      // original selected list, including after a prior Event rewrote it.
+      if (ordered && !occurrences) {
+        first = firstActionPast(actions, event.owner.span.start, first);
+        if (actions[first] === event.owner) ownerIndex = first;
+      } else if (!occurrences) {
+        const exact = actions.indexOf(event.owner);
+        if (exact >= 0 && actions.indexOf(event.owner, exact + 1) < 0) ownerIndex = exact;
+      }
+      if (ownerIndex < 0) ownerIndex = (occurrences ??= selectedActionOccurrences(actions)).get(event.owner) ?? -1;
+    }
+    if (event.owner && actions[ownerIndex] !== event.owner) unresolvedOwner = true;
     const hasSelectedOwner = ownerIndex >= 0;
     for (let index = 0; !hasSelectedOwner && index < selected.length; index++) {
       const frame = selected[index];
@@ -2969,7 +3056,8 @@ export function bindSelectedActionEvents(
         }
       }
     }
-    const bound = closedBinding ? owner : bindEvent(owner, reading, sourceText, ownerInstruction);
+    const bound = closedBinding ? owner : bindEvent(owner, reading, sourceText, ownerInstruction,
+      reading === event ? context : undefined);
     // A changed or cached frame ends with the event completed by bindEvent.
     const boundEvents = bound !== owner ? bindings.get(bound)!.events : undefined;
     const boundReading = boundEvents ? boundEvents[boundEvents.length - 1] : reading;
@@ -3042,9 +3130,17 @@ export function bindSelectedActionEvents(
   }
   // Complete all previously selected Event views through the same actual
   // occurrence map. Local argument rows are views, not copies of the full Action.
-  const current = selectedActionOccurrences(selected);
-  for (let position = 0; position < selectedEvents.length; position++) {
-    const event = selectedEvents[position], owner = event.owner && current.current(event.owner);
+  // The first pass already proved membership for every actual owner.
+  // Only a predecessor, an unexamined owner or a changed projection can
+  // require rebinding. Never apply this proof to newly selected Events.
+  const revisitOwners = unresolvedOwner || selected !== actions || selectedEvents !== events;
+  let current = selected === actions ? occurrences : undefined;
+  if (revisitOwners) for (let position = 0; position < selectedEvents.length; position++) {
+    const event = selectedEvents[position];
+    // Another pass can only replace a retained predecessor. An exact
+    // member is either current or ambiguous, neither requires replacement.
+    if (!event.owner || !current && selected.indexOf(event.owner) >= 0) continue;
+    const owner = (current ??= selectedActionOccurrences(selected)).current(event.owner);
     if (!owner || owner === event.owner) continue;
     const retainedArguments = event.arguments?.length &&
       event.arguments.every(argument => owner.args.indexOf(argument) >= 0);
@@ -3059,6 +3155,26 @@ export function bindSelectedActionEvents(
     selectedEvents = replaceSelectedEvent(selectedEvents, event, completed, changes);
     if (event.instruction && completed.instruction && rows) {
       rows = mapSelectedCarriers(rows, row => row === event.instruction ? completed.instruction! : row);
+    }
+  }
+  // bindEvent creates a new owner with its own list. Publish all exact
+  // replacements of retained complements together, including those whose
+  // local instruction row was completed before the final ownership pass.
+  // Inherited Actions must keep their original binding for sibling parses.
+  if (selected !== actions && changes.length) {
+    for (let position = 0; position < selected.length; position++) {
+      const owner = selected[position];
+      if (actions[position] === owner) continue;
+      const binding = bindings.get(owner)!;
+      let revised: HpsgEventSelection[] | undefined;
+      for (const { before, after } of changes) {
+        if (after.owner !== owner || !after.arguments?.length || before.arguments !== after.arguments ||
+            before.daughters !== after.daughters) continue;
+        const prior = (revised ?? binding.events).indexOf(before);
+        if (prior >= 0 && after.arguments.every(argument => owner.args.indexOf(argument) >= 0))
+          (revised ??= binding.events.slice())[prior] = after;
+      }
+      if (revised) bindings.set(owner, { ...binding, events: revised });
     }
   }
   return { actions: selected, instructions: rows, doses, events: selectedEvents,

@@ -1,3 +1,5 @@
+import { closedAdjunctDependencies } from "./adjunct-dependencies";
+import { canPlanNativeUnification } from "./native-unification-context";
 import { LexKind } from "../lexer/token-types";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
@@ -8435,6 +8437,21 @@ function utteranceMemberRankBound(context: HpsgClauseContext, signs: readonly Hp
   // Single-clause inputs without connectors cannot trigger multi-clause
   // utterance packing; avoid staging/order-recording overhead on ordinary EN/TH.
   if (!hasConnector) return undefined;
+  // Closed procedure sequences can expose connector signs without
+  // any administration to stage. Execute the same utterance rule directly
+  // on these native charts so their local directive proof can saturate.
+  if (context.clinicalCache.closedProcedureCover) {
+    let administrationCandidate = false;
+    for (const sign of signs) {
+      const s = sign.synsem;
+      if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
+          s.cont.utterance || s.cont.condition || s.valence.instructionCondition || s.valence.prn) {
+        administrationCandidate = true;
+        break;
+      }
+    }
+    if (!administrationCandidate) return undefined;
+  }
   const elementaryBound = elementaryLexicalFeatureBound(signs);
   if (elementaryBound !== undefined) return elementaryBound;
   const singleActionBound = singleActionClockFeatureBound(context, signs);
@@ -8590,6 +8607,17 @@ function viableClockContinuation(synsem: HpsgSynsem, inheritedMethod = false): b
 }
 
 const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext> = {
+  canDeferPartial: context => canPlanNativeUnification(context.deps),
+  closedDependencies: closedAdjunctDependencies,
+  needsNativeLeft(right) {
+    const value = right.synsem.cont.utterance!;
+    if (value.pending) return false;
+    // Two constructed utterances cannot extend one another as adjuncts.
+    // Without an open link only juxtaposition remains. Both licenses read
+    // the first actual member, not an aggregate or inherited phrase head.
+    const first = memberSigns.get(value.members[0])!;
+    return !independentlyTimedAmount(first) && !independentlyTargetedCadence(first);
+  },
   prepareContinuation: prepareClockContinuations,
   ranking: { memberFeatures: utteranceMemberRankBound,
     memberCount: active => (active as UtteranceConstraint).members, featureBound: featureMaskBound,

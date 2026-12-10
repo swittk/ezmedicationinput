@@ -62,3 +62,12 @@ export function cadenceTimeArgument(
       coding: { system: FHIR_GTS_TIMING_SYSTEM, code: cadenceCode } } : {})
   };
 }
+
+/** Only a selected calendar recurrence, not an incidental clock. */
+export function isCadenceArgument(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Time && Boolean(argument.authoredPhrase ||
+    argument.coding?.system === FHIR_GTS_TIMING_SYSTEM && argument.coding?.code &&
+      FHIR_GTS_TIMING_CODES.has(argument.coding.code) ||
+    argument.quantity && (argument.normalized === "recurrence-interval" ||
+      argument.normalized?.startsWith("frequency/")));
+}

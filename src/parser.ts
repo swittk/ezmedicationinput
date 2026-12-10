@@ -1,3 +1,4 @@
+import { nativeUnificationContext } from "./hpsg/native-unification-context";
 import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
@@ -153,6 +154,42 @@ function refreshMethodSurface(state: ParserState, options?: ParseOptions): void 
     : undefined;
 }
 
+// Evidence is recorded on the original, already lexed token array. A
+// later segment view has its own array. Certify layout, never span results.
+const orderedEvidenceTokens = new WeakMap<Token[], boolean>();
+
+function hasOrderedEvidenceTokens(tokens: Token[]): boolean {
+  const known = orderedEvidenceTokens.get(tokens);
+  if (known !== undefined) return known;
+  const origin = tokens[0].index;
+  let start = -Infinity, end = -Infinity;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (!Number.isSafeInteger(t.index) || t.index !== origin + i ||
+        !Number.isSafeInteger(t.sourceStart) || !Number.isSafeInteger(t.sourceEnd) ||
+        Object.is(t.sourceStart, -0) || Object.is(t.sourceEnd, -0) ||
+        t.sourceStart < start || t.sourceEnd < end) {
+      orderedEvidenceTokens.set(tokens, false);
+      return false;
+    }
+    start = t.sourceStart;
+    end = t.sourceEnd;
+  }
+  orderedEvidenceTokens.set(tokens, true);
+  return true;
+}
+
+function evidenceTokenRange(tokens: Token[], first: number, last: number): TextRange | undefined {
+  if (tokens.length && Number.isSafeInteger(first) && Number.isSafeInteger(last) &&
+      first <= last && first >= tokens[0].index && last <= tokens[tokens.length - 1].index &&
+      hasOrderedEvidenceTokens(tokens)) {
+    const origin = tokens[0].index;
+    return { start: tokens[first - origin].sourceStart, end: tokens[last - origin].sourceEnd };
+  }
+  return computeTokenRange(tokens,
+    Array.from({ length: last - first + 1 }, (_, offset) => first + offset));
+}
+
 function recordEvidence(
   state: ParserState,
   rule: string,
@@ -171,10 +208,7 @@ function recordEvidence(
     spans: [
       sourceSpan(
         state.input,
-        computeTokenRange(
-          state.tokens,
-          Array.from({ length: endIndex - startIndex + 1 }, (_, offset) => startIndex + offset)
-        )
+        evidenceTokenRange(state.tokens, startIndex, endIndex)
       )
     ]
   };
@@ -391,7 +425,7 @@ export function findUnparsedTokenGroups(
 function clauseProjectionDependencies(
   state: ParserState, options?: ParseOptions
 ): HpsgClauseContext["deps"] {
-  return {
+  return nativeUnificationContext({
     addDayOfWeekList,
     addWhen,
     isCompatibleRouteRefinement,
@@ -403,7 +437,7 @@ function clauseProjectionDependencies(
     recordEvidence,
     refreshMethodSurface: (target) => refreshMethodSurface(target, options),
     setRoute
-  };
+  });
 }
 
 function parseTypedClauseSign(

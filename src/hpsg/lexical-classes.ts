@@ -373,6 +373,11 @@ export const DOSE_NUMBER_WORDS = new Map<string, number>(
 );
 export const DOSE_UNIT_CONNECTORS = setOf(source.doseUnitConnectors);
 
+/** Canonical introducer of the actual Amount, never a medication Object. */
+export function isPerDoseMarker(lower: string): boolean {
+  return lower === "per-dose";
+}
+
 /** The quantity nominal construction and selected argument discharge use the
  * same declared connector class; neither admits arbitrary intervening words. */
 export function isInstructionQuantityNominalConnector(lower: string): boolean {

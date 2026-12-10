@@ -1,0 +1,43 @@
+import type { HpsgClauseContext } from "./rule-context";
+import { hasRegisteredMedicationLexerCallbacks } from "../lexer/locale";
+import { hasRegisteredMedicationSurfaceCallbacks } from "../lexer/surface-segmenter";
+import { hasRegisteredAdviceCallbacks } from "../advice-locale-adapter";
+import { hasRegisteredInstructionActionCallbacks, hasRegisteredMaterialQualifier } from "../instruction-action-locale-adapter";
+import { hasRegisteredLocaleDetectors } from "../locale-detection";
+import type { HpsgUnificationContext } from "./unification";
+
+const nativeContexts = new WeakSet<object>();
+
+/** Only the parser's actual context creator makes this declaration. It owns
+ * the native callable dependencies and captures immutable authored input. This is
+ * callable provenance, not a cache of any predicate or semantic result. */
+export function nativeUnificationContext<T extends HpsgUnificationContext>(context: T): T {
+  nativeContexts.add(context);
+  return context;
+}
+
+export function isNativeUnificationContext(context: HpsgUnificationContext): boolean {
+  return nativeContexts.has(context);
+}
+
+/** Native deduction planning may defer work only with these actual owned
+ * callbacks. Registered providers retain their original per-source boundary. */
+export function canPlanNativeUnification(context: HpsgUnificationContext): boolean {
+  return isNativeUnificationContext(context) &&
+    !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks() &&
+    !hasRegisteredMaterialQualifier() && !hasRegisteredLocaleDetectors() && !hasRegisteredMedicationLexerCallbacks() &&
+    !hasRegisteredMedicationSurfaceCallbacks();
+}
+
+/** Action and Concept registries supply lexical signs under the same
+ * immutable input contract as the stock vocabulary. The native rules
+ * still check source, valence and owner on each actual daughter. */
+export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
+  let vocabulary = false;
+  for (const key in context.options) {
+    if (key === "locale") continue;
+    if (key !== "instructionActionMap" && key !== "instructionConceptMap") return false;
+    vocabulary = true;
+  }
+  return !vocabulary || canPlanNativeUnification(context.deps);
+}

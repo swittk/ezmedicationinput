@@ -275,9 +275,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     function collectTierNodes(tierRoots: readonly ConstraintNode[], target: Set<ConstraintNode>, optimalEdgesOnly: boolean): void {
       const pending: ConstraintNode[] = tierRoots.slice();
+      // Full dependency closure must revisit previously optimal-only nodes.
+      const seen = optimalEdgesOnly ? target : new Set<ConstraintNode>();
       while (pending.length) {
         const node = pending.pop()!;
-        if (target.has(node)) continue;
+        if (seen.has(node)) continue;
+        seen.add(node);
         target.add(node);
         const nodeScore = optimalEdgesOnly ? bound(node).score : -Infinity;
         for (const edge of node.edges) {
@@ -309,6 +312,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       const queue: Work[] = [], deferred: Work[] = [], deferredContinuations: Work[] = [];
       const actualStarts: (LiveValue[] | undefined)[] = new Array<LiveValue[] | undefined>(spanStride);
       const actualEnds: (LiveValue[] | undefined)[] = new Array<LiveValue[] | undefined>(spanStride);
+      // Split only the boundaries at which a constructed daughter requires
+      // a native left operand. Keep those daughters available to later leaves,
+      // including leaves admitted during unrestricted diagnostic release.
+      const needsNativeLeft = features !== undefined && production.needsNativeLeft &&
+        production.canDeferPartial?.(context) ? production.needsNativeLeft : undefined;
+      interface NativeBoundary { priors: LiveValue[]; followings: LiveValue[] }
+      let nativeBoundaries: (NativeBoundary | undefined)[] | undefined;
       const deferredLeaves: ConstraintNode[] = [];
       const phraseMeaningCells: (Map<number, LiveValue[]> | undefined)[] | undefined =
         limit <= 256 ? new Array<Map<number, LiveValue[]> | undefined>(spanStride * spanStride) : undefined;
@@ -401,12 +411,30 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       function admit(value: LiveValue) {
         const { start, end } = value.sign.span;
-        const priors = actualEnds[start];
+        let priors = actualEnds[start];
+        const nativeOnly = start && !value.node.leaf && needsNativeLeft?.(value.sign);
+        if (nativeOnly) {
+          let boundary = nativeBoundaries?.[start];
+          if (!boundary) {
+            boundary = { priors: [], followings: [] };
+            if (priors) for (const prior of priors) if (prior.node.leaf) boundary.priors.push(prior);
+            (nativeBoundaries ??= [])[start] = boundary;
+          }
+          priors = boundary.priors;
+        }
         if (priors) for (let i = 0; i < priors.length; i++) offer(priors[i], value);
         const followings = actualStarts[end];
         if (followings) for (let i = 0; i < followings.length; i++) offer(value, followings[i]);
-        const startsBucket = actualStarts[start];
-        if (startsBucket) startsBucket.push(value); else actualStarts[start] = [value];
+        const boundary = nativeBoundaries?.[end];
+        if (boundary && value.node.leaf) {
+          for (const following of boundary.followings) offer(value, following);
+          boundary.priors.push(value);
+        }
+        if (nativeOnly) nativeBoundaries![start]!.followings.push(value);
+        else {
+          const startsBucket = actualStarts[start];
+          if (startsBucket) startsBucket.push(value); else actualStarts[start] = [value];
+        }
         const endsBucket = actualEnds[end];
         if (endsBucket) endsBucket.push(value); else actualEnds[end] = [value];
       }
@@ -431,11 +459,24 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           }
         }
         deferred.length = keptWork;
+        // Only the native full-dependency expansion can postpone a leaf.
+        // Earlier tiers and unrestricted release keep the original agenda.
+        let discharged: ((alternative: HpsgSign) => boolean) | undefined;
+        if (!optimalEdgesOnly && production.closedDependencies && deferredLeaves.length) {
+          for (const value of completed) {
+            if (!value.live || value.sign.consumedTokenIndices.length !== limit) continue;
+            function* demandedLeaves() {
+              for (const node of leaves) if (wanted!.has(node)) yield node.leaf!;
+            }
+            discharged = production.closedDependencies(context, value.sign, demandedLeaves());
+            break;
+          }
+        }
         let keptLeaves = 0;
         const toAdmit: ConstraintNode[] = [];
         for (let i = 0; i < deferredLeaves.length; i++) {
           const leaf = deferredLeaves[i];
-          if (wanted.has(leaf)) toAdmit.push(leaf);
+          if (wanted.has(leaf) && !discharged?.(leaf.leaf!)) toAdmit.push(leaf);
           else deferredLeaves[keptLeaves++] = leaf;
         }
         deferredLeaves.length = keptLeaves;
@@ -609,7 +650,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           agenda.expand(tier.roots, true);
           if (agenda.selectComplete(visit, dominates, canStop)) return;
         }
-        agenda.release();
+        // Every closed complete result is reachable from these correlated
+        // root edges. Only known native callbacks permit deferring unrelated
+        // partial values; unknown/effectful capabilities keep their old order.
+        if (production.canDeferPartial?.(context)) agenda.expand(closedRoots, false);
+        else agenda.release();
         agenda.selectComplete(visit, dominates, canStop);
       },
       all() { agenda.release(); agenda.all(); }

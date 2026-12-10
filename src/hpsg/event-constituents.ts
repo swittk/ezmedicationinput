@@ -1,3 +1,4 @@
+import { nativeDependencyOptions } from "./native-unification-context";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import type { HpsgLexicalClosure } from "./chart";
 import { equalStructuredValues } from "../stable-structure";
@@ -184,7 +185,8 @@ function governedMaterialNominal(
   context: HpsgClauseContext, nominal: HpsgEventNominal
 ): HpsgEventNominal {
   const argument = nominal.argument;
-  if (context.options?.instructionConceptMap || context.options?.instructionActionMap ||
+  if (((context.options?.instructionConceptMap || context.options?.instructionActionMap) &&
+       !nativeDependencyOptions(context)) ||
       (nominal.kind !== "substance" && nominal.kind !== "material") ||
       !argument?.conceptId || argument.quantity || nominal.event || nominal.temporalActivity ||
       nominal.action || nominal.actionSynsem || nominal.adjuncts || nominal.locations ||
@@ -450,6 +452,9 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     // Keep that lexical valence without enabling other Event candidates.
     if (!enabled) return article ? [eventLexeme(context, start, start + 1, "event-modifier-sign",
       { kind: "modifier", text: token.original, article: true })] : [];
+    const words = context.clinicalCache.eventDaughters?.words;
+    const current = words?.[start];
+    if (current) return current;
     const nominals = eventNominalCandidates(context, start);
     const signs = nominals.map(nominal =>
       eventLexeme(context, start, nominal.end, "event-nominal-sign", { kind: "nominal", nominal },
@@ -488,6 +493,7 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     const quantity = eventOffsetQuantityAt(context, start);
     if (quantity) signs.push(eventLexeme(context, start, quantity.next, "event-measure-sign",
       { kind: "measure", quantity }));
+    if (words) words[start] = signs;
     return signs;
   } };
 }
@@ -650,9 +656,12 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
 }
 
 function instructionForSelectedNominal(
-  text: string, frame: AdviceFrame, event?: HpsgEventSelection
+  context: HpsgClauseContext, text: string, frame: AdviceFrame, event?: HpsgEventSelection
 ): CanonicalAdditionalInstructionExpr {
-  const selected = selectAdditionalInstructionFromFrames(text, [frame]);
+  // The local frame below owns uncoded text. Avoid realizing the unbound
+  // frame just to discard its text, unless a provider observes that call.
+  const selected = selectAdditionalInstructionFromFrames(text, [frame],
+    context.clinicalCache.eventDaughters ? text : undefined);
   // Whole-action terminology keeps the actual authored frame. An uncoded
   // nominal row owns only its completed Event arguments and source.
   const local = !selected.coding && event?.arguments?.length
@@ -688,7 +697,7 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
   if (daughters.length === 1 && first.nominal.argument &&
       (first.nominal.kind === "qualified-meal" || first.relation === "without")) {
     const frame = selectedNominalFrame(context, first);
-    if (frame) return instructionForSelectedNominal(text, frame, first.nominal.kind === "qualified-meal" ? selection : undefined);
+    if (frame) return instructionForSelectedNominal(context, text, frame, first.nominal.kind === "qualified-meal" ? selection : undefined);
   }
   const sameMaterialRelation = (first.relation === "with" || first.relation === "without") &&
     daughters.every(daughter => daughter.relation === first.relation &&
@@ -704,7 +713,7 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
         relation: first.relation as AdviceRelation | undefined ?? first.nominalRelation ?? first.nominal.argument?.relation,
         span: selection.source, sourceText: text, sequenceIndex: 0
       };
-      return instructionForSelectedNominal(text, frame);
+      return instructionForSelectedNominal(context, text, frame);
     }
   }
   return { text, attachment: "administration" };
@@ -1081,7 +1090,7 @@ function combineEventLeftWithClinicalRight(
         const consumedTokenIndices = Array.from(new Set([
           ...left.consumedTokenIndices, ...right.consumedTokenIndices
         ]));
-        return { ...right, type, fs, tokens, synsem,
+        const mother: HpsgSign = { ...right, type, fs, tokens, synsem,
           span: { start: left.span.start, end: right.span.end },
           construction: { kind: "head-marker", operation: "unify", headSide: "right",
             leftType: left.type, rightType: right.type },
@@ -1089,6 +1098,11 @@ function combineEventLeftWithClinicalRight(
           evidence: [...left.evidence, ...right.evidence, {
             rule: "hpsg.cx.site.nominal-article", tokenIndices: consumedTokenIndices
           }], score: left.score + right.score + 1 };
+        // The bare noun keeps its selected Destination through the article.
+        // An independently registered nominal has its own valence.
+        if (!registered && context.clinicalCache.leftDependentFragments?.has(right))
+          context.clinicalCache.leftDependentFragments.add(mother);
+        return mother;
       }
       const withoutBody = l.kind === "phrase" &&
         l.selection.daughters.every(daughter => daughter.relation === "without");
@@ -1355,6 +1369,20 @@ function combineEventLeftWithClinicalRight(
           ? { text: concept.display, i18n: concept.i18n,
               coding: concept.coding ?? concept.externalCodings?.[0] ?? medicationInstructionConceptCodings(concept)[0] }
           : undefined;
+        // A bare support Action has no independent valence under an
+        // unmeasured temporal governor. Its coextensive Event daughter
+        // owns the projection only when both complete typed readings
+        // agree. The argument range is already supplied by the lexeme.
+        if (registeredActivity && temporalActivity && !measured && !targeted && !args.length &&
+            l.kind === "head" && l.heads.length === 1 && method?.supportVerb) {
+          const other = context.clinicalCache.supportActivities?.get(right)?.synsem.cont.eventSyntax;
+          const governor = l.heads[0];
+          if (other?.kind === "nominal" && (governor.relation === "before" || governor.relation === "after") &&
+              !governor.quantity && !governor.cadence && !governor.recurring && !governor.unresolved &&
+              !governor.nominalRelation && !governor.argumentRelation && !other.nominal.argument?.span &&
+              equalStructuredValues(other.nominal.argument, { ...argument, span: undefined }) &&
+              equalStructuredValues(other.nominal.temporalActivity, temporalActivity)) return undefined;
+        }
         const nominal: HpsgEventNominal = { start: right.span.start, end: right.span.end,
           kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]),
           argument, ...(temporalActivity ? { temporalActivity } : {}),
@@ -1743,6 +1771,27 @@ function combineEventTail(
     return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
 }
 
+/** A complete Activity can discharge the unresolved Time nominal at its
+ * own governor. Check the entire material daughter, including qualifiers,
+ * relation, source and coding. A different adjunct is a different reading. */
+function activityOwnsOpaqueNominal(context: HpsgClauseContext, head: HpsgSign,
+  right: HpsgSign, nominal: HpsgEventNominal): boolean {
+  const selected = context.clinicalCache.activityComplements?.get(head);
+  if (!selected || selected.span.start !== nominal.start || selected.span.end !== nominal.end ||
+      nominal.argument || nominal.action || nominal.actionSynsem || nominal.temporalActivity || nominal.event ||
+      nominal.eventPhase || nominal.locations?.length || nominal.administrationRange || nominal.siteValence ||
+      right.synsem.nonlocal?.scopeRequirements?.length || right.warnings?.length ||
+      nominal.adjuncts?.length !== 1 || nominal.adjuncts[0].nominal.kind !== "substance") return false;
+  const actions = selected.synsem.valence.instructionActions, events = selected.synsem.cont.eventSelections;
+  if (actions?.length !== 1 || events?.length !== 1) return false;
+  const action = actions[0], event = events[0], directive = intrinsicActionDirective(action);
+  const start = nominal.adjuncts[0].start;
+  return !!directive && start > nominal.start && directive.head.start === right.tokens[0].sourceStart &&
+    directive.head.end === context.tokens[start - 1].sourceEnd &&
+    event.owner === action && action.args.length === 1 && event.arguments?.length === 1 &&
+    event.arguments[0] === action.args[0] && equalStructuredValues(event.daughters, nominal.adjuncts);
+}
+
 /** All alternatives live in the main chart. Head/complement, coordinator/tail,
  * and shared-relation constructions produce actual typed daughter graphs. */
 export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
@@ -1777,6 +1826,8 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     }
     if (l.kind === "head" && r.kind === "nominal") {
       if (!l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
+      if (r.nominal.kind === "opaque" && r.nominal.adjuncts?.length &&
+          activityOwnsOpaqueNominal(context, left, right, r.nominal)) return undefined;
       // A registered headed nominal (for example AFTER + the first dose)
       // already has a lexical owner. Its separate material adjunct must not
       // make that known Time eligible for the unresolved activity construction.
@@ -1882,7 +1933,8 @@ export function eventComplementCandidatesAt(
       selectedHead.heads.every(value => value.unresolved && value.quantity);
     if (syntax?.kind !== "nominal" || prepositionalTime && !unresolved && !syntax.nominal.event) continue;
     const phrase = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, nominal);
-    if (phrase) candidates.push(phrase);
+    if (!phrase) continue;
+    candidates.push(phrase);
   }
   return candidates;
 }

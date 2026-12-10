@@ -851,11 +851,14 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
 
 const ADDITIONAL_INSTRUCTION_RULES: AdviceCodingRule[] = [];
 const REGISTERED_ADVICE_BY_TEXT = new Map<string, AdviceCodingRule>();
+// A literal inside an ALL branch need not by itself be registered wording.
+const POSITIVE_ADVICE_WORDING = new Set<string>();
 const RELATION_ALTERNATIVE_ADVICE_BY_CONCEPT = new Map<string, AdviceCodingRule[]>();
 
 function registerAdviceTexts(rule: AdviceCodingRule, matcher: AdviceMatcher): void {
   if ("normalizedTexts" in matcher) {
     for (const text of matcher.normalizedTexts) {
+      POSITIVE_ADVICE_WORDING.add(text);
       if (!REGISTERED_ADVICE_BY_TEXT.has(text) && matchesAdviceMatcher([], text, rule.matcher))
         REGISTERED_ADVICE_BY_TEXT.set(text, rule);
     }
@@ -900,10 +903,37 @@ function requiredAdviceLemmas(matcher: AdviceMatcher): readonly string[] | undef
   return undefined;
 }
 
+// With no positive text witness the same necessary predicate condition
+// holds for a single frame as for composed frames. Keep unrestricted rules,
+// including negative guards, in the original terminology order.
+const FRAME_ADVICE_RULES = ADDITIONAL_INSTRUCTION_RULES.filter(rule =>
+  requiredAdviceLemmas(rule.matcher)?.length !== 0);
+
 interface ComposedAdviceRuleGroup {
   rules: AdviceCodingRule[];
   byLemma: Map<string, number>;
   fallback: number;
+  supportLemmas: Map<string, number>;
+  supportConcepts: Map<string, number>;
+  unrestrictedSupport: number;
+}
+
+/** A successful positive frame contributes an occurrence. A negated
+ * guard or a text match contributes none. For each possible witness
+ * record one mandatory lexical feature, or leave the rule unrestricted.
+ * Union both conjunctions and alternatives: any positive branch can
+ * supply a witness, including two occurrences of the same predicate. */
+function indexAdviceSupport(group: ComposedAdviceRuleGroup, matcher: AdviceMatcher, bit: number): void {
+  if ("allOf" in matcher || "anyOf" in matcher) {
+    for (const item of "allOf" in matcher ? matcher.allOf : matcher.anyOf) indexAdviceSupport(group, item, bit);
+    return;
+  }
+  if (!("frame" in matcher || "argConcept" in matcher)) return;
+  const concepts = "argConcept" in matcher ? matcher.argConcept.conceptIds : matcher.frame.argConcepts?.[0]?.conceptIds;
+  const keys = concepts ?? ("frame" in matcher ? matcher.frame.predicateLemmas : undefined);
+  if (!keys?.length) { group.unrestrictedSupport |= bit; return; }
+  const index = concepts ? group.supportConcepts : group.supportLemmas;
+  for (const key of keys) index.set(key, (index.get(key) ?? 0) | bit);
 }
 
 function compileComposedAdviceRules(rules: readonly AdviceCodingRule[]): ComposedAdviceRuleGroup[] {
@@ -912,11 +942,13 @@ function compileComposedAdviceRules(rules: readonly AdviceCodingRule[]): Compose
     if (!adviceMatcherRequiresComposedFrames(rule.matcher)) continue;
     let group = groups[groups.length - 1];
     if (!group || group.rules.length === 32) {
-      group = { rules: [], byLemma: new Map(), fallback: 0 };
+      group = { rules: [], byLemma: new Map(), fallback: 0,
+        supportLemmas: new Map(), supportConcepts: new Map(), unrestrictedSupport: 0 };
       groups.push(group);
     }
     const bit = 1 << group.rules.length;
     group.rules.push(rule);
+    indexAdviceSupport(group, rule.matcher, bit);
     const keys = requiredAdviceLemmas(rule.matcher);
     if (!keys) group.fallback |= bit;
     else for (const key of keys) group.byLemma.set(key, (group.byLemma.get(key) ?? 0) | bit);
@@ -1234,16 +1266,33 @@ function adviceMatcherRequiresComposedFrames(matcher: AdviceMatcher): boolean {
 /**
  * Resolve semantic qualifier codings from the COMPLETE composed action program.
  * This is the existing structural matcher, with no string-based reparsing of
- * clinical instructions after FHIR projection.
+ * clinical instructions after FHIR projection. The optional split is
+ * supplied only by a native constructor requiring positive evidence
+ * on each side. Other consumers still receive every matching coding.
  */
 export function matchComposedAdviceCodings(
-  frames: readonly AdviceFrame[], locale?: string, supportingOccurrences?: AdviceFrame[][]
+  frames: readonly AdviceFrame[], locale?: string, supportingOccurrences?: AdviceFrame[][],
+  requireSupportAcross?: number
 ): AdditionalInstructionDefinition[] {
   const result: AdditionalInstructionDefinition[] = [];
   if (!frames.length) return result;
   for (const group of COMPOSED_ADVICE_GROUPS) {
     let mask = group.fallback;
-    for (const frame of frames) mask |= group.byLemma.get(frame.predicate.lemma) ?? 0;
+    if (requireSupportAcross === undefined) {
+      for (const frame of frames) mask |= group.byLemma.get(frame.predicate.lemma) ?? 0;
+    } else {
+      let left = group.unrestrictedSupport, right = left;
+      for (let i = 0; i < frames.length; i++) {
+        const frame = frames[i], lemma = frame.predicate.lemma;
+        mask |= group.byLemma.get(lemma) ?? 0;
+        let support = group.supportLemmas.get(lemma) ?? 0;
+        for (const arg of frame.args)
+          if (arg.conceptId !== undefined) support |= group.supportConcepts.get(arg.conceptId) ?? 0;
+        if (i < requireSupportAcross) left |= support;
+        else right |= support;
+      }
+      mask &= left & right;
+    }
     while (mask) {
       const bit = mask & -mask;
       mask ^= bit;
@@ -2729,9 +2778,10 @@ function parseSequenceFrames(
 
 function matchAdviceCodingRule(
   frames: readonly AdviceFrame[],
-  normalizedText: string
+  normalizedText: string,
+  rules: readonly AdviceCodingRule[] = ADDITIONAL_INSTRUCTION_RULES
 ): AdviceCodingRule | undefined {
-  for (const rule of ADDITIONAL_INSTRUCTION_RULES) {
+  for (const rule of rules) {
     if (matchesAdviceMatcher(frames, normalizedText, rule.matcher)) {
       return rule;
     }
@@ -2929,16 +2979,19 @@ export function partitionSelectedAdviceInstruction(
 }
 
 export function selectAdditionalInstructionFromFrames(
-  sourceText: string, frames: readonly AdviceFrame[]
+  sourceText: string, frames: readonly AdviceFrame[],
+  /** Stock Event callers supply their own uncoded wording. */
+  uncodedText?: string
 ): ParsedAdditionalInstruction {
   const text = cleanFreeText(sourceText);
   const normalized = normalizeAdditionalInstructionKey(text);
   // A flat registered template cannot erase a selected relation alternative.
   // Whole registered relation-choice entries are selected by their own typed matcher.
   const rule = normalized && !frames.some(frame => frame.args.some(argument => argument.relationAlternatives?.length))
-    ? matchAdviceCodingRule(frames, normalized) : undefined;
+    ? matchAdviceCodingRule(frames, normalized, uncodedText !== undefined && !POSITIVE_ADVICE_WORDING.has(normalized)
+        ? FRAME_ADVICE_RULES : ADDITIONAL_INSTRUCTION_RULES) : undefined;
   return {
-    text: rule?.definition.text ?? realizeAdviceFramesText(frames) ?? text,
+    text: rule?.definition.text ?? (!rule ? uncodedText : undefined) ?? realizeAdviceFramesText(frames) ?? text,
     coding: cloneDefinitionCoding(rule?.definition.coding, rule?.definition.i18n),
     frames: frames.slice()
   };

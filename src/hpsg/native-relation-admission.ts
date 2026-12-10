@@ -949,7 +949,23 @@ function equalAdviceFrameList(a: readonly AdviceFrame[] | undefined, b: readonly
   return true;
 }
 
-function equalDirective(a: HpsgInstructionDirective, b: HpsgInstructionDirective): boolean {
+/** The current comparison has already required pointwise equality of
+ * instructionActions. If both references at this position are exactly the
+ * original objects, this conjunct is identical. Position is only a hint:
+ * skipped, reordered or independently authored owners compare normally. */
+function equalActionReference(
+  a: AdviceFrame | undefined, b: AdviceFrame | undefined,
+  left: readonly AdviceFrame[] | undefined, right: readonly AdviceFrame[] | undefined, at: number
+): boolean {
+  if (a === b) return true;
+  if (a && b && left && right && left[at] === a && right[at] === b) return true;
+  return equalAdviceFrame(a, b);
+}
+
+function equalDirective(
+  a: HpsgInstructionDirective, b: HpsgInstructionDirective,
+  left: readonly AdviceFrame[] | undefined, right: readonly AdviceFrame[] | undefined, at: number
+): boolean {
   if (a === b) return true;
   if (a.head.start !== b.head.start || a.head.end !== b.head.end ||
       a.explicit !== b.explicit || a.dependent !== b.dependent ||
@@ -958,7 +974,7 @@ function equalDirective(a: HpsgInstructionDirective, b: HpsgInstructionDirective
       a.directObjectRole !== b.directObjectRole || a.directObjectCategory !== b.directObjectCategory ||
       a.complementRelation !== b.complementRelation || a.requiredPolarity !== b.requiredPolarity) return false;
   if (!equalRange(a.complementSource, b.complementSource)) return false;
-  if (!equalAdviceFrame(a.frame, b.frame)) return false;
+  if (!equalActionReference(a.frame, b.frame, left, right, at)) return false;
   if (a.directObjectCoordinations !== b.directObjectCoordinations &&
       !equalStructuredValues(a.directObjectCoordinations, b.directObjectCoordinations)) return false;
   if (a.unresolvedCoordinationTail !== b.unresolvedCoordinationTail &&
@@ -967,24 +983,34 @@ function equalDirective(a: HpsgInstructionDirective, b: HpsgInstructionDirective
     equalStructuredValues(a.accompanimentAmounts, b.accompanimentAmounts);
 }
 
-function equalDirectiveList(a: readonly HpsgInstructionDirective[] | undefined, b: readonly HpsgInstructionDirective[] | undefined): boolean {
+function equalDirectiveList(
+  a: readonly HpsgInstructionDirective[] | undefined, b: readonly HpsgInstructionDirective[] | undefined,
+  left: readonly AdviceFrame[] | undefined, right: readonly AdviceFrame[] | undefined
+): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (!equalDirective(a[i], b[i])) return false;
+  for (let i = 0; i < a.length; i++) if (!equalDirective(a[i], b[i], left, right, i)) return false;
   return true;
 }
 
-function equalCoordination(a: HpsgInstructionCoordination, b: HpsgInstructionCoordination): boolean {
+function equalCoordination(
+  a: HpsgInstructionCoordination, b: HpsgInstructionCoordination,
+  left: readonly AdviceFrame[] | undefined, right: readonly AdviceFrame[] | undefined, at: number
+): boolean {
   if (a === b) return true;
   return a.coordination === b.coordination && a.implicit === b.implicit &&
     a.sourceRange.start === b.sourceRange.start && a.sourceRange.end === b.sourceRange.end &&
-    equalAdviceFrame(a.left, b.left) && equalAdviceFrame(a.right, b.right);
+    equalActionReference(a.left, b.left, left, right, at) &&
+    equalActionReference(a.right, b.right, left, right, at + 1);
 }
 
-function equalCoordinationList(a: readonly HpsgInstructionCoordination[] | undefined, b: readonly HpsgInstructionCoordination[] | undefined): boolean {
+function equalCoordinationList(
+  a: readonly HpsgInstructionCoordination[] | undefined, b: readonly HpsgInstructionCoordination[] | undefined,
+  left: readonly AdviceFrame[] | undefined, right: readonly AdviceFrame[] | undefined
+): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (!equalCoordination(a[i], b[i])) return false;
+  for (let i = 0; i < a.length; i++) if (!equalCoordination(a[i], b[i], left, right, i)) return false;
   return true;
 }
 
@@ -1016,7 +1042,21 @@ function equalTemporalValence(a: HpsgTemporalValence | undefined, b: HpsgTempora
   return equalDurationList(a.durations, b.durations);
 }
 
-function equalEventSelection(a: HpsgEventSelection, b: HpsgEventSelection): boolean {
+/** As with Action owners, two references to the exact pair of instructions
+ * already checked by equalValence contribute no second constraint. */
+function equalEventInstruction(
+  a: CanonicalAdditionalInstructionExpr | undefined, b: CanonicalAdditionalInstructionExpr | undefined,
+  left: HpsgSynsem["valence"], right: HpsgSynsem["valence"], at: number
+): boolean {
+  if (a === b) return true;
+  if (a && b && left.instructions?.[at] === a && right.instructions?.[at] === b) return true;
+  return equalInstructionExpr(a, b);
+}
+
+function equalEventSelection(
+  a: HpsgEventSelection, b: HpsgEventSelection,
+  left: HpsgSynsem["valence"], right: HpsgSynsem["valence"], at: number
+): boolean {
   if (a === b) return true;
   if (a.kind !== b.kind || a.start !== b.start || a.end !== b.end ||
       a.source.start !== b.source.start || a.source.end !== b.source.end || a.sourceText !== b.sourceText ||
@@ -1027,10 +1067,10 @@ function equalEventSelection(a: HpsgEventSelection, b: HpsgEventSelection): bool
         !equalRange(a.administration.head, b.administration.head) ||
         !equalRange(a.administration.refines, b.administration.refines)) return false;
   }
-  if (!equalAdviceFrame(a.owner, b.owner)) return false;
+  if (!equalActionReference(a.owner, b.owner, left.instructionActions, right.instructionActions, at)) return false;
   if (!equalEventComplementList(a.daughters, b.daughters)) return false;
   if (a.immediateBase !== b.immediateBase &&
-      (!a.immediateBase || !b.immediateBase || !equalEventSelection(a.immediateBase, b.immediateBase))) return false;
+      (!a.immediateBase || !b.immediateBase || !equalEventSelection(a.immediateBase, b.immediateBase, left, right, at))) return false;
   if (a.alternativeDaughters !== b.alternativeDaughters) {
     if (!a.alternativeDaughters || !b.alternativeDaughters ||
         a.alternativeDaughters.length !== b.alternativeDaughters.length) return false;
@@ -1043,17 +1083,20 @@ function equalEventSelection(a: HpsgEventSelection, b: HpsgEventSelection): bool
     if (!a.timing || !b.timing ||
         !equalScheduleFeature(a.timing.schedule, b.timing.schedule) ||
         !equalAdviceArgumentList(a.timing.arguments, b.timing.arguments) ||
-        !equalInstructionExpr(a.timing.instruction, b.timing.instruction) ||
+        !equalEventInstruction(a.timing.instruction, b.timing.instruction, left, right, at) ||
         !equalEventAnchorList(a.timing.anchors, b.timing.anchors)) return false;
   }
-  if (!equalInstructionExpr(a.instruction, b.instruction)) return false;
+  if (!equalEventInstruction(a.instruction, b.instruction, left, right, at)) return false;
   return a.condition === b.condition || equalStructuredValues(a.condition, b.condition);
 }
 
-function equalEventSelectionList(a: readonly HpsgEventSelection[] | undefined, b: readonly HpsgEventSelection[] | undefined): boolean {
+function equalEventSelectionList(
+  a: readonly HpsgEventSelection[] | undefined, b: readonly HpsgEventSelection[] | undefined,
+  left: HpsgSynsem["valence"], right: HpsgSynsem["valence"]
+): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (!equalEventSelection(a[i], b[i])) return false;
+  for (let i = 0; i < a.length; i++) if (!equalEventSelection(a[i], b[i], left, right, i)) return false;
   return true;
 }
 
@@ -1158,8 +1201,8 @@ function equalValence(a: HpsgSynsem["valence"], b: HpsgSynsem["valence"]): boole
   if (a === b) return true;
   if (!equalAdviceFrameList(a.instructionActions, b.instructionActions)) return false;
   if (!equalTemporalValence(a.temporal, b.temporal)) return false;
-  if (!equalDirectiveList(a.instructionDirectives, b.instructionDirectives)) return false;
-  if (!equalCoordinationList(a.instructionCoordinations, b.instructionCoordinations)) return false;
+  if (!equalDirectiveList(a.instructionDirectives, b.instructionDirectives, a.instructionActions, b.instructionActions)) return false;
+  if (!equalCoordinationList(a.instructionCoordinations, b.instructionCoordinations, a.instructionActions, b.instructionActions)) return false;
   if (!equalSiteFeature(a.site, b.site)) return false;
   if (a.prn !== b.prn && !equalStructuredValues(a.prn, b.prn)) return false;
   if (!equalInstructionList(a.instructions, b.instructions)) return false;
@@ -1179,12 +1222,15 @@ function equalValence(a: HpsgSynsem["valence"], b: HpsgSynsem["valence"]): boole
   return true;
 }
 
-function equalContentNonProjected(ec: HpsgSynsem["cont"], cc: HpsgSynsem["cont"]): boolean {
+function equalContentNonProjected(
+  ec: HpsgSynsem["cont"], cc: HpsgSynsem["cont"],
+  left: HpsgSynsem["valence"], right: HpsgSynsem["valence"]
+): boolean {
   if (ec === cc) return true;
   if (ec.clauseKind !== cc.clauseKind || ec.regimenAdjustment !== cc.regimenAdjustment ||
       ec.scopeClosed !== cc.scopeClosed) return false;
   if (!equalUtterance(ec.utterance, cc.utterance)) return false;
-  if (!equalEventSelectionList(ec.eventSelections, cc.eventSelections)) return false;
+  if (!equalEventSelectionList(ec.eventSelections, cc.eventSelections, left, right)) return false;
   if (ec.eventSyntax !== cc.eventSyntax && !equalStructuredValues(ec.eventSyntax, cc.eventSyntax)) return false;
   if (ec.condition !== cc.condition && !equalStructuredValues(ec.condition, cc.condition)) return false;
   if (!equalClinicalAdjunct(ec.clinicalAdjunct, cc.clinicalAdjunct)) return false;
@@ -1215,7 +1261,8 @@ export function equalSynsemMeaning(existing: HpsgSynsem, candidate: HpsgSynsem):
     if (!er || !cr || er.length !== cr.length) return false;
     for (let i = 0; i < er.length; i++) if (!equalInstructionRelation(er[i], cr[i])) return false;
   }
-  return equalContentNonProjected(ec, cc);
+  return equalContentNonProjected(ec, cc,
+    existing.valence, candidate.valence);
 }
 
 /** The view is the candidate's actual two fields, including undefined empties.
@@ -1249,7 +1296,8 @@ export function equalNativeRelationMeaning(
   if (!equalNonlocal(existing.nonlocal, candidate.nonlocal) ||
       !equalHead(existing.head, candidate.head) ||
       !equalValence(existing.valence, candidate.valence)) return false;
-  return equalContentNonProjected(existing.cont, candidate.cont);
+  return equalContentNonProjected(existing.cont, candidate.cont,
+    existing.valence, candidate.valence);
 }
 
 /** One parse's uniform candidate buckets omit only the two deferred fields.
