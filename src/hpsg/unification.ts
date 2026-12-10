@@ -5562,10 +5562,32 @@ function finalizeCombinedSynsem(
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
   if (synsem.cont.scopedAdministrations?.length && synsem.cont.eventSelections?.length)
     synsem = extendGuardedEvent(synsem, context);
+  const retained = synsem.valence.instructionActions;
+  if (retained?.length === 1 && !synsem.head.method && synsem.head.dose &&
+      !synsem.head.dose.actionBinding && !synsem.head.dose.defaulted &&
+      synsem.head.dose.attachmentClass !== "procedure" && synsem.cont.eventSelections?.length) {
+    // A modal administration with its own Time and a following anonymous
+    // Amount needs the Method-bearing reading. Closing the condition before
+    // the Amount must not make that same Amount an independent prescription.
+    const owner = retained[0], ranges = synsem.valence.temporal?.doseRanges;
+    if (owner.modality && owner.force === AdviceForce.Instruction &&
+        owner.polarity !== AdvicePolarity.Negate && owner.predicate.semanticClass === "administration" &&
+        owner.args.length === 1 && owner.args[0].role === AdviceArgumentRole.Time &&
+        ranges?.length === 1 && owner.span.end <= ranges[0].start &&
+        synsem.cont.eventSelections.some(event => event.representation === "instruction" &&
+          event.owner === owner && event.timing && event.arguments && event.arguments.indexOf(owner.args[0]) >= 0)) {
+      const cadence = synsem.head.schedule ?? synsem.cont.scopedAdministrations?.find(scope =>
+        scope.condition.frames.indexOf(owner) >= 0)?.head.schedule;
+      const between = (token: HpsgSign["tokens"][number]) =>
+        owner.span.end <= token.sourceStart && token.sourceEnd <= ranges[0].start &&
+        !cadence?.sourceRanges?.some(range =>
+          range.start <= token.sourceStart && token.sourceEnd <= range.end);
+      if (!left.tokens.some(between) && !right.tokens.some(between)) return undefined;
+    }
+  }
   // A resolved withholding Action cannot donate a local suffix to an
   // executable schedule. Bind the entire cadence on its actual adjacent
   // Action first. A preceding prescription keeps its own source ranges.
-  const retained = synsem.valence.instructionActions;
   if (synsem.head.schedule && retained?.length && !synsem.cont.condition && !synsem.cont.guard) {
     const owner = retained[retained.length - 1], temporal = synsem.valence.temporal;
     const withholding = synsem.valence.instructionWithholding?.some(member =>
