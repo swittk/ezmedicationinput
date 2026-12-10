@@ -1781,24 +1781,40 @@ function inheritHead(
   }
   return changedMember(target, synsem);
 }
-/** The selected day predicate owns the competing lexical head. The actual
- * following Amount therefore closes as head ellipsis of this administration,
- * with its own Clock arguments; no generic owned-Dose constraint is relaxed. */
-function closeCalendarAmountHead(
+/** A selected day predicate or phase operator supplies a non-administration
+ * governor. Only its own Amount and Clocks can complete the prior head. */
+function closeGovernedAmountHead(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember,
   connective: NonNullable<HpsgUtterance["pending"]>, context: HpsgClauseContext
 ): HpsgUtteranceMember | undefined {
   const original = memberSigns.get(target)!, source = antecedent.synsem, next = target.synsem;
-  if (connective.kind !== "coordination" || connective.implicit || connective.condition ||
-      !pendingCalendarAmount(original)) return undefined;
   const clinical = source.cont.clinicalAdjunct, method = source.head.method;
-  const donor = source.head.dose?.actionBinding, amount = next.head.dose!, provisional = amount.actionBinding!;
-  const lexicalHead = intrinsicActionDirective(provisional.frame)!.head;
-  if (!clinical?.calendarDayCondition || !clinical.condition ||
-      !equalStructuredValues(clinical.condition, clinical.calendarDayCondition) ||
-      !clinical.localRanges.some(range => range.start <= lexicalHead.start && lexicalHead.end <= range.end &&
-        antecedent.sourceRange.start <= range.start && range.end <= connective.sourceRange.start) ||
-      !method || method.headClass !== "administration" || !donor || donor.preparation ||
+  const donor = source.head.dose?.actionBinding, amount = next.head.dose, provisional = amount?.actionBinding;
+  if (!amount || !provisional || connective.condition) return undefined;
+  const addition = connective.kind === "sequence" && next.cont.regimenAdjustment === "add";
+  if (addition) {
+    // The operator changes the preceding regimen. Its own Amount and
+    // Clock daughters fill the inherited administration, not an extra Action.
+    const operator = provisional.frame, clocks = next.valence.temporal?.clocks;
+    if (operator.predicate.semanticClass !== "regimen-adjustment" || operator.polarity === AdvicePolarity.Negate ||
+        operator.modality || next.head.method || provisional.preparation || next.valence.site || source.valence.site ||
+        next.valence.instructionActions?.length !== 1 || next.valence.instructionActions[0] !== operator ||
+        next.valence.instructionCoordinations?.length || !clocks?.length ||
+        !clocks.every(clock => clock.arguments?.length) || !administrationHeadCompatible(next, source) ||
+        operator.args.some(argument => argument !== provisional.argument &&
+          !(argument.role === AdviceArgumentRole.Object && argument.span &&
+            argument.span.start === provisional.argument.span?.start && argument.span.end === provisional.argument.span.end) &&
+          !(argument.role === AdviceArgumentRole.Time && clocks.some(clock =>
+            clock.arguments?.some(value => value.span?.start === argument.span?.start))))) return undefined;
+  } else {
+    if (connective.kind !== "coordination" || connective.implicit || !pendingCalendarAmount(original)) return undefined;
+    const lexicalHead = intrinsicActionDirective(provisional.frame)!.head;
+    if (!clinical?.calendarDayCondition || !clinical.condition ||
+        !equalStructuredValues(clinical.condition, clinical.calendarDayCondition) ||
+        !clinical.localRanges.some(range => range.start <= lexicalHead.start && lexicalHead.end <= range.end &&
+          antecedent.sourceRange.start <= range.start && range.end <= connective.sourceRange.start)) return undefined;
+  }
+  if (!method || method.headClass !== "administration" || !donor || donor.preparation ||
       source.valence.prn || source.cont.guard || source.cont.condition ||
       connective.sourceRange.end > target.sourceRange.start) return undefined;
   const origin = selectedActionOrigin(donor.administration ?? donor.frame);
@@ -1825,7 +1841,8 @@ function closeCalendarAmountHead(
       temporal: { ...next.valence.temporal, clocks: selectClockDaughters(clocks, [frame], dose, method) } } };
   synsem = publishSelectedAdministrationAction(synsem, method, frame, [frame]);
   const selected = clauseMother(memberSigns.get(antecedent)!, original, synsem,
-    "hpsg.cx.utterance.calendar-predicate-amount-head-ellipsis");
+    addition ? "hpsg.cx.utterance.adjustment-amount-head-ellipsis" :
+      "hpsg.cx.utterance.calendar-predicate-amount-head-ellipsis");
   return selected && closed(selected) ? changedMember(target, synsem, selected) : undefined;
 }
 
@@ -5532,9 +5549,11 @@ function join(
   const calendarAmountEllipsis = hasOpenActionDose(successor.synsem);
   if (calendarAmountEllipsis) {
     if (b.members.length !== 1 || b.links.length || b.adjuncts?.length) return undefined;
-    const selected = closeCalendarAmountHead(successor, predecessor, connective, context);
+    const selected = closeGovernedAmountHead(successor, predecessor, connective, context);
     if (!selected) return undefined;
     successor = selected;
+  } else if (successor.synsem.cont.regimenAdjustment === "add" && connective.kind === "sequence") {
+    successor = closeGovernedAmountHead(successor, predecessor, connective, context) ?? successor;
   }
   // Headless Time disjunction coordinates temporal complements of this head.
   // A Course Duration alone supplies no antecedent for that ellipsis.
@@ -7107,7 +7126,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       administration: isAdministration,
       independentlyTimedAmount: independentlyTimedAmount(sign) || independentlyTargetedCadence(sign), connective,
       terminalBody: isAdministration || terminalInstruction(sign),
-      acceptsMarker: (isAdministration || eventFragment(sign) || indexedAddition(sign) ? 8 : 0) |
+      acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
+        (indexedAddition(sign) ? 16 : 0) |
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || additionSequenceFragment(sign) ? 4 : 0),
@@ -7175,7 +7195,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         right.literalDoseRun, Boolean(right.hasLiteralClock));
     if (connective && (bc ? Boolean(bc.acceptsMarker &
         (8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
-          connective.kind === "sequence" ? 4 : 0))) : !right.pending))
+          connective.kind === "sequence" ? 4 : connective.implicit ? 16 : 0))) : !right.pending))
       return make(connective, left.identity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock));
     const leftAdministration = ac ? ac.administration : !left.pending;

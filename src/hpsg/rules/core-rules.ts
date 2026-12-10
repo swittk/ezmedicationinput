@@ -41,6 +41,7 @@ import {
 } from "../timing-lexicon";
 import {
   ACTION_COORDINATION_CONNECTORS,
+  ACTION_DISCOURSE_CONNECTORS,
   ACTION_SEQUENCE_MARKERS,
   sequenceConnectorEnd,
   ACTION_DIRECTIVE_PREFIXES,
@@ -2195,10 +2196,14 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const followingCoordination = additionalDose ? "conjunction" : token.original === "," && following
       ? coordinationConnectorKind(normalizeTokenLower(following))
       : "unknown";
+    // A discourse contrast introducing an adjustment belongs to that
+    // boundary. The adjustment itself must still select its Amount or Time.
+    const contrast = following && ACTION_DISCOURSE_CONNECTORS.has(normalizeTokenLower(following)) &&
+      phaseAdjustmentAt(context.tokens, start + 2, context.limit);
     const followingSequence = following && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(following));
     const tokens = additionalDose
       ? tokensAvailable(context, start, additionalDose.end - start)
-      : following && (followingCoordination !== "unknown" || followingSequence)
+      : following && (followingCoordination !== "unknown" || followingSequence || contrast)
         ? [token, following]
         : [token];
     if (!tokens) return [];

@@ -97,6 +97,7 @@ import {
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { ACTION_DISCOURSE_CONNECTORS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const OPAQUE_COORDINATION_RULE = connectorLexicalRule();
@@ -2404,6 +2405,11 @@ function matchLicensedInstructionBody(
     // A registered relation alone is an incomplete lexical head. Its actual
     // complement must close it before it can supply a complete instruction.
     if (!hasStructuredInstruction && resolveAdviceRelationSurface(text)) return [];
+    if (!hasStructuredInstruction && consumed.length && bodyTokens.length === 1 &&
+        ACTION_DISCOURSE_CONNECTORS.has(bodyTokens[0].lower) &&
+        OPAQUE_COORDINATION_RULE.match(context, consumed[0].index).some(marker =>
+          marker.span.end === bodyTokens[bodyTokens.length - 1].index + 1 &&
+          marker.synsem.cont.coordinationMarker)) return [];
     // An entire sequence daughter before its actual administration head is
     // a linker, not an otherwise unframed advice row after punctuation.
     if (!hasStructuredInstruction && consumed.length && bodyTokens.length) {

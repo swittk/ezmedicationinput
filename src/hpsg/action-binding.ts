@@ -2183,7 +2183,13 @@ function bindEvent(
   let dischargedRelation = false, retainedRelation = false;
   const args: AdviceArgument[] = [];
   for (const argument of frame.args) {
-    const provisionalScheduleNominal = argument.role === "object" || argument.role === "theme";
+    // A bare Activity candidate can extend past a coordinated meal into
+    // the next clause. The actual temporal daughter owns this relation.
+    const provisionalScheduleNominal = argument.role === "object" || argument.role === "theme" ||
+      argument.role === AdviceArgumentRole.Activity && !argument.conceptId && !argument.codings?.length &&
+      !argument.coding && !argument.quantity && !argument.components?.length && !argument.i18n &&
+      argument.span && event.source.start <= argument.span.start && argument.span.end > event.source.end &&
+      event.daughters.some(daughter => daughter.nominal.kind === "event" && daughter.relation === argument.relation);
     if (registeredAdvice) {
       const source = argument.span;
       if (argument.role === AdviceArgumentRole.Time && source &&
