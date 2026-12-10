@@ -11,7 +11,7 @@ import {
   normalizeBodySiteKey
 } from "../../maps";
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { conditionNegationPrefixLength, medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../medication-condition";
+import { negatesConditionLead, medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
 import { instructionConditionDaughter, intrinsicConditionCandidatesAt } from "../constructions";
 import { combineSignFeatureStructures } from "../feature-structure";
@@ -658,16 +658,9 @@ function previousTokensEndNegatedDirectivePrefix(
   // A registered predicate negator can directly scope IF/WHEN when the action
   // is elided. It cannot become a positive medication indication.
   const lead = context.tokens[endExclusive], previous = context.tokens[endExclusive - 1];
-  if (lead && previous) {
-    const prefixLength = conditionNegationPrefixLength(
-      context.state.input.slice(previous.sourceStart, lead.sourceEnd),
-      medicationConditionLexicalFeatures(context.options?.locale));
-    if (prefixLength !== undefined) {
-      const negationEnd = previous.sourceStart + prefixLength;
-      if (negationEnd <= lead.sourceStart && !context.state.input.slice(negationEnd, lead.sourceStart).trim())
-        return true;
-    }
-  }
+  if (lead && previous && negatesConditionLead(
+      context.state.input.slice(previous.sourceStart, lead.sourceEnd), lead.sourceStart - previous.sourceStart,
+      medicationConditionLexicalFeatures(context.options?.locale))) return true;
   return ACTION_DIRECTIVE_PREFIXES.some((prefix) => {
     if (prefix.polarity !== AdvicePolarity.Negate || prefix.parts.length < 2) return false;
     const prefixStart = endExclusive - prefix.parts.length;

@@ -203,6 +203,15 @@ export function conditionNegationPrefixLength(source: string, lexicon = medicati
   return negator && negator[0].length < source.length ? negator[0].length : undefined;
 }
 
+/** The immediately preceding token belongs to the conditional marker
+ * only when its complete surface is a registered predicate negator. */
+export function negatesConditionLead(
+  source: string, leadStart: number, lexicon: MedicationConditionLexicalFeatures
+): boolean {
+  const end = conditionNegationPrefixLength(source, lexicon);
+  return end !== undefined && end <= leadStart && !source.slice(end, leadStart).trim();
+}
+
 export interface ConditionSourceLexeme {
   start: number;
   end: number;

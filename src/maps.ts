@@ -1261,7 +1261,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: [
         "affected area", "affected areas", "affected site",
-        "painful area", "painful spot", "painful site", "area that hurts", "area that is painful", "where it hurts",
+        "painful area", "painful spot", "painful site", "site of pain", "area that hurts", "area that is painful", "where it hurts",
         "บริเวณที่เป็น", "บริเวณที่มีอาการ", "ที่มีอาการ",
         "บริเวณที่มีอาการปวด", "ตรงที่ปวด", "ที่ปวด"
       ],

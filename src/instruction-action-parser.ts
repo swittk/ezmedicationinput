@@ -6,7 +6,7 @@ import { governedActionComplement } from "./hpsg/action-complements";
 import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import { parseMedicationDateListAt } from "./date-interpretation";
-import { medicationConditionLexicalFeatures } from "./medication-condition";
+import { medicationConditionLexicalFeatures, negatesConditionLead } from "./medication-condition";
 import { isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
@@ -4096,11 +4096,18 @@ function analyzeFrameRelations(
       // Keep that lexical daughter outside the preceding action's extent.
       const startSource = parts[argumentStart].sourceStart;
       const boundary = input.slice(startSource, parts[index].sourceEnd);
-      const lead = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input))
-        .guardLead.exec(boundary);
+      const lexicon = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input));
+      const lead = lexicon.guardLead.exec(boundary);
       if (lead && lead.index + lead[0].length === boundary.length) {
         const markerStart = startSource + lead.index;
         while (semanticEnd > argumentStart && parts[semanticEnd - 1].sourceStart >= markerStart) semanticEnd--;
+      }
+      // The same negator that scopes this marker for PRN selection must
+      // stay outside the preceding Action and its nominal complement.
+      if (semanticEnd > argumentStart) {
+        const previous = parts[semanticEnd - 1], marker = parts[semanticEnd];
+        if (negatesConditionLead(input.slice(previous.sourceStart, marker.sourceEnd),
+            marker.sourceStart - previous.sourceStart, lexicon)) semanticEnd--;
       }
       // This newly closed condition boundary leaves a preceding coordinator
       // with its own chart daughter, as the ordinary lexical boundary does.
