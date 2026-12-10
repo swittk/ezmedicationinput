@@ -138,11 +138,13 @@ function calendarPhaseMembers(
       continue;
     }
     const durationEnd = anchoredScheduleDurationEnd(schedule);
-    const durationCutsEarlier = Boolean(durationEnd && schedule.boundsEnd &&
-      durationEnd < schedule.boundsEnd);
-    // An authored date list keeps its events. Recurrences stop before their
-    // replacement starts, including when their authored duration ends later.
+    // A replacement caps an existing recurrence. Its inferred cutoff cannot
+    // extend a shorter anchored course. Keep event lists and delayed origins
+    // outside this inference, and preserve the original authored end.
     const explicitEvents = Boolean(schedule.calendarEvents?.length);
+    const windowEnd = schedule.boundsEnd ??
+      (!explicitEvents && !schedule.administrationOffsetMinutes ? inferredEnd : undefined);
+    const durationCutsEarlier = Boolean(durationEnd && windowEnd && durationEnd < windowEnd);
     const authoredEnd = durationCutsEarlier ? durationEnd : schedule.boundsEnd;
     const nextPhaseCutsEarlier = !explicitEvents && inferredEnd &&
       (!authoredEnd || orderedCalendarBounds(inferredEnd, authoredEnd));

@@ -16,6 +16,7 @@ import type {
 } from "./course";
 import { primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, isPreviousPhaseAnchor } from "./course";
 import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/parallel-course";
+import { anchoredScheduleDurationEnd } from "../regimen/regimen";
 import { resolveBodySiteTargetText, doseAllocationForTargets } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
@@ -969,10 +970,20 @@ export function courseFromAdministrations(
         if (!recurrence || timing?.explicitEvents?.length ||
             window?.end && !orderedCalendarBounds(cutoff, window.end) ||
             window?.start && orderedCalendarBounds(cutoff, window.start)) return administration;
+        // A later replacement caps the preceding course. It cannot extend an
+        // exact dated course across a gap. An independent authored end or a
+        // delayed administration retains its own window and duration owners.
+        const length = administration.anchoredLength?.quantity;
+        const durationEnd = window?.start && !window.end && !administration.delayMinutes &&
+          length && !administration.anchoredLength?.range ? anchoredScheduleDurationEnd({
+            boundsStart: window.start, duration: length.value, durationComparator: length.comparator,
+            durationUnit: getQuantityDurationUnit(length)
+          }) : undefined;
+        const end = durationEnd && orderedCalendarBounds(durationEnd, cutoff) ? durationEnd : cutoff;
         return { ...administration,
           anchoredLength: administration.anchoredLength ?? (recurrence.courseLength || recurrence.courseLengthRange
             ? { quantity: recurrence.courseLength, range: recurrence.courseLengthRange } : undefined),
-          schedule: { ...timing, recurrence: { ...recurrence, calendarWindow: { ...window, end: cutoff },
+          schedule: { ...timing, recurrence: { ...recurrence, calendarWindow: { ...window, end },
             courseLength: undefined, courseLengthRange: undefined } } };
       });
     }
