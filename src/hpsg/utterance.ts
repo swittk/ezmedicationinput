@@ -560,6 +560,19 @@ function implicitCountDelimiter(sign: HpsgSign | undefined): boolean {
     links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
     marker.sourceRange.start === links[0].sourceRange.start && marker.sourceRange.end === links[0].sourceRange.end);
 }
+
+/** The actual maximum Time daughter and its schedule share one source.
+ * A per-period limit or a comparative Amount does not supply this proof. */
+function selectedOccurrenceCount(sign: HpsgSign): boolean {
+  const schedule = sign.synsem.head.schedule;
+  if (schedule?.countMax === undefined) return false;
+  for (const constraint of sign.synsem.valence.temporal?.constraints ?? []) {
+    if (constraint.value.countMax === schedule.countMax &&
+        constraint.sourceRange === schedule.sourceRanges?.[0]) return true;
+  }
+  return false;
+}
+
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
@@ -634,10 +647,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const clock = connective?.kind === "coordination" && connective.implicit === true && clockFragment(right);
   // A complete maximum occurrence count owns its local delimiter. The
   // selected constraint and schedule share the actual lexical range.
-  const cap = schedule && right.synsem.head.schedule?.countMax !== undefined && implicitCountDelimiter(left) &&
-    right.synsem.valence.temporal?.constraints?.some(constraint =>
-      constraint.value.countMax === right.synsem.head.schedule!.countMax &&
-      constraint.sourceRange === right.synsem.head.schedule!.sourceRanges?.[0]);
+  const cap = schedule && implicitCountDelimiter(left) && selectedOccurrenceCount(right);
   // A lexical anchor and a phrasal event can both supply a complete
   // schedule dependent. A lexical anchor must cover this very daughter
   // and still be available for attachment to an administration.
@@ -5346,6 +5356,12 @@ function extendSelectedScope(
 ): HpsgUtteranceAdjunct | undefined {
   if (scope.boundaryPending) return movedScope(scope, from, to);
   const adjunct = utteranceAdjunctSigns.get(scope)!, anatomical = anatomicalCalendarTargets(adjunct);
+  // The count can close before the preceding or following phase joins.
+  // Keep sharing with other conjuncts of its own phase in either association.
+  if ((from < scope.from || to > scope.to) && selectedOccurrenceCount(adjunct)) {
+    while (from < scope.from && members[from].phase !== members[scope.from].phase) from++;
+    while (to > scope.to && members[to].phase !== members[scope.to].phase) to--;
+  }
   // The scoped clause can join its earlier or later siblings after binding
   // its original recipient. A new member must select the same conditional
   // target, exactly as when the adjunct combines with an existing group.
@@ -6773,7 +6789,13 @@ function join(
     if (!actions?.length && !next.synsem.head.schedule && implicitCountDelimiter(connectiveSigns.get(connective))) {
       const sign = memberSigns.get(next)!, span = doseSource(sign);
       if (span && span.start === next.sourceRange.start &&
-          (span.end === next.sourceRange.end || prior.synsem.valence.instructionActions?.some(unmeasuredRepeat) &&
+          (span.end === next.sourceRange.end ||
+            // closeTerminalSource extends the member by its selected final
+            // connector. It supplies no further argument or measuring head.
+            sign.span.end === context.limit && sign.construction?.kind === "utterance" &&
+              sign.construction.rightType === "connector-sign" &&
+              sign.tokens[sign.tokens.length - 2]?.sourceEnd === span.end ||
+            prior.synsem.valence.instructionActions?.some(unmeasuredRepeat) &&
             sign.tokens.every(token => token.sourceEnd <= span.end || /^[.!?]$/u.test(token.original)))) return undefined;
     }
   }
@@ -7665,10 +7687,11 @@ function extend(
     // across independent punctuation. A sequence still closes this domain.
     const siteGroup = headSide === "left" && anatomical &&
       (anatomical.length > 1 || anatomical[0].site!.administrationTargetCount === 2);
+    const phaseLocal = siteGroup || selectedOccurrenceCount(adjunct);
     for (let i = 0; i < value.links.length; i++) {
       const link = value.links[i];
       if (siteGroup && link.kind === "independent" && link.implicit) continue;
-      if (!(siteGroup && link.kind === "sequence" && link.phaseBoundary) &&
+      if (!(phaseLocal && link.kind === "sequence" && link.phaseBoundary) &&
           (conditionalPair ? link.kind !== "sequence" || !link.phaseBoundary : link.kind !== "independent")) continue;
       if (headSide === "left") domainStart = link.to;
       else { domainEnd = link.from; break; }
