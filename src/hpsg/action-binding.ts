@@ -1836,12 +1836,19 @@ export function opaqueInstructionDaughters(
             Boolean(binding?.preparation && binding.argument &&
               occurrences.current(binding.frame) === action && action.args.indexOf(binding.argument) >= 0);
           const preparation = isPreparationOwner(leftPreparation) || isPreparationOwner(rightPreparation);
-          if ((!ownsOpaqueNominal(action) && !preparation) ||
+          const pairedContainer = affirmativeSequence(action) && row.text === source.text && action.args.length > 1 &&
+            action.args.some(argument => argument.role === AdviceArgumentRole.Container && argument.span &&
+              source.start <= argument.span.start && argument.span.end <= source.end) &&
+            action.args.some(argument => argument.role === AdviceArgumentRole.Manner && argument.span &&
+              source.start <= argument.span.start && argument.span.end <= source.end);
+          if ((!ownsOpaqueNominal(action) && !preparation && !pairedContainer) ||
               !action.args.some(argument => argument.span &&
                 (!argument.relation || preparation && relationHasSemanticClass(argument.relation, "locative")) &&
                 (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
                   preparation && (argument.role === AdviceArgumentRole.Container ||
-                    isMaterialQuantity(action, argument))) &&
+                    isMaterialQuantity(action, argument)) ||
+                  pairedContainer && (argument.role === AdviceArgumentRole.Container ||
+                    argument.role === AdviceArgumentRole.Manner)) &&
                 argument.span.start === source.start && argument.span.end <= source.end)) continue;
           let first: number | undefined, last: number | undefined, complete = true;
           for (let index = 0; index < sign.tokens.length; index++) {

@@ -1188,7 +1188,28 @@ function completedPreparationRows(
   selected: HpsgSynsem, actions: readonly AdviceFrame[], rows: CanonicalAdditionalInstructionExpr[], locale?: string
 ): CanonicalAdditionalInstructionExpr[] {
   const events = selected.cont.eventSelections;
-  if (!events || events.length < 2) return rows;
+  if (!events?.length) return rows;
+  // Once an independent preparation selects its Event, the lexical
+  // Manner is an argument of that same occurrence. Its provisional row
+  // no longer represents the complete instruction. Keep the local Event
+  // and the complete Action, as for a preparation with a Container.
+  const manners = selected.valence.instructionManners;
+  if (manners) for (const manner of manners) {
+    const owner = manner.frame, row = manner.instruction;
+    if (owner.predicate.semanticClass !== "prepare" || actions.indexOf(owner) < 0 ||
+        row.attachment !== "independent" || row.frames?.length !== 1 || row.frames[0] !== owner ||
+        owner.args.indexOf(manner.argument) < 0 || rows.indexOf(row) < 0) continue;
+    for (const event of events) {
+      const local = event.instruction;
+      if (event.owner !== owner || event.kind !== "complement" || event.representation !== "instruction" ||
+          !local || local.attachment !== "administration" || local.coding || local.i18n ||
+          rows.indexOf(local) < 0 || event.arguments?.length !== 1 ||
+          owner.args.indexOf(event.arguments[0]) < 0 || local.frames?.[0]?.args[0] !== event.arguments[0]) continue;
+      rows = rows.filter(value => value !== row);
+      break;
+    }
+  }
+  if (events.length < 2) return rows;
   for (const event of events) {
     const owner = event.owner;
     if (owner?.predicate.semanticClass !== "prepare" || actions.indexOf(owner) < 0 ||

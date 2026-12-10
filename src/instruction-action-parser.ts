@@ -2499,13 +2499,47 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   return { args, semanticEnd };
 };
+/** A complete registered Container takes precedence over an internal
+ * Manner. When both are selected, preserve each source range independently
+ * of whether the manner precedes or follows its Container. */
+function containerNominals(
+  parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions
+): AdviceArgument[] {
+  const range = semanticArgumentBounds(parts, start, end);
+  start = range.start;
+  end = range.endExclusive;
+  const whole = argumentFromParts(parts, start, end, input, AdviceArgumentRole.Container, options);
+  if (!whole || whole.conceptId || whole.coding || whole.components?.length || end <= start + 1)
+    return parsedArgs(whole);
+  const pair = (from: number, to: number, manner: AdviceArgument): AdviceArgument[] | undefined => {
+    const bounds = semanticArgumentBounds(parts, from, to);
+    if (bounds.start >= bounds.endExclusive) return undefined;
+    const container = argumentFromParts(parts, bounds.start, bounds.endExclusive, input, undefined, options);
+    if (container?.role !== AdviceArgumentRole.Container) return undefined;
+    container.span = rangeFor(parts, bounds.start, bounds.endExclusive, offset);
+    return [container, manner];
+  };
+  const terminal = terminalMannerArgument(parts, start + 1, end, input, offset, options);
+  if (terminal) {
+    const args = pair(start, terminal.start, terminal.argument);
+    if (args) return args;
+  }
+  const limit = Math.min(end - 1, start + medicationInstructionConceptSpanLimit(key(parts[start]), options));
+  for (let split = limit; split > start; split--) {
+    const first = terminalMannerArgument(parts, start, split, input, offset, options);
+    if (!first || first.start !== start) continue;
+    const args = pair(split, end, first.argument);
+    if (args) return args;
+  }
+  return [whole];
+}
+
 const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, options, relIndex } = c;
   // A following guard closes this segment before its relation marker.
   // Neither the Container nor its Activity may consume the next predicate.
   const localRelation = relIndex >= 0 && relIndex < segmentEnd;
-  const args = parsedArgs(argumentFromParts(parts, argumentStart,
-    localRelation ? relIndex : segmentEnd, input, AdviceArgumentRole.Container, options));
+  const args = containerNominals(parts, argumentStart, localRelation ? relIndex : segmentEnd, input, c.offset, options);
   let semanticEnd: number | undefined;
   if (localRelation) {
     let activityEnd = c.relationTargetEnd;
@@ -5953,6 +5987,23 @@ export function instructionActionLexicalCandidates(
       : undefined;
     let courseDurationEnd = argumentStart;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
+      if (definition.argumentParser === "container-activity" && index > argumentStart &&
+          key(parts[index]) === "," && index + 1 < end && !actionArgumentRelation(key(parts[index + 1]))) {
+        const next = relationIndex(parts, index + 1, end, options);
+        // A bare unknown nominal can still name a container. Only a
+        // separate predicate with its own locative closes the valence.
+        if (next > index + 1 && next + 1 < end &&
+            relationHasSemanticClass(actionArgumentRelation(key(parts[next])), "locative")) {
+          const nominal = argumentFromParts(parts, index + 1, next, sourceText, undefined, options);
+          if (nominal?.role === AdviceArgumentRole.Container || nominal?.role === AdviceArgumentRole.Manner) continue;
+          const left = containerNominals(parts, argumentStart, index, sourceText, 0, options);
+          if (left.some(argument => (argument.conceptId || argument.coding?.code) &&
+              (argument.role === AdviceArgumentRole.Container || argument.role === AdviceArgumentRole.Manner))) {
+            end = index;
+            break;
+          }
+        }
+      }
       if (withoutActivityRegimenTail(parts, start, actionStart, argumentStart, index, definition, options)) {
         end = index;
         break;

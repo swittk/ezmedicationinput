@@ -1269,6 +1269,19 @@ function matchProceduralActionAt(
           if (temporal) (selectedScheduleDaughters ??= []).push(temporal);
         }
       }
+      // A punctuation-delimited, registered Activity remains a separate
+      // Event daughter. Admit the comma with the preparation head so the
+      // governor can select its nominal without crossing an open gap.
+      if (frame.predicate.semanticClass === "prepare" && tokens.length) {
+        const separator = tokens[tokens.length - 1].index + 1;
+        if (separator + 2 < context.limit && !context.state.consumed.has(separator) &&
+            normalizeTokenLower(context.tokens[separator]) === "," &&
+            relationHasSemanticClass(resolveActionRelationSurface(normalizeTokenLower(context.tokens[separator + 1])), "temporal")) {
+          const activity = activityEventNominalAt(context, separator + 2);
+          if (activity && (activity.end === context.limit || isInstructionSeparator(context, activity.end)))
+            tokens = tokens.concat(context.tokens[separator]);
+        }
+      }
       const text = context.state.input.slice(directiveRange.start, directiveRange.end).trim();
       if (!text) continue;
       // A medical-advice head is an instruction without an overt modal or

@@ -84,6 +84,24 @@
       }
     },
     {
+      "code": "store-cool-dry",
+      "semanticClass": "storage",
+      "display": "Store in a cool dry place",
+      "i18n": {
+        "en": "Store in a cool dry place",
+        "th": "เก็บในที่แห้งและเย็น"
+      },
+      "aliases": [
+        "store in a cool dry place",
+        "store in a cool and dry place",
+        "keep in a cool dry place",
+        "keep in a cool and dry place",
+        "เก็บในที่แห้งและเย็น",
+        "เก็บในที่เย็นและแห้ง"
+      ],
+      "procedural": true
+    },
+    {
       "code": "store-upright",
       "semanticClass": "storage",
       "display": "Store upright",
