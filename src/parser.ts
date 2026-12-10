@@ -340,6 +340,7 @@ function finalizeClause(
       administrationHeadSpan: state.selectedAdministrationHeadRange,
       dose: state.selectedInstructionDoseBinding,
       relations: state.selectedInstructionRelations,
+      coordinationValence: state.selectedHpsgSign?.synsem.valence,
       administrationSpans: state.selectedAdministrationHeadRanges,
       clocks: state.temporalValence?.clocks
     }

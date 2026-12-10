@@ -410,6 +410,11 @@ function appendGraphSourceSpans(
     ];
     for (const tokenIndex of span.tokenIndices ?? []) fields.push({ url: "tokenIndex", valueInteger: tokenIndex });
     if (span.coordination) add(fields, valueCode("coordination", span.coordination));
+    if (url === "connector" && span.coordination && span.actionEndpoints) {
+      add(fields, valueInteger("leftActionIndex", span.actionEndpoints.leftActionIndex));
+      add(fields, valueInteger("rightActionIndex", span.actionEndpoints.rightActionIndex));
+      add(fields, valueBoolean("explicitRight", span.actionEndpoints.explicitRight));
+    }
     addFieldSources(fields, span.sourceExtensions);
     nested.push({ url, ...(span.sourceId !== undefined ? { id: span.sourceId } : {}), extension: fields });
   }
@@ -1190,6 +1195,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
   let sourceExtensions: FhirExtension[] | undefined;
   let tokens: number[] | undefined;
   let coordination: CanonicalSourceSpan["coordination"];
+  let left: FhirExtension | undefined, right: FhirExtension | undefined, explicit: FhirExtension | undefined;
   for (const field of extension.extension ?? []) {
     let valueKey: string | undefined;
     switch (field.url) {
@@ -1200,6 +1206,9 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
         if (field.valueInteger !== undefined) (tokens ??= []).push(field.valueInteger);
         valueKey = "valueInteger";
         break;
+      case "leftActionIndex": if (!left) { left = field; continue; } break;
+      case "rightActionIndex": if (!right) { right = field; continue; } break;
+      case "explicitRight": if (!explicit) { explicit = field; continue; } break;
       case "coordination":
         if (field.valueCode === "conjunction" || field.valueCode === "disjunction") {
           coordination ??= field.valueCode;
@@ -1214,6 +1223,19 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
   const span: CanonicalSourceSpan = { start: start.valueInteger, end: end.valueInteger, text: text.valueString };
   if (tokens) span.tokenIndices = tokens;
   if (coordination) span.coordination = coordination;
+  // A partial or unrelated extension is retained data, not half an edge.
+  if (left || right || explicit) {
+    if (extension.url === "connector" && coordination && left?.valueInteger !== undefined &&
+        right?.valueInteger !== undefined && left.valueInteger !== right.valueInteger &&
+        Number.isInteger(left.valueInteger) && left.valueInteger >= 0 &&
+        Number.isInteger(right.valueInteger) && right.valueInteger >= 0)
+      span.actionEndpoints = { leftActionIndex: left.valueInteger, rightActionIndex: right.valueInteger,
+        ...(explicit?.valueBoolean === true ? { explicitRight: true as const } : {}) };
+    if (left && (!span.actionEndpoints || hasFieldMetadata(left, "valueInteger"))) (sourceExtensions ??= []).push(left);
+    if (right && (!span.actionEndpoints || hasFieldMetadata(right, "valueInteger"))) (sourceExtensions ??= []).push(right);
+    if (explicit && (!span.actionEndpoints?.explicitRight || hasFieldMetadata(explicit, "valueBoolean")))
+      (sourceExtensions ??= []).push(explicit);
+  }
   if (extension.id !== undefined) span.sourceId = extension.id;
   if (sourceExtensions) span.sourceExtensions = sourceExtensions;
   return span;

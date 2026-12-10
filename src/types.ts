@@ -2293,6 +2293,13 @@ export interface CanonicalSourceSpan extends TextRange {
   tokenIndices?: number[];
   /** Conjunction or disjunction selected by the originating lexical sign. */
   coordination?: Exclude<AdministrationTargetCoordinationKind, "mixed">;
+  /** Selected instruction endpoints only. A lexical connective alone does
+   * not establish a pair of Actions or an executable dosage choice. */
+  actionEndpoints?: {
+    leftActionIndex: number;
+    rightActionIndex: number;
+    explicitRight?: true;
+  };
 }
 
 /** Lexical grammatical role carried from the originating typed sign.

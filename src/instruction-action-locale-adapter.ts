@@ -118,6 +118,8 @@ export interface InstructionActionLocaleAdapter {
   postposedCondition(text: string, precedingText?: string): string;
   sequenceSeparator(sharedGuard?: boolean, implicit?: boolean): string;
   coordinatedAdviceSeparator?(moreSiblings?: boolean): string;
+  /** Keeps an explicit affirmative alternative outside a preceding prohibition. */
+  affirmativeAlternativePrefix?: string;
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
   /** Return undefined to retain an explicit relation for an unrecognized Time. */
@@ -1533,6 +1535,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   postposedCondition(text) { return ` ${text}`; },
   sequenceSeparator(sharedGuard, implicit) { return implicit && !sharedGuard ? "; " : sharedGuard ? ", then " : "; then "; },
   coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? ", " : " and "; },
+  affirmativeAlternativePrefix: "do ",
   continuationText(text, understood) { return understood ? lowerInitial(text) : text; }
 };
 
@@ -1749,6 +1752,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   },
   sequenceSeparator() { return " จากนั้น"; },
   coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? " " : " และ"; },
+  affirmativeAlternativePrefix: "ให้",
   continuationText(text) { return text; }
 };
 

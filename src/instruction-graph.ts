@@ -1,6 +1,6 @@
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
-import type { HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
-import { preserveSelectedActionOrigin, selectedActionOrigin } from "./hpsg/action-binding";
+import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
+import { preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { authoredWarningOccurrence, rememberDisplayedWarning } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";
@@ -669,7 +669,8 @@ function conditionRelationsFromHpsgScopes(
 }
 
 export function refreshInstructionGraphDerivedState(graph: CanonicalInstructionGraph): void {
-  const previousActions = graph.relations?.length || graph.primaryOwnership ? graph.actions.slice() : undefined;
+  const previousActions = graph.relations?.length || graph.primaryOwnership ||
+    graph.connectorSpans?.some(span => span.actionEndpoints) ? graph.actions.slice() : undefined;
   graph.actions.sort((left, right) =>
     left.span.start - right.span.start || left.span.end - right.span.end
   );
@@ -685,6 +686,14 @@ export function refreshInstructionGraphDerivedState(graph: CanonicalInstructionG
       const actionIndex = indices.get(previousActions[ownership.dose.actionIndex]);
       if (actionIndex !== undefined) ownership.dose.actionIndex = actionIndex;
       else delete ownership.dose;
+    }
+    for (const span of graph.connectorSpans ?? []) {
+      const pair = span.actionEndpoints;
+      if (!pair) continue;
+      const left = indices.get(previousActions[pair.leftActionIndex]);
+      const right = indices.get(previousActions[pair.rightActionIndex]);
+      if (left === undefined || right === undefined) delete span.actionEndpoints;
+      else span.actionEndpoints = { ...pair, leftActionIndex: left, rightActionIndex: right };
     }
     for (const relation of graph.relations ?? []) {
       const target = indices.get(previousActions[relation.toActionIndex]);
@@ -802,6 +811,7 @@ export function buildInstructionGraph(
     clocks?: readonly HpsgClockDaughter[];
     dose?: HpsgDoseFeature["actionBinding"];
     relations?: readonly HpsgInstructionRelation[];
+    coordinationValence?: HpsgSynsem["valence"];
   }
 ): CanonicalInstructionGraph | undefined {
   // The grammar has already selected action valence and directive scope.
@@ -987,6 +997,30 @@ export function buildInstructionGraph(
   );
 }
 
+/** Publish the selected edge, not a guess from words between two Actions.
+ * Both endpoints must survive as unique current occurrences. The source range
+ * locates the already typed connector, never the Actions it coordinates. */
+function projectActionCoordinations(
+  graph: CanonicalInstructionGraph, valence?: HpsgSynsem["valence"]
+): void {
+  const spans = graph.connectorSpans, edges = valence?.instructionCoordinations;
+  if (!spans?.length || !edges?.length) return;
+  const occurrences = selectedActionOccurrences(graph.actions.slice());
+  for (const edge of edges) {
+    if (edge.implicit) continue;
+    const leftActionIndex = occurrences.get(edge.left), rightActionIndex = occurrences.get(edge.right);
+    if (leftActionIndex === undefined || rightActionIndex === undefined || leftActionIndex === rightActionIndex) continue;
+    const position = spans.findIndex(span => span.coordination === edge.coordination &&
+      span.start === edge.sourceRange.start && span.end === edge.sourceRange.end);
+    if (position < 0) continue;
+    const explicit = valence?.instructionDirectives?.some(directive => directive.explicit && !directive.dependent &&
+      occurrences.get(directive.frame) === rightActionIndex);
+    // Connector evidence is still owned by the selected clause.
+    spans[position] = { ...spans[position], actionEndpoints: { leftActionIndex, rightActionIndex,
+      ...(explicit ? { explicitRight: true as const } : {}) } };
+  }
+}
+
 function finalizeInstructionGraph(
   input: string,
   clause: CanonicalSigClause,
@@ -1004,6 +1038,7 @@ function finalizeInstructionGraph(
     clocks?: readonly HpsgClockDaughter[];
     dose?: HpsgDoseFeature["actionBinding"];
     relations?: readonly HpsgInstructionRelation[];
+    coordinationValence?: HpsgSynsem["valence"];
   }
 ): CanonicalInstructionGraph {
   // HPSG evidence can own the entire ", but <instruction>" span while the
@@ -1051,6 +1086,7 @@ function finalizeInstructionGraph(
     selectedRelations.sort((left, right) => left.span!.start - right.span!.start || left.span!.end - right.span!.end);
   graph.relations = selectedRelations.length ? selectedRelations : undefined;
   refreshInstructionGraphDerivedState(graph);
+  projectActionCoordinations(graph, selection.coordinationValence);
   // Source-selected rows may include structural daughters between their frames.
   // Carry the proved occurrence through the existing row coverage codec, rather
   // than asking each locale or imported view to recognize those words again.
@@ -3972,12 +4008,25 @@ function realizeInstructionGraphInternal(
             coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
             !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part))));
         let actionConnector: string | undefined;
+        let affirmativePrefix = "";
         let completeSharedNegativeRow = false;
         if (!explicitRelation && previous.understood && node.understood &&
             previous.actionIndex !== undefined && ownerIndex !== undefined) {
           const left = graph.actions[previous.actionIndex], right = graph.actions[ownerIndex];
-          const gap = left.span.end <= right.span.start ? graph.sourceText.slice(left.span.end, right.span.start) : "";
-          if (!/[.;!?]/u.test(gap)) {
+          // An overt positive alternative ends the preceding negative scope.
+          // Only an actual selected edge can supply that reading. A modal
+          // affirmative already supplies its own surface marker.
+          const independentAlternative = left.polarity === AdvicePolarity.Negate &&
+            right.polarity !== AdvicePolarity.Negate && node.actionIndex === ownerIndex &&
+            graph.connectorSpans?.some(span => span.coordination === "disjunction" &&
+              span.actionEndpoints?.explicitRight && span.actionEndpoints.leftActionIndex === previous!.actionIndex &&
+              span.actionEndpoints.rightActionIndex === ownerIndex);
+          const gap = !independentAlternative && left.span.end <= right.span.start
+            ? graph.sourceText.slice(left.span.end, right.span.start) : "";
+          if (independentAlternative) {
+            actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
+            if (!right.modality) affirmativePrefix = localeAdapter.affirmativeAlternativePrefix ?? "";
+          } else if (!/[.;!?]/u.test(gap)) {
             const selectedKind = selectedCoordinationBetween(graph, left.span.end, right.span.start);
             const kind = !previous.warning && !node.warning
               ? selectedKind ?? coordinationConnectorKind(normalizedInstructionSurface(gap))
@@ -3999,7 +4048,7 @@ function realizeInstructionGraphInternal(
           // explicit connective. Complete prohibitions use a clause boundary;
           // the existing continuation provider still owns its whole return.
           output += (completeSharedNegativeRow ? "; " : " " + actionConnector + " ") +
-            localeAdapter.continuationText(node.text, true);
+            affirmativePrefix + localeAdapter.continuationText(node.text, true);
         } else if (node.understood && explicitRelation &&
             relationHasSemanticClass(explicitRelation.kind, "temporal") &&
             !relationHasSemanticClass(explicitRelation.kind, "sequence")) {
