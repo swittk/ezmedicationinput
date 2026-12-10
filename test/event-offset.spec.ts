@@ -1576,10 +1576,14 @@ describe("selected measured follow-up qualifiers remain local", () => {
         const relation = graph?.relations?.find(item => item.text?.includes(fixture.condition!));
         expect(relation).toBeDefined();
         expect(graph?.actions[relation!.toActionIndex!]?.predicate.lemma).toBe(fixture.fronted ? "call" : "take");
-        if (fixture.persistentNausea) expect(relation?.condition).toMatchObject({
-          coding: { system: "http://snomed.info/sct", code: "422587007" }, aspect: "persists",
-          components: [{ role: "qualifier", coding: { code: "130965009" } }]
-        });
+        if (fixture.persistentNausea) {
+          expect(relation?.condition).toMatchObject({
+            coding: { system: "http://snomed.info/sct", code: "422587007" }, aspect: "persists"
+          });
+          expect(relation?.condition).not.toHaveProperty("components", expect.arrayContaining([
+            expect.objectContaining({ coding: expect.objectContaining({ code: "130965009" }) })
+          ]));
+        }
       }
       for (const value of [false, true]) {
         expect(nextDueDoses(input, { ...query, limit: 4, evaluateCondition: () => value }))

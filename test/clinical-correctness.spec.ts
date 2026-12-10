@@ -11957,8 +11957,10 @@ describe("registered procedural condition families", () => {
       expect(condition).toMatchObject({ operator: "all" });
       expect(parts.map(leaf => leaf.aspect)).toEqual(aspects);
       expect(parts[0].conceptId).toBe(firstConcept);
-      expect(parts.map(leaf => leaf.components?.filter(component => component.coding?.code === "130965009").length ?? 0))
-        .toEqual(aspects.map(aspect => aspect ? 1 : 0));
+      // The aspect belongs to the selected symptom, not a cognitive finding.
+      for (const part of parts) {
+        expect(part.components?.some(component => component.coding?.code === "130965009") ?? false).toBe(false);
+      }
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1 });
       expect(member.predicate).toBeUndefined();
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
