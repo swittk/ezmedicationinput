@@ -11,7 +11,7 @@ import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPr
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
-  formBodySiteRestriction,
+  formBodySiteRestriction, lookupBodySiteDefinition,
   realizeBodySiteRestriction,
   resolveBodySitePhrase,
   resolveBodySiteRestrictionPredicate
@@ -27,7 +27,7 @@ import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteA
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceTimeArgument } from "./hpsg/cadence-argument";
 import { cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
-import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt, maximumConstituentAt,
@@ -493,7 +493,12 @@ function rangeFor(parts: Lexeme[], start: number, endExclusive: number, offset: 
 }
 
 export function codingFromSite(text: string, options?: ParseOptions): AdviceArgument | undefined {
-  const lookupText = stripBodySiteSourceLead(text) || text;
+  // A complete registered Site can contain the same word as a locative
+  // prefix. Remove the prefix only from a compositional daughter.
+  const stripped = stripBodySiteSourceLead(text);
+  const key = stripped !== text ? normalizeBodySiteKey(text) : undefined;
+  const lookupText = key && (lookupBodySiteDefinition(options?.siteCodeMap, key) ||
+    DEFAULT_BODY_SITE_SNOMED[key]) ? text : stripped || text;
   const resolved = resolveBodySitePhrase(lookupText, options?.siteCodeMap, {
     bodySiteContext: options?.context?.bodySiteContext,
     allowTerminalModifierInheritance: true
@@ -2937,9 +2942,10 @@ function quantifiedEntityArgument(
       const nominalStart = instructionQuantityNominalStart(parts, quantityEnd, end);
       entity = argumentFromParts(parts, nominalStart, end, input, role, options);
     }
-    // An application head already owns its measured Amount. If the only
-    // other daughter is a complete Site, that Site is not a measured product.
-    if (application && selectedQuantity && entity?.role === AdviceArgumentRole.Site &&
+    // The application owns its Amount. An independent anatomical or
+    // registered temporal daughter keeps its own role and exact source.
+    if (application && selectedQuantity && entity && (entity.role === AdviceArgumentRole.Site ||
+        entity.role === AdviceArgumentRole.Time && entity.conceptId) &&
         quantityStart !== undefined && quantityEnd !== undefined) {
       if (quantityStart > start && quantityEnd === end)
         return { ...entity, span: rangeFor(parts, start, quantityStart, offset) };

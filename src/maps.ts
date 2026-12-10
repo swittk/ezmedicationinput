@@ -652,8 +652,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "right forearm", i18n: { th: "ปลายแขนขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["elbow"],
-      definition: { coding: { code: "127949000", display: "Elbow region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["elbow", "ข้อศอก"],
+      definition: { text: "elbow", i18n: { th: "ข้อศอก" },
+        coding: { code: "127949000", display: "Elbow region structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["left elbow"],
@@ -773,8 +774,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["knee"],
-      definition: { coding: { code: "72696002", display: "Knee region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["knee", "เข่า"],
+      definition: { text: "knee", i18n: { th: "เข่า" },
+        coding: { code: "72696002", display: "Knee region structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["left knee", "เข่าซ้าย"],
@@ -786,10 +788,11 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6757004", display: "Right knee" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "เข่าข้างละ"],
+      names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "เข่าทั้งสองข้าง", "เข่าข้างละ"],
       definition: {
         coding: { code: "36701003", display: "Both knees" },
         text: "both knees",
+        i18n: { th: "เข่าทั้งสองข้าง" },
         perTargetText: "each of the knees",
         perTargetI18n: { th: "เข่าข้างละ" },
         pairedDoseScopeI18n: { en: "per knee", th: "ทั้งสองข้าง" },
@@ -809,8 +812,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "9736006", display: "Structure of right wrist" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["ankle"],
-      definition: { coding: { code: "344001", display: "Ankle region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["ankle", "ข้อเท้า"],
+      definition: { text: "ankle", i18n: { th: "ข้อเท้า" },
+        coding: { code: "344001", display: "Ankle region structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["left ankle"],
@@ -821,10 +825,11 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6685009", display: "Structure of right ankle" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "ข้อเท้าข้างละ"],
+      names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "ข้อเท้าทั้งสองข้าง", "ข้อเท้าข้างละ"],
       definition: {
         coding: { code: "69948000", display: "Both ankles" },
         text: "both ankles",
+        i18n: { th: "ข้อเท้าทั้งสองข้าง" },
         perTargetText: "each of the ankles",
         perTargetI18n: { th: "ข้อเท้าข้างละ" },
         pairedDoseScopeI18n: { en: "per ankle", th: "ทั้งสองข้าง" },
@@ -1224,6 +1229,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
+      names: ["same area", "same site", "บริเวณเดิม", "ตำแหน่งเดิม"],
+      definition: {
+        treatmentLocus: true,
+        administrationSiteReference: true,
+        i18n: { en: "the same area", th: "บริเวณเดิม" }
+      }
+    },
+    {
       names: [
         "affected area", "affected areas", "affected site",
         "painful area", "painful spot", "painful site", "area that hurts", "area that is painful", "where it hurts",
@@ -1335,8 +1348,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "78904004", display: "Chest wall structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["breast"],
-      definition: { coding: { code: "76752008", display: "Breast structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["breast", "เต้านม"],
+      definition: { text: "breast", i18n: { th: "เต้านม" },
+        coding: { code: "76752008", display: "Breast structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["left breast"],
@@ -1347,10 +1361,11 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "73056007", display: "Right breast" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both breasts", "bilateral breasts", "each of the breasts", "each of breasts", "เต้านมข้างละ"],
+      names: ["both breasts", "bilateral breasts", "each of the breasts", "each of breasts", "เต้านมทั้งสองข้าง", "เต้านมข้างละ"],
       definition: {
         coding: { code: "63762007", display: "Both breasts" },
         text: "both breasts",
+        i18n: { th: "เต้านมทั้งสองข้าง" },
         perTargetText: "each of the breasts",
         perTargetI18n: { th: "เต้านมข้างละ" },
         pairedDoseScopeI18n: { en: "per breast", th: "ทั้งสองข้าง" },
