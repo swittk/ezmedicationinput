@@ -73,15 +73,30 @@ function semanticArgument(frame: AdviceFrame | undefined, role: string): unknown
   };
 }
 
-function warningFingerprint(result: Result): unknown {
-  const frame = action(result, "take");
+function warningFingerprint(result: Result, fronted: boolean): unknown {
   const graph = result.meta.canonical.clauses[0]?.instructionGraph;
+  const frame = graph?.actions[0];
+  expect(graph?.actions).toHaveLength(1);
+  if (fronted) {
+    expect(frame?.args).toEqual([]);
+    expect(frame?.relation).toBeUndefined();
+    expect(graph?.relations).toMatchObject([{ kind: "before", toActionIndex: 0,
+      text: "ก่อนว่ายน้ำ", span: { start: 0, end: 11 } }]);
+  } else {
+    expect(graph?.relations ?? []).toEqual([]);
+    expect(frame?.args).toHaveLength(1);
+  }
+  const edge = graph?.relations?.[0];
+  const activity = fronted ? edge?.conditionTiming : frame?.args[0];
+  expect(activity).toMatchObject({ role: "activity", text: "ว่ายน้ำ", relation: "before",
+    normalized: "swimming", conceptId: "swimming",
+    span: fronted ? { start: 4, end: 11 } : { start: 18, end: 25 } });
   return {
     predicate: frame?.predicate.lemma,
     polarity: frame?.polarity,
     modality: frame?.modality,
-    relation: frame?.relation,
-    activity: semanticArgument(frame, "activity"),
+    relation: fronted ? edge?.kind : frame?.relation,
+    activity: { role: activity?.role, coding: activity?.coding?.system + "|" + activity?.coding?.code },
     opaque: graph?.opaqueSpans?.length ?? 0,
     complete: graph?.coverage?.complete
   };
@@ -139,8 +154,9 @@ describe("HPSG permutation invariance", () => {
     const surfaces = permutationSurfaces(["ห้ามรับประทาน", "ก่อนว่ายน้ำ"]);
     expect(surfaces).toHaveLength(2);
     const variants = parseAll(surfaces, { locale: "th" });
-    expect(warningFingerprint(variants[1])).toEqual(warningFingerprint(variants[0]));
-    expect(warningFingerprint(variants[0])).toMatchObject({
+    const postposed = warningFingerprint(variants[0], false);
+    expect(warningFingerprint(variants[1], true)).toEqual(postposed);
+    expect(postposed).toMatchObject({
       predicate: "take",
       polarity: "negate",
       relation: "before",
@@ -148,11 +164,6 @@ describe("HPSG permutation invariance", () => {
       opaque: 0,
       complete: true
     });
-    for (const variant of variants) {
-      expect(action(variant, "take")?.args).toContainEqual(expect.objectContaining({
-        role: "activity", text: "ว่ายน้ำ", normalized: "swimming", conceptId: "swimming"
-      }));
-    }
   });
 
   it("keeps every procedure-local WASH/AFTER-use order invariant", () => {

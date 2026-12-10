@@ -10,11 +10,15 @@ import { HPSG_TYPE_SYSTEM, validateFeatureStructure, type HpsgFeatureNode } from
 describe("fronted temporal procedure ownership", () => {
   it.each([
     { source: "ก่อนว่ายน้ำ ห้ามรับประทาน", lemma: "take", relation: AdviceRelation.Before,
-      activity: "ว่ายน้ำ", negative: true },
+      activity: "ว่ายน้ำ", negative: true,
+      fronted: { phrase: "ก่อนว่ายน้ำ", command: "ห้ามรับประทาน",
+        english: "Before swimming, do not take by mouth.", thai: "ก่อนว่ายน้ำห้ามรับประทาน." } },
     { source: "ห้ามรับประทาน ก่อนว่ายน้ำ", lemma: "take", relation: AdviceRelation.Before,
       activity: "ว่ายน้ำ", negative: true },
     { source: "before unlisted care do not take", lemma: "take", relation: AdviceRelation.Before,
-      activity: "unlisted care", negative: true },
+      activity: "unlisted care", negative: true,
+      fronted: { phrase: "before unlisted care", command: "do not take",
+        english: "Before unlisted care, do not take." } },
     { source: "after use wash hands", lemma: "wash", relation: AdviceRelation.After,
       activity: "use", negative: false },
     { source: "after use, wash hands", lemma: "wash", relation: AdviceRelation.After,
@@ -33,11 +37,36 @@ describe("fronted temporal procedure ownership", () => {
       expect(members[0].target).toBeUndefined();
       const graph = members[0].syntax?.instructionGraph;
       const frame = graph?.actions.find(action => action.predicate.lemma === fixture.lemma);
-      expect(frame?.relation).toBe(fixture.relation);
       expect(frame?.polarity === AdvicePolarity.Negate).toBe(fixture.negative);
-      expect(frame?.args).toContainEqual(expect.objectContaining({
-        role: AdviceArgumentRole.Activity, text: fixture.activity
-      }));
+      if (fixture.fronted) {
+        const { phrase, command, english, thai } = fixture.fronted;
+        // The preposed Activity is a condition on the whole directive.
+        expect(graph?.actions).toHaveLength(1);
+        expect(frame).toMatchObject({ sourceText: command, args: [],
+          span: { start: phrase.length + 1, end: fixture.source.length } });
+        expect(frame?.relation).toBeUndefined();
+        expect(graph?.relations).toMatchObject([{ kind: fixture.relation, toActionIndex: 0,
+          text: phrase, span: { start: 0, end: phrase.length },
+          conditionTiming: { role: AdviceArgumentRole.Activity, relation: fixture.relation,
+            text: fixture.activity, span: { start: phrase.indexOf(fixture.activity), end: phrase.length } } }]);
+        const timing = graph!.relations![0].conditionTiming!;
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(english);
+        const thaiLabel = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        if (thai) {
+          expect(timing.coding).toMatchObject({ system: "http://snomed.info/sct", code: "20461001" });
+          expect(thaiLabel).toBe(thai);
+        } else {
+          expect(timing.coding).toBeUndefined();
+          expect(timing.codings ?? []).toEqual([]);
+          expect(timing.conceptId).toBeUndefined();
+          expect(thaiLabel).toContain("unlisted care ห้ามรับประทาน");
+        }
+      } else {
+        expect(frame?.relation).toBe(fixture.relation);
+        expect(frame?.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Activity, text: fixture.activity
+        }));
+      }
       expect(graph?.opaqueSpans?.length ?? 0).toBe(0);
       const row = projectCanonicalCourse(course).fhir[0];
       expect(row.method).toBeUndefined();
