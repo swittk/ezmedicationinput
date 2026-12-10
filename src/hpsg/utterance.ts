@@ -516,7 +516,11 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     !right.synsem.valence.site && !right.synsem.valence.prn &&
     !right.synsem.valence.instructionActions?.length && !right.synsem.cont.condition &&
     !right.synsem.cont.guard && !right.synsem.cont.scopedAdministrations?.length;
-  const calendar = schedule && Boolean(right.synsem.head.schedule?.calendarEvents?.length) || exclusion;
+  // A complete named-cycle constraint owns its local delimiter just as a dated
+  // calendar does. The same-cycle unifier retains its ordinal, cap or day-one
+  // daughter on the existing administration before a later phase can join.
+  const namedCycle = schedule && Boolean(right.synsem.head.schedule?.cycleDayConstraint?.cycleConcept);
+  const calendar = schedule && Boolean(right.synsem.head.schedule?.calendarEvents?.length) || namedCycle || exclusion;
   const course = continuationCourseAdjunct(right);
   // An already closed administration instruction selects its local delimiter
   // without supplying a numeric limit or another administration Amount.
@@ -541,7 +545,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     !right.synsem.cont.scopedAdministrations?.length &&
     prn.sourceRange.start === sourceRange(right).start && prn.sourceRange.end === sourceRange(right).end;
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || clock || temporal || indication || limit || (calendarTarget || course || instruction || exclusion || support) && connective.implicit)) ||
+        (conditional || clock || temporal || indication || limit || (calendarTarget || namedCycle || course || instruction || exclusion || support) && connective.implicit)) ||
       !negative && !withholding && !calendarTarget && !conditional && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
