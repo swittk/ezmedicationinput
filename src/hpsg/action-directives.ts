@@ -268,6 +268,19 @@ function hasOpaqueWarningChain(synsem: HpsgSynsem, first: AdviceFrame): boolean 
   return closed.has(first);
 }
 
+/** A final explicit prohibition starts its own temporal scope but its
+ * overt OR still closes an earlier bare list member. It cannot license
+ * propagating a later Activity backwards across the new directive. */
+function explicitWarningEnd(
+  before: HpsgInstructionDirective | undefined, middle: AdviceFrame | undefined,
+  after: HpsgInstructionDirective, last: AdviceFrame | undefined
+): boolean {
+  return !!before && !before.explicit && !before.dependent && !before.complementRelation &&
+    !!middle && !middle.args.length && !middle.modality && !before.unresolvedCoordinationTail &&
+    !!after.explicit && !after.dependent && !after.complementRelation &&
+    last?.polarity === AdvicePolarity.Negate;
+}
+
 /** A bare list member followed by an actual OR still belongs to the
  * preceding prohibition. Its lexical Method is not evidence of a new
  * administration. A measured, guarded or independently scheduled member,
@@ -285,10 +298,12 @@ function bareWarningDisjunction(synsem: HpsgSynsem, first: AdviceFrame,
     if (edge.coordination !== "disjunction" || edge.implicit || edge.sourceRange.start < directive.head.end ||
         occurrences.current(edge.left) !== first) continue;
     const last = occurrences.current(edge.right);
-    if (!last || last.modality || last.polarity === AdvicePolarity.Negate) continue;
+    if (!last) continue;
     for (const target of valence.instructionDirectives!) {
       if (occurrences.current(target.frame) !== last) continue;
-      if (target.explicit || target.dependent || target.complementRelation ||
+      if ((target.explicit || last.polarity === AdvicePolarity.Negate || last.modality) &&
+          !explicitWarningEnd(directive, first, target, last)) return false;
+      if (target.dependent || target.complementRelation ||
           edge.sourceRange.end > target.head.start) return false;
       // The same trailing Activity may still be a schedule daughter.
       // Require exactly that Event at the right edge of the list.
@@ -979,7 +994,12 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     const from = selectedActionOrigin(edge.left), to = selectedActionOrigin(edge.right);
     edgeOriginsLeft[index] = from;
     edgeOriginsRight[index] = to;
-    if (facts.get(to)?.explicit) continue;
+    const end = facts.get(to);
+    if (end?.explicit) {
+      if (edge.coordination === "disjunction" && !edge.implicit &&
+          explicitWarningEnd(facts.get(from), selected.get(from), end, selected.get(to))) closed.add(from);
+      continue;
+    }
     if (!edge.implicit || closed.has(to)) { closed.add(from); closed.add(to); }
   }
   const directiveScope = new Map<AdviceFrame, "directive" | "without">();
