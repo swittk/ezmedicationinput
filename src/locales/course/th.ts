@@ -87,6 +87,7 @@ export const THAI_COURSE: CourseLanguage = {
   measurementName: (name) => MEASUREMENT_NAMES[name] ?? name,
   lookupMeasurementName: (name) => MEASUREMENT_NAMES[name],
   joinList: (items) => joinLocalizedList(items,"และ"),
+  timeUnitLabels: UNITS,
   timeUnit: (unit) => UNITS[unit],
   expression: (kind, detail) => `unevaluated ${kind} expression${detail ? ": " + detail : ""}`,
   upTo: (value) => "ไม่เกิน " + value,

@@ -34,7 +34,8 @@ import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
 
-registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u);
+registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u,
+  /^[\u0E01-\u0E3A\u0E40-\u0E4E]$/);
 
 /**
  * Locale-aware lexical normalization belongs between surface segmentation and

@@ -1351,6 +1351,18 @@ describe("FULL6267172150 provider and continuation ownership", () => {
           const date = "2027-01-" + String(day).padStart(2, "0");
           const options = { ...q626717Query, from: date + "T00:00:00Z",
             alternativeChoices: { [choice.groupId]: choice.branchId } };
+          if (sourceIndex === 0) {
+            const transition = nextDueDosesDetailed(input, { ...options,
+              from: "2027-01-01T00:00:00Z", limit: 5 });
+            expect(transition.map(dose => ({ time: dose.time,
+              amount: dose.administration.amounts[0].quantity?.value }))).toEqual([
+              { time: "2027-01-01T" + clock + ":00+00:00", amount: 1 },
+              { time: "2027-01-01T22:00:00+00:00", amount: 1 },
+              { time: "2027-01-02T" + clock + ":00+00:00", amount: 1 },
+              { time: "2027-01-02T22:00:00+00:00", amount: 1 },
+              { time: "2027-01-03T" + clock + ":00+00:00", amount: breakfastAmount }
+            ]);
+          }
           expect(nextDueDosesDetailed(input, options).map(dose => ({
             time: dose.time, amount: dose.administration.amounts[0].quantity?.value
           }))).toEqual([day, day + 1].flatMap(value => {

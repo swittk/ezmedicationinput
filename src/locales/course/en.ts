@@ -92,6 +92,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
   measurementName: (name) => MEASUREMENT_NAMES[name] ?? name,
   lookupMeasurementName: (name) => MEASUREMENT_NAMES[name],
   joinList: (items) => joinLocalizedList(items,"and"),
+  timeUnitLabels: UNITS,
   timeUnit: (unit, value) => UNITS[unit]?.[value === 1 ? 0 : 1],
   expression: (kind, detail) => `unevaluated ${kind} expression${detail ? ": " + detail : ""}`,
   upTo: (value) => "up to " + value,

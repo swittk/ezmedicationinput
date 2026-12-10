@@ -14920,7 +14920,7 @@ describe("FULL626347 Review selected Time and condition wording", () => {
           expect(text.split(fixture.expected.completeSuppliedWording)).toHaveLength(2);
         } else if (fixture.expected.targetLocale === "th") {
           expect(text).toMatch(/15\s*นาที/u);
-          expect(text).toMatch(/ก่อน\s*(?:0?8(?::00(?::00)?)?\s*(?:น\.|นาฬิกา)?)/u);
+          expect(text).toMatch(/15\s*นาที\s*ก่อน\s*(?:0?8\s*(?:น\.|นาฬิกา)|08:00(?::00)?)(?![\d:])/u);
         } else {
           expect(text).toMatch(/\bbefore\s+08:00\b/iu);
           expect(text).toMatch(fixture.expected.minutes === 30
@@ -15019,6 +15019,9 @@ describe("FULL626717 selected Time and live condition wording", () => {
       expect(text).toContain("SBP < 90 mmHg");
       expect(text.split(locale === "en" ? "breakfast" : "อาหารเช้า")).toHaveLength(2);
       if (locale === "th") expect(text).toContain(fixture.expected.thaiTiming);
+      expect(text).toMatch(locale === "en"
+        ? /\bif\s+SBP\s*<\s*90\s*mmHg\s+after\s+breakfast\b/iu
+        : /ถ้า\s*SBP\s*<\s*90\s*mmHg\s*หลังอาหารเช้า/u);
     }
   }
   it.each(fixtures)("$id", fixture => {
@@ -15085,5 +15088,66 @@ describe("FULL626717 selected Time and live condition wording", () => {
     }
     expect(rows).toStrictEqual(rowsBefore);
     expect(fixture).toStrictEqual(originalFixture);
+  });
+});
+
+
+describe("ES6 provider word-character Time boundaries", () => {
+  it("keeps measured-Time refinement within the selected provider word characters", async () => {
+    const { conditionWordingCoversTime } = await import("../src/instruction-action-locale-adapter");
+    const { listMedicationSurfaceSegmenters, registerMedicationSurfaceSegmenter } =
+      await import("../src/lexer/surface-segmenter");
+    const fixture = review625815Fixtures.find(value =>
+      value.id === "finding-measured-qualified-time-complete")!;
+    const selected = structuredClone(fixture.graph!.relations![0].conditionTiming!);
+    const savedSelected = structuredClone(selected);
+    const saved = listMedicationSurfaceSegmenters().find(value => value.locale === "th")!;
+    const stockWordCharacter = saved.wordCharacter!;
+    expect(stockWordCharacter).toBeDefined();
+    const suppliedExpression = new RegExp(stockWordCharacter.source, "gy");
+    const provider = { ...saved, wordCharacter: suppliedExpression };
+    const providerKeys = Object.keys(provider);
+    try {
+      registerMedicationSurfaceSegmenter(provider);
+      const registered = listMedicationSurfaceSegmenters().find(value => value.locale === "th")!;
+      expect(registered).not.toBe(provider);
+      expect(registered.script).toBe(provider.script);
+      expect(registered.segment).toBe(provider.segment);
+      expect(registered.wordCharacter).not.toBe(suppliedExpression);
+      expect(registered.wordCharacter!.source).toBe(suppliedExpression.source);
+      expect(registered.wordCharacter!.global).toBe(false);
+      expect(registered.wordCharacter!.sticky).toBe(false);
+      for (const character of ["ก", "ศ", "ะ", "ี", "๎"]) {
+        expect(registered.wordCharacter!.test(character)).toBe(true);
+        expect(registered.script.test(character)).toBe(true);
+      }
+      for (const character of ["0", "๑", ".", "<", "≤", "฿", "๏", "๚", "☃", "x"])
+        expect(registered.wordCharacter!.test(character)).toBe(false);
+      expect(registered.script.test("x")).toBe(false);
+      expect(registered.script.test("☃")).toBe(false);
+      expect(conditionWordingCoversTime("เวียนศีรษะ30 นาทีหลังอาหารเช้าพร้อมนม", selected, "th")).toBe(true);
+      for (const wording of [
+        "เวียนศีรษะ130 นาทีหลังอาหารเช้าพร้อมนม",
+        "เวียนศีรษะ0.30 นาทีหลังอาหารเช้าพร้อมนม",
+        "เวียนศีรษะx30 นาทีหลังอาหารเช้าพร้อมนม"
+      ]) expect(conditionWordingCoversTime(wording, selected, "th")).toBe(false);
+      expect(Object.keys(provider)).toEqual(providerKeys);
+      expect(provider.wordCharacter).toBe(suppliedExpression);
+      expect(suppliedExpression.global).toBe(true);
+      expect(suppliedExpression.sticky).toBe(true);
+      expect(suppliedExpression.lastIndex).toBe(0);
+      const withoutFact = { ...saved };
+      delete withoutFact.wordCharacter;
+      registerMedicationSurfaceSegmenter(withoutFact);
+      const registeredWithoutFact = listMedicationSurfaceSegmenters().find(value => value.locale === "th")!;
+      expect(Object.prototype.hasOwnProperty.call(registeredWithoutFact, "wordCharacter")).toBe(false);
+      expect(registeredWithoutFact.script).toBe(withoutFact.script);
+      expect(registeredWithoutFact.segment).toBe(withoutFact.segment);
+      expect(conditionWordingCoversTime("เวียนศีรษะ30 นาทีหลังอาหารเช้าพร้อมนม", selected, "th")).toBe(false);
+      expect(conditionWordingCoversTime("เวียนศีรษะ 30 นาทีหลังอาหารเช้าพร้อมนม", selected, "th")).toBe(true);
+    } finally {
+      registerMedicationSurfaceSegmenter(saved);
+    }
+    expect(selected).toStrictEqual(savedSelected);
   });
 });

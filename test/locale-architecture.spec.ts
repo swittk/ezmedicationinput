@@ -11959,9 +11959,9 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
               expect(th).toContain("hand only");
               expect(th).not.toContain("มือเท่านั้น");
             } else if (expected.mode === "empty") {
-              // An explicit empty nominal return is distinct from absence.
-              expect(th).not.toContain("มือ");
-              expect(th).not.toContain("hand only");
+              // A missing modifier fragment cannot veto the complete authored site.
+              expect(th).toContain("hand only");
+              expect(th).not.toContain("มือเท่านั้น");
             } else {
               const wording = expected.mode === "sentinel" ? fixture.provider.result : "มือเท่านั้น";
               expect(th.split(wording)).toHaveLength(2);

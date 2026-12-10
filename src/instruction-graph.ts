@@ -3561,7 +3561,7 @@ function inlineInstructionConditions(
  * instruction realization. Unknown condition wording stays source-preserved. */
 function instructionGraphCondition(
   relation: CanonicalInstructionRelation, target: AdviceFrame,
-  sourceLocale: string, targetLocale: string, sourceReplayed = false
+  sourceLocale: string, targetLocale: string, sourceReplayed = false, replayedText?: string
 ): InstructionGraphPrimaryCondition | undefined {
   if (!relation.text && !relation.condition) return undefined;
   if (sourceReplayed) {
@@ -3581,14 +3581,27 @@ function instructionGraphCondition(
         arg.role === AdviceArgumentRole.Free && arg.text.trim() === body));
     }
     if (sourceCovered) {
-      const condition = relation.condition;
-      if (!condition || !("operator" in condition) || !instructionConditionHasMeasurement(condition)) return undefined;
-      // Source replay retains the authored label, not the live comparison tree.
-      // Emit that tree once beside it; only an identical full body is redundant.
-      const measured = realizeCodedCondition(condition, targetLocale);
-      const body = conditionRelationBody(relation.text ?? "", relation.kind);
-      return measured && measured !== body ? {
-        text: "(" + measured + ")",
+      const condition = relation.condition, timing = relation.conditionTiming;
+      const hasMeasurement = condition && instructionConditionHasMeasurement(condition);
+      if (!hasMeasurement && !timing) return undefined;
+      const body = hasMeasurement ? conditionRelationBody(relation.text ?? "", relation.kind) : undefined;
+      let measured: string | undefined;
+      if (condition && hasMeasurement) {
+        if ("operator" in condition) measured = realizeCodedCondition(condition, targetLocale);
+        else if (!body || !measurementConditionWordingCovered(condition, sourceLocale, body))
+          measured = getInstructionActionLocaleAdapter(targetLocale).renderConditionMeasurement?.(
+            condition.measurement!, condition.normalized, false)?.trim();
+      }
+      // Replayed condition text covers neither an independent comparison nor a
+      // separate timing daughter unless that same wording actually expresses it.
+      const separateTiming = timing && !conditionWordingCoversTime(
+        replayedText ?? target.sourceText ?? relation.text ?? "", timing, sourceLocale)
+        ? realizeConditionTiming(timing, targetLocale) : undefined;
+      const comparison = measured && measured !== body ? "(" + measured + ")" : undefined;
+      const text = comparison && separateTiming
+        ? joinLocalizedTokens(targetLocale, [comparison, separateTiming]) : comparison ?? separateTiming;
+      return text ? {
+        text,
         position: "post",
         start: relation.span?.start ?? target.span.end,
         imperative: !target.modality && target.polarity !== AdvicePolarity.Negate
@@ -3612,7 +3625,9 @@ function instructionGraphCondition(
           selectedInlineBody = measured && measured !== selected
             ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : selected;
         } else if (condition && !("operator" in condition) && condition.measurement) {
-          selectedInlineBody = realizeCodedCondition(condition, targetLocale);
+          selectedInlineBody = realizeCodedCondition({
+            ...condition, i18n: { ...condition.i18n, [targetLocale]: selected }
+          }, targetLocale);
         } else selectedInlineBody = selected;
         if (condition && !("operator" in condition) && condition.aspect && !condition.measurement) {
           const adapter = getInstructionActionLocaleAdapter(targetLocale);
@@ -4624,7 +4639,7 @@ function realizeInstructionGraphInternal(
       ? nodes.find(node => node.actionIndex === relation.toActionIndex) : undefined;
     const conditionLocale = sourceScopedActions?.has(relation.toActionIndex) ? sourceLocale : locale;
     const condition = instructionGraphCondition(relation, target, sourceLocale, conditionLocale,
-      targetNode?.sourceReplayed);
+      targetNode?.sourceReplayed, targetNode?.text);
     if (!condition) {
       if (targetNode?.sourceReplayed) {
         if (relation.span) coveredRanges?.push(relation.span);

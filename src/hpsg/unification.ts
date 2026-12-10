@@ -1414,7 +1414,7 @@ function daypartEventAdjunctSynsem(
       if (!indices.has(token.index)) continue;
       start = Math.min(start, token.sourceStart);
       end = Math.max(end, token.sourceEnd);
-      coordinated ||= coordinationConnectorKind(token.canonical ?? token.lower) !== "unknown";
+      coordinated ||= token.canonical !== undefined && coordinationConnectorKind(token.canonical) !== "unknown";
     }
     return { start, end, coordinated };
   };
@@ -1440,7 +1440,7 @@ function daypartEventAdjunctSynsem(
         if (!(token.sourceStart >= start && token.sourceEnd <= end)) continue;
         sawBridge = true;
         const lower = token.canonical;
-        if (coordinationConnectorKind(lower ?? token.lower) !== "unknown" ||
+        if (lower !== undefined && coordinationConnectorKind(lower) !== "unknown" ||
             !token.eventAdjunctParticle &&
             (!lower || !EVENT_PREPOSITIONS.has(lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(lower)) &&
             !mealStateSpans.some(span => span.start <= token.sourceStart && token.sourceEnd <= span.end))

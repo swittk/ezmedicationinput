@@ -2453,12 +2453,28 @@ function partitionCoordinatedDailyMealCadence(
       schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
       schedule.frequencyWithinDay !== undefined || schedule.timingText) return undefined;
   const events = new Set<NonNullable<CanonicalScheduleExpr['when']>[number]>();
+  let clocks: Set<string> | undefined;
   const shares: number[] = [];
   let total = 0;
   for (let index = 0; index < daughters.length; index++) {
     const local = daughters[index];
-    if (!local.when?.length || local.timeOfDay?.length || local.clockWindow ||
-        local.eventWindow || local.activityTiming?.length || local.eventAlternatives) return undefined;
+    if (local.clockWindow || local.eventWindow || local.activityTiming?.length || local.eventAlternatives)
+      return undefined;
+    if (alternativeStart !== undefined && index < alternativeStart && local.timeOfDay?.length && !local.when?.length) {
+      // An explicitly authored clock is an independent daily position just as
+      // bedtime is. It spends one share, without inheriting a meal offset.
+      const count = inferDailyOccurrenceCount({ timeOfDay: local.timeOfDay }, { includeTimesPerDaySummary: true });
+      if (count !== local.timeOfDay.length) return undefined;
+      for (const clock of local.timeOfDay) {
+        const normalized = normalizeClock(clock);
+        if (!normalized || clocks?.has(normalized)) return undefined;
+        (clocks ??= new Set()).add(normalized);
+      }
+      total += count;
+      shares.push(count);
+      continue;
+    }
+    if (!local.when?.length || local.timeOfDay?.length) return undefined;
     if (alternativeStart === undefined) {
       if (!sameAnchorScheduleContext(schedule, local)) return undefined;
       for (const event of local.when) {

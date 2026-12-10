@@ -105,10 +105,24 @@ describe("FULL621954 root independent clinical ownership", () => {
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
           .toMatch(/\bin applesauce\b/iu);
       }
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toMatch(/with\s+5\s*mL\s+(?:of\s+)?water/iu);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/with\s+5\s*mL\s+(?:of\s+)?water/iu);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .not.toMatch(/granules\s+5\s*mL/iu);
+      const breakfast = action.args.filter(argument =>
+        argument.role === AdviceArgumentRole.Time && argument.normalized === "CM");
+      if (source.indexOf("before breakfast") >= 0) {
+        expect(breakfast).toHaveLength(1);
+        expect(breakfast[0].relation).toBe(AdviceRelation.Before);
+        expect(text).toMatch(/\bbefore\s+breakfast\b/iu);
+      } else if (source.indexOf("with breakfast") >= 0) {
+        expect(breakfast).toHaveLength(1);
+        expect(breakfast[0].relation).toBe(AdviceRelation.With);
+        expect(text).toMatch(/\bwith\s+breakfast\b/iu);
+      } else {
+        expect(breakfast).toEqual([]);
+        expect(text).not.toMatch(/\bbreakfast\b/iu);
+      }
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(saved);
     }

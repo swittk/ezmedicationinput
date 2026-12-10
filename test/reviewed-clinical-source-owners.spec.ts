@@ -208,10 +208,16 @@ describe("complete clinical owners after measured and selected nominals", () => 
           !negatedHold.test(clause) && (locale === "en"
             ? /\b(?:hold|omit|skip)\s+both\s+doses\b/iu
             : /(?:งด|ห้ามรับประทาน)[^.;\n]*ทั้ง(?:สอง|2)/u).test(clause));
-        const localException = locale === "en"
-          ? /\bunless\b|only\s+if\s+not/iu : /เว้นแต่|เฉพาะเมื่อ\s*ไม่/u;
-        expect(affirmativeShared || [...breakfast, ...bedtime].every(clause =>
-          nausea.test(clause) && localException.test(clause))).toBe(true);
+        const positiveNauseaException = locale === "en"
+          ? /\bunless\s+(?:you\s+(?:have|experience)\s+)?\(?\s*nausea\s*\)?(?=[\s,.;]|$)/iu
+          : /เว้นแต่\s*(?:มี(?:อาการ)?\s*)?\(?\s*คลื่นไส้\s*\)?(?=[\s,.;]|$)/u;
+        const nauseaAbsentAdmission = locale === "en"
+          ? /\bonly\s+if\s+(?:not\s*\(\s*dizziness\s*\)\s+and\s+)?not\s*\(\s*nausea\s*\)/iu
+          : /เฉพาะเมื่อ\s*(?:ไม่\s*\(\s*เวียนศีรษะ\s*\)\s*และ\s*)?ไม่\s*\(\s*คลื่นไส้\s*\)/u;
+        // Separate each admission even when R5 joins bedtime with a comma.
+        const admissions = text.split(locale === "en" ? /\bTake\b/iu : /รับประทาน(?:ครั้งละ)?/u).slice(1);
+        expect(affirmativeShared || admissions.length === 3 && admissions.every(admission =>
+          positiveNauseaException.test(admission) || nauseaAbsentAdmission.test(admission))).toBe(true);
       }
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
@@ -546,7 +552,19 @@ describe("FULL626717 modifier-led coordinated procedure ownership", () => {
         expect(text).toContain("08:00");
         expect(text).toMatch(locale === "en" ? /\bbefore\b/iu : /ก่อน/u);
         expect(text).toMatch(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
-        if (fixture.expected.immediacy) expect(text).toMatch(locale === "en" ? /\bimmediately\b/iu : /ทันที/u);
+        const rinseStart = text.search(locale === "en" ? /\bRinse\b/iu : /ล้าง/u);
+        const spitStart = text.search(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
+        expect(rinseStart).toBeGreaterThanOrEqual(0);
+        expect(spitStart).toBeGreaterThan(rinseStart);
+        const rinseText = text.slice(rinseStart, spitStart), spitText = text.slice(spitStart);
+        const beforeEight = locale === "en" ? /\bbefore\s+08:00(?::00)?(?![\d:])/iu
+          : /ก่อน\s*08:00(?::00)?(?![\d:])/u;
+        expect(rinseText).toMatch(beforeEight);
+        expect(spitText).not.toMatch(beforeEight);
+        const immediate = locale === "en" ? /\bimmediately\b/iu : /ทันที/u;
+        expect(rinseText).not.toMatch(immediate);
+        if (fixture.expected.immediacy) expect(spitText).toMatch(immediate);
+        else expect(text).not.toMatch(immediate);
       }
       expect(course.instruction).toBe(fixture.source);
       expect(input).toStrictEqual(before);
@@ -554,5 +572,636 @@ describe("FULL626717 modifier-led coordinated procedure ownership", () => {
     }
     expect(parsed).toStrictEqual(parsedBefore);
     expect(fixture).toStrictEqual(original);
+  });
+});
+
+import * as Full627159Root from "../src";
+import { setDosageAlternativeChoice as Full627159RootChoice } from "../src/dosage-course";
+import { eventAlternativeScheduleProjections as Full627159RootProjections } from "../src/regimen/coordination-scope";
+
+describe("FULL6271593562 independent inline clinical regressions", () => {
+const {
+  AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
+  buildInstructionGraphExtension, calculateTotalUnits, compareDosages, formatSig, importCanonicalCourse,
+  nextDueDosesDetailed, parseSig, projectCanonicalCourse, setDosageCondition, toFhirR5Dosages
+} = Full627159Root;
+type CanonicalInstructionGraph = Full627159Root.CanonicalInstructionGraph;
+type CanonicalScheduleExpr = Full627159Root.CanonicalScheduleExpr;
+type FhirCoding = Full627159Root.FhirCoding;
+type FhirDosage = Full627159Root.FhirDosage;
+type FhirR6DosageInstruction = Full627159Root.FhirR6DosageInstruction;
+const setDosageAlternativeChoice = Full627159RootChoice;
+const eventAlternativeScheduleProjections = Full627159RootProjections;
+
+const fresh = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+const forms = ["native", "r5", "r6"] as const;
+const translation = (locale: string, text: string) => ({
+  extension: [{ url: "http://hl7.org/fhir/StructureDefinition/translation",
+    extension: [{ url: "lang", valueCode: locale }, { url: "content", valueString: text }] }]
+});
+const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+  timeZone: "UTC", limit: 1, eventClock: { CM: "08:00" } };
+const tablet = (): FhirDosage => ({
+  method: { text: "Take" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+  timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+});
+function r6Views(source: FhirR6DosageInstruction) {
+  return [importCanonicalCourse(source), fresh(toFhirR5Dosages(source)), fresh(source)] as const;
+}
+function r5Views(source: FhirDosage[]) {
+  const native = importCanonicalCourse(source);
+  return [native, fresh(source), fresh(projectCanonicalCourse(native).fhirNext)] as const;
+}
+function parsedViews(source: string) {
+  const parsed = parseSig(source);
+  return [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    fresh(parsed.fhirNext)] as const;
+}
+const formatOptions = { locale: "en-GB", realizationMode: "normalized" as const };
+
+describe("FULL6271593562 complete selected directions and choice scope", () => {
+  it.each(forms)("I01 retains companion-only application directions beside an independent clock in %s", form => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      _text: translation("en-GB", "Apply a thin layer"),
+      timing: { repeat: { timeOfDay: ["08:00:00"] } }
+    }] }] };
+    const input = r6Views(source)[forms.indexOf(form)], before = structuredClone(input);
+    for (const style of ["short", "long"] as const) {
+      const text = formatSig(input, style, formatOptions);
+      expect(text).toContain("Apply a thin layer");
+      expect(text).toContain("08:00");
+    }
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.amounts).toHaveLength(0);
+    expect(input).toStrictEqual(before);
+  });
+
+  it.each(forms)("I01 keeps an independent supplied amount authoritative in %s", form => {
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      _text: translation("en-GB", "Apply a thin layer"),
+      doseAndRate: [{ doseQuantity: { value: 2, unit: "g" } }],
+      timing: { repeat: { timeOfDay: ["08:00:00"] } }
+    }] }] };
+    const input = r6Views(source)[forms.indexOf(form)], before = structuredClone(input);
+    expect(formatSig(input, "long", formatOptions)).toMatch(/2\s*g/u);
+    expect(importCanonicalCourse(input).stages[0].administrations[0].amounts[0].quantity)
+      .toMatchObject({ value: 2, unit: "g" });
+    expect(input).toStrictEqual(before);
+  });
+
+  it.each(forms)("I02 qualifies only the nested course prompt by its parent branch in %s", form => {
+    const standard = tablet(), early = tablet(), delayed = tablet();
+    setDosageAlternativeChoice(standard, { groupId: "dose-plan", branchId: "standard" });
+    setDosageAlternativeChoice(early, { groupId: "dose-plan", branchId: "loading",
+      nested: { groupId: "start-plan", branchId: "early" } });
+    setDosageAlternativeChoice(delayed, { groupId: "dose-plan", branchId: "loading",
+      nested: { groupId: "start-plan", branchId: "delayed" } });
+    const source: FhirR6DosageInstruction = { step: [
+      { component: [standard, early] }, { component: [delayed] }
+    ] };
+    const input = r6Views(source)[forms.indexOf(form)], before = structuredClone(input);
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en).toContain("Choose one: (1) or (2).");
+    expect(en).toContain("Choose one: (3) or (4) only if (2).");
+    expect(th).toContain("เลือกอย่างใดอย่างหนึ่ง: (3) หรือ (4) เฉพาะเมื่อ (2).");
+    expect(nextDueDosesDetailed(input, { ...query, alternativeChoices: { "dose-plan": "standard" } })
+      .map(dose => dose.time)).toEqual(["2027-01-01T08:00:00+00:00"]);
+    expect(input).toStrictEqual(before);
+  });
+
+  it.each([false, true])("I04 selects applicable Coding wording with reversed order=%s", reversed => {
+    const standard: FhirCoding = { system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" };
+    const local: FhirCoding = { system: "urn:clinic:amount-role", code: "ordered",
+      _display: translation("en-GB", "Ordered for the loading dose only") };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ type: { coding: reversed ? [local, standard] : [standard, local] },
+        rateQuantity: { value: 25, unit: "mL/h" } }]
+    }] }] };
+    for (const input of r6Views(source)) {
+      const before = structuredClone(input);
+      const text = formatSig(input, "long", formatOptions);
+      expect(text).toContain("Ordered for the loading dose only");
+      expect(text).toMatch(/25\s*mL\/h/u);
+      const amount = importCanonicalCourse(input).stages[0].administrations[0].amounts[0];
+      expect(amount.role?.coding).toEqual(reversed ? [local, standard] : [standard, local]);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});
+
+function stateInput(name: string) {
+  const row = tablet();
+  const finding = { system: "http://snomed.info/sct", code: "418363000" };
+  setDosageCondition(row, { kind: "state", name, text: name, expected: true, finding,
+    wording: { role: AdviceArgumentRole.Condition, text: name, coding: finding } });
+  return r5Views([row]);
+}
+describe("FULL6271593562 complete registered state comparison", () => {
+  for (const [left, right, status] of [
+    ["itching", "wound itching", "different"],
+    ["wound itching", "คันแผล", "equivalent"],
+    ["itching", "คัน", "equivalent"],
+    ["itching while standing", "itching", "indeterminate"]
+  ] as const) {
+    it.each(forms)("I03 compares " + left + " with " + right + " in %s", form => {
+      const a = stateInput(left)[forms.indexOf(form)], b = stateInput(right)[forms.indexOf(form)];
+      const before = structuredClone([a, b]);
+      expect(compareDosages(a, b, { mode: "clinical" }).status).toBe(status);
+      expect(compareDosages(b, a, { mode: "clinical" }).status).toBe(status);
+      expect([a, b]).toStrictEqual(before);
+    });
+  }
+});
+
+describe("FULL6271593562 elapsed indication and alternative consequent", () => {
+  it.each([", otherwise please call your doctor", ", call your doctor"])(
+    "I08 retains the authored consequent polarity for %s", tail => {
+      const alternative = tail.includes("otherwise");
+      const source = "Rinse 10 mL twice daily for 30 seconds if sore throat" + tail;
+      for (const input of parsedViews(source)) {
+        const before = structuredClone(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        const graph = member.syntax!.instructionGraph!;
+        const call = graph.actions.findIndex(action => action.predicate.lemma === "call");
+        expect(call).toBeGreaterThanOrEqual(0);
+        expect(member.amounts[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        const positiveCall = graph.relations?.some(relation =>
+          relation.kind === AdviceRelation.If && relation.toActionIndex === call &&
+          relation.condition && !("operator" in relation.condition) && relation.condition.text === "sore throat");
+        expect(Boolean(positiveCall)).toBe(!alternative);
+        if (alternative) {
+          expect(member.asNeeded).toBe(true);
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+            .toContain("otherwise");
+        } else expect(member.asNeeded).not.toBe(true);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  );
+});
+
+function warningInput(kind: "threshold" | "complete-threshold" | "inline" | "complete-inline" | "timing" | "covered-timing" | "covered-leading-timing") {
+  const timing = kind === "timing" || kind === "covered-timing" || kind === "covered-leading-timing";
+  const complete = kind === "complete-threshold";
+  const inline = kind === "inline" || kind === "complete-inline";
+  const body = timing ? "dizzy" : complete ? "SBP < 90 mmHg" :
+    inline ? "low blood pressure while standing" : "low blood pressure";
+  const source = kind === "covered-leading-timing"
+    ? "if " + body + " after breakfast, do not drive"
+    : (timing ? "Do not drive if " : "Do not take if ") + body +
+      (kind === "covered-timing" ? " after breakfast" : "");
+  const start = source.indexOf(body);
+  const conditionText = "if " + body;
+  const graph: CanonicalInstructionGraph = {
+    sourceText: source, sourceLocale: "en",
+    actions: [{ force: AdviceForce.Warning, polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
+      predicate: { lemma: timing ? "drive" : "take", semanticClass: timing ? "activity" : "administration",
+        display: timing ? "Drive" : "Take", i18n: { th: timing ? "ขับรถ" : "รับประทาน" } },
+      args: [{ role: AdviceArgumentRole.Condition, relation: AdviceRelation.If, text: body,
+        ...(inline ? { i18n: { th: kind === "complete-inline" ? "SBP < 90 mmHg" : "ความดันโลหิตต่ำขณะยืน" } } : {}),
+        span: { start, end: start + body.length } }],
+      span: { start: 0, end: source.length }, sourceText: source }],
+    relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: conditionText,
+      span: { start: source.indexOf("if "), end: start + body.length },
+      condition: { role: AdviceArgumentRole.Condition, text: body, normalized: timing ? "dizziness" : "low blood pressure",
+        ...(!timing ? { measurement: { name: "sbp", operation: "lt", value: 90, unit: "mmHg" } } : {}) },
+      ...(timing ? { conditionTiming: {
+        role: AdviceArgumentRole.Time, text: "breakfast", relation: AdviceRelation.After,
+        i18n: { th: "อาหารเช้า" }
+      } } : {})
+    }]
+  };
+  const row = tablet();
+  row.extension = [buildInstructionGraphExtension(graph)!];
+  return r5Views([row]);
+}
+describe("FULL6271593562 replayed warnings retain live conditions", () => {
+  it.each(forms)("I09 retains a single threshold beside a qualitative source warning in %s", form => {
+    for (const kind of ["threshold", "complete-threshold"] as const) {
+      const input = warningInput(kind)[forms.indexOf(form)], before = structuredClone(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.toLowerCase()).toContain("do not take");
+      if (kind === "threshold") expect(text.toLowerCase()).toContain("low blood pressure");
+      expect(text).toMatch(/<\s*90\s*mmHg/u);
+      expect(text.match(/90/gu)).toHaveLength(1);
+      const condition = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.relations![0].condition;
+      expect(condition).toMatchObject({ measurement: { name: "sbp", operation: "lt", value: 90, unit: "mmHg" } });
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each(forms)("I10 keeps selected inline qualifications beside the comparison in %s", form => {
+    for (const kind of ["inline", "complete-inline"] as const) {
+      const input = warningInput(kind)[forms.indexOf(form)], before = structuredClone(input);
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain(kind === "inline" ? "ความดันโลหิตต่ำขณะยืน" : "SBP < 90 mmHg");
+      expect(text).toMatch(/<\s*90\s*mmHg/u);
+      expect(text.match(/90/gu)).toHaveLength(1);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it.each(forms)("I11 keeps independent condition timing exactly once in %s", form => {
+    for (const kind of ["timing", "covered-timing", "covered-leading-timing"] as const) {
+      const input = warningInput(kind)[forms.indexOf(form)], before = structuredClone(input);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      expect(text).toContain("do not drive");
+      expect(text).toContain("dizzy");
+      expect(text).toContain("after breakfast");
+      expect(text.match(/breakfast/gu)).toHaveLength(1);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});
+
+describe("FULL6271593562 clock cadence and offset-restricted replacement", () => {
+  it("I12 partitions a fixed daily total across one clock and one selected meal option", () => {
+    const schedule: CanonicalScheduleExpr = { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+      timeOfDay: ["22:00:00"], eventAlternatives: [
+        { when: [EventTiming["Before Breakfast"]], offset: 30 },
+        { when: [EventTiming["After Breakfast"]], offset: 60 }
+      ] };
+    const before = structuredClone(schedule), rows = eventAlternativeScheduleProjections(schedule, "authored-total")!;
+    expect(rows).toHaveLength(3);
+    expect(rows.map(row => row.schedule.frequency)).toEqual([1, 1, 1]);
+    expect(rows[0].schedule.timeOfDay).toEqual(["22:00:00"]);
+    expect(rows[0].schedule.offset).toBeUndefined();
+    expect(rows.slice(1).map(row => row.schedule.offset)).toEqual([30, 60]);
+    expect(schedule).toStrictEqual(before);
+    const incompatible = { ...schedule, frequency: 3 };
+    expect(eventAlternativeScheduleProjections(incompatible, "unresolved-total")!.map(row => row.schedule.frequency))
+      .toEqual([3, 3, 3]);
+  });
+
+  it.each(forms)("I12 schedules one breakfast dose plus the explicit 22:00 dose in %s", form => {
+    const input = parsedViews("Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast at 10 pm")[forms.indexOf(form)];
+    const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(3);
+    expect(members.map(member => member.schedule?.recurrence?.frequency)).toEqual([1, 1, 1]);
+    const options = members.filter(member => member.choice);
+    expect(options).toHaveLength(2);
+    for (const [index, time] of ["07:30", "09:00"].entries()) {
+      const choice = options[index].choice!;
+      const selected = { ...query, limit: 2, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(nextDueDosesDetailed(input, selected).map(dose => dose.time)).toEqual([
+        "2027-01-01T" + time + ":00+00:00", "2027-01-01T22:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+    expect(input).toStrictEqual(before);
+  });
+
+  it.each(forms)("I13 changes only the stated offset and carries the other option in %s", form => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour before breakfast for 2 days, " +
+      "then increase only the before-breakfast dose to 2 tablets 1 hour before breakfast for 2 days";
+    const input = parsedViews(source)[forms.indexOf(form)], before = structuredClone(input);
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(2);
+    const first = course.stages[0].administrations, next = course.stages[1].administrations;
+    expect(first).toHaveLength(2); expect(next).toHaveLength(2);
+    for (const [offset, amount, time] of [[30, 1, "07:30"], [60, 2, "07:00"]] as const) {
+      const original = first.find(member => member.schedule?.recurrence?.offset === offset)!;
+      const selected = next.find(member => member.schedule?.recurrence?.offset === offset)!;
+      expect(selected).toBeDefined();
+      expect(selected.amounts[0].quantity).toMatchObject({ value: amount, unit: "tab" });
+      expect(selected.choice).toEqual(original.choice);
+      const choice = selected.choice!;
+      const options = { ...query, from: "2027-01-03T00:00:00Z",
+        alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(nextDueDosesDetailed(input, options).map(dose => ({
+        time: dose.time, amount: dose.administration.amounts[0].quantity?.value
+      }))).toEqual([{ time: "2027-01-03T" + time + ":00+00:00", amount }]);
+    }
+    expect(input).toStrictEqual(before);
+  });
+});
+
+});
+
+import * as review627159BApi from "../src";
+import { countFrequencyNominalAt as review627159BCountFrequency } from "../src/hpsg/rules/timing-rules";
+import { configuredRouteCoveringSplit as review627159BRouteCover,
+  routeLexicalRule as review627159BRouteRule } from "../src/hpsg/rules/core-rules";
+import { lexInput as review627159BLexInput } from "../src/lexer/lex";
+import { ParserState as Review627159BParserState } from "../src/parser-state";
+import { tokenize as review627159BTokenize } from "../src/parser";
+import type { HpsgClauseContext as Review627159BContext } from "../src/hpsg/rule-context";
+import { resolveMedicationConditionFinding as review627159BFinding } from "../src/prn";
+
+type Review627159BInput = Parameters<typeof review627159BApi.importCanonicalCourse>[0];
+type Review627159BFixture = Record<string, any>;
+
+// These complete independent operands are also frozen in the first public witness.
+// The family-level tests keep one stable identity while checking all three wire forms.
+const review627159BFixtures: readonly Review627159BFixture[] = [{"id":"B01-translated-unit-unknown-rate","finding":"B01","kind":"inline-condition","expectedClinical":"Retain the known 500 mL dose and every authored rate field. A missing rate number remains unknown; show the selected rate unit with existing unspecified-value wording.","r6":{"step":[{"component":[{"method":{"text":"Infuse"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":500,"unit":"mL"},"rateQuantity":{"_unit":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"มิลลิลิตรต่อชั่วโมง"}]}]},"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}}]}]}]},"expected":{"amount":{"value":500,"unit":"mL"},"rate":{"_unit":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"มิลลิลิตรต่อชั่วโมง"}]}]},"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]},"selectedUnit":"มิลลิลิตรต่อชั่วโมง","numericRate":null}},{"id":"B01-scalar-unit-unknown-rate-control","finding":"B01","kind":"inline-condition","expectedClinical":"Retain the known 500 mL dose and every authored rate field. A missing rate number remains unknown; show the selected rate unit with existing unspecified-value wording.","r6":{"step":[{"component":[{"method":{"text":"Infuse"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":500,"unit":"mL"},"rateQuantity":{"unit":"มิลลิลิตรต่อชั่วโมง","extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}}]}]}]},"expected":{"amount":{"value":500,"unit":"mL"},"rate":{"unit":"มิลลิลิตรต่อชั่วโมง","extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]},"selectedUnit":"มิลลิลิตรต่อชั่วโมง","numericRate":null}},{"id":"B01-known-rate-control","finding":"B01","kind":"inline-condition","expectedClinical":"Retain the known 500 mL dose and every authored rate field. A missing rate number remains unknown; show the selected rate unit with existing unspecified-value wording.","r6":{"step":[{"component":[{"method":{"text":"Infuse"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":500,"unit":"mL"},"rateQuantity":{"value":100,"unit":"mL/h","extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}}]}]}]},"expected":{"amount":{"value":500,"unit":"mL"},"rate":{"value":100,"unit":"mL/h","extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]},"selectedUnit":"mL/h","numericRate":100}},{"id":"B02-independent-member-end","finding":"B02","kind":"inline-condition","expectedClinical":"The stage starts on treatment day 2. Its three-day course remains authored; when present, the independent exclusive end at day 3 cuts the course. The preview must not infer days 2–4 over that independent end.","native":{"kind":"course","stages":[{"start":{"anchor":"treatment-day-start","displacement":{"value":1,"unit":"d","system":"http://unitsofmeasure.org","code":"d"}},"administrations":[{"kind":"administration","method":{"text":"Take"},"amounts":[{"quantity":{"value":1,"unit":"tab"}}],"schedule":{"recurrence":{"frequency":1,"period":1,"periodUnit":"d","clocks":["08:00"],"courseLength":{"value":3,"unit":"d","system":"http://unitsofmeasure.org","code":"d"}}},"phaseEnd":{"anchor":"treatment-day-start","displacement":{"value":2,"unit":"d","system":"http://unitsofmeasure.org","code":"d"}}}]}]},"query":{"from":"2027-01-01T00:00:00Z","orderedAt":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":4},"expected":{"hasIndependentEnd":true,"courseDays":3,"stageStartDay":2,"endExclusiveDay":3,"expectedDue":["2027-01-02T08:00:00+00:00"]}},{"id":"B02-length-heading-control","finding":"B02","kind":"inline-condition","expectedClinical":"The stage starts on treatment day 2. Its three-day course remains authored; when present, the independent exclusive end at day 3 cuts the course. The preview must not infer days 2–4 over that independent end.","native":{"kind":"course","stages":[{"start":{"anchor":"treatment-day-start","displacement":{"value":1,"unit":"d","system":"http://unitsofmeasure.org","code":"d"}},"administrations":[{"kind":"administration","method":{"text":"Take"},"amounts":[{"quantity":{"value":1,"unit":"tab"}}],"schedule":{"recurrence":{"frequency":1,"period":1,"periodUnit":"d","clocks":["08:00"],"courseLength":{"value":3,"unit":"d","system":"http://unitsofmeasure.org","code":"d"}}}}]}]},"query":{"from":"2027-01-01T00:00:00Z","orderedAt":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":4},"expected":{"hasIndependentEnd":false,"courseDays":3,"stageStartDay":2,"endExclusiveDay":null,"expectedDue":["2027-01-02T08:00:00+00:00","2027-01-03T08:00:00+00:00","2027-01-04T08:00:00+00:00"]}},{"id":"B03-translated-reference-site","finding":"B03","kind":"inline-condition","expectedClinical":"Apply 1 g daily to the complete selected reference site. A supplied Thai reference translation remains visible; other locales have no invented translated reference label.","r5":{"method":{"text":"Apply"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"g"}}],"siteReference":{"reference":"BodyStructure/selected-target","_display":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"บริเวณผิวหนังที่เลือก"}]}]},"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}},"expected":{"siteReference":{"reference":"BodyStructure/selected-target","_display":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"บริเวณผิวหนังที่เลือก"}]}]},"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]},"thaiSite":"บริเวณผิวหนังที่เลือก","amount":{"value":1,"unit":"g"}}},{"id":"B03-scalar-reference-site-control","finding":"B03","kind":"inline-condition","expectedClinical":"Apply 1 g daily to the complete selected reference site. A supplied Thai reference translation remains visible; other locales have no invented translated reference label.","r5":{"method":{"text":"Apply"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"g"}}],"siteReference":{"reference":"BodyStructure/selected-target","display":"บริเวณผิวหนังที่เลือก","extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}},"expected":{"siteReference":{"reference":"BodyStructure/selected-target","display":"บริเวณผิวหนังที่เลือก","extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]},"thaiSite":"บริเวณผิวหนังที่เลือก","amount":{"value":1,"unit":"g"}}},{"id":"B04-counted-meal","finding":"B04","kind":"inline-condition","expectedClinical":"The authored count applies to the selected event occurrence. Generic meals, before meals and after meals do not establish a daily occurrence count; a named breakfast retains its existing cadence semantics.","source":"Take 1 tablet twice every meal","sourceR5Projection":"parsed-fhir-with-course","expected":{"genericMeal":true,"amount":{"value":1,"unit":"tab"},"count":2}},{"id":"B04-counted-ac","finding":"B04","kind":"inline-condition","expectedClinical":"The authored count applies to the selected event occurrence. Generic meals, before meals and after meals do not establish a daily occurrence count; a named breakfast retains its existing cadence semantics.","source":"Take 1 tablet twice every ac","sourceR5Projection":"parsed-fhir-with-course","expected":{"genericMeal":true,"amount":{"value":1,"unit":"tab"},"count":2}},{"id":"B04-counted-pc","finding":"B04","kind":"inline-condition","expectedClinical":"The authored count applies to the selected event occurrence. Generic meals, before meals and after meals do not establish a daily occurrence count; a named breakfast retains its existing cadence semantics.","source":"Take 1 tablet twice every pc","sourceR5Projection":"parsed-fhir-with-course","expected":{"genericMeal":true,"amount":{"value":1,"unit":"tab"},"count":2}},{"id":"B04-counted-breakfast","finding":"B04","kind":"inline-condition","expectedClinical":"The authored count applies to the selected event occurrence. Generic meals, before meals and after meals do not establish a daily occurrence count; a named breakfast retains its existing cadence semantics.","source":"Take 1 tablet twice every breakfast","sourceR5Projection":"parsed-fhir-with-course","expected":{"genericMeal":false,"amount":{"value":1,"unit":"tab"},"count":2}},{"id":"B06-prospective-half-day","finding":"B06","kind":"inline-condition","expectedClinical":"Preserve active 5 mL, six-hour cadence and strict temperature >38 C. The explicitly prospective half-day course is independent; the unmarked observation-duration control does not gain a treatment-course interpretation.","source":"Give 5 mL every 6 hours if temperature is over 38 C for the next half day","sourceR5Projection":"parsed-fhir-with-course","expected":{"amount":{"value":5,"unit":"mL"},"period":6,"periodUnit":"h","courseDays":0.5,"condition":{"name":"temperature","operation":"gt","value":38,"unit":"C"}}},{"id":"B06-prospective-decimal-control","finding":"B06","kind":"inline-condition","expectedClinical":"Preserve active 5 mL, six-hour cadence and strict temperature >38 C. The explicitly prospective half-day course is independent; the unmarked observation-duration control does not gain a treatment-course interpretation.","source":"Give 5 mL every 6 hours if temperature is over 38 C for the next 0.5 days","sourceR5Projection":"parsed-fhir-with-course","expected":{"amount":{"value":5,"unit":"mL"},"period":6,"periodUnit":"h","courseDays":0.5,"condition":{"name":"temperature","operation":"gt","value":38,"unit":"C"}}},{"id":"B06-unmarked-duration-control","finding":"B06","kind":"inline-condition","expectedClinical":"Preserve active 5 mL, six-hour cadence and strict temperature >38 C. The explicitly prospective half-day course is independent; the unmarked observation-duration control does not gain a treatment-course interpretation.","source":"Give 5 mL every 6 hours if temperature is over 38 C for half a day","sourceR5Projection":"parsed-fhir-with-course","expected":{"amount":{"value":5,"unit":"mL"},"period":6,"periodUnit":"h","courseDays":null,"authoredObservationDuration":"temperature is over 38 C for half a day"}},{"id":"B07-whole-and-equal-coding","finding":"B07","kind":"inline-condition","expectedClinical":"A complete nonstock whole PRN translation retains authority even when the same bytes occur on the Coding. A stock nominal alone does not erase the complete qualified Thai source.","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"asNeeded":true,"asNeededFor":[{"text":"ปวดศีรษะตามบันทึกคลินิก","_text":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th-TH"},{"url":"content","valueString":"มีอาการปวดหัวตามบันทึกคลินิก"}]}]},"coding":[{"system":"http://snomed.info/sct","code":"25064002","display":"ปวดศีรษะตามบันทึกคลินิก","_display":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th-TH"},{"url":"content","valueString":"มีอาการปวดหัวตามบันทึกคลินิก"}]}]}}]}]}]}]},"locales":["en","th-TH"],"expected":{"reasonText":"ปวดศีรษะตามบันทึกคลินิก","wholeLabel":"มีอาการปวดหัวตามบันทึกคลินิก","selectedText":"มีอาการปวดหัวตามบันทึกคลินิก","coding":"25064002"}},{"id":"B07-whole-without-coding-map-control","finding":"B07","kind":"inline-condition","expectedClinical":"A complete nonstock whole PRN translation retains authority even when the same bytes occur on the Coding. A stock nominal alone does not erase the complete qualified Thai source.","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"asNeeded":true,"asNeededFor":[{"text":"ปวดศีรษะตามบันทึกคลินิก","_text":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th-TH"},{"url":"content","valueString":"มีอาการปวดหัวตามบันทึกคลินิก"}]}]},"coding":[{"system":"http://snomed.info/sct","code":"25064002","display":"ปวดศีรษะตามบันทึกคลินิก"}]}]}]}]},"locales":["en","th-TH"],"expected":{"reasonText":"ปวดศีรษะตามบันทึกคลินิก","wholeLabel":"มีอาการปวดหัวตามบันทึกคลินิก","selectedText":"มีอาการปวดหัวตามบันทึกคลินิก","coding":"25064002"}},{"id":"B07-stock-only-qualified-source-control","finding":"B07","kind":"inline-condition","expectedClinical":"A complete nonstock whole PRN translation retains authority even when the same bytes occur on the Coding. A stock nominal alone does not erase the complete qualified Thai source.","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"asNeeded":true,"asNeededFor":[{"text":"ปวดศีรษะตามบันทึกคลินิก","_text":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th-TH"},{"url":"content","valueString":"ปวดศีรษะ"}]}]},"coding":[{"system":"http://snomed.info/sct","code":"25064002","display":"ปวดศีรษะตามบันทึกคลินิก","_display":{"extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th-TH"},{"url":"content","valueString":"ปวดศีรษะ"}]}]}}]}]}]}]},"locales":["en","th-TH"],"expected":{"reasonText":"ปวดศีรษะตามบันทึกคลินิก","wholeLabel":"ปวดศีรษะ","selectedText":"ปวดศีรษะตามบันทึกคลินิก","coding":"25064002"}},{"id":"B08-stock-coordinated-daypart-control","finding":"B08","kind":"inline-condition","expectedClinical":"A coordinated morning and after-breakfast pair remains separate timing information. Without the connector, the more specific event may qualify the same broad morning occurrence under the existing HPSG owner.","source":"Take 1 tablet every morning and after breakfast","sourceR5Projection":"parsed-fhir-with-course","expected":{"separate":true,"amount":{"value":1,"unit":"tab"}}},{"id":"B08-stock-refined-daypart-control","finding":"B08","kind":"inline-condition","expectedClinical":"A coordinated morning and after-breakfast pair remains separate timing information. Without the connector, the more specific event may qualify the same broad morning occurrence under the existing HPSG owner.","source":"Take 1 tablet every morning after breakfast","sourceR5Projection":"parsed-fhir-with-course","expected":{"separate":false,"amount":{"value":1,"unit":"tab"}}},{"id":"B09-wound-itching","finding":"B09","kind":"inline-condition","expectedClinical":"The complete named condition retains its authored meaning. Wound itching differs from generic itching despite a shared code. Opaque or code-mismatched names stay whole and audited; a code-only state retains the existing code-based fallback.","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"condition":[{"code":{"coding":[{"code":"problem-presents"}]},"details":{"text":"Wound itching","coding":[{"system":"http://snomed.info/sct","code":"418363000"}]},"valueBoolean":true,"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}]}]}]},"expected":{"name":"Wound itching","code":"418363000","thaiFinding":"คันแผล","expected":true}},{"id":"B09-generic-itching-control","finding":"B09","kind":"inline-condition","expectedClinical":"The complete named condition retains its authored meaning. Wound itching differs from generic itching despite a shared code. Opaque or code-mismatched names stay whole and audited; a code-only state retains the existing code-based fallback.","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"condition":[{"code":{"coding":[{"code":"problem-presents"}]},"details":{"text":"Itching","coding":[{"system":"http://snomed.info/sct","code":"418363000"}]},"valueBoolean":true,"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}]}]}]},"expected":{"name":"Itching","code":"418363000","thaiFinding":"คัน","expected":true}},{"id":"B09-qualified-name-control","finding":"B09","kind":"inline-condition","expectedClinical":"The complete named condition retains its authored meaning. Wound itching differs from generic itching despite a shared code. Opaque or code-mismatched names stay whole and audited; a code-only state retains the existing code-based fallback.","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"condition":[{"code":{"coding":[{"code":"problem-presents"}]},"details":{"text":"Wound itching after dressing change","coding":[{"system":"http://snomed.info/sct","code":"418363000"}]},"valueBoolean":true,"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}]}]}]},"expected":{"name":"Wound itching after dressing change","code":"418363000","thaiFinding":null,"expected":true}},{"id":"B09-mismatched-known-name-control","finding":"B09","kind":"inline-condition","expectedClinical":"The complete named condition retains its authored meaning. Wound itching differs from generic itching despite a shared code. Opaque or code-mismatched names stay whole and audited; a code-only state retains the existing code-based fallback.","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"condition":[{"code":{"coding":[{"code":"problem-presents"}]},"details":{"text":"Wound itching","coding":[{"system":"http://snomed.info/sct","code":"271807003"}]},"valueBoolean":true,"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}]}]}]},"expected":{"name":"Wound itching","code":"271807003","thaiFinding":null,"expected":true}},{"id":"B09-code-only-control","finding":"B09","kind":"inline-condition","expectedClinical":"The complete named condition retains its authored meaning. Wound itching differs from generic itching despite a shared code. Opaque or code-mismatched names stay whole and audited; a code-only state retains the existing code-based fallback.","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"condition":[{"code":{"coding":[{"code":"problem-presents"}]},"details":{"text":"418363000","coding":[{"system":"http://snomed.info/sct","code":"418363000"}]},"valueBoolean":true,"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}]}]}]},"expected":{"name":"418363000","code":"418363000","thaiFinding":"คัน","expected":true}},{"id":"B10-thai-rate-unit","finding":"B10","kind":"inline-condition","expectedClinical":"Retain the exact authored 100-unit rate. A selected registered Thai or neutral unit label is covered; an opaque authored suffix remains untranslated even if its physical dimension might be inferred.","r6":{"step":[{"component":[{"method":{"text":"Infuse"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":500,"unit":"mL"},"rateQuantity":{"value":100,"unit":"มิลลิลิตร/ชั่วโมง","extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}}]}]}]},"expected":{"rate":{"value":100,"unit":"มิลลิลิตร/ชั่วโมง"},"targetLocale":"th","rateUnitNeedsTranslation":false}},{"id":"B10-neutral-rate-unit-control","finding":"B10","kind":"inline-condition","expectedClinical":"Retain the exact authored 100-unit rate. A selected registered Thai or neutral unit label is covered; an opaque authored suffix remains untranslated even if its physical dimension might be inferred.","r6":{"step":[{"component":[{"method":{"text":"Infuse"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":500,"unit":"mL"},"rateQuantity":{"value":100,"unit":"mL/h","extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}}]}]}]},"expected":{"rate":{"value":100,"unit":"mL/h"},"targetLocale":"th","rateUnitNeedsTranslation":false}},{"id":"B10-foreign-rate-unit-control","finding":"B10","kind":"inline-condition","expectedClinical":"Retain the exact authored 100-unit rate. A selected registered Thai or neutral unit label is covered; an opaque authored suffix remains untranslated even if its physical dimension might be inferred.","r6":{"step":[{"component":[{"method":{"text":"Infuse"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":500,"unit":"mL"},"rateQuantity":{"value":100,"unit":"mL/clinic-hour-label","extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}}]}]}]},"expected":{"rate":{"value":100,"unit":"mL/clinic-hour-label"},"targetLocale":"th","rateUnitNeedsTranslation":true}},{"id":"B11-celsius-symbol","finding":"B11","kind":"inline-condition","expectedClinical":"The live temperature >38 comparison retains the exact authored unit. Cel is supported neutral Celsius notation; an unknown unit word remains unchanged and flagged. No numeric or unit conversion is licensed.","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"condition":[{"code":{"text":"temperature","coding":[{"system":"http://loinc.org","code":"8310-5","display":"Body temperature"}]},"operation":"gt","valueQuantity":{"value":38,"unit":"Cel"},"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}]}]}]},"expected":{"name":"temperature","operation":"gt","value":38,"unit":"Cel","targetLocale":"en","unitNeedsTranslation":false}},{"id":"B11-unknown-temperature-unit-control","finding":"B11","kind":"inline-condition","expectedClinical":"The live temperature >38 comparison retains the exact authored unit. Cel is supported neutral Celsius notation; an unknown unit word remains unchanged and flagged. No numeric or unit conversion is licensed.","r6":{"step":[{"component":[{"method":{"text":"Take"},"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}],"condition":[{"code":{"text":"temperature","coding":[{"system":"http://loinc.org","code":"8310-5","display":"Body temperature"}]},"operation":"gt","valueQuantity":{"value":38,"unit":"clinic-degree-label"},"extension":[{"url":"urn:clinic:full627159-note","valueString":"retain the authored annotation"}]}]}]}]},"expected":{"name":"temperature","operation":"gt","value":38,"unit":"clinic-degree-label","targetLocale":"en","unitNeedsTranslation":true}},{"id":"B12-coded-left-broader-label","finding":"B12","kind":"inline-condition","expectedClinical":"Preserve the selected Site code and complete whole-label authority. A broader registered eye label must retain the selected coded side in the exported whole translation. Complete/opaque labels remain whole; an explicitly selected right-side code keeps its own authority.","source":"Instill 1 drop into the left eye daily","sourceR5Projection":"parsed-fhir-with-course","options":{"siteCodeSelections":{"canonical":"left eye","resolution":{"text":"left eye","coding":{"system":"http://snomed.info/sct","code":"1290031003"},"i18n":{"en":"eye"}}}},"expected":{"siteCode":"1290031003","selectedLabel":"eye","wholeSiteTranslation":"left eye","amount":{"value":1,"unit":"drop"}}},{"id":"B12-complete-left-label-control","finding":"B12","kind":"inline-condition","expectedClinical":"Preserve the selected Site code and complete whole-label authority. A broader registered eye label must retain the selected coded side in the exported whole translation. Complete/opaque labels remain whole; an explicitly selected right-side code keeps its own authority.","source":"Instill 1 drop into the left eye daily","sourceR5Projection":"parsed-fhir-with-course","options":{"siteCodeSelections":{"canonical":"left eye","resolution":{"text":"left eye","coding":{"system":"http://snomed.info/sct","code":"1290031003"},"i18n":{"en":"left eye"}}}},"expected":{"siteCode":"1290031003","selectedLabel":"left eye","wholeSiteTranslation":"left eye","amount":{"value":1,"unit":"drop"}}},{"id":"B12-opaque-whole-label-control","finding":"B12","kind":"inline-condition","expectedClinical":"Preserve the selected Site code and complete whole-label authority. A broader registered eye label must retain the selected coded side in the exported whole translation. Complete/opaque labels remain whole; an explicitly selected right-side code keeps its own authority.","source":"Instill 1 drop into the left eye daily","sourceR5Projection":"parsed-fhir-with-course","options":{"siteCodeSelections":{"canonical":"left eye","resolution":{"text":"left eye","coding":{"system":"http://snomed.info/sct","code":"1290031003"},"i18n":{"en":"the supplied ocular target"}}}},"expected":{"siteCode":"1290031003","selectedLabel":"the supplied ocular target","wholeSiteTranslation":"the supplied ocular target","amount":{"value":1,"unit":"drop"}}},{"id":"B12-selected-right-control","finding":"B12","kind":"inline-condition","expectedClinical":"Preserve the selected Site code and complete whole-label authority. A broader registered eye label must retain the selected coded side in the exported whole translation. Complete/opaque labels remain whole; an explicitly selected right-side code keeps its own authority.","source":"Instill 1 drop into the left eye daily","sourceR5Projection":"parsed-fhir-with-course","options":{"siteCodeSelections":{"canonical":"left eye","resolution":{"text":"right eye","coding":{"system":"http://snomed.info/sct","code":"1290032005"},"i18n":{"en":"eye"}}}},"expected":{"siteCode":"1290032005","selectedLabel":"eye","wholeSiteTranslation":"right eye","amount":{"value":1,"unit":"drop"}}}];
+
+const review627159BQuery = {
+  from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+};
+function review627159BViews(fixture: Review627159BFixture): {
+  parsed?: ReturnType<typeof review627159BApi.parseSig>; inputs: Review627159BInput[]
+} {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  if (fixture.native) {
+    const native = fresh(fixture.native), before = structuredClone(native);
+    const projection = review627159BApi.projectCanonicalCourse(native);
+    expect(native).toStrictEqual(before);
+    return { inputs: [native, fresh(projection.fhir), fresh(projection.fhirNext)] };
+  }
+  if (fixture.source) {
+    const parsed = fixture.options
+      ? review627159BApi.parseSig(fixture.source, fixture.options)
+      : review627159BApi.parseSig(fixture.source);
+    return { parsed, inputs: [parsed.meta.canonical.course!,
+      fresh(review627159BApi.toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)] };
+  }
+  if (fixture.r6) {
+    const wire = fresh(fixture.r6), before = structuredClone(wire);
+    const native = review627159BApi.importCanonicalCourse(wire);
+    const r5 = review627159BApi.toFhirR5Dosages(wire);
+    expect(wire).toStrictEqual(before);
+    return { inputs: [native, fresh(r5), fresh(wire)] };
+  }
+  const row = fresh(fixture.r5), before = structuredClone(row);
+  const native = review627159BApi.importCanonicalCourse(row);
+  const projection = review627159BApi.projectCanonicalCourse(native);
+  expect(row).toStrictEqual(before);
+  return { inputs: [native, fresh(row), fresh(projection.fhirNext)] };
+}
+function review627159BEach(indices: readonly number[], check: (
+  fixture: Review627159BFixture, input: Review627159BInput,
+  course: ReturnType<typeof review627159BApi.importCanonicalCourse>, form: number
+) => void): void {
+  for (const index of indices) {
+    const fixture = review627159BFixtures[index], original = structuredClone(fixture);
+    const { parsed, inputs } = review627159BViews(fixture), parsedBefore = structuredClone(parsed);
+    expect(inputs).toHaveLength(3);
+    for (const [form, input] of inputs.entries()) {
+      const before = structuredClone(input), course = review627159BApi.importCanonicalCourse(input);
+      const courseBefore = structuredClone(course);
+      check(fixture, input, course, form);
+      expect(input).toStrictEqual(before);
+      expect(course).toStrictEqual(courseBefore);
+    }
+    expect(parsed).toStrictEqual(parsedBefore);
+    expect(fixture).toStrictEqual(original);
+  }
+}
+function review627159BContext(source: string,
+  options?: Parameters<typeof review627159BApi.parseSig>[1]): Review627159BContext {
+  const tokens = review627159BTokenize(source, options);
+  return { state: new Review627159BParserState(source, tokens), tokens, options,
+    limit: tokens.length, dateSpans: [], clinicalCache: {}, deps: {} } as Review627159BContext;
+}
+
+describe("FULL6271593562 complete minor clinical owners", () => {
+  it("B01 retains a translated rate unit without inventing its missing numeric value", () => {
+    review627159BEach([0, 1, 2], (fixture, input, course) => {
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject(fixture.expected.amount);
+      const rate = members[0].amounts[0].rate;
+      expect(rate).toBeDefined();
+      expect(rate?.value).toBe(fixture.expected.numericRate === null ? undefined : fixture.expected.numericRate);
+      const text = review627159BApi.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain(fixture.expected.selectedUnit);
+      if (fixture.expected.numericRate === null) expect(text).toContain("ไม่ระบุค่า");
+      else expect(text).toContain("100");
+    });
+  });
+
+  it("B02 keeps an independent member end out of an inferred stage day range", () => {
+    review627159BEach([3, 4], (fixture, input, course) => {
+      expect(course.stages).toHaveLength(1);
+      const stage = course.stages[0], member = stage.administrations[0];
+      expect(stage.start).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 1 } });
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence?.courseLength?.value).toBe(3);
+      const text = review627159BApi.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      if (fixture.expected.hasIndependentEnd) {
+        expect(member.phaseEnd).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 2 } });
+        expect(text).not.toContain("Days 2–4");
+        expect(text).toContain("From day 2 onward");
+      } else {
+        expect(member.phaseEnd).toBeUndefined();
+        expect(text).toContain("Days 2–4");
+      }
+      const options = { ...review627159BQuery, ...fixture.query }, before = structuredClone(options);
+      expect(review627159BApi.nextDueDoses(input, options)).toEqual(fixture.expected.expectedDue);
+      expect(options).toStrictEqual(before);
+    });
+  });
+
+  it("B03 retains a selected primitive translation on a reference-only site", () => {
+    review627159BEach([5, 6], (fixture, input, course) => {
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].siteReference?.reference).toBe("BodyStructure/selected-target");
+      expect(members[0].amounts[0].quantity).toMatchObject(fixture.expected.amount);
+      for (const style of ["short", "long"] as const)
+        expect(review627159BApi.formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toContain(fixture.expected.thaiSite);
+    });
+  });
+
+  it("B04 keeps counted generic meals unresolved without inventing a daily cadence", () => {
+    for (const index of [7, 8, 9, 10]) {
+      const fixture = review627159BFixtures[index], context = review627159BContext(fixture.source);
+      const start = context.tokens.findIndex(token => token.original.toLowerCase() === "twice");
+      expect(start).toBeGreaterThanOrEqual(0);
+      const cadence = review627159BCountFrequency(context, start);
+      expect(cadence?.end).toBe(context.tokens.length);
+      if (fixture.expected.genericMeal) {
+        expect(cadence?.unresolved).toBe(true);
+        expect(cadence?.schedule).toEqual({});
+      } else {
+        expect(cadence?.unresolved).toBeUndefined();
+        expect(cadence?.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d", when: ["CM"] });
+      }
+    }
+  });
+
+  it("B05 discounts a configured compound only for the same complete route meaning", () => {
+    const source = "nasal inhalation";
+    const inhaled = review627159BApi.RouteCode["Respiratory tract route (qualifier value)"];
+    const nasal = review627159BApi.RouteCode["Nasal route"];
+    for (const compoundCode of [inhaled, nasal]) {
+      const options = { routeMap: { nasal: inhaled, inhalation: inhaled, "nasal inhalation": compoundCode } };
+      const optionsBefore = structuredClone(options), context = review627159BContext(source, options);
+      const rule = review627159BRouteRule(), first = rule.match(context, 0), second = rule.match(context, 1);
+      const left = first.find(sign => sign.span.end === 1)!;
+      const right = second.find(sign => sign.span.end === 2)!;
+      const compound = first.find(sign => sign.span.end === 2)!;
+      expect(left?.synsem.head.route?.code).toBe(inhaled);
+      expect(right?.synsem.head.route?.code).toBe(inhaled);
+      expect(compound?.synsem.head.route?.code).toBe(compoundCode);
+      const before = structuredClone([first, second]);
+      const selected = review627159BRouteCover(new Map([[0, first], [1, second]]), left, right);
+      expect(selected).toBe(compoundCode === inhaled ? compound : undefined);
+      expect([first, second]).toStrictEqual(before);
+      expect(options).toStrictEqual(optionsBefore);
+    }
+  });
+
+  it("B06 keeps a prospective half-day course separate from an observation duration", () => {
+    review627159BEach([11, 12, 13], (fixture, input, course) => {
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], repeat = member.schedule?.recurrence;
+      expect(member.amounts[0].quantity).toMatchObject(fixture.expected.amount);
+      expect(repeat).toMatchObject({ period: 6, periodUnit: "h" });
+      if (fixture.expected.courseDays === null) {
+        expect(repeat?.courseLength).toBeUndefined();
+        expect(member.predicate).toMatchObject({ text: fixture.expected.authoredObservationDuration });
+      } else {
+        expect(repeat?.courseLength?.value).toBe(0.5);
+        expect(member.predicate).toMatchObject({ kind: "measurement", ...fixture.expected.condition });
+        expect(review627159BApi.evaluateMedicationCondition(member.predicate!, { temperature: 39 })).toBe(true);
+        expect(review627159BApi.evaluateMedicationCondition(member.predicate!, { temperature: 38 })).toBe(false);
+        for (const locale of ["en", "th"] as const) {
+          const text = review627159BApi.formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text).toContain(locale === "en" ? "for 0.5 days" : "เป็นเวลา 0.5 วัน");
+          expect(text).toContain("38");
+        }
+      }
+    });
+  });
+
+  it("B07 preserves a complete PRN translation even when its coding label is identical", () => {
+    review627159BEach([14, 15, 16], (fixture, input, course) => {
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].asNeeded).toBe(true);
+      expect(members[0].syntax?.prn?.reason).toMatchObject({
+        text: fixture.expected.reasonText, coding: { code: fixture.expected.coding }
+      });
+      const text = review627159BApi.formatSig(input, "long", { locale: "th-TH", realizationMode: "normalized" });
+      expect(text).toContain(fixture.expected.selectedText);
+      expect(text.split(fixture.expected.selectedText).length - 1).toBe(1);
+    });
+  });
+
+  it("B08 uses provider-owned conjunction facts while retaining stock daypart scope", () => {
+    const pack = review627159BApi.getMedicationLexerLocalePack("en")!;
+    expect(pack).toBeDefined();
+    for (const connector of ["and", "or"]) {
+      const source = "morning " + connector + " after breakfast";
+      const tokens = review627159BLexInput(source);
+      const selected = tokens.find(token => token.original.toLowerCase() === connector)!;
+      expect(selected?.canonical).toBe(connector);
+      const original = structuredClone(tokens);
+      const supplied = tokens.map(token => token === selected
+        ? { ...token, original: "external_connector", lower: "external_connector", canonical: "or" } : token);
+      const before = structuredClone(supplied), completed = pack.apply(supplied, source);
+      const retained = completed.find(token => token.sourceStart === selected.sourceStart && token.sourceEnd === selected.sourceEnd);
+      expect(retained).toMatchObject({
+        original: "external_connector", lower: "external_connector", canonical: "or",
+        sourceStart: selected.sourceStart, sourceEnd: selected.sourceEnd
+      });
+      expect(supplied).toStrictEqual(before);
+      expect(tokens).toStrictEqual(original);
+    }
+    review627159BEach([17, 18], (fixture, _input, course) => {
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject(fixture.expected.amount);
+      expect([...(members[0].schedule?.recurrence?.anchors ?? [])].sort())
+        .toEqual(fixture.expected.separate ? ["MORN", "PCM"] : ["PCM"]);
+    });
+  });
+
+  it("B09 distinguishes a complete registered finding name from its generic code", () => {
+    review627159BEach([19, 20, 21, 22, 23], (fixture, input, course) => {
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toMatchObject({
+        kind: "state", name: fixture.expected.name, expected: true,
+        finding: { system: "http://snomed.info/sct", code: fixture.expected.code }
+      });
+      const text = review627159BApi.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain(fixture.expected.thaiFinding ?? fixture.expected.name);
+      expect(review627159BApi.hasUntranslatedText(input, "th")).toBe(fixture.expected.thaiFinding === null);
+    });
+    expect(review627159BFinding("Wound itching", { system: "http://snomed.info/sct", code: "271807003" }))
+      .toBeUndefined();
+    expect(review627159BFinding("Wound itching", { system: "urn:clinic:other", code: "418363000" }))
+      .toBeUndefined();
+  });
+
+  it("B10 audits the selected time-unit labels without invoking their renderer", () => {
+    review627159BEach([24, 25, 26], (fixture, input, course) => {
+      expect(course.stages[0].administrations[0].amounts[0].rate).toMatchObject(fixture.expected.rate);
+      expect(review627159BApi.formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain(fixture.expected.rate.unit);
+      expect(review627159BApi.hasUntranslatedText(input, fixture.expected.targetLocale))
+        .toBe(fixture.expected.rateUnitNeedsTranslation);
+    });
+    const previous = review627159BApi.getRegisteredSigLocalizations().find(value => value.locale === "th")!;
+    expect(previous.course).toBeDefined();
+    let calls = 0;
+    review627159BApi.registerSigLocalization({ ...previous, course: {
+      ...previous.course!, timeUnitLabels: { h: ["ชั่วโมงที่เลือก"] },
+      timeUnit(unit, value) { calls += 1; return previous.course!.timeUnit(unit, value); }
+    } });
+    try {
+      const wire = structuredClone(review627159BFixtures[24].r6);
+      wire.step[0].component[0].doseAndRate[0].rateQuantity.unit = "มิลลิลิตร/ชั่วโมงที่เลือก";
+      const before = structuredClone(wire);
+      expect(review627159BApi.hasUntranslatedText(wire, "th")).toBe(false);
+      expect(calls).toBe(0);
+      expect(review627159BApi.resolveSigLocalization("zz-review")).toBeUndefined();
+      expect(review627159BApi.hasUntranslatedText(wire, "zz-review")).toBe(true);
+      expect(calls).toBe(0);
+      expect(wire).toStrictEqual(before);
+    } finally {
+      review627159BApi.registerSigLocalization(previous);
+    }
+  });
+
+  it("B11 treats UCUM Cel as a neutral comparison unit without hiding an unknown unit", () => {
+    review627159BEach([27, 28], (fixture, input, course) => {
+      const predicate = course.stages[0].administrations[0].predicate;
+      expect(predicate).toMatchObject({ kind: "measurement", name: "temperature", operation: "gt",
+        value: 38, unit: fixture.expected.unit });
+      expect(review627159BApi.evaluateMedicationCondition(predicate!, { temperature: 39 })).toBe(true);
+      expect(review627159BApi.evaluateMedicationCondition(predicate!, { temperature: 38 })).toBe(false);
+      const text = review627159BApi.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("38 " + fixture.expected.unit);
+      expect(review627159BApi.hasUntranslatedText(input, "en")).toBe(fixture.expected.unitNeedsTranslation);
+    });
+  });
+
+  it("B12 keeps typed laterality around a broader label and preserves complete selected wording", () => {
+    review627159BEach([29, 30, 31, 32], (fixture, input, course) => {
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].target?.coding).toContainEqual(expect.objectContaining({ code: fixture.expected.siteCode }));
+      expect(members[0].amounts[0].quantity).toMatchObject(fixture.expected.amount);
+      const projection = review627159BApi.projectCanonicalCourse(course);
+      const r5 = JSON.parse(JSON.stringify(projection.fhir)) as typeof projection.fhir;
+      const r6 = JSON.parse(JSON.stringify(projection.fhirNext)) as typeof projection.fhirNext;
+      expect(r5).toHaveLength(1);
+      expect(r6.step).toHaveLength(1);
+      expect(r6.step![0].component).toHaveLength(1);
+      // Whole Site wording belongs to the concept's primitive companion, not
+      // to a Coding display or a preview that can recover the coded side.
+      for (const site of [r5[0].site, r6.step![0].component![0].site?.concept]) {
+        expect(site?.coding).toContainEqual(expect.objectContaining({ code: fixture.expected.siteCode }));
+        expect(site?._text).toBeDefined();
+        const labels = (site?._text?.extension ?? [])
+          .filter(extension => extension.url === "http://hl7.org/fhir/StructureDefinition/translation" &&
+            extension.extension?.some(part => part.url === "lang" && part.valueCode === "en"))
+          .map(extension => extension.extension?.find(part => part.url === "content")?.valueString);
+        expect(labels).toStrictEqual([fixture.expected.wholeSiteTranslation]);
+      }
+      for (const style of ["short", "long"] as const) {
+        const text = review627159BApi.formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        expect(text).toContain(fixture.expected.wholeSiteTranslation);
+        expect(text.split(fixture.expected.wholeSiteTranslation).length - 1).toBe(1);
+      }
+    });
   });
 });

@@ -221,6 +221,8 @@ export interface CourseLanguage {
   lookupMeasurementName?(name: string): string | undefined;
   conditionFindingName?(fallback: string, translations?: Readonly<Record<string, string>>, label?: string): string;
   joinList(items: readonly string[]): string;
+  /** Registered verbatim labels for coverage checks; no renderer probe is needed. */
+  readonly timeUnitLabels?: Readonly<Record<string, string | readonly string[]>>;
   timeUnit(unit: string, value: number | undefined): string | undefined;
   expression(kind: "dose" | "rate", detail: string | undefined): string;
   upTo(value: string): string;

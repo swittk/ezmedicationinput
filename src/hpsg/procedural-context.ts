@@ -563,7 +563,9 @@ function conditionalAdviceOwners(context: HpsgClauseContext): Map<number, Advice
     }
     const measuredFollowUp = frame && hasMeasuredFirstAdministrationReference(frame);
     let overtConsequent = false;
-    const following = elapsedOwner ?? frames.find(candidate => {
+    const elapsedInAlternative = Boolean(elapsedOwner && ownsGuardMarker && guard.alternative &&
+      elapsedOwner.span.start >= guard.alternative.start);
+    const following = (elapsedInAlternative ? undefined : elapsedOwner) ?? frames.find(candidate => {
       if (candidate.span.start < predicateEnd ||
           ownsGuardMarker && guard.alternative && candidate.span.start >= guard.alternative.start ||
           hasConditionalAdviceBoundary(context, token.sourceEnd, candidate.span.start, predicateEnd, token.index)) return false;

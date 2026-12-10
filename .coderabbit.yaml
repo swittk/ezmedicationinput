@@ -149,6 +149,10 @@ reviews:
     # The unchanged SIG-input original corpus stays in complete qualification.
     # Reserve this path for the shared lower lexical classifier production owner.
     - "!test/obgyn-original-corpus.spec.ts"
+    # Owner6088: retain all unique assertions in complete local/independent
+    # qualification; reserve this provider path for the newly changed surface owner.
+    - "!test/symptom-terminology.spec.ts"
+    - "!test/review-wording-time-621388.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |

@@ -60,8 +60,8 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT
 } from "./maps";
-import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording } from "./prn";
-import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
+import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveMedicationConditionFinding } from "./prn";
+import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
@@ -123,7 +123,7 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       const retainedFinding = wording && !wording.aspect && !wording.coding && !wording.i18n &&
         wording.normalized === undefined && !wording.measurement && !wording.quantity;
       const definition = (!wording || retainedFinding) && finding && words.conditionFindingName &&
-        findSymptomDefinitionByCoding(finding.system, finding.code);
+        resolveMedicationConditionFinding(condition.name, finding);
       const findingName = definition
         ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text)
         : undefined;
@@ -2060,10 +2060,10 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   // Imported stock labels can share reason.i18n with authored whole wording.
   // Retain source-language propositions unless the selected whole label is
   // independent of both that stock wording and the Coding fallback tier.
-  const selectedDefinition = sourceIsThai && reasonTranslation && reasonTranslation !== fallbackTranslation &&
+  const selectedDefinition = sourceIsThai && reasonTranslation &&
     coding?.code && system !== undefined
     ? findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(system, coding.code) : undefined;
-  const independentTranslation = sourceIsThai && reasonTranslation && reasonTranslation !== fallbackTranslation &&
+  const independentTranslation = sourceIsThai && reasonTranslation &&
     reasonTranslation !== selectedDefinition?.i18n?.th?.trim() &&
     reasonTranslation !== selectedDefinition?.conditionI18n?.th?.trim()
     ? reasonTranslation : undefined;

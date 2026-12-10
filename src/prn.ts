@@ -1,11 +1,11 @@
 import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
-import { CanonicalPrnReasonExpr, type BodySiteSpatialRelation, type SymptomDefinition } from "./types";
+import { CanonicalPrnReasonExpr, type BodySiteSpatialRelation, type FhirCoding, type SymptomDefinition } from "./types";
 import { baseLanguageTag, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
-import { DEFAULT_SYMPTOM_ENTRIES, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
+import { DEFAULT_SYMPTOM_ENTRIES, findSymptomDefinitionByCoding, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
@@ -349,4 +349,18 @@ export function resolveCompletePrnWording(
   // Broader/finer anatomy cannot silently make separately authored sides equal.
   if (!finding || located.site.coding?.code !== finding.siteCode) return undefined;
   return { symptom: located.symptom, site: located.site };
+}
+
+/** A named state retains its complete registered meaning before coarse Coding.
+ * Opaque names decline without invoking located wording or a provider. */
+export function resolveMedicationConditionFinding(
+  name: string, coding: FhirCoding | undefined
+): SymptomDefinition | undefined {
+  if (!coding?.code) return undefined;
+  const text = name.trim();
+  if (!text || text === coding.code) return findSymptomDefinitionByCoding(coding.system, coding.code);
+  const registered = resolveWholePrnSymptom(text);
+  if (!registered?.coding?.code || registered.coding.code !== coding.code ||
+      codingSystemWithSnomedDefault(registered.coding) !== codingSystemWithSnomedDefault(coding)) return undefined;
+  return registered;
 }

@@ -736,8 +736,21 @@ function selectedTimeAnchorEnd(
   const retained = source.slice(tokens[start].sourceStart, tokens[limit - 1].sourceEnd).trim();
   const weekday = localizedWeekdayArgument(normalized, locale);
   if (weekday && localizedWeekdayArgument(retained, locale) === weekday) return limit;
-  const supplied = allowSuppliedWording ? localizedValue(selected.i18n, locale) : undefined;
-  return supplied && retained === supplied.trim() ? limit : undefined;
+  const supplied = allowSuppliedWording
+    ? localizedValue(selected.i18n, locale) ?? (selected.normalized === undefined ? selected.text : undefined)
+    : undefined;
+  const label = supplied?.trim();
+  if (!label) return undefined;
+  if (retained === label) return limit;
+  // A complete authored label can precede more warning text. Its final token
+  // must still end at the exact label boundary; a fragment cannot cover Time.
+  const end = tokens[start].sourceStart! + label.length;
+  if (source.slice(tokens[start].sourceStart, end) !== label) return undefined;
+  for (let last = start; last < limit; last++) {
+    if (tokens[last].sourceEnd === end) return last + 1;
+    if (tokens[last].sourceEnd! > end) break;
+  }
+  return undefined;
 }
 
 /** Only the retained condition wording can cover its independently typed Time. */
@@ -790,16 +803,16 @@ export function conditionWordingCoversTime(
           const prefix = wording.slice(start, numericStart);
           // A preceding numeral, decimal, comparator or non-provider identifier
           // belongs to a larger expression; it cannot donate this Time boundary.
-          if (/^[\p{Letter}\p{Mark}]+$/u.test(prefix)) {
-            for (const segmenter of listMedicationSurfaceSegmenters()) {
-              if (baseLanguageTag(segmenter.locale) !== baseLanguageTag(ownLocale)) continue;
-              let ownsPrefix = true;
-              for (const character of prefix) if (!segmenter.script.test(character)) {
-                ownsPrefix = false;
-                break;
-              }
-              if (ownsPrefix) { start = numericStart; break; }
+          for (const segmenter of listMedicationSurfaceSegmenters()) {
+            if (baseLanguageTag(segmenter.locale) !== baseLanguageTag(ownLocale)) continue;
+            const wordCharacter = segmenter.wordCharacter;
+            if (!wordCharacter) continue;
+            let ownsPrefix = true;
+            for (const character of prefix) if (!wordCharacter.test(character) || !segmenter.script.test(character)) {
+              ownsPrefix = false;
+              break;
             }
+            if (ownsPrefix) { start = numericStart; break; }
           }
         }
       }

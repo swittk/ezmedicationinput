@@ -405,23 +405,31 @@ export function bodySiteTextWithInheritedLaterality(
   const selectedHead = resolved?.resolutionCanonical ?? normalizeBodySiteKey(text);
   if (splitBodySiteLaterality(selectedHead)) return text;
   const coding = selectedCoding ?? resolved?.coding;
-  if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM ||
-      bodySiteSelectionIdentity({ coding })) return text;
-  const codedText = getBodySiteText(coding);
+  if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return text;
+  const selectedIdentity = bodySiteSelectionIdentity({ coding });
+  // A coded side still belongs in a broader registered whole label. Opaque
+  // or independently lateralized wording keeps its complete selected authority.
+  if (selectedIdentity && (!resolved?.coding?.code ||
+      codingSystemWithSnomedDefault(resolved.coding) !== SNOMED_SYSTEM ||
+      !(resolved.coding.code === selectedIdentity.siteCode ||
+        refinesBodySite(resolved.coding.code, selectedIdentity.siteCode)))) return text;
+  const codedText = !selectedIdentity && getBodySiteText(coding);
   if (codedText && splitBodySiteLaterality(codedText)) return text;
   const sourceBase = DEFAULT_BODY_SITE_SNOMED[inherited.baseText]?.coding;
-  if (!sourceBase?.code || !(sourceBase.code === coding.code ||
-      refinesBodySite(sourceBase.code, coding.code) || refinesBodySite(coding.code, sourceBase.code))) return text;
+  const selectedBase = selectedIdentity?.siteCode ?? coding.code;
+  if (!sourceBase?.code || !(sourceBase.code === selectedBase ||
+      refinesBodySite(sourceBase.code, selectedBase) || refinesBodySite(selectedBase, sourceBase.code))) return text;
+  const laterality = selectedIdentity?.lateralityCode ?? inherited.lateralityCode;
   const lateralized = bodySiteTextWithLaterality(
     resolved?.nominalModifiers?.length ? resolved.resolutionCanonical : text,
-    inherited.lateralityCode, undefined, wording
+    laterality, undefined, wording
   );
   return lateralized && resolved?.nominalModifiers?.length
     ? (wording ? wording.bodySiteNominalModifiers?.(lateralized, resolved.nominalModifiers)
       : composeBodySiteNominalModifiers(lateralized, resolved.nominalModifiers)) ??
       // The optional modifier hook must not discard a side already established
       // for the selected anatomy. Retain its complete label through the side owner.
-      bodySiteTextWithLaterality(text, inherited.lateralityCode, undefined, wording) ?? lateralized
+      bodySiteTextWithLaterality(text, laterality, undefined, wording) ?? lateralized
     : lateralized ?? text;
 }
 

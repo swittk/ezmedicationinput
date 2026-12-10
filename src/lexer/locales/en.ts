@@ -27,9 +27,10 @@ for (const [surface, canonical] of [
   ["before-dinner", "acv"], ["after-dinner", "pcv"]
 ]) RELATION_PHRASES.set(surface, [{ parts: [surface], canonical }]);
 
-// Phase words use the same provider cursor and canonical-token projection.
+// Phase words and connectors use the same provider cursor and canonical-token projection.
 // A complete registered Activity still takes precedence in shared composition.
-for (const inventory of [lexicalSource.workflowEventPhaseVerbs, lexicalSource.workflowEventPhaseConnectors]) {
+for (const inventory of [lexicalSource.workflowEventPhaseVerbs, lexicalSource.workflowEventPhaseConnectors,
+    lexicalSource.actionCoordinationConnectors]) {
   for (const word of inventory) if (!RELATION_PHRASES.has(word))
     RELATION_PHRASES.set(word, [{ parts: [word], canonical: word }]);
 }

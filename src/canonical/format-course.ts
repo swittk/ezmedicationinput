@@ -972,10 +972,13 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
   const authored = role as typeof role & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
   const whole = localizedValue(authored.i18n, locale) ?? getPrimitiveTranslation(authored._text, locale);
   if (whole !== undefined) return whole;
-  const coding = role.coding?.find(item => item.display?.trim() || item.code) as FhirCoding | undefined;
   const text = role.text?.trim();
-  if (!text || text === coding?.display?.trim())
-    return localizedValue(coding?.i18n, locale) ?? getPrimitiveTranslation(coding?._display, locale);
+  for (const item of role.coding ?? []) {
+    const coding = item as FhirCoding;
+    if (text && text !== coding.display?.trim()) continue;
+    const selected = localizedValue(coding.i18n, locale) ?? getPrimitiveTranslation(coding._display, locale);
+    if (selected !== undefined) return selected;
+  }
   return undefined;
 }
 
@@ -1140,12 +1143,12 @@ function formatCanonicalBaseNative(
   // the administration and must not acquire that guard. Do not parse the text.
   const hasPrimaryQualifiers = a.predicate || a.excludedDates?.length || a.excludedWeekdays?.length;
   const authoredQualifiers = !headerOwnsDirections && !deferredDirections?.current &&
-    hasPrimaryQualifiers && a.text?.trim() && !administrationHasAmountFacts(a) &&
+    hasPrimaryQualifiers && selectedText?.trim() && !administrationHasAmountFacts(a) &&
     !canonicalClauseHasAdministrationSemantics(clause) && !clause.instructionGraph?.actions.length;
   const sourceOwnsPrimary = !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text);
   const graphOwnsDirections = clause.instructionGraph?.coverage?.complete &&
     clause.instructionGraph.sourceText === a.text;
-  const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && a.text?.trim() &&
+  const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
     (sourceOwnsPrimary || source.provenance?.sourceTextVerified === false &&
       source.provenance.sourceTextAgreed !== true && !graphOwnsDirections);
   if ((authoredQualifiers || partialAuthoredDirections) && authored && authored.text === a.text) authored.rendered = true;
@@ -1157,7 +1160,7 @@ function formatCanonicalBaseNative(
   if (sharedInstructions?.alreadyRendered)
     displayClause = { ...displayClause, instructionGraph: undefined, additionalInstructions: undefined };
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
-    ? a.text : undefined;
+    ? selectedText : undefined;
   const ranges: string[] = [];
   const primaryAmount = primaryAdministrationAmount(a);
   const labelled = Boolean(a.amounts?.length && !primaryAmount);
@@ -1245,7 +1248,7 @@ function formatCanonicalBaseNative(
   if (sharedInstructions && !sharedInstructions.alreadyRendered)
     sharedInstructions.rendered = true;
   if (authoredQualifiers) {
-    let directions = composeNativePrimaryDirections("", a.text!, a.predicate, words, undefined, clause, env.locale);
+    let directions = composeNativePrimaryDirections("", selectedText!, a.predicate, words, undefined, clause, env.locale);
     // The elapsed delay qualifies this administration, before independent
     // advice is joined. Its wording remains owned by the native locale.
     if (authoredDelay !== undefined && Number.isFinite(authoredDelay))
@@ -1273,7 +1276,7 @@ function formatCanonicalBaseNative(
   // Partial method, route, timing or guard facts cannot replace source-only
   // dose directions. A typed amount or graph retains its established owner;
   // do not infer missing semantics by comparing localized renderings.
-  const directions = primaryDirections?.text ?? (partialAuthoredDirections && !authoredPrimary ? a.text : undefined);
+  const directions = primaryDirections?.text ?? (partialAuthoredDirections && !authoredPrimary ? selectedText : undefined);
   if (directions && rendered.trim().replace(/[.!?]+$/u, "") !== directions.trim().replace(/[.!?]+$/u, "")) {
     if (deferredDirections) deferredDirections.text = directions;
     else rendered = words.withAuthoredDirections(rendered.replace(/\.\s*$/u, ""), directions);
@@ -1402,7 +1405,7 @@ function formatStageScope(
           !step.countUnresolved && (step.count === undefined || step.count === 1) &&
           step.administrations.every(member => {
             const repeat = member.schedule?.recurrence;
-            const fitsWindow = !member.phaseStart && !member.phaseOrigin && member.delayMinutes === undefined &&
+            const fitsWindow = !member.phaseStart && !member.phaseOrigin && !member.phaseEnd && member.delayMinutes === undefined &&
               (member.onsetDays === undefined ? member.onsetReference === undefined
                 : member.onsetDays === startDays && member.onsetReference === startAnchor) &&
               !repeat?.calendarWindow && !repeat?.courseLengthRange &&
@@ -1586,7 +1589,31 @@ export function formatCanonicalCourse(
     const branches = new Map<string, string>();
     for (const branchId of group.branches) branches.set(branchId, String(labelIndex++));
     labels.set(groupId, branches);
-    stages.push(words.choicePrefix + [...branches.values()].map(label => "(" + label + ")").join(words.anySeparator) + ".");
+  }
+  if (labels.size) {
+    // The same authored membership path that places a component in a branch
+    // also qualifies any nested course-wide prompt. Index only displayed labels;
+    // do not enumerate combinations or turn an inner choice into a new plan.
+    const parentPaths = new Map<string, Set<string>>();
+    for (const stage of oneOrCourse.stages) for (const member of stage.administrations) {
+      let parents: string[] | undefined;
+      for (let selected = member.choice; selected; selected = selected.nested) {
+        const label = labels.get(selected.groupId)?.get(selected.branchId);
+        if (label === undefined) continue;
+        let paths = parentPaths.get(selected.groupId);
+        if (!paths) parentPaths.set(selected.groupId, paths = new Set());
+        paths.add(parents?.join(words.allSeparator) ?? "");
+        (parents ??= []).push("(" + label + ")");
+      }
+    }
+    for (const [groupId, branches] of labels) {
+      const paths = parentPaths.get(groupId);
+      const conditional = paths && !paths.has("")
+        ? [...paths].map(path => paths.size > 1 ? "(" + path + ")" : path).join(words.anySeparator)
+        : undefined;
+      const prompt = words.choicePrefix + [...branches.values()].map(label => "(" + label + ")").join(words.anySeparator);
+      stages.push(prompt + (conditional ? " " + words.onlyIf + " " + conditional : "") + ".");
+    }
   }
   let sharedLabels: Map<string | number, string> | undefined;
   const sharedPreambles: string[] = [];
@@ -1789,10 +1816,10 @@ export function formatCanonicalCourse(
             // Native R6 Quantity comparators are absent from R5 SimpleQuantity.
             // Keep their actual amount visible in source-less R6 suggestions,
             // without introducing invalid R5 dose/rate choices.
-            if (amount.rate && (amount.rate.value !== undefined || amount.rate.unit || amount.rate.code)) {
+            if (amount.rate) {
               const rate = amount.rate;
               const unit = measureUnitTranslation(rate, environment.locale) ?? rate.unit ?? rate.code;
-              expressions.push(
+              if (rate.value !== undefined || rate.unit || rate.code || unit) expressions.push(
                 amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) +
                   (rate.value === undefined
                     ? words.unspecified

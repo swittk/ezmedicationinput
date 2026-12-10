@@ -6,6 +6,9 @@ export interface MedicationSurfaceSegment {
 export interface MedicationSurfaceSegmenter {
   locale: string;
   script: RegExp;
+  /** One complete letter or combining mark owned by this provider, excluding numerals and punctuation.
+   * Omission leaves mid-token numeric-boundary refinement unlicensed. */
+  wordCharacter?: RegExp;
   segment(input: string): Iterable<MedicationSurfaceSegment>;
 }
 
@@ -19,6 +22,9 @@ export function registerMedicationSurfaceSegmenter(segmenter: MedicationSurfaceS
   const script = segmenter.script;
   normalized.script = script.global || script.sticky
     ? new RegExp(script.source, script.flags.replace(/[gy]/g, "")) : script;
+  const wordCharacter = segmenter.wordCharacter;
+  if (wordCharacter) normalized.wordCharacter = wordCharacter.global || wordCharacter.sticky
+    ? new RegExp(wordCharacter.source, wordCharacter.flags.replace(/[gy]/g, "")) : wordCharacter;
   const locale = normalized.locale;
   const existing=SEGMENTER_INDEX.get(locale);
   if(existing!==undefined)SEGMENTERS[existing]=normalized;
@@ -48,7 +54,9 @@ type IntlWordSegmenterConstructor = new (
  * ICU service. Constructor identity also handles runtime polyfill replacement. */
 let intlConstructor:IntlWordSegmenterConstructor|undefined;
 const intlSegmenters=new Map<string,IntlWordSegmenter>();
-export function registerIntlMedicationSurfaceSegmenter(locale: string, script: RegExp): void {
+export function registerIntlMedicationSurfaceSegmenter(
+  locale: string, script: RegExp, wordCharacter: RegExp | undefined = undefined
+): void {
   const Segmenter = (Intl as unknown as { Segmenter?: IntlWordSegmenterConstructor }).Segmenter;
   if (!Segmenter) return;
   try {
@@ -56,7 +64,9 @@ export function registerIntlMedicationSurfaceSegmenter(locale: string, script: R
     let segmenter=intlSegmenters.get(locale);
     if(!segmenter){segmenter=new Segmenter(locale,{granularity:"word"});intlSegmenters.set(locale,segmenter);}
     const resolved=segmenter;
-    registerMedicationSurfaceSegmenter({locale,script,segment:(input)=>resolved.segment(input)});
+    const provider: MedicationSurfaceSegmenter = {locale,script,segment:(input)=>resolved.segment(input)};
+    if (wordCharacter) provider.wordCharacter = wordCharacter;
+    registerMedicationSurfaceSegmenter(provider);
   } catch {
     // Locale segmentation is optional; lexical parsing still has a non-segmented fallback.
   }

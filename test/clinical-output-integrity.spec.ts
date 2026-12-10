@@ -690,6 +690,16 @@ describe("FULL626717 independent maximum qualifier previews", () => {
       });
       expect(course.stages[0].administrations[0].limits?.[0].amount?.comparator)
         .toBe(qualified ? "<" : undefined);
+      const originalNotes = fixture.r5![0].maxDosePerAdministration?.extension
+        ?.filter(extension => extension.url === "urn:clinic:maximum-note") ?? [];
+      const projected = Release626717.projectCanonicalCourse(course);
+      const projectedAmounts = [
+        course.stages[0].administrations[0].limits?.[0].amount,
+        projected.fhir[0].maxDosePerAdministration,
+        projected.fhirNext.step![0].component![0].safety?.doseLimit?.[0].valueQuantity
+      ];
+      for (const amount of projectedAmounts) expect(amount?.extension
+        ?.filter(extension => extension.url === "urn:clinic:maximum-note") ?? []).toStrictEqual(originalNotes);
       for (const realizationMode of ["normalized", "roundtrip"] as const)
         for (const style of ["short", "long"] as const)
           expect(Release626717.formatSig(input, style, { locale: "en", realizationMode }))

@@ -866,10 +866,14 @@ describe("FULL621167 selected reference and vehicle ownership", () => {
         span: { start: source.indexOf("milk"), end: source.length } });
       expect(vehicle.role).toBe(AdviceArgumentRole.Substance);
       expect(vehicle.i18n).toMatchObject({ en: "milk or water", th: "นมหรือน้ำ" });
-      if (!configured) expect(vehicle.components).toEqual([
-        expect.objectContaining({ role: "head", text: "milk", coding: expect.objectContaining({ code: "70813002" }) }),
+      expect(vehicle.components).toEqual([
+        expect.objectContaining({ role: "head", text: "milk", coding: expect.objectContaining(configured
+          ? { system: "urn:test:vehicle", code: "milk" }
+          : { system: "http://snomed.info/sct", code: "70813002" }) }),
         { role: "qualifier", text: "or" },
-        expect.objectContaining({ role: "head", text: "water", coding: expect.objectContaining({ code: "11713004" }) })
+        expect.objectContaining({ role: "head", text: "water", coding: expect.objectContaining({
+          system: "http://snomed.info/sct", code: "11713004"
+        }) })
       ]);
       expect(member.amounts).toBeUndefined();
       expect(member.schedule).toBeUndefined();

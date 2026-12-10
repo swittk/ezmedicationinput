@@ -18,8 +18,8 @@ import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
-import { defaultSymptomDefinitionByCoding, findSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
-import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording } from "./prn";
+import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
+import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
@@ -170,6 +170,12 @@ function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
   // The existing temporal quantity owner recognizes English words and
   // abbreviations that are not dosage-unit aliases. A physical code alone
   // never covers a different retained foreign label.
+  const timeLabels = resolveSigLocalization(locale)?.course?.timeUnitLabels;
+  if (timeLabels) for (const unit in timeLabels) {
+    if (!Object.prototype.hasOwnProperty.call(timeLabels, unit)) continue;
+    const labels = timeLabels[unit];
+    if (typeof labels === "string" ? text === labels : labels.indexOf(text) >= 0) return false;
+  }
   const temporal = getQuantityDurationUnit({ unit: text });
   if (temporal && (text === temporal || baseLanguageTag(locale) === "en")) return false;
   const coded = getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
@@ -259,7 +265,7 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
     }
     case "state": {
       if (condition.wording) return untranslatedGraphCondition(condition.wording, locale, sourceLocale);
-      const definition = condition.finding && findSymptomDefinitionByCoding(condition.finding.system, condition.finding.code);
+      const definition = condition.finding && resolveMedicationConditionFinding(condition.name, condition.finding);
       if (definition) return !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n);
       // An uncoded observation name is emitted unchanged. Available translations
       // of a recognized symptom do not translate that independent label.

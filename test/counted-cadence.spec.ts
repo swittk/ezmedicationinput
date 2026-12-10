@@ -897,8 +897,10 @@ describe("FULL6267172150 complete numeric course ownership", () => {
           unit: sourceIndex === 2 ? (formIndex === 0 ? "wk" : "week") : (formIndex === 0 ? "d" : "days")
         });
         expect(member.predicate).toBeDefined();
+        expect(member.predicate).toMatchObject({ kind: "measurement", operation: "gt", value: 38 });
         expect(evaluateMedicationCondition(member.predicate!, { temperature: 39 })).toBe(true);
         expect(evaluateMedicationCondition(member.predicate!, { temperature: 37 })).toBe(false);
+        expect(evaluateMedicationCondition(member.predicate!, { temperature: 38 })).toBe(false);
         const options = { ...q626717Query,
           evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
             evaluateMedicationCondition(condition, { temperature: 39 }) };
@@ -908,10 +910,16 @@ describe("FULL6267172150 complete numeric course ownership", () => {
         ]);
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: sourceIndex === 2 ? 40 : 30, unit: "mL" });
+        expect(nextDueDoses(input, { ...options,
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { temperature: 38 }) })).toEqual([]);
         for (const locale of ["en", "th"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(text).toContain("38");
           expect(text).toContain(sourceIndex === 2 ? "1" : "1.5");
+          expect(text).toContain(locale === "th"
+            ? sourceIndex === 2 ? "เป็นเวลา 1 สัปดาห์" : "เป็นเวลา 1.5 วัน"
+            : sourceIndex === 2 ? "for 1 week" : "for 1.5 days");
         }
         expect(input).toStrictEqual(before);
       }

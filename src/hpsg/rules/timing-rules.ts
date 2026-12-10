@@ -967,7 +967,8 @@ function countedIntervalAt(context: QuantityLexicalContext, start: number): Cade
   if (!event || event.when === EventTiming.Immediate) return undefined;
   // A generic meal can have several configured positions per day. The
   // selected count applies to each meal, not to an invented daily interval.
-  if (event.when === EventTiming.Meal) return {
+  if (event.when === EventTiming.Meal || event.when === EventTiming["Before Meal"] ||
+      event.when === EventTiming["After Meal"]) return {
     end: event.end, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0
   };
   return {

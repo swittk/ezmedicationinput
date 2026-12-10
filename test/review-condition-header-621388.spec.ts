@@ -282,12 +282,16 @@ describe("FULL621621 counted events and complete temporal ownership", () => {
         .toEqual([[1, "tab"], [1, "tab"]]);
       expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
       expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
-      for (const member of members) {
+      for (const [memberIndex, member] of members.entries()) {
         const choice = member.choice!;
+        const selectedClocks = memberIndex === 0
+          ? clocks.length === 1 ? ["07:30"] : ["07:30", "17:30"]
+          : clocks.length === 1 ? ["08:30"] : ["08:30", "18:30"];
         const options = { ...eventQuery, limit: clocks.length * 2,
+          eventClock: { ACM: "07:30", PCM: "08:30", ACV: "17:30", PCV: "18:30" },
           alternativeChoices: { [choice.groupId]: choice.branchId } };
         expect(nextDueDoses(input, options)).toEqual([1, 2].flatMap(day =>
-          clocks.map(clock => "2027-01-0" + day + "T" + clock + ":00+00:00")));
+          selectedClocks.map(clock => "2027-01-0" + day + "T" + clock + ":00+00:00")));
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: total, unit: "tab" });
       }

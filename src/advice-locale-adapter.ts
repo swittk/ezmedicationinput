@@ -16,7 +16,7 @@ const MEASUREMENT_UNIT_WORDING = new RegExp(
   "^" + lexicalSource.medicationConditionLexicon.measurementUnit + "$", "iu"
 );
 export function isRegisteredMeasurementUnitSymbol(unit: string): boolean {
-  return unit === "mm[Hg]" || Boolean(MEASUREMENT_UNIT_WORDING.exec(unit)?.[1]);
+  return unit === "mm[Hg]" || unit === "Cel" || Boolean(MEASUREMENT_UNIT_WORDING.exec(unit)?.[1]);
 }
 
 export interface AdviceLocaleRealizationInput {

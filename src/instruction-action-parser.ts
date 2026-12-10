@@ -1151,7 +1151,7 @@ export function coordinatedTypedArgumentFromParts(
   const codedNominals = first.role === AdviceArgumentRole.Object &&
     daughters.every(daughter => daughter?.coding?.code && daughter.conceptId === daughter.coding.code) ||
     first.role === AdviceArgumentRole.Substance &&
-    daughters.every(daughter => daughter?.coding?.code && daughter.coding.system === SNOMED_SYSTEM);
+    daughters.every(daughter => daughter?.coding?.code);
   const components: AdviceArgument["components"] = codedNominals ? [] : undefined;
   if (components) for (let index = 0; index < daughters.length; index++) {
     if (index) components.push({ role: "qualifier", text: members[index].connector });

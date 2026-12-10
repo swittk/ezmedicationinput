@@ -243,8 +243,7 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
     return { valueIndex, tokenEnd: valueIndex + 1, implicitSingle: true,
       ...(prospectiveCourse && courseDurationUnit(normalizeTokenLower(value)) ? { prospective: true } : {}) };
   }
-  if (!value || !(value.kind === LexKind.Number || value.kind === LexKind.NumberRange ||
-      FREQUENCY_NUMBER_WORDS[normalizeTokenLower(value)] !== undefined)) return undefined;
+  if (!value) return undefined;
   if (prospectiveCourse) {
     // The registered prospective head selects the complete existing duration
     // daughter; its consumer keeps the same authored values and units.
@@ -255,6 +254,8 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
           low: duration.range.low.value, high: duration.range.high.value
         } } : {}) };
   }
+  if (!(value.kind === LexKind.Number || value.kind === LexKind.NumberRange ||
+      FREQUENCY_NUMBER_WORDS[normalizeTokenLower(value)] !== undefined)) return undefined;
   const range = doseRangeNumberAt(tokens, valueIndex, tokens.length, false,
     token => FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)]);
   let unitIndex = (range?.numericIndex ?? valueIndex) + 1;

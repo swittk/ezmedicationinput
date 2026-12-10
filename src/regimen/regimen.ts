@@ -1147,19 +1147,28 @@ export function expandRegimenAdjustmentPhases(
       let replacedAlternativeDonor: ParserState | undefined;
       let replacedAlternativeEvents: Array<SequenceEventTiming | undefined> | undefined;
       let replacedProjectedEvents: Array<{ state: ParserState; event: SequenceEventTiming }> | undefined;
+      const hasTargetOffset = target.schedule?.offset !== undefined ||
+        target.schedule?.offsetMin !== undefined || target.schedule?.offsetMax !== undefined;
+      const matchesReplacementOffset = (schedule: Pick<CanonicalScheduleExpr, "offset" | "offsetMin" | "offsetMax"> | undefined): boolean =>
+        !hasTargetOffset || schedule !== undefined &&
+        schedule.offset === target.schedule?.offset && schedule.offsetMin === target.schedule?.offsetMin &&
+        schedule.offsetMax === target.schedule?.offsetMax;
       if (eventTarget && target.schedule) {
         const eventFamily = DOSE_TARGET_EVENT_MEMBERS.get(eventTarget) ??
           [...DOSE_TARGET_EVENT_MEMBERS.values()].find(members => members.indexOf(eventTarget) >= 0) ?? [eventTarget];
         const matches: SequenceEventTiming[] = [];
-        for (const state of previous) for (const event of state.primaryClause.schedule?.when ?? []) {
-          if (eventFamily.indexOf(event) >= 0) matches.push(event);
+        for (const state of previous) {
+          const schedule = state.primaryClause.schedule;
+          if (!matchesReplacementOffset(schedule)) continue;
+          for (const event of schedule?.when ?? [])
+            if (eventFamily.indexOf(event) >= 0) matches.push(event);
         }
         const exact = matches.indexOf(eventTarget) >= 0 ? eventTarget :
           matches.length === 1 ? matches[0] : undefined;
         if (exact) {
           replacedEvent = exact;
           target.schedule.when = [exact];
-          const exactDonors = previous.filter(state =>
+          const exactDonors = previous.filter(state => matchesReplacementOffset(state.primaryClause.schedule) &&
             (state.primaryClause.schedule?.when?.indexOf(exact) ?? -1) >= 0);
           const source = exactDonors[0]?.eventAlternativeProjection?.source;
           if (source && exactDonors.every((state, index) =>
@@ -1185,9 +1194,12 @@ export function expandRegimenAdjustmentPhases(
           for (const state of previous) {
             const alternatives = state.primaryClause.schedule?.eventAlternatives;
             if (!alternatives?.length) continue;
-            const hasExact = alternatives.some(option => (option.when ?? []).indexOf(eventTarget) >= 0);
-            const selected = alternatives.map(option => (option.when ?? []).filter(event =>
-              hasExact ? event === eventTarget : eventFamily.indexOf(event) >= 0));
+            const hasExact = alternatives.some(option => matchesReplacementOffset(option) &&
+              (option.when ?? []).indexOf(eventTarget) >= 0);
+            const selected = alternatives.map(option => matchesReplacementOffset(option)
+              ? (option.when ?? []).filter(event =>
+                hasExact ? event === eventTarget : eventFamily.indexOf(event) >= 0)
+              : []);
             if (selected.some(events => events.length === 1) && selected.every(events => events.length <= 1))
               candidates.push({ state, events: selected.map(events => events[0]) });
           }
@@ -1196,8 +1208,6 @@ export function expandRegimenAdjustmentPhases(
             replacedAlternativeDonor = selected.state;
             replacedAlternativeEvents = selected.events;
             const alternatives = selected.state.primaryClause.schedule!.eventAlternatives!;
-            const hasTargetOffset = target.schedule.offset !== undefined ||
-              target.schedule.offsetMin !== undefined || target.schedule.offsetMax !== undefined;
             const source = selected.state.eventAlternativeSource ?? alternatives[0];
             if (selected.events.every(event => event !== undefined)) {
               target.schedule.eventAlternatives = alternatives.map((option, index) => {
@@ -1238,14 +1248,15 @@ export function expandRegimenAdjustmentPhases(
               }
             }
           } else if (!candidates.length && !previous.some(state =>
-              state.primaryClause.schedule?.eventAlternatives?.some(option =>
+              state.primaryClause.schedule?.eventAlternatives?.some(option => matchesReplacementOffset(option) &&
                 option.when?.some(event => eventFamily.indexOf(event) >= 0)))) {
             // An earlier restricted adjustment may already have projected this
             // choice. Its selected source and branch indices still identify the
             // named positions; equal event labels alone do not establish a group.
             const projected: Array<{ state: ParserState; event: SequenceEventTiming }> = [];
             for (const state of previous) {
-              if (state.eventAlternativeProjection?.alternativeIndex === undefined) continue;
+              if (state.eventAlternativeProjection?.alternativeIndex === undefined ||
+                  !matchesReplacementOffset(state.primaryClause.schedule)) continue;
               const events = (state.primaryClause.schedule?.when ?? []).filter(event => eventFamily.indexOf(event) >= 0);
               if (events.length === 1) projected.push({ state, event: events[0] });
             }
@@ -1281,7 +1292,8 @@ export function expandRegimenAdjustmentPhases(
       if (continuesPredecessor) {
         for (const donorIndex of prior.members) {
           const donor = outputStates[donorIndex];
-          const removedEvent = replacedEvent ?? replacedProjectedEvents?.find(selected => selected.state === donor)?.event;
+          const removedEvent = (matchesReplacementOffset(donor.primaryClause.schedule) ? replacedEvent : undefined) ??
+            replacedProjectedEvents?.find(selected => selected.state === donor)?.event;
           const alternatives = donor.primaryClause.schedule?.eventAlternatives;
           const alternativeSource = donor.eventAlternativeSource ?? alternatives?.[0];
           const continuedOptions = donor === replacedAlternativeDonor && alternatives && replacedAlternativeEvents

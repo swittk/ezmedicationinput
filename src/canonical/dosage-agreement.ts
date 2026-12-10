@@ -366,10 +366,15 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         if (!findingsAgree) return false;
         // The same finding does not prove an unmatched onset or other modifier.
         // Preserve conservative uncertainty after all known clinical differences.
-        if (state?.policy.unknownContent === "indeterminate" && a.name !== b.name &&
-            (!resolveCompletePrnWording({ text: a.name, coding: a.finding }) ||
-             !resolveCompletePrnWording({ text: b.name, coding: b.finding })))
-          return uncertain(state, path, a, b, "uncompared-modifier");
+        if (state?.policy.unknownContent === "indeterminate" && a.name !== b.name) {
+          const firstMeaning = resolveCompletePrnWording({ text: a.name, coding: a.finding });
+          const secondMeaning = firstMeaning && resolveCompletePrnWording({ text: b.name, coding: b.finding });
+          if (!firstMeaning || !secondMeaning)
+            return uncertain(state, path, a, b, "uncompared-modifier");
+          // Registered translations share their complete symptom definition.
+          // A broad finding code can also label a distinct qualified symptom.
+          if (firstMeaning.symptom.text !== secondMeaning.symptom.text) return false;
+        }
         return true;
       }
       case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, comparisonPath(state, path, "not"));

@@ -686,6 +686,30 @@ describe("FULL626717 selected primitive wording and boundary labels", () => {
         }).totalUnits).toBe(4);
         expect(Release626717.hasUntranslatedText(input, "th"))
           .toBe(fixture.id === "I03-empty-translation-scalar-fallback-control");
+        const owner = fixture.expected.owner ?? "member";
+        const sourceSafety = owner === "course" ? fixture.r6!.safety
+          : owner === "stage" ? fixture.r6!.step![0].safety
+            : fixture.r6!.step![0].component![0].safety;
+        const projected = Release626717.projectCanonicalCourse(course).fhirNext;
+        // R6 lifts sole-step safety on the wire; reopening must restore its owner.
+        const wireSafety = owner === "member" ? projected.step![0].component![0].safety : projected.safety;
+        expect(wireSafety?._ifExceeded).toStrictEqual(sourceSafety?._ifExceeded);
+        expect(Object.prototype.hasOwnProperty.call(wireSafety ?? {}, "ifExceeded"))
+          .toBe(Object.prototype.hasOwnProperty.call(sourceSafety ?? {}, "ifExceeded"));
+        expect(wireSafety?.ifExceeded).toBe(sourceSafety?.ifExceeded);
+        const reopened = Release626717.importCanonicalCourse(projected);
+        const reopenedStage = reopened.stages[0], reopenedMember = reopenedStage.administrations[0];
+        expect(reopened.safety !== undefined).toBe(owner === "course");
+        expect(reopenedStage.safety !== undefined).toBe(owner === "stage");
+        expect(reopenedMember.safety !== undefined).toBe(owner === "member");
+        const reopenedPolicy = owner === "course" ? reopened.safety
+          : owner === "stage" ? reopenedStage.safety : reopenedMember.safety;
+        expect(reopenedPolicy?.ifExceeded).toBe(sourceSafety?.ifExceeded);
+        const retainedPolicy = owner === "course" ? reopened.provenance?.data.safety
+          : owner === "stage" ? reopenedStage.provenance?.safety : reopenedMember.provenance?.data.safety;
+        expect(retainedPolicy).toMatchObject({ _ifExceeded: sourceSafety!._ifExceeded });
+        expect(Object.prototype.hasOwnProperty.call(retainedPolicy ?? {}, "ifExceeded"))
+          .toBe(Object.prototype.hasOwnProperty.call(sourceSafety ?? {}, "ifExceeded"));
       } else if (fixture.finding === "I04") {
         if (fixture.id === "I04-structured-component-control") {
           expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
