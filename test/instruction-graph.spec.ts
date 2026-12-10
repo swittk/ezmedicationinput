@@ -5182,9 +5182,11 @@ describe("round61 independent Time relation coverage", () => {
         role: AdviceArgumentRole.Time, text: "morning", normalized: EventTiming.Morning,
         relation, i18n: { en: "morning", th: "ตอนเช้า" }
       }] };
-      const graph = { sourceText: "", sourceLocale: "en", actions: [frame], primaryAdministrationSpan: frame.span };
+      const graph = { sourceText: "", sourceLocale: "en", actions: [frame], primaryAdministrationSpan: frame.span,
+        primaryOwnership: { administrationActionIndex: 0 } };
       const clause = { ...parsePublicSig("in the morning").meta.canonical.clauses[0],
         sourceHasStructuredEvents: false, instructionGraph: graph };
+      expect(instructionGraphRichPrimaryAction(clause)).toBe(frame);
       const before = JSON.stringify(graph);
       const coversPoint = relation === undefined || relation === AdviceRelation.In || relation === AdviceRelation.On;
       for (const locale of ["en", "th"]) {
@@ -6073,10 +6075,15 @@ describe("round68 graph relation metadata and precise realization", () => {
   it.each(["early morning", "morning"])("covers only the complete graph event expression: %s", expression => {
     const frame = parseInstructionActions("Swallow 1 tablet whole")[0];
     frame.args.push({ role: AdviceArgumentRole.Time, text: expression, normalized: expression });
+    const primaryOwnership = manualPrimaryAmount(frame, 0);
     const row: FhirDosage = { method: { text: "Swallow" },
       doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
-      timing: { repeat: { when: [EventTiming.Morning] } }, extension: [marker(frame)] };
+      timing: { repeat: { when: [EventTiming.Morning] } }, extension: [buildInstructionGraphExtension({
+        sourceText: "", sourceLocale: "en", primaryAdministrationSpan: frame.span, primaryOwnership, actions: [frame]
+      })!] };
     for (const input of [fresh([row]), fresh(toDosageDetails([row]))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+        .toEqual(primaryOwnership);
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(text.match(/\bmorning\b/gu)).toHaveLength(expression === "early morning" ? 2 : 1);
       if (expression === "early morning") {
@@ -6822,7 +6829,9 @@ describe("complete action time realization", () => {
       const frame: AdviceFrame = { ...action, sourceText: "", args: [
         ...action.args, { role: AdviceArgumentRole.Time, text: time, normalized: time }
       ] };
-      const graph = { sourceText: "", sourceLocale: "en", actions: [frame], primaryAdministrationSpan: frame.span };
+      const primaryOwnership = manualPrimaryAmount(frame, 0);
+      const graph = { sourceText: "", sourceLocale: "en", actions: [frame], primaryAdministrationSpan: frame.span,
+        primaryOwnership };
       const row: FhirDosage = { method: { text: "Take" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
         timing: { repeat: { frequency: 1, period: 1, periodUnit: "d", when: [EventTiming.Morning] } },
         extension: [buildInstructionGraphExtension(graph)!] };
@@ -6838,6 +6847,8 @@ describe("complete action time realization", () => {
           expect(th).toContain(time);
           expect(th).toContain("ตอนเช้า");
         }
+        expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.primaryOwnership)
+          .toEqual(primaryOwnership);
         expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
           .toMatchObject({ frequency: 1, period: 1, periodUnit: "d", anchors: [EventTiming.Morning] });
       }
