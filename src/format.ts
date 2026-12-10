@@ -801,9 +801,12 @@ function coveredNamedCycleSource(
   let ordinal = false, cap = false, dayOne = false;
   while (rest) {
     let consumed = 0;
-    if (!dayOne && definition && rest.startsWith(definition)) {
-      consumed = definition.length;
-      dayOne = true;
+    if (!dayOne && definition) {
+      // Only the final sentence loses its terminal stop. Internal definitions
+      // still have to match literally before we inspect the rest of the source.
+      if (rest.startsWith(definition)) consumed = definition.length;
+      else if (rest === definition.replace(/[.。]$/u, "").trim()) consumed = rest.length;
+      dayOne = consumed > 0;
     }
     if (!consumed && !cap && cycle.maxTreatmentDays !== undefined) {
       for (const maximum of namedCycleTreatmentMaxima(rest, lexicon)) {

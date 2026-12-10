@@ -607,16 +607,22 @@ function compactFractionRangeParts(
   return { tokens, nextIndex };
 }
 
+function clockSuffixLimit(locale: string): number {
+  const pack = getMedicationLexerLocalePack(locale) ?? getMedicationLexerLocalePack("en");
+  let limit = 1;
+  for (const suffix of pack?.clockSuffixSequences ?? []) if (suffix.length > limit) limit = suffix.length;
+  return limit;
+}
+
 /** Read the registered clock suffix without consuming its adjacent surfaces. */
 function clockWithFollowingSuffix(
   token: LexToken | undefined, operandStart: number,
-  surfaces: readonly SurfaceToken[], start: number, input: string, locale: string
+  surfaces: readonly SurfaceToken[], start: number, input: string, locale: string,
+  suffixLimit?: number
 ): ReturnType<typeof parseClockToken> {
   if (!token || !isSurfaceText(surfaces[start])) return undefined;
   const following: LexToken[] = [];
-  const pack = getMedicationLexerLocalePack(locale) ?? getMedicationLexerLocalePack("en");
-  let lookahead = 1;
-  for (const suffix of pack?.clockSuffixSequences ?? []) if (suffix.length > lookahead) lookahead = suffix.length;
+  const lookahead = suffixLimit ?? clockSuffixLimit(locale);
   for (let index = start; index < surfaces.length && index < start + lookahead; index++) {
     const surface = surfaces[index];
     // An intermediate meridiem can touch the slash leading to the next clock.
@@ -895,7 +901,7 @@ function tryNumericSlashToken(
     let start = left.start;
     let explicitClockCount = 0;
     let onlyExplicitClocks = true;
-    let leadingMeridiem = false;
+    let leadingClockIndex: number | undefined;
     let followingSuffix: ReturnType<typeof parseClockToken>;
     let followingFraction: LexToken[] | undefined;
     let nextIndex = index + 1;
@@ -1041,16 +1047,27 @@ function tryNumericSlashToken(
           ? suffix && suffix.sourceStart === token.sourceStart && suffix.sourceEnd === token.sourceEnd
             ? precedingSuffix : parseClockToken(prior, clockToken)
           : undefined;
-        if (!precedingClock && operand === 0 && prior?.kind === LexKind.Number) {
-          // The preceding head already has absolute coordinates. Limit the
-          // provider to its registered suffix ending exactly at this slash.
-          const joined = clockWithFollowingSuffix(prior, 0, surfaces, index, input, locale);
-          if (joined && joined.tokens[joined.tokens.length - 1].sourceEnd === token.sourceEnd)
-            precedingClock = joined;
+        let headIndex = preceding.length - 1;
+        if (!precedingClock && operand === 0 && prior) {
+          // The last suffix word touches the divider. Bound the search for
+          // its clock head by the same inventory as the forward probe.
+          const limit = clockSuffixLimit(locale);
+          const first = Math.max(0, preceding.length - limit);
+          while (headIndex > first && preceding[headIndex].kind !== LexKind.Number &&
+              preceding[headIndex].kind !== LexKind.TimeLike) headIndex--;
+          const head = preceding[headIndex];
+          if (head.kind === LexKind.Number || head.kind === LexKind.TimeLike) {
+            const start = head.surfaceIndices[head.surfaceIndices.length - 1] + 1;
+            const joined = start <= index && index - start < limit
+              ? clockWithFollowingSuffix(head, 0, surfaces, start, input, locale, limit) : undefined;
+            if (joined && joined.tokens[joined.tokens.length - 1].sourceEnd === token.sourceEnd)
+              precedingClock = joined;
+          }
         }
         if (precedingClock && precedingClock.tokens.length > 1) {
           clock = precedingClock;
-          adjacentMeridiem = leadingMeridiem = true;
+          leadingClockIndex = headIndex;
+          adjacentMeridiem = true;
         } else if (operand === parts.length - 1) {
           followingSuffix = clockWithFollowingSuffix(clockToken, token.sourceStart, surfaces, index + 1, input, locale);
           if (followingSuffix) {
@@ -1080,7 +1097,7 @@ function tryNumericSlashToken(
     // times. The measured-dose checks have priority over clock admission.
     if (parts[0] && !(onlyExplicitClocks && explicitClockCount >= 2) &&
         !hasClockListContext(preceding, input, locale) &&
-        !(leadingMeridiem && hasClockListContext(preceding, input, locale, undefined, true, preceding.length - 1)))
+        !(leadingClockIndex !== undefined && hasClockListContext(preceding, input, locale, undefined, true, leadingClockIndex)))
       return undefined;
     if (followingFraction) tokens.push(...followingFraction);
     if (followingSuffix && input[followingSuffix.tokens[followingSuffix.tokens.length - 1].sourceEnd] === "/")

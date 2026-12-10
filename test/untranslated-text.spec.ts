@@ -910,6 +910,9 @@ describe("authored headers and safety wording coverage", () => {
         match => Number(match[1]));
         expect(dropAmounts(leftDirections[0])).toStrictEqual([1]);
         expect(dropAmounts(rightDirections[0])).toStrictEqual([2]);
+        const dailyAtEight = locale === "th" ? /วันละครั้ง\s+(?:เวลา\s+)?08:00(?![\d:])/u
+          : style === "long" ? /\bonce daily at 8:00 am\b/iu : /\b1x\/d\s+08:00(?![\d:])/u;
+        for (const direction of [leftDirections[0], rightDirections[0]]) expect(direction).toMatch(dailyAtEight);
       }
     }
     expect(hasUntranslatedText(directR5, "th")).toBe(false);
@@ -1764,5 +1767,139 @@ describe("FULL6277018727 selected wording audits", () => {
     expect(audit627701.hasUntranslatedText(wire, "en-GB")).toBe(false);
     expect(audit627701.formatSig(wire, "long", { locale: "en-GB", realizationMode: "normalized" }))
       .toBe("Use the blue bottle");
+  });
+});
+
+import { cycleDayConstraintExtension as q628888Cycle } from "../src/fhir";
+
+describe("FULL6288888445 supplied clinical language", () => {
+  const en = { locale: "en", realizationMode: "normalized" } as const;
+  const th = { ...en, locale: "th" };
+  const daily = () => ({
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+  });
+  const companion = (english: string, thai?: string) => {
+    const first = withPrimitiveTranslation(undefined, "en", english);
+    return thai ? withPrimitiveTranslation(first, "th", thai) : first;
+  };
+  function audit(wire: FhirR6DosageInstruction, translated: boolean) {
+    const before = structuredClone(wire), native = importCanonicalCourse(wire);
+    const saved = structuredClone(native);
+    for (const input of [wire, native]) {
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+    }
+    expect(wire).toStrictEqual(before);
+    expect(native).toStrictEqual(saved);
+    return native;
+  }
+
+  it("B03 prefers supplied whole reason then compatible Coding over stock itching", () => {
+    for (const [language, whole, expected] of [
+      ["en-US", undefined, "itchy skin"], ["en-US", "itching after washing", "itching after washing"],
+      ["fr", undefined, "itching"]
+    ] as const) {
+      const reason = { text: "Itching of skin", coding: [{ system: SNOMED, code: "418363000", display: "Itching of skin",
+        _display: withPrimitiveTranslation(undefined, language, language === "fr" ? "démangeaisons" : "itchy skin") }],
+        ...(whole ? { _text: companion(whole) } : {}) };
+      const wire: FhirDosage = fresh({ ...daily(), asNeeded: true, asNeededFor: [reason] });
+      for (const input of [wire, importCanonicalCourse([wire])]) {
+        const before = structuredClone(input);
+        expect(formatSig(input, "short", en)).toContain("PRN " + expected);
+        expect(formatSig(input, "long", en)).toContain(expected);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.syntax?.prn?.reason?.coding).toMatchObject(reason.coding[0]);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("B04 states the menstrual day-one definition once without hiding an independent restriction", () => {
+    const definition = "Count the first day of menstruation as day 1";
+    for (const suffix of ["", ".", ". Only while bleeding."]) {
+      const sourceText = definition + suffix;
+      const modifier = q628888Cycle({ days: [2, 3, 4],
+        cycleConcept: { system: "https://www.nlm.nih.gov/mesh", code: "D008597" },
+        dayOneEvent: { system: SNOMED, code: "769564007", display: "Onset of menstrual cycle (qualifier value)" },
+        dayOneSourceText: definition + ".", sourceText, reason: "missing-or-unresolved-cycle-anchor" });
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{ ...daily(), modifierExtension: [modifier] }] }] });
+      const native = importCanonicalCourse(wire);
+      expect(native.stages[0].administrations[0].cycleDays).toMatchObject({
+        days: [2, 3, 4], dayOneSourceText: definition + ".", sourceText });
+      for (const input of [wire, native]) {
+        const before = structuredClone(input);
+        const text = formatSig(input, "long", en);
+        expect(text).toContain("On days 2-4 of the menstrual cycle");
+        if (!suffix.includes("bleeding")) expect(text.split(definition)).toHaveLength(2);
+        expect(text.split("Only while bleeding")).toHaveLength(suffix.includes("bleeding") ? 2 : 1);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("B12 audits a separate bottle direction beside one tablet at 08:00", () => {
+    const english = "Use the blue bottle", thai = "ใช้ขวดสีฟ้า";
+    for (const translated of [false, true]) {
+      const _text = companion(english, translated ? thai : undefined);
+      const native = audit(fresh({ step: [{ component: [{ ...daily(), _text }] }] }), translated);
+      const member = native.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] });
+      expect(formatSig(native, "long", en)).toContain(english);
+      if (translated) expect(formatSig(native, "long", th)).toContain(thai);
+    }
+    expect(hasUntranslatedText({ step: [{ component: [{ ...daily(), text: "One tablet daily at 08:00" }] }] }, "th")).toBe(false);
+  });
+
+  it("B13 audits the rescue-dose note without altering the four-administration cap", () => {
+    const english = "Count rescue doses too", thai = "นับยาที่ใช้บรรเทาอาการด้วย";
+    for (const translated of [false, true]) {
+      const limit = { scope: "dosage" as const, valueInteger: 4, _text: companion(english, translated ? thai : undefined) };
+      const native = audit({ safety: { doseLimit: [limit] }, step: [{ component: [daily()] }] }, translated);
+      expect(native.safety?.limits?.[0]).toMatchObject({ scope: "dosage", count: 4 });
+      expect(formatSig(native, "long", en)).toContain(english);
+      if (translated) expect(formatSig(native, "long", th)).toContain(thai);
+    }
+  });
+
+  it("B14 audits a companion-only loading role on a two-tablet dose", () => {
+    const english = "For the loading dose only", thai = "เฉพาะขนาดยาเริ่มต้น";
+    for (const translated of [false, true]) {
+      const type = { _text: companion(english, translated ? thai : undefined) };
+      const native = audit({ step: [{ component: [{
+        doseAndRate: [{ type, doseQuantity: { value: 2, unit: "tab" } }]
+      }] }] }, translated);
+      expect(native.stages[0].administrations[0].amounts?.[0]).toMatchObject({ role: type, quantity: { value: 2, unit: "tab" } });
+      expect(formatSig(native, "long", en)).toContain(english);
+      if (translated) expect(formatSig(native, "long", th)).toContain(thai);
+    }
+    const ordered = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] };
+    expect(hasUntranslatedText({ step: [{ component: [{ doseAndRate: [
+      { type: ordered, doseQuantity: { value: 2, unit: "tab" } }
+    ] }] }] }, "th")).toBe(false);
+  });
+
+  it("B15 audits the appointment start description without assigning a date", () => {
+    const english = "At your next appointment", thai = "เมื่อถึงนัดครั้งถัดไป";
+    for (const translated of [false, true]) {
+      const start = { _text: companion(english, translated ? thai : undefined) };
+      const native = audit({ step: [{ start, component: [daily()] }] }, translated);
+      expect(native.stages[0].start).toMatchObject({ anchor: "unresolved", provenance: start });
+      expect(native.stages[0].start?.displacement).toBeUndefined();
+      expect(formatSig(native, "long", en)).toContain(english);
+      if (translated) expect(formatSig(native, "long", th)).toContain(thai);
+    }
+  });
+
+  it("B16 audits the renal protocol description while retaining expression and reference precedence", () => {
+    for (const translated of [false, true]) for (const detail of ["dose.value", "urn:clinic:renal-dose"]) {
+      const doseExpression = { language: "text/fhirpath", ...(detail === "dose.value" ? { expression: detail } : { reference: detail }),
+        _description: companion("See renal dosing protocol", translated ? "ดูแนวทางปรับขนาดยาตามการทำงานของไต" : undefined) };
+      const native = audit({ step: [{ component: [{ doseAndRate: [{ doseExpression }] }] }] }, translated);
+      expect(native.stages[0].administrations[0].amounts?.[0].expression).toEqual(doseExpression);
+      for (const locale of [en, th]) expect(formatSig(native, "long", locale)).toContain(detail);
+    }
   });
 });

@@ -654,8 +654,9 @@ describe("FULL6252731992 Thai selected pain polarity", () => {
       const th = preview(input, "th");
       if (lead === "if") {
         expect(member.syntax?.prn?.reason?.coding).toMatchObject({ system: "http://snomed.info/sct", code: "22253000" });
-        expect(th).toMatch(/(?:ใช้)?เมื่อ[^.;]*?(?:ปวด|pain)/u);
-        expect(th).toMatch(/(?:ใช้)?เมื่อ\s*(?:ปวด|pain)(?=[.;]|$)/u);
+        const affirmative = /(?:^|\s)ใช้เมื่อปวด(?=[.;]|$)/u;
+        expect("ไม่ใช้เมื่อปวด.").not.toMatch(affirmative);
+        expect(th).toMatch(affirmative);
         expect(th).not.toMatch(/เว้นแต่[^.;]*(?:ปวด|pain)/u);
       } else {
         expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" } });

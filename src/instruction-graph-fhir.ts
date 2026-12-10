@@ -1154,16 +1154,17 @@ export function isModeledConditionExtension(extension: FhirExtension): boolean {
   if (equalStructuredValues(fields, rebuilt)) return true;
   if (!fields || !rebuilt || fields.length !== rebuilt.length || "operator" in condition) return false;
 
-  // A leaf's singleton fields are named. Compare their whole values without
-  // moving repeated children or changing either retained wire representation.
-  for (let index = 0; index < fields.length; index++) {
+  // Match occurrences within each field name. The order of translations
+  // relative to one another matters, their positions among singletons do not.
+  const byName = new Map<string, FhirExtension[]>();
+  for (const field of rebuilt) {
+    const group = byName.get(field.url);
+    if (group) group.push(field);
+    else byName.set(field.url, [field]);
+  }
+  for (let index = fields.length - 1; index >= 0; index--) {
     const field = fields[index];
-    if (equalStructuredValues(field, rebuilt[index])) continue;
-    const name = field.url;
-    if (name === "argumentCoding" || name === "component" || name === "translation") return false;
-    const match = rebuilt.find(other => other.url === name);
-    if (!match || !equalStructuredValues(field, match) ||
-        fields.some((other, at) => at !== index && other.url === name)) return false;
+    if (!equalStructuredValues(field, byName.get(field.url)?.pop())) return false;
   }
   return true;
 }

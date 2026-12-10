@@ -3,7 +3,7 @@ import { getMedicationInstructionAction, medicationInstructionActionLocaleRealiz
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
   ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA,
-  normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+  mapIntervalUnit, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { hasDayOfWeekMeaning } from "./lexer/meaning";
@@ -564,9 +564,13 @@ export function instructionDirectivePrefixCoversSource(
   });
 }
 
-/** Accept only an entire distributive list of selected weekday atoms. */
-function suppliedWeekdayQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
+/** The whole remainder must be one recurrence or a distributive weekday list. */
+function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
   if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) return false;
+  // The selected label may qualify the anchor with a registered interval.
+  // Consume the entire qualifier so an additional instruction stays intact.
+  if (start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]))) return true;
+  if (start + 2 < limit && clinicalDurationAt({ tokens, limit }, start + 1, true)?.end === limit) return true;
   for (let cursor = start + 1; cursor < limit;) {
     const day = tokens[cursor++];
     if (!hasDayOfWeekMeaning(day) && !WEEKDAY_ARGUMENTS.has(normalizeTokenLower(day))) return false;
@@ -610,7 +614,7 @@ function suppliedTimeAnchor(
     // Keep its entire wording; inspect only the registered relation inside them.
     if (tokens[qualifierStart]?.lower === "(" && tokens[limit]?.lower === ")") qualifierStart++;
     const qualifierLead = normalizeTokenLower(tokens[qualifierStart]);
-    if (quantity && suppliedWeekdayQualifier(tokens, qualifierStart, limit, qualifierLead)) return anchorLabel;
+    if (quantity && suppliedCadenceQualifier(tokens, qualifierStart, limit, qualifierLead)) return anchorLabel;
     const qualifier = resolveActionRelationSurface(qualifierLead);
     return qualifierStart + 1 < limit &&
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
@@ -642,7 +646,7 @@ function suppliedTimeAnchor(
     if (!quantity || qualifierStart + 1 >= clockContext.limit) return undefined;
     const qualifierLead = normalizeTokenLower(clockTokens[qualifierStart]);
     const qualifier = resolveActionRelationSurface(qualifierLead);
-    if (!suppliedWeekdayQualifier(clockTokens, qualifierStart, clockContext.limit, qualifierLead) &&
+    if (!suppliedCadenceQualifier(clockTokens, qualifierStart, clockContext.limit, qualifierLead) &&
         !relationHasSemanticClass(qualifier, "locative") &&
         !relationHasSemanticClass(qualifier, "accompaniment")) return undefined;
     // A registered displacement operator can follow the complete qualified

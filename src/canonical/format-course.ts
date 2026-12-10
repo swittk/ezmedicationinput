@@ -388,7 +388,8 @@ function boundaryEventText(
   }
   // A translation of the whole boundary is independent of any live
   // displacement. Only an event label may fill the event argument.
-  const whole = boundary.anchor === "coded-event" || boundary.anchor === "resource-reference"
+  const whole = boundary.anchor === "coded-event" || boundary.anchor === "resource-reference" ||
+    boundary.anchor === "definition" || boundary.anchor === "path"
     ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
     : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
@@ -638,7 +639,7 @@ type PreviewChoiceDomain = {
 };
 type PreviewChoiceGroups = Map<string, PreviewChoiceDomain & {
   stages: Set<number>; sharedGroup?: string; mixedSharedGroups?: boolean;
-  parent?: string; mixedParents?: boolean;
+  parent?: string; otherParents?: Set<string>;
 }>;
 /** Branch labels are stable across stage headings. The choice is made once
  * for the course, while each stage retains its own timing and dose wording. */
@@ -695,7 +696,10 @@ function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewShar
         });
         else {
           if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
-          if (group.parent !== parent) group.mixedParents = true;
+          if (group.parent !== parent) {
+            const others = group.otherParents ??= new Set<string>();
+            if (parent !== undefined) others.add(parent);
+          }
         }
         group.branches.add(selected.branchId);
         group.stages.add(index);
@@ -741,7 +745,7 @@ function previewStageCanDisappear(
       const all = groups.get(group)!;
       // A group reachable under independent parents may gain branches
       // outside this path. Fall back to its global union in that case.
-      const domain = all.mixedParents ? undefined : eligible ? eligible.get(group)
+      const domain = all.otherParents ? undefined : eligible ? eligible.get(group)
         : all.parent === undefined ? all : undefined;
       const required = group === selectedGroup ? 1 : (domain ?? all).branches.size;
       if (branches.size !== required) continue;
@@ -989,9 +993,9 @@ export function previewNeedsAuthoredHeader(
   course: CanonicalCourse, selected: string, localization?: SigLocalization, translated?: string,
   wordingLocale = localization?.locale
 ): boolean {
-  // A matching base cannot cover an explicit header translation when
-  // that member selects independent wording in the requested locale.
-  if (!courseNeedsAuthoredHeader(course, selected, translated !== undefined && wordingLocale !== undefined
+  // Compare the wording the member actually selects. Even a plain header
+  // can own a direction that disappears in a translated component.
+  if (!courseNeedsAuthoredHeader(course, selected, wordingLocale !== undefined
     ? member => (memberDirectionTranslation(member, wordingLocale) ?? member.text) === selected
     : undefined)) return false;
   // Supplied header translations are independent even if they retain source wording.
@@ -1695,12 +1699,20 @@ export function formatCanonicalCourse(
   const labels = new Map<string, Map<string, string>>();
   const stages: string[] = [];
   let labelIndex = 1;
-  for (const [groupId, group] of groups) {
-    if (group.stages.size < 2 || group.branches.size < 2) continue;
+  // A course-wide choice needs visible labels for every enclosing branch,
+  // including parents confined to one stage. Follow the indexed parent links
+  // once per group, without expanding combinations or rendering members again.
+  const labelGroup = (groupId: string): void => {
+    if (labels.has(groupId)) return;
+    const group = groups.get(groupId)!;
     const branches = new Map<string, string>();
     for (const branchId of group.branches) branches.set(branchId, String(labelIndex++));
     labels.set(groupId, branches);
-  }
+    if (group.parent !== undefined) labelGroup(group.parent);
+    if (group.otherParents) for (const parent of group.otherParents) labelGroup(parent);
+  };
+  for (const [groupId, group] of groups)
+    if (group.stages.size >= 2 && group.branches.size >= 2) labelGroup(groupId);
   if (labels.size) {
     // The same authored membership path that places a component in a branch
     // also qualifies any nested course-wide prompt. Index only displayed labels;
@@ -2100,6 +2112,9 @@ export function formatCanonicalCourse(
     ? medicationFreeCourseWindows(activeWindows, oneOrCourse.cycleInterval) : [];
   for (const pause of pauses) stages.push(pauseText(pause, gapAnchor));
   for (const [groupId, branches] of labels) {
+    // Local ancestor labels qualify prompts only. They have no separate
+    // course-wide medication-free window.
+    if (groups.get(groupId)!.stages.size < 2 || branches.size < 2) continue;
     for (const [branchId, label] of branches) {
       const selected = previewCourseWindows(oneOrCourse, groups, { groupId, branchId });
       if (!selected.hasTimedStages || selected.mixedGapOrigins) continue;

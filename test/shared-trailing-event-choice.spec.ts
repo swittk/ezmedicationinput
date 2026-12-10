@@ -174,6 +174,21 @@ describe("shared measured choices retain their complete event list", () => {
       expect.soft(thai).toMatch(new RegExp("ก่อน" + meal + "\\s*(?<![\\d.])30\\s*นาที", "u"));
       expect.soft(thai).toMatch(new RegExp("หลัง" + meal + "\\s*(?<![\\d.])(?:1\\s*ชั่วโมง|60\\s*นาที)", "u"));
     }
+    const enOptions = q622901Alternatives(text, "en"), thOptions = q622901Alternatives(thai, "th");
+    expect(enOptions).toHaveLength(2);
+    expect(thOptions).toHaveLength(2);
+    for (const meal of ["breakfast", "dinner"]) {
+      expect(enOptions[0]).toMatch(new RegExp("(?<![\\d.])30 minutes before " + meal, "iu"));
+      expect(enOptions[1]).toMatch(new RegExp("(?<![\\d.])(?:1 hour|60 minutes) after " + meal, "iu"));
+    }
+    for (const meal of ["อาหารเช้า", "อาหารเย็น"]) {
+      expect(thOptions[0]).toMatch(new RegExp("ก่อน" + meal + "\\s*(?<![\\d.])30\\s*นาที", "u"));
+      expect(thOptions[1]).toMatch(new RegExp("หลัง" + meal + "\\s*(?<![\\d.])(?:1\\s*ชั่วโมง|60\\s*นาที)", "u"));
+    }
+    expect(enOptions[0]).not.toMatch(/\bafter\b/iu);
+    expect(enOptions[1]).not.toMatch(/\bbefore\b/iu);
+    expect(thOptions[0]).not.toContain("หลังอาหาร");
+    expect(thOptions[1]).not.toContain("ก่อนอาหาร");
   });
 
   it("keeps the breakfast-only measured control", () => {
@@ -1015,5 +1030,82 @@ describe("FULL6267172150 registered event and cadence ownership", () => {
       expect(input).toStrictEqual(before);
     }
     expect(unresolved).toStrictEqual(original);
+  });
+});
+
+
+describe("FULL6288888445 restricted event and advice ownership", () => {
+  it("I10 preserves one breakfast choice per day through the bedtime-only dose increase", () => {
+    const source = "Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast at bedtime for 7 days, " +
+      "then increase only the bedtime dose to 2 tablets for 7 days";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of q622901Views(parsed)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const choices = course.stages.map(stage => stage.administrations.filter(member => member.choice));
+      expect(choices[1].map(m => m.choice)).toEqual(choices[0].map(m => m.choice));
+      for (const [index, stage] of course.stages.entries()) {
+        expect(stage.administrations).toHaveLength(3);
+        expect(choices[index].map(m => m.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["PCM"]]);
+        expect(choices[index].map(m => m.schedule?.recurrence?.offset)).toEqual([30, 60]);
+        expect(new Set(choices[index].map(m => m.choice!.groupId)).size).toBe(1);
+        expect(new Set(choices[index].map(m => m.choice!.branchId)).size).toBe(2);
+        const bedtime = stage.administrations.find(m => !m.choice)!;
+        expect(bedtime.schedule?.recurrence?.anchors).toEqual(["HS"]);
+        for (const member of stage.administrations) {
+          expect(member.amounts[0].quantity).toMatchObject({
+            value: member === bedtime && index === 1 ? 2 : 1, unit: "tab"
+          });
+          expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+        }
+      }
+      for (const [index, member] of choices[0].entries()) {
+        const choice = member.choice!, options = { ...query, limit: 30, eventClock: { CM: "08:00", HS: "22:00" },
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const due = nextDueDosesDetailed(input, options);
+        expect(due.map(item => [item.time, item.administration.amounts[0].quantity?.value]))
+          .toEqual(Array.from({ length: 14 }, (_, i) => {
+            const day = "2027-01-" + String(i + 1).padStart(2, "0") + "T";
+            return [[day + (index ? "09:00" : "07:30") + ":00+00:00", 1], [day + "22:00:00+00:00", i < 7 ? 1 : 2]];
+          }).flat());
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 35, unit: "tab" });
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
+  });
+
+  it("B11 retains the original swallowing span at the local action position after a selective hold", () => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast. " +
+      "Hold the before-breakfast dose if systolic BP is over 100. Swallow whole.";
+    const parsed = parseSig(source), saved = structuredClone(parsed);
+    for (const input of q622901Views(parsed)) {
+      const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["PCM"]]);
+      expect(members.map(member => Boolean(member.predicate))).toEqual([true, false]);
+      for (const [index, member] of members.entries()) {
+        const graph = member.syntax!.instructionGraph!;
+        expect(graph.actions.some(a => a.predicate.semanticClass === "withhold-administration")).toBe(index === 0);
+        const action = graph.actions.find(a => a.predicate.lemma === "swallow")!;
+        expect(action.span.start).toBe(source.indexOf("Swallow whole"));
+        expect(source.slice(action.span.start, action.span.end)).toMatch(/^Swallow whole\.?$/u);
+        expect(action.sourceText).toBe(source.slice(action.span.start, action.span.end));
+        expect(graph.actions.map(a => a.sequenceIndex)).toEqual(graph.actions.map((_, i) => i));
+        const choice = member.choice!;
+        for (const sbp of [100, 101]) {
+          const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId },
+            evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+              evaluateMedicationCondition(condition, { sbp }) };
+          const allowed = index === 1 || sbp === 100;
+          expect(nextDueDosesDetailed(input, options).map(item => item.time)).toEqual(allowed
+            ? [1, 2].map(d => "2027-01-0" + d + "T" + (index ? "09:00" : "07:30") + ":00+00:00") : []);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: allowed ? 1 : 0, unit: "tab" });
+        }
+      }
+      expect(input).toStrictEqual(before);
+    }
+    expect(parsed).toStrictEqual(saved);
   });
 });

@@ -1335,8 +1335,11 @@ export function expandRegimenAdjustmentPhases(
           const alternatives = donor.primaryClause.schedule?.eventAlternatives;
           const alternativeSource = donor.eventAlternativeSource ?? alternatives?.[0];
           const events = donor === replacedAlternativeDonor ? replacedAlternativeEvents : undefined;
+          // Partition the complete daily positions before removing an
+          // independent event, just as for a clock or a selected meal.
           const continuedOptions = alternatives && target.schedule &&
-              (events || replacedClockValue && donor.primaryClause.schedule?.timeOfDay?.some(
+              (events || removedEvent && donor.primaryClause.schedule?.when?.some(event => event === removedEvent) ||
+                replacedClockValue && donor.primaryClause.schedule?.timeOfDay?.some(
                 clock => normalizeClock(clock) === replacedClockValue))
             ? eventAlternativeScheduleProjections(donor.primaryClause.schedule!,
                 `event-count:${donorIndex + 1}`, selectedAdministrationTargetIndex(donor.primaryClause),

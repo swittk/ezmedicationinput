@@ -3921,8 +3921,7 @@ function treatmentStepWindow(
     // A precise event locates its own opening after a qualified clip. Every
     // parallel member must have one. An undated member cannot borrow a date.
     if (!end && !nextStart && nextStage?.administrations[0]?.schedule?.explicitEvents?.length &&
-        !completionPending && !dependencies?.pending &&
-        administrations.some(member => member.endExclusive && !member.completionEnd)) {
+        !dependencies?.pending && administrations.some(member => member.endExclusive && !member.completionEnd)) {
       let opening: Date | null = null;
       for (const successor of nextStage.administrations) {
         const first = independentAppointmentOpening(successor, timeZone);
@@ -3930,8 +3929,12 @@ function treatmentStepWindow(
         opening = earlierDate(opening, first);
       }
       const boundary = opening;
-      if (boundary && administrations.every(member => member.endExclusive && member.endExclusive <= boundary))
+      if (boundary && administrations.every(member => member.endExclusive && member.endExclusive <= boundary)) {
+        // This appointment owns its own opening. The earlier quota still limits
+        // its own doses but does not delay an independently authored cutover.
         end = boundary;
+        completionPending = false;
+      }
     }
   }
   // A known end can already precede the query fallback without an authored
@@ -4491,12 +4494,29 @@ function administrationAtResolvedOrigin(
 }
 
 interface ClippedSupplyTransition {
-  unresolved?: boolean;
+  unresolved: number;
 }
-function dependsOnUnprovedCompletion(next: CanonicalStage): boolean {
-  return (!next.start || isPreviousPhaseAnchor(next.start.anchor)) && next.administrations.some(member =>
-            !member.schedule?.recurrence?.calendarWindow?.start && !member.schedule?.explicitEvents?.length &&
-            (!member.phaseStart || isPreviousPhaseAnchor(member.phaseStart.anchor)) && !member.phaseOrigin);
+
+/** Both supply paths use the same proof. A dated appointment owns its
+ * clock, but cannot discharge a stage's explicit predecessor dependency.
+ * A query that ends at the clip cannot reach the dependent window. */
+function needsClippedCompletion(
+  window: TreatmentStepWindow, next: CanonicalStage, queryEnd: Date, zone: string
+): boolean {
+  const dependent = next.start ? isPreviousPhaseAnchor(next.start.anchor) :
+    next.administrations.some(member => member.phaseStart ? isPreviousPhaseAnchor(member.phaseStart.anchor) :
+      !member.phaseOrigin && !member.schedule?.recurrence?.calendarWindow?.start && !member.schedule?.explicitEvents?.length);
+  if (!dependent || !window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd))
+    return false;
+  // No earlier administration could trigger NEXT when every precise event
+  // falls at or beyond its own exclusive admission cutoff.
+  return !window.administrations.every(member => {
+    const events = member.administration.schedule?.explicitEvents;
+    if (!events?.length || !member.endExclusive) return false;
+    const shift = (getAdministrationOffsetMinutes(member.administration) ?? 0) * 60000;
+    const first = firstExplicitOpening(events, zone, shift, false);
+    return !!first && first >= member.endExclusive;
+  });
 }
 function unresolvedClippedSupply(): never {
   throw new MedicationQuantityCalculationError("course-duration-unresolved",
@@ -4530,10 +4550,14 @@ function scheduleTreatmentRelativeCourse(
   let sharedCounts: Map<string, SharedCycleCountAllowance> | undefined;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
   const planner = treatmentStepWindows(course, anchor, timeZone, sourceClock, options, Boolean(collect), capContext, eventCycleEnd, undefined, undefined, !collect && !rollingUsage ? detail : undefined);
+  // A resumed planner settles only its own pending transition. Another
+  // cycle may still have a clipped stage with no accepted completion.
+  let awaitingCompletion = false;
   const consume = (planned = planner.next()): void => {
-    // A resumed planner has an actual accepted completion for the
-    // previous step. Only the still-suspended step can leave NEXT unknown.
-    if (clippedSupply) clippedSupply.unresolved = false;
+    if (clippedSupply && awaitingCompletion) {
+      clippedSupply.unresolved--;
+      awaitingCompletion = false;
+    }
     while (!planned.done) {
       const { index, stage, window } = planned.value;
       // All members must complete before an implicit successor can begin.
@@ -4585,11 +4609,12 @@ function scheduleTreatmentRelativeCourse(
           window.administrations.some(member => member.administration.amounts?.[0]?.range))
         canComplete = false;
       const suspended = canComplete && pending > 0;
-      if (suspended && clippedSupply && !window.end && eventQueryEnd && index + 1 < course.stages.length &&
+      if (clippedSupply && !window.end && eventQueryEnd && index + 1 < course.stages.length &&
           window.administrations.some(member => member.endExclusive && !member.completionEnd) &&
-          window.administrations.every(member => member.endExclusive && member.endExclusive < eventQueryEnd) &&
-          dependsOnUnprovedCompletion(course.stages[index + 1]))
-        clippedSupply.unresolved = true;
+          needsClippedCompletion(window, course.stages[index + 1], eventQueryEnd, timeZone)) {
+        clippedSupply.unresolved++;
+        awaitingCompletion = true;
+      }
       const finishMember = (completion: AcceptedStageCompletion) => {
         if (!latest || completion.end > latest.end) latest = completion;
         else if (completion.end.getTime() === latest.end.getTime() && !completion.point)
@@ -10469,7 +10494,7 @@ function calculateChronologicalCourseUnits(
   memberTotals?: Map<string, SupplyEntry>, unitResult?: SupplyUnitResult
 ): TotalUnitsResult {
       const clippedSupply: ClippedSupplyTransition | undefined =
-        !course.cycleInterval && course.stages.length > 1 && queryStart < queryEnd ? {} : undefined;
+        course.stages.length > 1 && queryStart < queryEnd ? { unresolved: 0 } : undefined;
       const events=chronologicalRepeatedEvents(course,{
         ...options,from:queryStart,orderedAt:anchor,limit:10000
       },zone,queryEnd,Number.POSITIVE_INFINITY,options.context,lifetimeUsage,undefined,clippedSupply);
@@ -11296,18 +11321,8 @@ function calculateCourseTotalUnits(
       // window. It proves nothing about a dependent stage beyond the clip.
       const next = course.stages[index + 1];
       if (!capacityOnly && !proveSuccessor && queryStart < queryEnd &&
-          window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd) &&
           !entries.some(entry => entry.total.totalUnits > 0) &&
-          // No earlier administration can trigger NEXT when every precise
-          // event falls at or beyond its own exclusive admission cutoff.
-          !window.administrations.every(member => {
-            const events = member.administration.schedule?.explicitEvents;
-            if (!events?.length || !member.endExclusive) return false;
-            const shift = (getAdministrationOffsetMinutes(member.administration) ?? 0) * 60000;
-            const first = firstExplicitOpening(events, zone, shift, false);
-            return !!first && first >= member.endExclusive;
-          }) &&
-          dependsOnUnprovedCompletion(next)) unresolvedClippedSupply();
+          needsClippedCompletion(window, next, queryEnd, zone)) unresolvedClippedSupply();
       unresolvedClippedTransition = true;
     }
     if (successor?.capacity) invariantCapacity = { index: index + 1,

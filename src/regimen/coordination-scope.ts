@@ -192,7 +192,7 @@ export function eventAlternativeScheduleProjections(
         if (shares) shares[alternativeIndex + 1] = selected.when?.length ?? 0;
       }
     } else if (!shares) {
-      // The clock-removal caller retains the unprojected schedule when no
+      // Independent positions retain the unprojected schedule when no
       // fixed daily partition exists, including count-only alternatives.
       return undefined;
     }
@@ -203,7 +203,7 @@ export function eventAlternativeScheduleProjections(
           const index = state.eventAlternativeProjection?.alternativeIndex;
           if (target) inheritReplacementShare(target, false, index === undefined ? undefined : shares[index + 1]);
         }
-      } else inheritReplacementShare(replacement.target, !replacement.events);
+      } else inheritReplacementShare(replacement.target, !replacement.events && !!replacement.target.timeOfDay?.length);
     }
   }
   if (shares) for (let index = 0; index < projections.length; index++) {
@@ -1736,8 +1736,9 @@ function retainDirectionsOutsideWithholding(
 
   const remapped = new Map<number, number>(), actions: AdviceFrame[] = [];
   for (const [index, action] of graph.actions.entries()) if (!removed.has(index)) {
-    remapped.set(index, actions.length);
-    actions.push(action);
+    const sequenceIndex = actions.length;
+    remapped.set(index, sequenceIndex);
+    actions.push(action.sequenceIndex === sequenceIndex ? action : { ...action, sequenceIndex });
   }
   const relations = retainedRelations.map(relation => ({ ...relation,
     toActionIndex: remapped.get(relation.toActionIndex)!,

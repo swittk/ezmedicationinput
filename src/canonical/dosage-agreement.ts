@@ -33,6 +33,7 @@ import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
+import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
 import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
@@ -395,8 +396,14 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         if (a.unit === b.unit ? a.value !== b.value :
             !sameMeasure({ value: a.value, unit: a.unit }, { value: b.value, unit: b.unit }, state, path)) return false;
         if (a.text === b.text || !state || state.policy.unknownContent === "ignore") return true;
-        // The selected text may be the only record of posture or other context.
-        return state.policy.unknownContent !== "exact" && uncertain(state, path, a, b, "uncompared-modifier");
+        if (state.policy.unknownContent === "exact") return false;
+        // A bare cutoff can legitimately change with the unit. Preserve any
+        // independent wording, including the posture of the observation.
+        const qualified = (condition: typeof a) => {
+          const label = realizeMedicationMeasurement(condition);
+          return retainedMedicationMeasurementWording(condition.text, label, label);
+        };
+        return !qualified(a) && !qualified(b) || uncertain(state, path, a, b, "uncompared-modifier");
       }
       case "state": {
         if (b.kind !== a.kind || b.expected !== a.expected || a.wording?.aspect !== b.wording?.aspect) return false;
@@ -412,6 +419,19 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           ? equivalent(first, second, (leftCode, rightCode) => codedIdentity(leftCode) === codedIdentity(rightCode))
           : a.name === b.name;
         if (!findingsAgree) return false;
+        if (state?.policy.unknownContent === "exact" && (a.finding || b.finding)) {
+          if (a.finding && b.finding) {
+            if (!equalStructuredValues(a.finding, b.finding)) return false;
+          } else {
+            // A redundant finding need only repeat fields from the wording.
+            // The wording itself (including any extra translations) is
+            // compared in full by sameSelectedStateWording.
+            const finding = (a.finding ?? b.finding)!;
+            const coding = a.finding ? second : first;
+            if (!coding || !Object.keys(finding).every(key => equalStructuredValues(
+              finding[key as keyof typeof finding], coding[key as keyof typeof coding]))) return false;
+          }
+        }
         // The same finding does not prove an unmatched onset or other modifier.
         // Preserve conservative uncertainty after all known clinical differences.
         // Composition omits comparison diagnostics, but a known conflicting

@@ -56,7 +56,7 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
   const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
   const scriptBoundary = "scriptBoundary" in pack ? pack.scriptBoundary : previous?.scriptBoundary;
   LOCALE_PACKS.set(locale, { ...pack, locale,
-    ...(scriptBoundary ? { scriptBoundary } : {}),
+    scriptBoundary,
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
     clockSuffixSequences: "clockSuffixSequences" in pack ? pack.clockSuffixSequences : previous?.clockSuffixSequences,
     joinedMethodAuxiliaries,

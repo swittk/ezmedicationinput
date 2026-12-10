@@ -1366,9 +1366,11 @@ describe("FULL626347 elapsed procedure clock ownership", () => {
         expect(en).toContain("twice daily");
         expect(th).toContain("30 วินาที");
         expect(th).toContain("วันละ 2 ครั้ง");
-        for (const time of row.times) {
-          expect(en).toContain("before " + time);
-          expect(th.replace(/\s+/g, "")).toContain("ก่อน" + time);
+        expect(en).toContain(row.times.map(time => "before " + time).join(" and "));
+        expect(th.replace(/\s+/gu, "")).toContain(row.times.map(time => "ก่อน" + time).join("และ"));
+        if (row.times.length === 1) {
+          expect(en).not.toContain("20:00");
+          expect(th).not.toContain("20:00");
         }
         expect(course.instruction).toBe(row.source);
         expect(input).toStrictEqual(before);

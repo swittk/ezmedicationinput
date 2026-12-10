@@ -4218,7 +4218,15 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
             "If SBP is over 100, hold the before-breakfast dose and call the clinic.",
             "Call the clinic if SBP is over 100."
           ]) expect(affirmativeCall(right)).toBe(true);
-          expect(affirmativeCall(texts.en.long)).toBe(true);
+          const preBreakfastHold = /\b30 minutes before breakfast unless SBP\s*>\s*100(?=[.;](?!\d)|$)/iu;
+          expect("If SBP is over 100, call the clinic.").not.toMatch(preBreakfastHold);
+          expect("Take 1 tablet 30 minutes before breakfast unless SBP > 1000.").not.toMatch(preBreakfastHold);
+          const branches = texts.en.long.split(/\s+or\s+/iu);
+          expect(branches).toHaveLength(2);
+          expect(branches[0]).toMatch(preBreakfastHold);
+          expect(branches[1]).toContain("1 hour after breakfast");
+          expect(branches[1]).not.toMatch(/\b(?:hold|unless)\b/iu);
+          for (const branch of branches) expect(affirmativeCall(branch)).toBe(true);
           const graphs = course.stages.flatMap(stage => stage.administrations)
             .map(administration => administration.syntax?.instructionGraph).filter(Boolean);
           expect(graphs.some(graph => graph!.actions.some(action => action.predicate.lemma === "call"))).toBe(true);
@@ -12091,9 +12099,15 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
           }
         }
         if (expected.kind !== "expression") {
-          const time = expected.position === "HS" ? "22:00:00" : "08:00:00";
+          const amOnly = fixture.id === "B18-code-only-AM";
+          const execution = structuredClone(query);
+          if (amOnly) {
+            execution.eventClock.MORN = "07:00";
+            execution.frequencyDefaults.byFrequency["freq:1/d"] = ["09:00"];
+          }
+          const time = expected.position === "HS" ? "22:00:00" : amOnly ? "07:00:00" : "08:00:00";
           const due = ["01", "02", "03", "04", "05", "06"].map(day => "2027-01-" + day + "T" + time + "+00:00");
-          expect(release626347.nextDueDoses(input, structuredClone(query))).toStrictEqual(due);
+          expect(release626347.nextDueDoses(input, structuredClone(execution))).toStrictEqual(due);
           if (expected.position === "HS") {
             const earlier = { ...structuredClone(query), eventClock: { ...query.eventClock, HS: "21:00" } };
             const explicit = fixture.id === "O02-bedtime-clock";
@@ -12111,7 +12125,7 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
               expect(dose.origins).toEqual(expect.arrayContaining(origins));
             }
           }
-          expect(release626347.calculateTotalUnits({ ...structuredClone(query), dosage: input, durationValue: 4, durationUnit: "d" }))
+          expect(release626347.calculateTotalUnits({ ...execution, dosage: input, durationValue: 4, durationUnit: "d" }))
             .toMatchObject({ totalUnits: 4, unit: expected.dose.unit, quantityKind: "scheduled" });
         }
         expect(input).toStrictEqual(before);

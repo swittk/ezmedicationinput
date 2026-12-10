@@ -306,8 +306,8 @@ export function selectedDoseUnitLabels(locale: string): SigLocalization["doseUni
   const key = locale.toLowerCase(), separator = key.indexOf("-");
   const exact = REGISTERED_LOCALIZATIONS.get(key)?.localization;
   const parent = separator < 0 ? undefined : REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.localization;
-  const owner = exact?.formatDose || exact?.formatShort || exact?.formatLong ? exact : parent;
-  return owner?.formatDose || owner?.formatShort || owner?.formatLong
+  const owner = exact?.formatDose || exact?.formatShort ? exact : parent;
+  return owner?.formatDose || owner?.formatShort
     ? owner.doseUnitLabels ?? parent?.doseUnitLabels : undefined;
 }
 

@@ -70,7 +70,7 @@ import {
   MEAL_TIMING_BY_RELATION,
   EVENT_ARTICLE_TOKENS
 } from "./hpsg/lexical-classes";
-import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -2630,6 +2630,19 @@ function realizeAction(
       : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
   let theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
     ? themeArg === objectArg ? objectText : argumentText(themeArg) : undefined;
+  // An object-time nominal can carry the selected Amount at its tail.
+  // For an unlocated Object, align the whole nominal to the located Amount
+  // inside this frame before projecting the target and dose separately.
+  if (realizerKey === "object-time" && amount && amountArgument?.span && themeArg &&
+      themeArg.role === AdviceArgumentRole.Object && !themeArg.relation && theme === themeArg.text) {
+    const offset = argumentSourceAmountLabelOffset(themeArg, amountArgument);
+    const start = amountArgument.span.start - frame.span.start - offset;
+    if (offset >= 0 && amountArgument.span.end - amountArgument.span.start === amountArgument.text.length &&
+        start >= 0 && frame.sourceText.startsWith(themeArg.text, start)) {
+      const nominal = argumentWithoutSourceAmount(themeArg, amountArgument);
+      theme = nominal ? argumentText(nominal) : undefined;
+    }
+  }
   if (realizerKey === "site-relation" && amount && amountArgument && themeArg && theme) {
     // A measured Theme already realizes its quantity. The selected source
     // occurrence proves when that quantity also supplies the standalone Amount.
@@ -3348,17 +3361,32 @@ export function instructionConditionRetainsAuthoredQualifier(
   return !selectedConditionCoversRelationSource(relation, sourceLocale);
 }
 
-/** A quantified Activity owns its selected anchor independently of the measure. */
+/** The measured condition and its audit select the same complete Activity.
+ * A registered head cannot translate an extra authored qualification. */
+export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: string) {
+  if (timing.role !== AdviceArgumentRole.Activity || !timing.quantity ||
+      !getQuantityDurationUnit(timing.quantity) ||
+      (timing.relation !== AdviceRelation.Before && timing.relation !== AdviceRelation.After)) return undefined;
+  const selected = localizedValue(timing.i18n, locale) ??
+    (timing.normalized ? localizedTimeArgument(timing.normalized, locale) : undefined);
+  if (selected !== undefined) return { text: selected, retained: false };
+  const source = timing.text || translatedArgumentConcept(timing, locale);
+  const activity = instructionConceptDefinitionForWording(source, timing.coding);
+  if (activity?.role === AdviceArgumentRole.Activity) {
+    const label = localizedValue(activity.i18n, locale) ??
+      (baseLanguageTag(locale) === "en" ? activity.display : undefined);
+    if (label !== undefined) return { text: label, retained: false };
+  }
+  return { text: source, retained: Boolean(source) };
+}
+
 function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {
-  if (timing.role === AdviceArgumentRole.Activity && timing.quantity &&
-      getQuantityDurationUnit(timing.quantity) &&
-      (timing.relation === AdviceRelation.Before || timing.relation === AdviceRelation.After)) {
+  const anchor = measuredConditionActivityAnchor(timing, locale);
+  if (anchor && timing.quantity && timing.relation) {
     return joinLocalizedTokens(locale, [
       translatedQuantity(timing.quantity, locale) || translatedArgument(timing, locale),
       localizeAdviceRelation(timing.relation, locale, "temporal") ?? timing.relation,
-      localizedValue(timing.i18n, locale) ??
-        (timing.normalized ? localizedTimeArgument(timing.normalized, locale) : undefined) ??
-        (timing.text || translatedArgumentConcept(timing, locale))
+      anchor.text
     ]);
   }
   return realizeTimeArgument({
@@ -3388,13 +3416,14 @@ function localizeConditionRelationText(
       timing.span.start >= relation.span.start && timing.span.end <= relation.span.end ||
     (!timing.span || !relation.span) && text &&
       conditionWordingCoversTime(text, timing, selectedInlineBody === undefined ? sourceLocale : targetLocale));
-  const separateTiming = timing && !sourceOwnsTiming ? realizeConditionTiming(timing, targetLocale) : undefined;
+  const separate = timing && !sourceOwnsTiming ? timing : undefined;
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
       (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale)) ||
       instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))) {
-    const retained = separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
+    const extra = separate ? realizeConditionTiming(separate, targetLocale) : undefined;
+    const retained = extra ? joinLocalizedTokens(targetLocale, [text, extra]) : text;
     const condition = relation.condition;
     if (selectedInlineBody === undefined && condition && "operator" in condition &&
         instructionConditionHasMeasurement(condition)) {
@@ -3420,9 +3449,8 @@ function localizeConditionRelationText(
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale, undefined,
     sourceLanguage === targetLanguage);
   if (predicate) {
-    const body = separateTiming ? joinLocalizedTokens(targetLocale, [predicate, separateTiming])
-      : timing && !conditionWordingCoversTime(predicate, timing, targetLocale)
-        ? joinLocalizedTokens(targetLocale, [predicate, realizeConditionTiming(timing, targetLocale)]) : predicate;
+    const body = timing && !conditionWordingCoversTime(predicate, timing, targetLocale)
+      ? joinLocalizedTokens(targetLocale, [predicate, realizeConditionTiming(timing, targetLocale)]) : predicate;
     return targetAdapter.joinConditionLead(
       localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
   }
@@ -3453,12 +3481,12 @@ function localizeConditionRelationText(
         concept?.display ?? action?.display;
     }
   }
+  const extra = separate ? realizeConditionTiming(separate, targetLocale) : undefined;
   if (body) {
     const lead = localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
-    return targetAdapter.joinConditionLead(lead, separateTiming ? joinLocalizedTokens(targetLocale, [body, separateTiming]) : body);
+    return targetAdapter.joinConditionLead(lead, extra ? joinLocalizedTokens(targetLocale, [body, extra]) : body);
   }
-  // Retain untranslated ownership while consuming the already realized Time once.
-  return text ? { authored: separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text } : undefined;
+  return text ? { authored: extra ? joinLocalizedTokens(targetLocale, [text, extra]) : text } : undefined;
 }
 
 /** A graph condition whose primary action is rendered by the clause formatter. */
@@ -4842,7 +4870,7 @@ function realizeInstructionGraphInternal(
             graph.sourceText.slice(directNode.start, span.start),
             graph.sourceText.slice(span.end, directNode.end));
           let terminal = span.end === directNode.end && span.start > target.span.start;
-          if (terminal && relation.conditionTiming && !measured) {
+          if (terminal && relation.conditionTiming) {
             const separator = localeRealizationProfile(locale).tokenSeparator;
             const retained = relation.text && trimSemanticText(relation.text);
             let guard = retained ? directGuardTail(directNode.text, retained, separator) : undefined;
@@ -4855,7 +4883,8 @@ function realizeInstructionGraphInternal(
             // Even a final source span may be followed by a new instruction
             // in the translation. Only the guard's clause can supply its Time.
             if (guard) {
-              body = guard.text;
+              // Measurement comparison consumes the predicate without its If lead.
+              body = measured ? conditionRelationBody(guard.text, relation.kind) : guard.text;
               if (guard.coordinated) terminal = false;
             }
             if (body) {
