@@ -9,6 +9,34 @@ const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const occurrences = (text: string, wording: string): number => text.toLowerCase().split(wording).length - 1;
 
 describe("authored instruction occurrence ownership", () => {
+  it.each([
+    ["Rinse with clean water before use; rinse with clean water after use", "before", "after"],
+    ["Rinse with clean water after use; rinse with clean water before use", "after", "before"],
+    ["Rinse with clean water after use; rinse with clean water after use", "after", "after"],
+    ["ล้างด้วยน้ำสะอาดก่อนใช้ แล้วล้างด้วยน้ำสะอาดหลังใช้", "before", "after"]
+  ] as const)("retains each selected Activity on its own procedure: %s", (source, first, second) => {
+    const parsed = parseSig(source, { locale: source.startsWith("Rinse") ? "en" : "th" });
+    const thai = (relation: string) => relation === "before" ? "ก่อนใช้" : "หลังใช้";
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.toLowerCase().match(/rinse with clean water (?:before|after) use/gu))
+        .toEqual([first, second].map(word => `rinse with clean water ${word} use`));
+      expect(th.match(/ล้างด้วยน้ำสะอาด(?:ก่อน|หลัง)ใช้/gu))
+        .toEqual([first, second].map(word => `ล้างด้วยน้ำสะอาด${thai(word)}`));
+      expect(th).not.toMatch(/[a-z]/iu);
+      expect(en).not.toMatch(/[ก-๙]/u);
+    }
+  });
+
+  it("keeps a distinct authored translation on the selected occurrence", () => {
+    const course = fresh(parseSig("Rinse with clean water before use; rinse with clean water after use").meta.canonical.course!);
+    const row = course.stages[0].administrations[0].syntax!.additionalInstructions![0];
+    row.i18n = { th: "ชำระด้วยน้ำสะอาดก่อนใช้" };
+    expect(formatSig(course, "long", { locale: "th", realizationMode: "normalized" }))
+      .toBe("ชำระด้วยน้ำสะอาดก่อนใช้; ล้างด้วยน้ำสะอาดหลังใช้.");
+  });
+
   it("shares one authored warning group across dose phases and both wire versions", () => {
     const parsed = parseSig("1 tablet twice daily for 7 days then 1 tablet daily; do not crush or chew.");
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
