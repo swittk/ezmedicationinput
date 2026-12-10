@@ -1126,9 +1126,18 @@ function guardPredicateConstituent(
   const selectedWhole = context.proceduralList && selectInstructionCondition(surface, context.options);
   if (selectedWhole) return atom(start, end, false, selectedWhole);
   const whole = medicationConditionAtomLexeme(surface, context.lexicon);
-  if (whole.licensesBareIf && whole.expression?.kind === "predicate" &&
-      whole.expression.value.kind === "text" && !whole.expression.dayInvariant) return atom(start, end);
   const terms = conditionSourceLexemes(context.source, start, end, context.lexicon);
+  if (whole.licensesBareIf && whole.expression?.kind === "predicate" &&
+      whole.expression.value.kind === "text" && !whole.expression.dayInvariant) {
+    // A window can qualify just the final observation. Keep the opaque whole
+    // unless the ordinary Boolean daughters are independently licensed atoms.
+    if (terms.length < 3) return atom(start, end);
+    for (const term of terms) {
+      if (term.operator) continue;
+      const leaf = medicationConditionAtomLexeme(context.source.slice(term.start, term.end), context.lexicon);
+      if (!leaf.licensesBareIf) return atom(start, end);
+    }
+  }
   // Only a procedural list with an overt, uniform closing coordinator can
   // license unmarked members. Every member must be an exact coded predicate;
   // unknown prose and mixed Boolean groups retain their original atom.

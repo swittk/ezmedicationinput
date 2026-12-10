@@ -1858,17 +1858,28 @@ function realizeAction(
     const amountArg = defaultArguments?.amountArg ?? firstArguments[AdviceArgumentRole.Amount];
     const objectSource = normalizedInstructionSurface(objectArg.text);
     const amountSource = normalizedInstructionSurface(amountArg?.text ?? "");
+    // Without both spans, only a leading Amount can name the dose of this
+    // nominal. The same quantity later in a concentration is independent.
     const containsAmount = objectSource && amountSource &&
-      (" " + objectSource + " ").includes(" " + amountSource + " ") &&
-      (!objectArg.span || !amountArg?.span ||
-        objectArg.span.start <= amountArg.span.start && amountArg.span.end <= objectArg.span.end);
+      (objectArg.span && amountArg?.span
+        ? objectArg.span.start <= amountArg.span.start && amountArg.span.end <= objectArg.span.end &&
+          (" " + objectSource + " ").includes(" " + amountSource + " ")
+        : (objectSource + " ").startsWith(amountSource + " "));
     if (objectText && amountArg && argumentContainsAmountOccurrence(objectArg, amountArg)) amount = undefined;
     else if (containsAmount) {
       // Source overlap identifies one nominal; only its actual realization can
       // prove that the typed amount is already visible to the reader.
       const objectDisplay = normalizedInstructionSurface(objectText ?? "");
       const amountDisplay = normalizedInstructionSurface(amount ?? "");
-      if (amountDisplay && (" " + objectDisplay + " ").includes(" " + amountDisplay + " ")) amount = undefined;
+      // A supplied nominal may still display the current scalar and unit
+      // verbatim even when the requested locale translates a bare Amount.
+      const quantity = amountArg?.quantity;
+      const retainedLead = objectText && amountArg && quantity?.value !== undefined && !quantity.range && !quantity.comparator &&
+        (!amountArg.span || !objectArg.span || amountArg.span.start === objectArg.span.start) &&
+        amountArg.text.trim() === (String(quantity.value) + " " + (quantity.unit ?? "")).trim() &&
+        (objectText.trim() + " ").startsWith(amountArg.text.trim() + " ");
+      if (retainedLead || amountDisplay && (" " + objectDisplay + " ").includes(" " + amountDisplay + " "))
+        amount = undefined;
       else if (amount && objectText && amountArg?.quantity?.unit) {
         const objectUnit = normalizeUnit(objectText);
         if (objectUnit && objectUnit === normalizeUnit(amountArg.quantity.unit)) objectText = undefined;
@@ -2754,8 +2765,15 @@ export interface InstructionGraphPrimaryCondition {
 function inlineConditionRelationCoversArgument(
   relation: SelectedInstructionCondition, argument: AdviceArgument, kind: AdviceRelation | undefined
 ): boolean {
-  return kind !== undefined && relation.kind === kind &&
-    conditionRelationBody(relation.text ?? "", kind) === argument.text.trim();
+  if (kind === undefined || relation.kind !== kind) return false;
+  if (relation.text?.trim()) return conditionRelationBody(relation.text, kind) === argument.text.trim();
+  // On a textless edge the relation is carried by the edge itself. Only an
+  // identical selected leaf can discharge the inline occurrence.
+  const leaf = relation.condition;
+  if (!leaf || "operator" in leaf || leaf.aspect || leaf.measurement ||
+      leaf.relation !== undefined && leaf.relation !== kind) return false;
+  return sameAdviceArgumentMeaning(argument, { ...leaf, relation: argument.relation,
+    sourceRelationCoding: argument.sourceRelationCoding });
 }
 
 /** Copy the complete authored group, including its connector, without assigning

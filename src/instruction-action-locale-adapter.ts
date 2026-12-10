@@ -1,5 +1,6 @@
 import { nativeCallbackFieldsMatch } from "./native-callbacks";
-import { EVERY_INTERVAL_TOKENS_DATA, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+import { EVERY_INTERVAL_TOKENS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
+  eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { selectedActionSiteRelation } from "./hpsg/action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
@@ -545,8 +546,20 @@ export function conditionWordingCoversTime(
 function suppliedWeekdayQualifier(
   { tokens, limit }: ReturnType<typeof suppliedTimeContext>, start: number
 ): boolean {
-  return start + 2 === limit && EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(tokens[start])) &&
-    WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[start + 1]));
+  if (start + 1 >= limit || !EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(tokens[start]))) return false;
+  // The entire supplied suffix must be a weekday list. Keep its own wording
+  // and conjunction, without attributing the Time's offset to the weekdays.
+  let cursor = start + 1;
+  while (cursor < limit) {
+    if (!WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[cursor++]))) return false;
+    if (cursor === limit) return true;
+    const separator = normalizeTokenLower(tokens[cursor]);
+    const punctuation = tokens[cursor].kind === LexKind.Separator && LIST_SEPARATORS.has(separator);
+    if (punctuation) cursor++;
+    if (cursor < limit && coordinationConnectorKind(normalizeTokenLower(tokens[cursor])) !== "unknown") cursor++;
+    else if (!punctuation) return false;
+  }
+  return false;
 }
 
 function suppliedTimeAnchor(

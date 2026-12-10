@@ -34,6 +34,7 @@ import {
   MAX_EVENT_TIMING_EXPRESSION_PARTS,
   resolveEventTimingExpression,
   eventTimingNominalFacts,
+  qualifiedMealStateNominalEnd,
   type EventTimingExpression
 } from "../../event-timing-expression";
 import {
@@ -989,16 +990,36 @@ export function timingAbbreviationAt(token: Token, lower: string) {
     token.annotations?.timingAbbreviation;
 }
 
-/** Keep the existing boundary selection and its still-open event obligation. */
+type CadenceBoundary = Pick<CadenceNominal, "end" | "eventStart" | "unresolved" | "schedule">;
+
+/** The span reader must see the same complete MealState nominal as the
+ * Event daughter. A daypart prefix cannot close that longer obligation or
+ * donate its own executable clock to the qualified phrase. */
+function cadenceEventBoundary(context: QuantityLexicalContext, nominal: CadenceBoundary): CadenceBoundary {
+  if (!quantityTokenAvailable(context, nominal.end)) return nominal;
+  let eventStart = nominal.eventStart ?? nominal.unresolved?.eventStart;
+  if (eventStart === undefined) {
+    const when = nominal.schedule.when;
+    if (when?.length !== 1 || DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(context.tokens[nominal.end - 1])) !== when[0])
+      return nominal;
+    eventStart = nominal.end - 1;
+  }
+  const end = qualifiedMealStateNominalEnd(context.tokens, eventStart, context.options);
+  if (end === undefined || end <= nominal.end) return nominal;
+  for (let i = nominal.end + 1; i < end; i++) if (!quantityTokenAvailable(context, i)) return nominal;
+  return { end, schedule: {}, unresolved: { eventStart } };
+}
+
 export function cadenceBoundaryNominalAt(
   context: QuantityLexicalContext, start: number
-): Pick<CadenceNominal, "end" | "eventStart" | "unresolved" | "schedule"> | undefined {
+): CadenceBoundary | undefined {
   if (!quantityTokenAvailable(context, start)) return undefined;
   const lower = normalizeTokenLower(context.tokens[start]);
   const cadenceFirst = cadenceFirstFrequencyAt(context, start);
   if (cadenceFirst) return cadenceFirst;
   const count = countFrequencyNominalAt(context, start);
-  if (count?.unresolved || count?.schedule.period !== undefined && count.schedule.periodUnit) return count;
+  if (count?.unresolved || count?.schedule.period !== undefined && count.schedule.periodUnit)
+    return cadenceEventBoundary(context, count);
   const descriptor = timingAbbreviationAt(context.tokens[start], lower);
   if (descriptor?.period !== undefined && descriptor.periodUnit)
     return { end: start + 1, schedule: { ...descriptor, timingCode: descriptor.code } };
@@ -1006,7 +1027,8 @@ export function cadenceBoundaryNominalAt(
   if (word) return { end: start + 1, schedule: { ...word, period: 1 } };
   const interval = EVERY_INTERVAL_TOKENS.has(lower) ? separatedIntervalAt(context, start) : compactCadenceAt(context, start);
   const alternate = alternateEventCadenceAt(context, start);
-  return alternate && (!interval || alternate.end > interval.end) ? alternate : interval;
+  const selected = alternate && (!interval || alternate.end > interval.end) ? alternate : interval;
+  return selected && cadenceEventBoundary(context, selected);
 }
 
 /** Complete recurrence morphology shared with action-valence boundaries. */
