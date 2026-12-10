@@ -15881,16 +15881,30 @@ describe("opaque and Without constituent boundaries retain independent meaning",
     { source: "Take 1 tablet BID; do not break or chew and drink plenty of water", warning: "do not break or chew", action: "drink" },
     { source: "Take 1 tablet BID; do not break and drink plenty of water", warning: "do not break", action: "drink" },
     { source: "Take 1 tablet BID; do not break or chew, and wash hands", warning: "do not break or chew", action: "wash" },
-    { source: "Take 1 tablet BID; avoid direct sunlight and wash hands", warning: "avoid direct sunlight", action: "wash" },
-    { source: "Apply 1 g cream BID; avoid contact with eyes and wash hands", warning: "avoid contact with eyes", action: "wash", unit: "g" }
-  ])("keeps the selected independent command after an opaque warning: $source", fixture => {
+    { source: "Take 1 tablet BID; avoid direct sunlight and wash hands", warning: "avoid direct sunlight", action: "wash",
+      objects: [{ text: "direct sunlight" }] },
+    { source: "Apply 1 g cream BID; avoid contact with eyes and wash hands", warning: "avoid contact with eyes", action: "wash", unit: "g",
+      objects: [{ text: "contact" }, { text: "eyes", relation: AdviceRelation.With }] }
+  ])("keeps the independent command after a complete opaque or structured warning: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       const graph = members[0].syntax!.instructionGraph!;
-      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
+      if (fixture.objects) {
+        expect(graph.opaqueSpans ?? []).toHaveLength(0);
+        const warnings = graph.actions.filter(frame => frame.force === AdviceForce.Warning);
+        expect(warnings).toHaveLength(1);
+        const start = fixture.source.indexOf(fixture.warning);
+        expect(warnings[0]).toMatchObject({
+          predicate: { lemma: "avoid", semanticClass: "avoidance" },
+          sourceText: fixture.warning, span: { start, end: start + fixture.warning.length },
+          args: fixture.objects.map(object => ({ ...object, role: AdviceArgumentRole.Object }))
+        });
+      } else {
+        expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
+      }
       const action = graph.actions.find(frame => frame.predicate.lemma === fixture.action);
       expect(action).toBeDefined(); expect(action?.polarity).not.toBe(AdvicePolarity.Negate);
       expect(graph.actions.some(frame => ["break", "split", "chew", "crush", "call"].includes(frame.predicate.lemma))).toBe(false);

@@ -768,6 +768,32 @@ describe("selected advice evidence and supporting occurrences", () => {
     }
   });
 
+  it("retains both actual witnesses of a shared medication at a disjoint Action boundary", () => {
+    const actions = parseInstructionActions("Swallow the tablet whole. Do not chew. Do not chew gum.");
+    const supporting: AdviceFrame[][] = [];
+    const definitions = matchComposedAdviceCodings(actions, "en", supporting, 1);
+    const index = definitions.findIndex(definition => definition.coding?.code === "418693002");
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(supporting[index]).toHaveLength(2);
+    expect(supporting[index][0]).toBe(actions[0]);
+    expect(supporting[index][1]).toBe(actions[1]);
+  });
+
+  it("keeps repeated positive evidence and excludes unrelated one-sided codings at a joint", () => {
+    const first = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418639000")![0];
+    const second = { ...first, span: { start: first.span.end + 1, end: first.span.end + 20 } };
+    const supporting: AdviceFrame[][] = [];
+    const both = matchComposedAdviceCodings([first, second], "en", supporting, 1);
+    const index = both.findIndex(definition => definition.coding?.code === "418639000");
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(supporting[index]).toEqual([first, second]);
+    const unrelated = parseInstructionActions("Wash hands")[0];
+    expect(matchComposedAdviceCodings([first, unrelated], "en").map(definition => definition.coding?.code))
+      .toContain("418639000");
+    expect(matchComposedAdviceCodings([first, unrelated], "en", [], 1).map(definition => definition.coding?.code))
+      .not.toContain("418639000");
+  });
+
   it("binds repeated registered medication references to the same explicit material", () => {
     const source = "Swallow the capsule whole. Do not chew it. Do not crush it.";
     const parsed = parsePublicSig(source), original = JSON.stringify(parsed);

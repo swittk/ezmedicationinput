@@ -1,0 +1,48 @@
+import { expect, it, vi } from "vitest";
+import { parseSig } from "../src/index";
+import { tokenize } from "../src/parser";
+import * as chart from "../src/hpsg/chart";
+import { selectedActionOccurrences } from "../src/hpsg/action-binding";
+
+it.each([
+  { source: "ถ้าผิวแดง ล้างมือ หลังเขย่าขวดก่อนใช้", locale: "th", local: false, linked: false },
+  { source: "If irritated, wash hands after rinse with warm water.", locale: "en", local: true, linked: false },
+  { source: "If irritated, wash hands and clean skin after rinse before use.", locale: "en", local: false, linked: true }
+] as const)("keeps actual guarded Event owners in every full-span reading of $source", ({ source, locale, local, linked }) => {
+  const probe = vi.spyOn(chart, "parseHpsgChart");
+  try {
+    parseSig(source, { locale });
+    const limit = tokenize(source, { locale }).length;
+    const roots = probe.mock.results.flatMap(r => r.type === "return"
+      ? r.value.signs.filter(s => s.span.start === 0 && s.span.end === limit) : []);
+    let sites = 0, directives = 0, links = 0, localOwners = 0;
+    let staleSite = 0, staleDirective = 0, staleLink = 0;
+    for (const { synsem } of roots) {
+      const v = synsem.valence, actions = v.instructionActions ?? [];
+      for (const directive of v.instructionDirectives ?? []) {
+        directives++;
+        if (actions.indexOf(directive.frame) < 0) staleDirective++;
+      }
+      for (const link of v.instructionCoordinations ?? []) {
+        links++;
+        if (actions.indexOf(link.left) < 0 || actions.indexOf(link.right) < 0) staleLink++;
+      }
+      for (const scope of synsem.cont.scopedAdministrations ?? []) {
+        const owner = scope.site?.actionOwner;
+        if (!owner) continue;
+        sites++;
+        if (scope.condition.frames.indexOf(owner) < 0) staleSite++;
+        // An outer Action may extend beyond its condition. Its predecessor
+        // is still the correct owner inside the shorter condition.
+        else if (actions.indexOf(owner) < 0 && selectedActionOccurrences(actions).current(owner)) localOwners++;
+      }
+    }
+    expect(sites).toBeGreaterThan(0);
+    expect(directives).toBeGreaterThan(0);
+    if (linked) expect(links).toBeGreaterThan(0);
+    if (local) expect(localOwners).toBeGreaterThan(0);
+    expect({ staleSite, staleDirective, staleLink }).toEqual({ staleSite: 0, staleDirective: 0, staleLink: 0 });
+  } finally {
+    probe.mockRestore();
+  }
+});

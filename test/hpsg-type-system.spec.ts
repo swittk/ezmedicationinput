@@ -5,6 +5,7 @@ import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evalua
   importCanonicalCourse, calculateTotalUnits } from "../src/index";
 import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
+import { selectedUtteranceClauseSigns } from "../src/hpsg/utterance-model";
 import * as chartParser from "../src/hpsg/chart";
 import * as unification from "../src/hpsg/unification";
 import { connectorLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "../src/hpsg/rules/core-rules";
@@ -258,13 +259,35 @@ it("keeps a registered Activity under its actual Event governor in every complet
     const nominals = complete.flatMap(sign => sign.synsem.cont.eventSelections ?? [])
       .flatMap(selection => selection.daughters.map(daughter => daughter.nominal));
     expect(nominals.some(nominal => nominal.temporalActivity)).toBe(true);
-    expect(nominals.some(nominal => nominal.actionSynsem)).toBe(true);
+    // The unqualified support Method and its registered Activity can
+    // have exactly the same lexical meaning. Test the independent Action
+    // where it actually contributes another authored argument below.
     for (const sign of complete) {
       expect(sign.synsem.valence.instructionActions?.map(action => action.predicate.lemma)).toEqual(["shake"]);
       expect(sign.synsem.cont.eventSelections).toMatchObject([{ source: { start: 13, end: 23 },
         owner: { predicate: { lemma: "shake" } }, daughters: [{ relation: "before",
           nominal: { kind: "activity", argument: { role: "activity", conceptId: "use" } } }] }]);
     }
+  } finally { chart.mockRestore(); }
+});
+
+it("keeps a nested support Action when its own selected Time distinguishes it from the bare Activity", () => {
+  const source = "Shake bottle before use in the morning";
+  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  try {
+    parseClauseSign(source);
+    const limit = tokenize(source).length;
+    const complete = chart.mock.results.flatMap(result => result.type === "return"
+      ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit) : []);
+    const events = complete.flatMap(sign => sign.synsem.cont.eventSelections ?? []);
+    const activities = events.filter(event => event.owner?.predicate.lemma === "shake")
+      .flatMap(event => event.daughters.filter(part => part.relation === "before").map(part => part.nominal));
+    expect(activities.some(nominal => nominal.temporalActivity && nominal.argument?.conceptId === "use")).toBe(true);
+    const nested = activities.find(nominal => nominal.actionSynsem?.head.schedule?.when?.[0] === "MORN")?.actionSynsem;
+    expect(nested?.valence.instructionActions).toMatchObject([
+      { predicate: { lemma: "use" }, args: [{ role: "time", normalized: "MORN" }] }
+    ]);
+    expect(nested?.cont.eventSelections?.[0].owner).toBe(nested!.valence.instructionActions![0]);
   } finally { chart.mockRestore(); }
 });
 
@@ -280,6 +303,28 @@ it("retains governed morning and evening Time in every complete administration r
     expect(administrations.length).toBeGreaterThan(0);
     expect(complete.some(sign => !sign.synsem.head.schedule &&
       sign.synsem.valence.temporal?.eventAnchors?.some(anchor => anchor.selectedScope === "procedure"))).toBe(true);
+    for (const sign of complete) {
+      if (sign.synsem.head.schedule) continue;
+      const { valence, cont } = sign.synsem;
+      expect(valence.instructions).toHaveLength(1);
+      const frame = valence.instructionActions![0], row = valence.instructions![0];
+      expect(frame.args.map(argument => argument.conceptId)).toEqual(["morning", "evening"]);
+      expect(row.frames?.[0]).toBe(frame);
+      const anchors = valence.temporal?.eventAnchors;
+      expect(anchors?.map(anchor => [anchor.event, anchor.selectedScope, anchor.sourceRange, anchor.phraseRange])).toEqual([
+        ["MORN", "procedure", { start: 7, end: 18 }, { start: 4, end: 18 }],
+        ["EVE", "procedure", { start: 22, end: 33 }, { start: 19, end: 33 }]
+      ]);
+      expect(cont.eventSelections).toHaveLength(2);
+      for (let i = 0; i < anchors!.length; i++) {
+        const selection = cont.eventSelections![i];
+        expect(anchors![i].owner).toBe(frame);
+        expect(anchors![i].lexicalArgument).toBe(frame.args[i]);
+        expect(selection.owner).toBe(frame);
+        expect(selection.arguments?.[0]).toBe(frame.args[i]);
+        expect(selection.instruction).toBe(row);
+      }
+    }
     for (const sign of administrations) {
       expect(sign.synsem.head.schedule?.when).toEqual(["MORN", "EVE"]);
       expect(sign.synsem.cont.eventSelections?.flatMap(selection =>
@@ -1057,7 +1102,15 @@ describe("review691 repeated exception guards and Thai weekday exclusions", () =
 
 it("assigns output occurrences without mutating its selected event daughter", () => {
   const source = "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever";
-  const state = parseClauseState(source, { locale: "en" });
+  const whole = parseClauseState(source, { locale: "en" });
+  // An utterance is projected member by member. Check the actual selected
+  // daughter in its original coordinates, without another parse.
+  const root = whole.selectedHpsgSign, members = selectedUtteranceClauseSigns(root);
+  if (members) expect(members).toHaveLength(1);
+  const selected = members ? members[0] : root;
+  const state = members ? nativeParser.projectSelectedClauseSign(source, whole.tokens, members[0],
+    { locale: "en" }, root!.synsem.cont.utterance!.members[0].sourceRange) : whole;
+  expect(state.selectedEventConstituents).toBe(selected?.synsem.cont.eventSelections);
   const event = state.selectedEventConstituents?.find(value =>
     value.arguments?.some(argument => argument.conceptId === "plenty-of-water"));
   expect(event).toBeDefined();

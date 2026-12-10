@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src/index";
+
+describe("procedural arguments and their source", () => {
+  it("keeps the nested activity on the procedure and the dose on the following administration", () => {
+    const source = "Clean external intimate area before rinse with clean water before shake bottle then take 1 tablet daily";
+    const parsed = parseSig(source, { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions).toHaveLength(1);
+      const [clean] = graph.actions;
+      expect(clean.predicate.lemma).toBe("clean");
+      expect(clean.args).toMatchObject([
+        { role: "site", text: "external intimate area" },
+        { role: "activity", relation: "before", text: "rinse with clean water before shake bottle" }
+      ]);
+      for (const arg of clean.args) expect(source.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
+      expect(graph.relations).toMatchObject([{ kind: "then", text: "then", administrationTarget: true }]);
+      const [row] = projectCanonicalCourse(course).fhir;
+      expect(row.site).toBeUndefined();
+      expect(row.doseAndRate?.[0].doseQuantity?.value).toBe(1);
+      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+  });
+
+  it("retains unfamiliar wording within an activity", () => {
+    const source = "Clean wound before shake mystery bottle";
+    const parsed = parseSig(source);
+    const [action] = parsed.meta.canonical.course!.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+    expect(action.args).toMatchObject([
+      { role: "site", text: "wound" },
+      { role: "activity", relation: "before", text: "shake mystery bottle" }
+    ]);
+  });
+
+  it("keeps the treatment site when it is authored again on the application", () => {
+    const parsed = parseSig("Clean wound, then apply cream to wound");
+    const graph = parsed.meta.canonical.course!.stages[0].administrations[0].syntax!.instructionGraph!;
+    const first = graph.actions[0].args[0], second = graph.actions[1].args[1];
+    expect(first).toMatchObject({ role: "site", text: "wound" });
+    expect(second).toMatchObject({ role: "site", text: "wound", relation: "to" });
+    expect(first.span!.end).toBeLessThan(second.span!.start);
+    expect(parsed.fhir[0].site?.text).toBe("wound");
+  });
+});

@@ -1,3 +1,4 @@
+import { serializeCanonicalContext } from "../src/fhir";
 import { expect, it } from "vitest";
 import { fromFhir, nextDueDosesDetailed, parseSig } from "../src/index";
 
@@ -25,4 +26,43 @@ it.each(["then", "and"])("keeps a separately measured administration after %s", 
       expect(Date.parse(due[1].time) - Date.parse(due[0].time)).toBe(7 * 86400000);
     }
   }
+});
+
+it.each([
+  ["Do not shake twice daily", "ห้ามเขย่าวันละ 2 ครั้ง"],
+  ["Do not swallow twice daily", "ห้ามกลืนวันละ 2 ครั้ง"],
+  ["Do not shake twice daily for 5 days", "ห้ามเขย่าวันละ 2 ครั้ง เป็นเวลา 5 วัน"]
+])("translates the entire selected prohibition: %s", (source, translation) => {
+  const parsed = parseSig(source, { locale: "en" });
+  for (const row of [parsed.fhir[0], parsed.fhirNext.step![0].component![0]]) {
+    expect(row.additionalInstruction?.[0]._text?.extension).toEqual(expect.arrayContaining([
+      expect.objectContaining({ extension: expect.arrayContaining([
+        { url: "lang", valueCode: "th" }, { url: "content", valueString: translation }
+      ]) })
+    ]));
+  }
+});
+
+it.each(["ห้ามเขย่าวันละ 2 ครั้ง", "ห้ามเขย่าวันละ 2 ครั้ง เป็นเวลา 5 วัน"])(
+  "keeps the complete localized warning through R6: %s", source => {
+    const result = parseSig(source, { locale: "th" });
+    for (const parsed of [result, fromFhir(JSON.parse(JSON.stringify(result.fhirNext)), { locale: "th" })]) {
+      expect(parsed.longText).toContain(source);
+      expect(nextDueDosesDetailed(parsed.meta.canonical.course!, query)).toEqual([]);
+    }
+  });
+
+it("leaves a clinic's coded timed warning under its own wording authority", () => {
+  const clause = parseSig("Do not shake twice daily", { locale: "en" }).meta.canonical.clauses[0];
+  const row = clause.additionalInstructions![0];
+  const coding = { system: "urn:clinic", code: "PSA" };
+  const project = (i18n?: Record<string, string>) => serializeCanonicalContext({
+    ...clause, additionalInstructions: [{ ...row, coding, i18n }]
+  }, { includeTranslationExtensions: true }).additionalInstruction![0];
+  expect(project()._text).toBeUndefined();
+  expect(project({ th: "ข้อความเฉพาะคลินิก" })._text?.extension).toEqual(expect.arrayContaining([
+    expect.objectContaining({ extension: expect.arrayContaining([
+      { url: "lang", valueCode: "th" }, { url: "content", valueString: "ข้อความเฉพาะคลินิก" }
+    ]) })
+  ]));
 });
