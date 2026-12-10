@@ -2038,11 +2038,20 @@ function boundMaterialComplement(frame: AdviceFrame, event: HpsgEventSelection):
   if (event.representation !== "instruction" || event.timing || event.instruction?.coding ||
       event.daughters.length !== 1 || event.arguments?.length !== 1) return false;
   const daughter = event.daughters[0], argument = event.arguments[0];
-  return Boolean(daughter.argumentRelation && !daughter.relation && !daughter.quantity &&
-    !daughter.nominal.action && !daughter.nominal.event &&
-    (daughter.nominal.kind === "substance" || daughter.nominal.kind === "material") &&
-    (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
-    argument.relation === daughter.argumentRelation && frame.args.indexOf(argument) >= 0);
+  if (daughter.quantity || daughter.nominal.action || daughter.nominal.event ||
+      (daughter.nominal.kind !== "substance" && daughter.nominal.kind !== "material") ||
+      (argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) ||
+      frame.args.indexOf(argument) < 0) return false;
+  if (daughter.argumentRelation && !daughter.relation) {
+    return argument.relation === daughter.argumentRelation;
+  }
+  // The current warning owns this exact WITH argument. Its uncoded local
+  // administration row is provisional; the independent Directive row carries
+  // the prohibition without treating the local frame as another occurrence.
+  return event.kind === "complement" && !daughter.argumentRelation &&
+    daughter.relation === AdviceRelation.With && argument.relation === AdviceRelation.With &&
+    frame.force === AdviceForce.Warning && frame.polarity === AdvicePolarity.Negate &&
+    event.instruction?.attachment === "administration" && !event.instruction.i18n;
 }
 
 /** Complete the derived row only while its selected binding is still private. */
