@@ -26,7 +26,7 @@ import { unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEve
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
-import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedRelativePhaseInterval } from "./duration-valence";
+import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -6328,6 +6328,8 @@ function closeSinglePointNextDay(value: HpsgUtterance): HpsgUtterance {
         daughter.arguments?.some(arg => arg.role === AdviceArgumentRole.Time && arg.normalized === time)) &&
       (!after.when?.length || !!selectedCoordinatedTimePositions(next));
   }
+  if (!selectedOnset && !hasScheduleKeys(after, CADENCE) && !hasScheduleKeys(after, COURSE))
+    selectedOnset = selectedNextDayEventCount(next.synsem) !== undefined;
   if (!selectedOnset) return value;
   const selected: HpsgUtteranceLink = { ...link, kind: "sequence", phaseBoundary: true };
   connectiveSigns.set(selected, source!);

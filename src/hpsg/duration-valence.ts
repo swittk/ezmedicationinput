@@ -4,7 +4,7 @@ import { licensesAdministrationDuration } from "../instruction-action-terminolog
 import { elapsedDurationInUnit } from "./rule-context";
 import { hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { synsemFeatureStructure } from "./feature-structure";
-import { selectedActionOwnsMethod } from "./action-binding";
+import { selectedActionOccurrences, selectedActionOwnsMethod } from "./action-binding";
 import type {
   HpsgAdministrationDurationValence, HpsgDurationComplement, HpsgScheduleFeature,
   HpsgSign, HpsgSynsem, HpsgTemporalValence
@@ -136,6 +136,36 @@ function hasGenericMealAnchor(positions: readonly EventTiming[] | undefined): bo
     position === EventTiming["Before Meal"] || position === EventTiming["After Meal"]) ?? false;
 }
 
+/** A single NEXT day can acquire its Event conjunction after an initial
+ * occurrence allowance. Count only the positions actually selected together
+ * by the measured administration. Clock qualifications and options have
+ * their own constructors, and generic meals depend on caller configuration. */
+export function selectedNextDayEventCount(synsem: HpsgSynsem): number | undefined {
+  const { dose, schedule } = synsem.head, temporal = synsem.valence.temporal;
+  const onset = temporal?.dayOnset, when = schedule?.when, binding = dose?.actionBinding;
+  if (!binding || !onset || onset.event || !temporal?.singleDayOnset ||
+      temporal.independentPhaseOrigin || temporal.doseRanges?.length !== 1 ||
+      temporal.doseRanges[0].end > onset.sourceRange.start || synsem.valence.prn ||
+      !schedule || !when || when.length < 2 || hasGenericMealAnchor(when) ||
+      schedule.timeOfDay?.length || schedule.eventAlternatives?.length || schedule.activityTiming?.length ||
+      schedule.clockWindow || schedule.eventWindow || schedule.offset !== undefined ||
+      schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return undefined;
+  const occurrences = selectedActionOccurrences(synsem.valence.instructionActions ?? []);
+  const owner = occurrences.current(binding.administration ?? binding.frame);
+  if (!owner) return undefined;
+  for (const event of synsem.cont.eventSelections ?? []) {
+    if (event.coordination !== "conjunction" || event.representation !== "schedule" ||
+        event.source.start < onset.sourceRange.end || !event.owner || occurrences.current(event.owner) !== owner ||
+        !event.administration || event.timing?.schedule.when !== when ||
+        event.timing.anchors?.length !== when.length) continue;
+    if (event.timing.anchors.every((source, index) => source.event === when[index] &&
+        temporal.eventAnchors?.some(anchor => anchor.event === source.event &&
+          anchor.sourceRange === source.sourceRange && anchor.administration === event.administration)))
+      return when.length;
+  }
+  return undefined;
+}
+
 export const RELATIVE_ADMINISTRATION_POINT_RULE = "hpsg.cx.relative-administration-point";
 
 /** Complete clause constructions close one actual measured administration at its
@@ -206,6 +236,13 @@ function composeOccurrenceSchedule(sign: HpsgSign, closeRuntime: boolean): {
         }));
       }
     }
+  }
+  // Revisit only the provisional allowance when positions arrived after
+  // the NEXT daughter. Explicit counts and divided quantities remain final.
+  if (temporal?.singleDayDefault === "count" && schedule?.count === 1 &&
+      schedule.countMax === undefined && dividedCount === undefined) {
+    const positions = selectedNextDayEventCount(sign.synsem);
+    if (positions !== undefined) writable().count = positions;
   }
   if (clinicalDuration || schedule?.administrationDuration !== undefined || dividedCount !== undefined) {
     const target = writable();
