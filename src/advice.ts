@@ -1318,10 +1318,13 @@ export function selectedWarningWording(
         literal !== expected.normalized && findExactConcept(literal)?.conceptId !== expected.conceptId ||
       !preservesAdviceArgumentFacts(actual, expected) ||
       !matchesAdviceMatcher([frame], "", rule.matcher)) return undefined;
-  // The registered prohibition and avoidance use the same Substance.
-  if (frame.polarity === AdvicePolarity.Negate && !frame.modality && !template.modality &&
-      frame.predicate.semanticClass === "ingest" && template.predicate.semanticClass === "avoidance" &&
-      actual.role === AdviceArgumentRole.Substance) return "avoidance";
+  // Both registered predicates select the same complete Substance, including
+  // a localized nominal whose lexical spelling differs from the template.
+  if (!frame.modality && !template.modality && template.predicate.semanticClass === "avoidance" &&
+      actual.role === AdviceArgumentRole.Substance &&
+      (frame.polarity === AdvicePolarity.Negate ? frame.predicate.semanticClass === "ingest"
+        : frame.predicate.lemma === template.predicate.lemma && frame.predicate.semanticClass === "avoidance"))
+    return "avoidance";
   // Only the Thai possibility label is shared. The English modal is authored.
   if (frame.polarity !== AdvicePolarity.Negate && frame.modality && template.modality &&
       WARNING_MODALITIES.has(frame.modality) && WARNING_MODALITIES.has(template.modality) &&

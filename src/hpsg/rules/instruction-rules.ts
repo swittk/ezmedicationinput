@@ -931,12 +931,19 @@ function matchProceduralActionAt(
           }]
           : frame.predicate.semanticClass === "medical_advice"
             ? [selectAdditionalInstructionFromFrames(text, directiveFrames)] : [];
-      // A completed preparation or storage instruction can own a registered
-      // code without an overt directive marker. Uncoded frames keep their graph only.
+      // Preparation, storage and an affirmative avoidance of a selected
+      // substance can own a registered row without an overt negative marker.
+      // An uncoded positive head retains its original graph-only behavior.
+      const avoidance = frame.force === AdviceForce.Warning && frame.predicate.semanticClass === "avoidance" &&
+        directiveFrames.length === 1 && !frame.relation && frame.args.length === 1 &&
+        frame.args[0].role === AdviceArgumentRole.Substance && !frame.args[0].relation;
       if (!directiveInstructions.length &&
-          (frame.predicate.semanticClass === "prepare" || frame.predicate.semanticClass === "storage")) {
+          (avoidance || frame.predicate.semanticClass === "prepare" || frame.predicate.semanticClass === "storage")) {
         const instruction = selectAdditionalInstructionFromFrames(text, directiveFrames);
-        if (instruction.coding?.code) directiveInstructions.push(instruction);
+        if (instruction.coding?.code) {
+          if (avoidance) instruction.attachment = "independent";
+          directiveInstructions.push(instruction);
+        }
       }
       // The action definition has already selected this directive's complete
       // frame. Advice coding and wording must not create a competing argument

@@ -5,7 +5,8 @@ import { equalStructuredValues } from "../stable-structure";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { realizeSelectedInstructionAction } from "../instruction-graph";
 import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
-import { hasAdviceArgumentFacts, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
+import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
+  isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
@@ -1175,7 +1176,23 @@ export function publishSelectedActionOccurrences(
     const previous = rowChanges.get(value);
     if (previous) return previous;
     const frames = mapSelectedCarriers(value.frames, current);
-    const next = frames === value.frames ? value : { ...value, frames };
+    let next = frames === value.frames ? value : { ...value, frames };
+    // The lexical warning was complete before the Action selected its Event.
+    // Recheck just its composition-only code when the new Activity changes
+    // the relation. Keep independently authored labels and Event-local views.
+    if (frames !== value.frames && frames?.length === 1 && value.attachment === "independent" &&
+        value.coding?.code && !value.i18n) {
+      const warning = frames[0], prior = value.frames![0];
+      if (warning.force === AdviceForce.Warning && !prior.relation && warning.relation && warning.sourceText &&
+          bindings.get(warning)?.events.some(event => event.owner === warning &&
+            event.arguments?.some(argument => argument.role === AdviceArgumentRole.Activity &&
+              argument.relation === warning.relation && warning.args.indexOf(argument) >= 0))) {
+        const rule = composedAdviceCodingDefinition(value.coding.system ?? "http://snomed.info/sct", value.coding.code);
+        if (rule && (value.text === prior.sourceText || isStockAdditionalInstructionWording(value.text, rule)) &&
+            !composedCodedAdviceActions(frames, value.coding).length)
+          next = { ...next, coding: undefined, text: warning.sourceText };
+      }
+    }
     rowChanges.set(value, next);
     return next;
   };
