@@ -14830,13 +14830,13 @@ describe("complete governed preparation source ownership", () => {
     { primary: "Apply 1 g gel BID", preparation: "after cleansing skin with water", unit: "g" },
     { primary: "Apply 1 g gel BID", preparation: "before cleaning wound with saline", unit: "g" },
     { primary: "Take 1 tablet BID", preparation: "after cleaning wound with saline", unit: "tab", suffix: "; do not drive" },
-    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g" },
+    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g", preparationRelation: AdviceRelation.After },
     { primary: "Apply 1 g gel BID", preparation: "before rinsing mouth with 15 mL water", unit: "g" },
     { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with water", unit: "g" },
     { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with clinic solution", unit: "g" },
-    { primary: "Take 1 tablet BID", preparation: "after rinsing mouth with 15 mL water", unit: "tab" },
-    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g", locale: "th" },
-    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g", suffix: "; do not drive" }
+    { primary: "Take 1 tablet BID", preparation: "after rinsing mouth with 15 mL water", unit: "tab", preparationRelation: AdviceRelation.After },
+    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g", locale: "th", preparationRelation: AdviceRelation.After },
+    { primary: "Apply 1 g gel BID", preparation: "after rinsing mouth with 15 mL water", unit: "g", suffix: "; do not drive", preparationRelation: AdviceRelation.After }
   ])("retains the complete preparation without inventing an administration: $primary $preparation", fixture => {
     const source = fixture.primary + " " + fixture.preparation + (fixture.suffix ?? "");
     const parsed = parsePublicSig(source, fixture.locale ? { locale: fixture.locale } : undefined);
@@ -14849,14 +14849,65 @@ describe("complete governed preparation source ownership", () => {
       expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: fixture.unit });
       const projected = projectCanonicalCourse(course).fhir[0];
       expect(projected.method?.coding?.[0]?.code).toBe(fixture.unit === "g" ? "738991002" : "738990001");
-      const actions = members[0].syntax?.instructionGraph?.actions ?? [];
+      const graph = members[0].syntax?.instructionGraph;
+      const actions = graph?.actions ?? [];
       expect(actions.some(action => action.predicate.lemma === "take" && action.relation === AdviceRelation.With)).toBe(false);
+      if (fixture.preparationRelation) {
+        const rinses = actions.filter(action => action.predicate.lemma === "rinse");
+        expect(rinses).toHaveLength(1);
+        const rinse = rinses[0], rinseIndex = actions.indexOf(rinse);
+        expect(rinse.polarity).not.toBe(AdvicePolarity.Negate);
+        expect(rinse.args.find(argument => argument.role === AdviceArgumentRole.Site))
+          .toMatchObject({ conceptId: "mouth", coding: { code: "123851003" } });
+        expect(rinse.args.find(argument => argument.role === AdviceArgumentRole.Substance))
+          .toMatchObject({ conceptId: "water", relation: AdviceRelation.With,
+            quantity: { value: 15, unit: "mL" }, coding: { code: "11713004" } });
+        expect(rinse.args.find(argument => argument.role === AdviceArgumentRole.Amount))
+          .toMatchObject({ quantity: { value: 15, unit: "mL" } });
+        const primary = graph?.primaryOwnership?.administrationActionIndex;
+        expect(primary).toBeDefined();
+        expect(actions[primary!]?.predicate.lemma).toBe(fixture.unit === "g" ? "apply" : "take");
+        expect(graph?.primaryOwnership?.dose?.actionIndex).toBe(primary);
+        expect(graph?.relations?.filter(relation => relation.kind === fixture.preparationRelation &&
+          relation.fromActionIndex === primary && relation.toActionIndex === rinseIndex)).toHaveLength(1);
+        expect(graph?.coverage?.complete).toBe(true);
+      }
       if (fixture.suffix) expect(actions.some(action =>
         action.predicate.lemma === "drive" && action.polarity === AdvicePolarity.Negate)).toBe(true);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text.toLowerCase()).toContain(fixture.preparation.toLowerCase());
-        expect(text.toLowerCase().split(fixture.preparation.toLowerCase())).toHaveLength(2);
+        if (fixture.preparationRelation) {
+          // A complete typed preparation can be localized and ordered before
+          // its medication. Keep its amount and the authored direction.
+          const preparations = [...text.matchAll(locale === "en"
+            ? /\brins(?:e|ing)\s+(?:the\s+)?mouth\s+with\s+15\s*mL\s+water\b/giu
+            : /(?:ล้าง|บ้วน)\s*ปาก\s*ด้วย\s*15\s*มิลลิลิตร\s*น้ำ/gu)];
+          expect(preparations).toHaveLength(1);
+          const primary = text.match(locale === "en"
+            ? fixture.unit === "g" ? /\bapply\b/iu : /\btake\b/iu
+            : fixture.unit === "g" ? /ทา/u : /รับประทาน/u);
+          expect(primary).not.toBeNull();
+          const preparation = preparations[0];
+          const preparationFirst = preparation.index! < primary!.index!;
+          const between = preparationFirst
+            ? text.slice(preparation.index! + preparation[0].length, primary!.index!)
+            : text.slice(primary!.index! + primary![0].length, preparation.index);
+          if (fixture.preparationRelation === AdviceRelation.After) {
+            expect(between).toMatch(locale === "en"
+              ? preparationFirst ? /\bthen\b/iu : /\bafter\b/iu
+              : preparationFirst ? /จากนั้น/u : /หลัง/u);
+          } else {
+            expect(preparationFirst).toBe(false);
+            expect(between).toMatch(locale === "en"
+              ? /^rinse\b/iu.test(preparation[0]) ? /\bbefore you\b/iu : /\bbefore\b/iu
+              : /ก่อน/u);
+          }
+          expect(text.match(/15/gu)).toHaveLength(1);
+          expect(text).not.toMatch(locale === "en" ? /do not rins(?:e|ing)/iu : /ห้าม(?:ล้าง|บ้วน)\s*ปาก/u);
+        } else {
+          expect(text.toLowerCase()).toContain(fixture.preparation.toLowerCase());
+          expect(text.toLowerCase().split(fixture.preparation.toLowerCase())).toHaveLength(2);
+        }
         expect(text).not.toMatch(/take with|รับประทาน\s*พร้อม/iu);
       }
       const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
