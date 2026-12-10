@@ -200,7 +200,7 @@ function isGovernedTemporalInstructionText(
  * phrase. Unknown authored instructions retain their separate source row. */
 export function localizedTemporalInstruction(
   instruction: CanonicalAdditionalInstructionExpr, locale: string
-): { text: string; placement: "inline" | "independent" } | undefined {
+): { text: string; placement: "inline" | "independent"; argument?: AdviceArgument } | undefined {
   const coding = instruction.coding;
   if (!coding?.code || !coding.system) return undefined;
   const concept = getMedicationInstructionConcept(coding.code, coding.system);
@@ -222,7 +222,7 @@ export function localizedTemporalInstruction(
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
   const text = time && (isGovernedTemporalInstructionText(time, concept) ? time
     : getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale));
-  return text ? { text, placement: "inline" } : undefined;
+  return text ? { text, placement: "inline", argument } : undefined;
 }
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();

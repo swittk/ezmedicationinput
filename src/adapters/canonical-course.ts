@@ -1,3 +1,4 @@
+import { canQualifyDailyClock } from "../timing-summary";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { clonePrimitiveElement, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
 import { resolveCourseLanguage } from "../i18n";
@@ -106,7 +107,7 @@ import {
   serializeCanonicalSchedule,
   canUseCoreTimingOffset,
   getTimingClocks,
-  getTimingEvents, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,
+  getTimingEvents, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL, TIMING_CLOCK_QUALIFIER_EXTENSION_URL,
   projectTimingClocks,
   deserializeCanonicalContext,
   cycleDayConstraintExtension,
@@ -266,6 +267,7 @@ function timingAnnotations(
 ): Pick<
   NonNullable<CanonicalTiming["recurrence"]>,
   | "clocks"
+  | "clockQualifier"
   | "offset"
   | "offsetMin"
   | "offsetMax"
@@ -287,6 +289,7 @@ function timingAnnotations(
   const out: Pick<
     NonNullable<CanonicalTiming["recurrence"]>,
     | "clocks"
+    | "clockQualifier"
     | "offset"
     | "offsetMin"
     | "offsetMax"
@@ -305,7 +308,7 @@ function timingAnnotations(
     | "occurrenceDurationComparator"
     | "occurrenceDurationRange"
   > = { offset: r?.offset };
-  let administrationDurationSeen = false;
+  let administrationDurationSeen = false, qualifierSeen = false;
   let exact: FhirR6Extension | undefined,
     month: FhirR6Extension[] | undefined,
     activities: FhirR6Extension[] | undefined;
@@ -316,6 +319,12 @@ function timingAnnotations(
     event: FhirR6Extension | undefined;
   for (const e of r?.extension ?? [])
     switch (e.url) {
+      case TIMING_CLOCK_QUALIFIER_EXTENSION_URL:
+        if (e.valueCode !== undefined) {
+          out.clockQualifier = qualifierSeen ? undefined : e.valueCode as EventTiming;
+          qualifierSeen = true;
+        }
+        break;
       case TIMING_ADDITIONAL_CLOCK_EXTENSION_URL:
         if (r?.timeOfDay === undefined) {
           if (e.valueTime !== undefined) (out.clocks ??= []).push(e.valueTime);
@@ -445,6 +454,14 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
         (native._frequency !== undefined || native._frequencyMax !== undefined)) out.recurrence.frequencyUnresolved = true;
     if (annotations?.frequencyWithinDay) out.recurrence.frequencyWithinDay = true;
     if (annotations?.sharedCount) out.recurrence.sharedCount = annotations.sharedCount;
+    // Legacy both-core inputs put the event on the precise daily clock. The
+    // additional-clock extension instead represents an independent position.
+    const anchors = out.recurrence.anchors;
+    const qualifier = anchors ? anchors.length === 1 ? anchors[0] : undefined : annotations?.clockQualifier;
+    if (qualifier && r.timeOfDay?.some(value => value !== null) && canQualifyDailyClock(out.recurrence, qualifier)) {
+      out.recurrence.clockQualifier = qualifier;
+      if (!anchors) out.recurrence.anchors = [qualifier];
+    }
   }
   return out;
 }
@@ -1223,6 +1240,35 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
 /** Reuse an unchanged Timing fragment by value/reference comparison on the
  * current input. This is not a persistent memo cache: a later edited input is
  * normalized again and any changed live clinical field gets a fresh fragment. */
+function projectClockQualifier(
+  repeat: NonNullable<FhirR6Timing["repeat"]>, live: NonNullable<CanonicalTiming["recurrence"]>
+): NonNullable<FhirR6Timing["repeat"]> {
+  const qualifier = live.clockQualifier;
+  const active = qualifier && live.anchors?.length === 1 && live.anchors[0] === qualifier &&
+    canQualifyDailyClock(live, qualifier);
+  const url = TIMING_CLOCK_QUALIFIER_EXTENSION_URL;
+  const previous = repeat.extension?.filter(marker => marker.url === url);
+  if (!active && !previous?.length) return repeat;
+  const extension = repeat.extension?.filter(marker => marker.url !== url) ?? [];
+  const output = { ...repeat, extension };
+  if (active) {
+    // tim-10 precludes both core fields. Keep the exact executable clock in
+    // core and move only its qualifier, including primitive metadata.
+    if (previous?.some(marker => marker.valueCode === qualifier) && !repeat._when) extension.push(...previous);
+    else {
+      const position = repeat.when?.indexOf(qualifier) ?? -1;
+      const metadata = repeat._when?.[position];
+      extension.push({ url, valueCode: qualifier, ...(metadata ? { _valueCode: metadata } : {}) });
+      if (repeat._when?.some((value, index) => value && index !== position))
+        extension.push({ url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [retainField("_when", repeat._when)] });
+    }
+    delete output.when;
+    delete output._when;
+  } else if (previous?.length) {
+    extension.push({ url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: previous });
+  }
+  return output;
+}
 function timingToWire(t: CanonicalTiming | undefined, target: "r5" | "r6"): FhirR6Timing | undefined {
   if (!t) return undefined;
   const original = t.provenance as FhirR6Timing | undefined;
@@ -1797,7 +1843,9 @@ function administrationToWire(
   if (wireTiming?.repeat && (a.schedule?.recurrence?.clocks !== undefined ||
       wireTiming.repeat._timeOfDay?.some(Boolean))) {
     const sourceRepeat = (a.provenance?.data as FhirDosage | FhirR6Dosage | undefined)?.timing?.repeat;
-    const repeat = projectTimingClocks(wireTiming.repeat, sourceRepeat, target);
+    const live = a.schedule?.recurrence;
+    const repeat = projectTimingClocks(live ? projectClockQualifier(wireTiming.repeat, live) : wireTiming.repeat,
+      sourceRepeat, target);
     if (repeat !== wireTiming.repeat) wireTiming = { ...wireTiming, repeat };
   }
   const calendarBounds = wireTiming?.repeat?.boundsPeriod;

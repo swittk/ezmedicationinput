@@ -96,7 +96,7 @@ import {
   matchesDailyCodeCadence,
   dailyCodeFitsRecurrenceRange,
   isExactTreatmentDayCadence,
-  isSpecificMealTimingEvent,
+  canQualifyDailyClock, isSpecificMealTimingEvent,
   FHIR_GTS_TIMING_SYSTEM as GTS_TIMING_SYSTEM,
   FHIR_GTS_TIMING_CODES as GTS_TIMING_CODES,
   SIG_TIMING_SHORTHAND_SYSTEM,
@@ -1189,11 +1189,7 @@ function exactTimingEventOccurrences(
   const unresolvedActivity = hasUnlocatedMeasuredActivity(timing.recurrence);
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
-  const expanded = repeat ? selectDailyMealClockEntries(repeat,
-    expandWhenCodes(whenCodes, config, repeat, !repeat.clocks?.length, capture)) : [];
-  for (const clock of repeat?.clocks ?? []) {
-    expanded.push(clockEntry(clock, capture));
-  }
+  const expanded = repeat ? expandRecurrenceClocks(repeat, config, !repeat.clocks?.length, capture) : [];
   // Explicit dates already select their occurrences; never infer an ordinal
   // from the query anchor. Apply only the supplied month-day membership here.
   const dayOfMonth = getTimingMonthDays(repeat);
@@ -11285,6 +11281,24 @@ function selectDailyMealClockEntries(repeat: CanonicalRecurrence, entries: Expan
   }
   return entries;
 }
+/** One exact daily position can have both a coarse daypart and a precise clock.
+ * Retain the anchor as evidence without scheduling its configured default again.
+ * Meals, fixed noon, offsets and independent position lists keep their own expansion. */
+function expandRecurrenceClocks(
+  repeat: CanonicalRecurrence, config: NextDueDoseConfig, allowFallback: boolean,
+  capture: boolean, derived?: ClockOrigins
+): ExpandedTime[] {
+  const when = repeat.anchors ?? [], clocks = repeat.clocks ?? [];
+  if (repeat.clockQualifier && !derived && when.length === 1 &&
+      repeat.clockQualifier === when[0] && canQualifyDailyClock(repeat, when[0])) {
+    const entry = clockEntry(clocks[0], capture);
+    entry.origins?.unshift({ kind: "anchor", code: when[0] });
+    return [entry];
+  }
+  const entries = selectDailyMealClockEntries(repeat, expandWhenCodes(when, config, repeat, allowFallback, capture));
+  for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
+  return entries;
+}
 /** Occurrence enumeration, historical caps and totals use exactly the same clock defaults. */
 function resolveExplicitClockEntries(
   repeat: CanonicalRecurrence,
@@ -11301,8 +11315,7 @@ function resolveExplicitClockEntries(
   // Coarse dayparts without an offset keep the ordinary frequency-round policy.
   const allowFallback = !clocks.length && (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
-  const entries = expandWhenCodes(when, config, repeat, allowFallback, capture);
-  for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
+  const entries = expandRecurrenceClocks(repeat, config, allowFallback, capture, derived);
   if (clocks.length) entries.sort((a, b) => a.dayShift - b.dayShift || a.time.localeCompare(b.time));
   if (capture && clocks.length) {
     const byClock = new Map<string, DueDoseOrigin[]>();
@@ -11315,7 +11328,7 @@ function resolveExplicitClockEntries(
       } else if (entry.origins) byClock.set(entry.time, entry.origins);
     }
   }
-  return selectDailyMealClockEntries(repeat, entries);
+  return entries;
 }
 /** Whether a calendar-period frequency needs more days than its clock anchors.
  * @param repeat Typed frequency and calendar period.

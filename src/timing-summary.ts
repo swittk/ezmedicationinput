@@ -1,3 +1,4 @@
+import type { CanonicalRecurrence } from "./canonical/course";
 import type { CanonicalScheduleExpr, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { TIMING_ABBREVIATIONS } from "./maps";
@@ -285,6 +286,17 @@ const INFERABLE_DAILY_EVENT_TIMINGS = new Set<EventTiming>([
   EventTiming.Wake,
   EventTiming["After Sleep"]
 ]);
+
+/** Only a single coarse anchor and one precise clock can name the same daily position.
+ * This is compatibility, not ownership. An independent additional clock remains independent. */
+export function canQualifyDailyClock(repeat: CanonicalRecurrence, code: EventTiming): boolean {
+  return repeat.clocks?.length === 1 && repeat.frequency === 1 &&
+    repeat.period === 1 && repeat.periodUnit === FhirPeriodUnit.Day &&
+    !repeat.frequencyUnresolved && repeat.frequencyMax === undefined && repeat.periodMax === undefined &&
+    repeat.offset === undefined && repeat.offsetMin === undefined && repeat.offsetMax === undefined &&
+    !repeat.eventWindow && !repeat.clockWindow && !repeat.activityTiming?.length &&
+    INFERABLE_DAILY_EVENT_TIMINGS.has(code) && code !== EventTiming.Noon && !isSpecificMealTimingEvent(code);
+}
 
 function uniqueValues<T>(values: T[]): T[] {
   const seen = new Set<T>();

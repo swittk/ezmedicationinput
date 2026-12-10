@@ -25,7 +25,7 @@ import {
 } from "../maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { selectPreferredSiteCoding } from "../body-site-spatial";
-import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
+import { canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
 import type { FhirR6Coding, RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
@@ -212,6 +212,8 @@ export function administrationFromClause(
       occurrenceCap: s.occurrenceCap,
     });
     if (s.sharedCount) recurrence.sharedCount = s.sharedCount;
+    if (s.clockQualifier && s.when?.length === 1 && s.when[0] === s.clockQualifier &&
+        canQualifyDailyClock(recurrence, s.clockQualifier)) recurrence.clockQualifier = s.clockQualifier;
     if (
       recurrence.frequency === undefined &&
       recurrence.period &&
@@ -734,6 +736,9 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     if (a.schedule.explicitEvents?.length || base?.schedule?.calendarEvents)
       schedule.calendarEvents=calendarEventsForAdministration(a);
     schedule.timeOfDay=r?.clocks;schedule.when=r?.anchors;schedule.dayOfWeek=r?.dayOfWeek;
+    if (r?.clockQualifier && r.anchors?.length === 1 && r.anchors[0] === r.clockQualifier &&
+        canQualifyDailyClock(r, r.clockQualifier)) schedule.clockQualifier = r.clockQualifier;
+    else if (schedule.clockQualifier) delete schedule.clockQualifier;
     schedule.dayOfMonth=r?.monthDays;schedule.weekdayOrdinal=r?.weekdayOrdinal as typeof schedule.weekdayOrdinal;
     schedule.activityTiming=r?.activityTiming;schedule.eventWindow=r?.eventWindow;schedule.clockWindow=r?.clockWindow;
     schedule.occurrenceCap=r?.occurrenceCap;schedule.offset=r?.offset;schedule.offsetMin=r?.offsetMin;schedule.offsetMax=r?.offsetMax;

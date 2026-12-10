@@ -49,7 +49,7 @@ import {
 } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
 import {
-  collectLocalizedWhenPhrases,
+  addLocalizedClock, collectLocalizedWhenPhrases,
   combineLocalizedFrequencyAndEvents,
   type LocalizedTimingGrammar
 } from "./localized-timing";
@@ -78,7 +78,7 @@ import { realizeCodedCondition,
   attachInstructionGraphPrimaryConditions,
   type InstructionGraphPrimaryCondition
 } from "./instruction-graph";
-import { primaryDoseAmountOwner } from "./instruction-graph-ownership";
+import { argumentEventTiming, primaryDoseAmountOwner } from "./instruction-graph-ownership";
 import {
   AdviceArgumentRole,
   type AdviceFrame,
@@ -2376,7 +2376,10 @@ function formatLongThai(
         continue;
       }
       if (temporal && hasCanonicalAdministration) {
-        (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
+        const qualifier = schedule.clockQualifier;
+        const covered = qualifier && temporal.argument && argumentEventTiming(temporal.argument) === qualifier &&
+          temporal.text === TH_TIMING_GRAMMAR.whenText[qualifier];
+        (temporalQualifiers ??= new Map()).set(instruction, covered ? "" : temporal.text);
         continue;
       }
       const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
@@ -2453,7 +2456,7 @@ function formatLongThai(
     standaloneOccurrenceCount ??
     describeFrequencyCountThai(inferDailyOccurrenceCount(schedule, options));
   const eventParts = alternateEventCadence ? [] : collectWhenPhrasesThai(schedule, options);
-  if (temporalQualifiers) eventParts.push(...temporalQualifiers.values());
+  if (temporalQualifiers) for (const phrase of temporalQualifiers.values()) if (phrase) eventParts.push(phrase);
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
   if (timingText) eventParts.push(timingText);
@@ -2468,7 +2471,7 @@ function formatLongThai(
     }
     if (timeStrings.length) {
       clockPart = `เวลา ${timeStrings.join(", ")}`;
-      eventParts.push(clockPart);
+      addLocalizedClock(schedule, eventParts, clockPart, TH_TIMING_GRAMMAR);
     }
   }
   const timing = combineFrequencyAndEventsThai(schedule, frequencyPart, eventParts, options);

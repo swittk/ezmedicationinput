@@ -11,7 +11,7 @@ import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
-import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
+import { addLocalizedClock, collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, type SigLongContext, type SigDoseScope } from "../../i18n";
 import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
@@ -29,7 +29,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
-import { injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
+import { argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
   [RouteCode["Oral route"]]: "PO",
@@ -1335,7 +1335,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       continue;
     }
     if (temporal && hasCanonicalAdministration) {
-      (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
+      const qualifier = schedule.clockQualifier;
+      const covered = qualifier && temporal.argument && argumentEventTiming(temporal.argument) === qualifier &&
+        temporal.text === EN_TIMING_GRAMMAR.whenText[qualifier];
+      (temporalQualifiers ??= new Map()).set(instruction, covered ? "" : temporal.text);
       continue;
     }
     if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
@@ -1426,7 +1429,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       standaloneOccurrenceCount ??
       describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
     const eventParts = alternateEventCadence ? [] : collectWhenPhrases(schedule, options);
-    if (temporalQualifiers) eventParts.push(...temporalQualifiers.values());
+    if (temporalQualifiers) for (const phrase of temporalQualifiers.values()) if (phrase) eventParts.push(phrase);
     timingText = schedule.timingTextIsLiteral ? schedule.timingText
       : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
     if (timingText) eventParts.push(timingText);
@@ -1450,7 +1453,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       }
       if (timeStrings.length) {
         clockPart = `at ${timeStrings.join(", ")}`;
-        eventParts.push(clockPart);
+        addLocalizedClock(schedule, eventParts, clockPart, EN_TIMING_GRAMMAR);
       }
     }
     const timing = combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options);

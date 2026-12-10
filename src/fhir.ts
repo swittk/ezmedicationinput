@@ -101,7 +101,7 @@ import {
 import { objectValues } from "./utils/object";
 import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
-import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
+import { canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
 /** Known modifier: an independent cadence is restricted by unresolved cycle days. */
 export const CYCLE_DAY_ELIGIBILITY_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility";
@@ -512,6 +512,10 @@ export const TIMING_ACTIVITY_WINDOW_EXTENSION_URL = "urn:ezmedicationinput:Struc
  * FHIR Timing.repeat.when WAKE or HS administration. */
 export const TIMING_EVENT_WINDOW_EXTENSION_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-timing-event-window";
+
+/** Event attached to the core timeOfDay. Separate from an independent additional clock. */
+export const TIMING_CLOCK_QUALIFIER_EXTENSION_URL =
+  "urn:ezmedicationinput:StructureDefinition:medication-timing-clock-qualifier";
 
 /** Independent clocks combined with event anchors share one recurrence/count.
  * R5 and the current R6 pin forbid both core fields in that recurrence (tim-10). */
@@ -2617,6 +2621,17 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     };
     // Keep the fresh schedule literal free of ES6 spread descriptor copies.
     if (frequencyWithinDay) clause.schedule.frequencyWithinDay = frequencyWithinDay;
+    const events = clause.schedule.when;
+    if (clocks?.length === 1 && repeat?.timeOfDay?.some(value => value !== null)) {
+      const qualifiers = events ? undefined :
+        repeat.extension?.filter(item => item.url === TIMING_CLOCK_QUALIFIER_EXTENSION_URL && item.valueCode !== undefined);
+      const qualifier = events ? events.length === 1 ? events[0] : undefined :
+        qualifiers?.length === 1 ? qualifiers[0].valueCode as EventTiming : undefined;
+      if (qualifier && canQualifyDailyClock({ ...clause.schedule, clocks }, qualifier)) {
+        clause.schedule.clockQualifier = qualifier;
+        if (!events) clause.schedule.when = [qualifier];
+      }
+    }
     if (sharedCount) clause.schedule.sharedCount = sharedCount;
     clause.warnings = appendWarning(clause.warnings, timingBounds.warning);
   }
