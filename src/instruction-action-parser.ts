@@ -518,6 +518,15 @@ function argumentFromResolvedSite(
   resolved: ReturnType<typeof resolveBodySitePhrase>, text: string
 ): AdviceArgument | undefined {
   if (!resolved || (!resolved.coding && !resolved.definition && !resolved.siteI18n)) return undefined;
+  // Stock entries without an explicit display text let the site grammar
+  // inflect the localized noun. Retain whole display forms, clinic overrides
+  // and already composed nominal modifiers as supplied.
+  const labels = { en: resolved.englishObjectText, ...resolved.definition?.i18n, ...resolved.siteI18n };
+  const definition = resolved.definition;
+  if (definition?.i18n?.en && !definition.text && !resolved.siteI18n?.en &&
+      resolved.features.kind === "nominal" && !resolved.nominalModifiers?.length &&
+      definition === DEFAULT_BODY_SITE_SNOMED[resolved.resolutionCanonical])
+    labels.en = resolved.englishObjectText;
   return {
     role: AdviceArgumentRole.Site,
     text,
@@ -531,11 +540,7 @@ function argumentFromResolvedSite(
     codings: resolved.coding ? [resolved.coding] : undefined,
     ...(resolved.definition?.administrationTargetCount !== undefined
       ? { administrationTargetCount: resolved.definition.administrationTargetCount } : {}),
-    i18n: withMedicationSourceI18n(text, {
-      en: resolved.englishObjectText,
-      ...(resolved.definition?.i18n ?? {}),
-      ...(resolved.siteI18n ?? {})
-    })
+    i18n: withMedicationSourceI18n(text, labels)
   };
 }
 
