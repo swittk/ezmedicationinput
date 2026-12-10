@@ -2022,6 +2022,7 @@
     },
     {
       "code": "warm",
+      "materialModifier": true,
       "semanticComponents": [{"role":"mechanism","coding":{"system":"http://snomed.info/sct","code":"88999006","display":"Heat"}}],
       "semanticClass": "prepare",
       "display": "Warm",

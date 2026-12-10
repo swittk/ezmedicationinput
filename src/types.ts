@@ -1640,6 +1640,8 @@ export interface MedicationInstructionActionDefinition {
   /** Typed manner concepts tied to this administration method. An edited
    * method drops these from its display copy while keeping source evidence. */
   methodBoundMannerConcepts?: string[];
+  /** This verbal form can also modify a governed Substance nominal. */
+  materialModifier?: boolean;
   continuationLicenses?: Array<{
     candidateAction: string;
     previousConcepts?: string[];

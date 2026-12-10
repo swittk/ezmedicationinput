@@ -1741,6 +1741,18 @@ function sourceFinalOpaqueInstruction(synsem: HpsgSynsem, sourceEnd: number | un
     value.evidence[0].spans[0].end === sourceEnd);
 }
 
+/** A qualitative quantity and a material share the same governor.
+ * The patient's measured Amount never licenses a material argument. */
+export function isMaterialQuantity(action: AdviceFrame, argument: AdviceArgument): boolean {
+  if (argument.role !== AdviceArgumentRole.Amount || argument.quantity ||
+      !argument.conceptId || !argument.span || !argument.relation) return false;
+  for (const nominal of action.args) {
+    if ((nominal.role === AdviceArgumentRole.Substance || nominal.role === AdviceArgumentRole.Material) &&
+        nominal.relation === argument.relation && nominal.span && argument.span.end <= nominal.span.start) return true;
+  }
+  return false;
+}
+
 /** An actual closed event completes the exact opaque instruction constituent
  * that selected its prefix. No action meaning or coding is inferred. */
 export function opaqueInstructionDaughters(
@@ -1820,7 +1832,8 @@ export function opaqueInstructionDaughters(
               !action.args.some(argument => argument.span &&
                 (!argument.relation || preparation && relationHasSemanticClass(argument.relation, "locative")) &&
                 (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-                  preparation && argument.role === AdviceArgumentRole.Container) &&
+                  preparation && (argument.role === AdviceArgumentRole.Container ||
+                    isMaterialQuantity(action, argument))) &&
                 argument.span.start === source.start && argument.span.end <= source.end)) continue;
           let first: number | undefined, last: number | undefined, complete = true;
           for (let index = 0; index < sign.tokens.length; index++) {

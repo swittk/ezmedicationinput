@@ -43,6 +43,15 @@ export function isMeasuredFollowUpAdministration(action: AdviceFrame): boolean {
   return amount && reference;
 }
 
+/** A reference to use of a prepared dose must retain the registered
+ * identity, including a caller's distinction between homonymous labels. */
+export function isPreparedProductUse(argument: AdviceArgument): boolean {
+  const id = argument.conceptId;
+  if (id !== "medication-administration" && id !== "drinking-activity" && id !== "use") return false;
+  const coding = argument.coding;
+  return !!coding?.code && getMedicationInstructionConcept(coding.code, coding.system) === getMedicationInstructionConcept(id);
+}
+
 export function isMedicationDosageFormConcept(conceptId: string | undefined): boolean {
   return conceptId === "medication-tablet" || conceptId === "medication-capsule";
 }

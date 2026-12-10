@@ -5831,6 +5831,25 @@ function governedResultOwnsHead(
     argument.span.start <= parts[start].sourceStart && parts[end - 1].sourceEnd <= argument.span.end);
 }
 
+function preparedOffsetAt(
+  parts: Lexeme[], mediumStart: number, start: number, end: number, input: string, options?: ParseOptions
+): boolean {
+  const context = { tokens: parts, options, limit: end };
+  const measure = eventOffsetQuantityAt(context, start);
+  if (!measure || measure.next >= end) return false;
+  const relation = actionArgumentRelation(key(parts[measure.next]));
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return false;
+  let tail = measuredActionEventEnd(parts, measure.next + 1, relation);
+  if (tail === undefined) {
+    const window = semanticActivityWindowAt(context, measure.next, true);
+    if (!window) return false;
+    tail = measure.next + window.tokens.length;
+  }
+  if (tail !== end && !cadenceBoundaryNominalAt(context, tail)) return false;
+  // A caller may register the complete nominal, including a quantity.
+  return !resolveMedicationInstructionConcept(sourceFor(parts, mediumStart, measure.next, input), options);
+}
+
 /** Independent lexical head/argument candidates. There is no ordered program:
  * every recognized head remains available, and no candidate consumes, negates,
  * hides or completes another head. The chart owns those decisions. */
@@ -5891,6 +5910,7 @@ export function instructionActionLexicalCandidates(
     let referenceCadence: AdviceArgument | undefined;
     let activityRelationStart: number | undefined;
     let accompanimentRelationStart: number | undefined;
+    let mediumStart: number | undefined;
     let quantifiedActivity: ReturnType<typeof quantifiedWorkflowActivityAt>;
     let negativeAlternativeStarts: number[] | undefined;
     let coordinatedNominalStarts: number[] | undefined;
@@ -6031,7 +6051,13 @@ export function instructionActionLexicalCandidates(
       // A governed nominal keeps its extent; independent heads remain in the chart.
       const competingHead = nextHead && nextHead.actionStart > actionStart && !governedAbility &&
         !quantifiedActivityOwnsHead && governedList?.role !== AdviceArgumentRole.Substance;
-      const nominalHead = competingHead && actionCandidateIsNominalComplement(parts, index, definition,
+      const modifier = competingHead && !nextHead.prefix && nextHead.match.definition.materialModifier &&
+        definition.argumentParser === "mix-substance" && index > argumentStart &&
+        actionArgumentRelation(key(parts[index - 1])) === AdviceRelation.In && nextHead.argumentStart < end
+        ? parts[nextHead.argumentStart] : undefined;
+      const materialModifier = modifier && (internalArgument(key(modifier), modifier.original, options) ??
+        resolveAdviceNominalArgument(key(modifier), modifier.original))?.role === AdviceArgumentRole.Substance;
+      const nominalHead = materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
         options, argumentStart, nextHead.prefix ? undefined : sourceText, end);
       if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
         (coordinatedNominalStarts ??= []).push(index);
@@ -6080,6 +6106,19 @@ export function instructionActionLexicalCandidates(
         break;
       }
       const argumentRelation = actionArgumentRelation(key(parts[index]));
+      // Release a complete offset only after the prepared dose has its
+      // own medium. A vehicle quantity and an Activity with a further
+      // object are not complete medication timing windows.
+      if (measured?.unit && definition.argumentParser === "mix-substance" &&
+          prefix?.polarity !== AdvicePolarity.Negate && !prefix?.modality) {
+        if (argumentRelation === AdviceRelation.In || argumentRelation === AdviceRelation.With) {
+          mediumStart = index + 1;
+        } else if (mediumStart !== undefined && index > mediumStart &&
+            preparedOffsetAt(parts, mediumStart, index, end, sourceText, options)) {
+          end = index;
+          break;
+        }
+      }
       if (relationHasSemanticClass(argumentRelation, "temporal")) activityRelationStart = index;
       if (relationHasSemanticClass(argumentRelation, "accompaniment") ||
           relationHasGrammarFeature(argumentRelation, "accompanimentComplement"))

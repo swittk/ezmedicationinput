@@ -1,6 +1,6 @@
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
+import { isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -9,7 +9,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { isMaterialQuantity, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A completed procedure after a separately selected recurring administration
@@ -689,7 +689,9 @@ export function scopeSelectedRoute(
   // A selected locative nominal owns its immediately adjacent governor. Its
   // alternative lexical route reading is not another administration fact.
   for (const action of actions ?? []) for (const argument of action.args) {
-    if ((argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Container) ||
+    if ((argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Container &&
+          argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material &&
+          !isMaterialQuantity(action, argument)) ||
         !relationHasSemanticClass(argument.relation, "locative") || !argument.span ||
         action.span.start > route.sourceRange.start || route.sourceRange.end > argument.span.start ||
         argument.span.end > action.span.end || !action.sourceText ||
@@ -872,6 +874,30 @@ function daughterHasPrecedingRecurrence(
   return false;
 }
 
+/** A use of the prepared product is the preparation's own complement.
+ * An external activity (such as dialysis) remains a schedule anchor. The
+ * same material daughter must close immediately before the use relation. */
+function preparedMaterialUse(owner: AdviceFrame, event: HpsgEventSelection): boolean {
+  const args = event.timing?.arguments;
+  if (event.inheritedAdministration || event.daughters.length !== 1 || !args || args.length !== 1 ||
+      args[0].relation !== AdviceRelation.Before || args[0].role !== AdviceArgumentRole.Activity ||
+      event.daughters[0].quantity || event.daughters[0].nominal.action ||
+      event.daughters[0].nominal.administrationRange ||
+      !isPreparedProductUse(args[0])) return false;
+  // A qualitative Amount can be incorporated in the lexical material
+  // instead of a free Event. Require that actual material to close the
+  // selected preparation and keep an already discharged use on its head.
+  const origin = selectedActionOrigin(owner);
+  for (const arg of owner.args) {
+    if ((arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material) ||
+        (arg.relation !== AdviceRelation.In && arg.relation !== AdviceRelation.With) ||
+        !arg.span || arg.span.end > event.source.start) continue;
+    if (arg.span.end === owner.span.end || arg.span.end === origin.span.end && owner.args.indexOf(args[0]) >= 0)
+      return true;
+  }
+  return false;
+}
+
 export function selectEventDaughters(
   source: HpsgSynsem, actions: readonly AdviceFrame[] | undefined,
   dose: HpsgDoseFeature | undefined, method: HpsgMethodFeature | undefined,
@@ -941,6 +967,10 @@ export function selectEventDaughters(
           daughterHasAdministration(sibling, event.source)
         );
         if (!availableAdministration) isInstruction = true;
+      } else if (binding?.preparation === "amount" && !binding.administration &&
+          selectedActionOrigin(binding.frame) === ownerOrigin && owner.args.indexOf(binding.argument) >= 0 &&
+          preparedMaterialUse(owner, event)) {
+        isInstruction = true;
       } else if (!event.inheritedAdministration && scope.argument?.role === AdviceArgumentRole.Activity &&
           method?.procedureHead && !method.doseReference &&
           selectedActionOwnsMethod(owner, method) &&
