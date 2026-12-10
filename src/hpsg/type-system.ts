@@ -560,6 +560,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     ADMINISTRATION_OWNER: { valueType: "selected-action-feature" },
     PREPARATION_HEADS: { valueType: "action-valence-feature" },
     TREATMENT_LOCUS: { valueType: "boolean" },
+    DISTRIBUTIVE: { valueType: "boolean" },
     LOCATION_ONLY: { valueType: "boolean" },
     LATERAL_COMPLEMENT: { valueType: "string" },
     LATERAL_COMPLEMENT_REQUIRED: { valueType: "boolean" },
