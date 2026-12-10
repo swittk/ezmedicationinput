@@ -23,12 +23,12 @@ import { defaultSymptomDefinitionByCoding, findSymptomDefinitionByCoding, readDe
 import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
-import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
+import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -150,7 +150,7 @@ function untranslatedUnit(unit: string | undefined, locale: string,
   const text = unit?.trim();
   if (!text || suppliedTranslation(locale, element)) return false;
   const normalized = normalizeUnit(text);
-  const labels = resolveSigLocalization(locale)?.doseUnitLabels;
+  const labels = selectedDoseUnitLabels(locale);
   const label = labels?.[text.toLowerCase()] ?? (normalized ? labels?.[normalized.toLowerCase()] : undefined);
   if (label?.long.trim() || label?.short.trim() || registeredDoseUnitLabel(text, labels)) return false;
   // Reuse the registered whole/factor lookup, retaining lexical qualifications
@@ -179,7 +179,7 @@ function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, loca
   if (suppliedTranslation(locale, companion)) return false;
   // Carrier and rate units are emitted verbatim. An available translation or a matching
   // physical code cannot cover different wording that remains in the output.
-  const labels = resolveSigLocalization(locale)?.doseUnitLabels;
+  const labels = selectedDoseUnitLabels(locale);
   if (registeredDoseUnitLabel(text, labels)) return false;
   return getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
     if (baseLanguageTag(locale) === "en" || authoredLabel === code) return true;
@@ -196,13 +196,17 @@ function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: stri
 }
 
 function untranslatedArgument(
-  argument: AdviceArgument, locale: string, sourceLocale?: string, timeRelation = argument.relation
+  argument: AdviceArgument, locale: string, sourceLocale?: string, timeRelation = argument.relation, conditionTiming = false
 ): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
   if (argument.quantity && (argument.quantity.value !== undefined ||
       argument.quantity.range?.low !== undefined || argument.quantity.range?.high !== undefined)) {
     if (untranslatedUnit(argument.quantity.unit, locale, argument.quantity.fieldMetadata?.unit?._valueString))
       return true;
+    if (conditionTiming) {
+      const anchor = measuredConditionActivityAnchor(argument, locale);
+      if (anchor) return anchor.retained;
+    }
     if (instructionArgumentNeedsAuthoredDirections(argument, locale)) return true;
     if ((argument.role === "time" || argument.role === "activity") &&
         untranslatedWording({ text: retainedTimeArgumentWording(argument, locale, translatedArgument(argument, locale, timeRelation), timeRelation) },
@@ -316,13 +320,16 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
   if (!contextSuppliesLabel && reference && (reference.display?.trim()
     ? untranslatedWording({ text: reference.display, _text: reference._display }, locale)
     : missingCompanionWording(reference._display, locale))) return true;
-  return Boolean(boundary.description?.trim() && boundary.description !== boundary.contextCode?.text &&
-    !suppliedTranslation(locale, boundary.provenance?._text as FhirR6PrimitiveElement | undefined));
+  const companion = boundary.provenance?._text as FhirR6PrimitiveElement | undefined;
+  return boundary.description?.trim()
+    ? boundary.description !== boundary.contextCode?.text && !suppliedTranslation(locale, companion)
+    : Boolean(missingCompanionWording(companion, locale));
 }
 
 function untranslatedExpression(expression: CanonicalExpression | undefined, locale: string): boolean {
   const value = expression as (CanonicalExpression & { _description?: FhirR6PrimitiveElement }) | undefined;
-  return Boolean(value?.description?.trim() && !suppliedTranslation(locale, value._description));
+  return value?.description?.trim() ? !suppliedTranslation(locale, value._description)
+    : Boolean(missingCompanionWording(value?._description, locale));
 }
 
 function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, locale: string): boolean {
@@ -331,7 +338,8 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
     const periodUnit = limit.period?.value !== undefined && Number.isFinite(limit.period.value)
       ? getQuantityDurationUnit(limit.period) : undefined;
     const temporalWording = periodUnit && resolveCourseLanguage(locale).timeUnit(periodUnit, limit.period?.value);
-    if (limit.text?.trim() && !suppliedTranslation(locale, metadata?._text) ||
+    if ((limit.text?.trim() ? !suppliedTranslation(locale, metadata?._text)
+          : missingCompanionWording(metadata?._text, locale)) ||
         untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||
         !temporalWording && untranslatedMeasure(limit.period, locale)) return true;
   }
@@ -358,7 +366,8 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
     }
     return untranslatedWording(role, locale, "concept", undefined, undefined, coding);
   }
-  return untranslatedWording(role, locale);
+  return Boolean(!role?.text?.trim() && missingCompanionWording(role?._text, locale)) ||
+    untranslatedWording(role, locale);
 }
 
 function untranslatedPrnReason(
@@ -417,8 +426,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   }
 
   const sourceOnly = sourceOnlyAdministrationText(a);
-  if (sourceOnly && !suppliedTranslation(locale,
-      a.provenance?.data._text as FhirR6PrimitiveElement | undefined, undefined, sourceLocale)) return true;
+  const memberText = a.provenance?.data._text as FhirR6PrimitiveElement | undefined;
+  if (sourceOnly && !suppliedTranslation(locale, memberText, undefined, sourceLocale)) return true;
+  if (!a.text?.trim() && missingCompanionWording(memberText, locale)) return true;
 
   const patient = a.patientInstruction;
   const patientElement = a.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined;
@@ -470,7 +480,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
       if (!relation.condition && relationHasGrammarFeature(relation.kind, "conditionScope") &&
           untranslatedWording({ text: relation.text }, locale, "concept", undefined, sourceLocale)) return true;
-      if (relation.conditionTiming && untranslatedArgument(relation.conditionTiming, locale, sourceLocale)) return true;
+      if (relation.conditionTiming && untranslatedArgument(relation.conditionTiming, locale, sourceLocale,
+          relation.conditionTiming.relation, true)) return true;
     }
   }
 
