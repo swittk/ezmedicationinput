@@ -284,10 +284,10 @@ function endsPrnReasonAt(
       isExplicitPrnClauseLead(context.tokens, cursor + 1, context.state.consumed) ||
       hasSymptomOnsetPrnAt(context, cursor + 1))) return true;
   if (hasReason) {
-    // A complete registered action starts its own constituent, with or without
-    // a coordinator. Its arguments are not an opaque part of the indication.
+    // A registered procedural head takes its own conjunction or disjunction.
+    // Without that head the separator remains available to coordinate reasons.
     const actionStart = ACTION_SEQUENCE_MARKERS.has(lower) ||
-      PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) === "conjunction"
+      PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) !== "unknown"
       ? cursor + 1 : cursor;
     const head = context.tokens[actionStart];
     if (head && actionStart < context.limit && !context.state.consumed.has(head.index)) {
