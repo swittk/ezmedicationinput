@@ -1975,8 +1975,20 @@ describe("method-only inheritance remains reachable for PRN successors", () => {
     expect(parsed.fhir[1].method?.text).toBe(method);
     expect(parsed.fhir[1].timing?.repeat).toBeUndefined();
     expect(parsed.fhir[1].asNeeded).toBe(true);
-    expect(parsed.meta.canonical.clauses[1].evidence.some(item =>
-      item.rule === "hpsg.cx.regimen.shared-administration-method")).toBe(true);
+    // Method identity selects the original lexical evidence. The second
+    // explicitly written amount and target still own their own spans.
+    const [donor, successor] = parsed.meta.canonical.clauses;
+    const methods = (clause: typeof donor) => clause.evidence.filter(e => e.lexicalCategory === "method");
+    expect(methods(donor)).toHaveLength(1);
+    expect(methods(donor)[0].spans).toEqual([{ start: 0, end: method.length, text: method }]);
+    expect(methods(successor)).toEqual(methods(donor));
+    expect(successor.method?.evidence).toEqual(methods(donor));
+    for (const field of ["dose", "site"] as const) {
+      const spans = successor.evidence.filter(e => e.lexicalCategory === field).flatMap(e => e.spans);
+      expect(spans).toHaveLength(1);
+      expect(spans[0].start).toBeGreaterThan(source.indexOf("then"));
+      expect(source.slice(spans[0].start, spans[0].end)).toBe(spans[0].text);
+    }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(toFhirR5Dosages(parsed.fhirNext)[1].method?.text).toBe(method);
   });
