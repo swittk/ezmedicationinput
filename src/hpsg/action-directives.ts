@@ -295,10 +295,11 @@ export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem
   return !after.explicit && to.polarity !== AdvicePolarity.Negate && hasOpaqueWarningChain(right, to);
 }
 
-/** The selected explicit negative directive owns its bare disjunct. The
- * ordinary action constructor must close that domain before a regimen choice. */
-export function requiresSharedNegativeDisjunction(
-  left: HpsgSynsem, right: HpsgSynsem, range: TextRange,
+/** The selected negative directive owns a bare second head before an
+ * independent regimen can be formed. AND can also introduce a new treatment;
+ * require the incomplete, argument-free warning head for that boundary. */
+export function requiresSharedNegativeCoordination(
+  left: HpsgSynsem, right: HpsgSynsem, range: TextRange, coordination: "conjunction" | "disjunction",
   leftSource: TextRange, rightSource: TextRange
 ): boolean {
   let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
@@ -306,20 +307,33 @@ export function requiresSharedNegativeDisjunction(
   for (const directive of left.valence.instructionDirectives ?? []) {
     if (directive.head.start < leftSource.start || directive.head.end > leftSource.end ||
         directive.head.end > range.start || before && before.head.end >= directive.head.end) continue;
-    const action = left.valence.instructionActions?.find(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(directive.frame));
+    const actions = left.valence.instructionActions;
+    const action = actions?.length ? selectedActionOccurrences(actions).current(directive.frame) : undefined;
     if (action) { before = directive; from = action; }
   }
   for (const directive of right.valence.instructionDirectives ?? []) {
     if (directive.head.start < rightSource.start || directive.head.end > rightSource.end ||
         directive.head.start < range.end || after && after.head.start <= directive.head.start) continue;
-    const action = right.valence.instructionActions?.find(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(directive.frame));
+    const actions = right.valence.instructionActions;
+    const action = actions?.length ? selectedActionOccurrences(actions).current(directive.frame) : undefined;
     if (action) { after = directive; to = action; }
   }
-  return Boolean(before?.explicit && !before.dependent && !before.complementRelation &&
-    from?.polarity === AdvicePolarity.Negate && after && !after.explicit &&
-    to && to.polarity !== AdvicePolarity.Negate);
+  if (!before?.explicit || before.dependent || before.complementRelation ||
+      from?.polarity !== AdvicePolarity.Negate || !after || after.explicit ||
+      !to || to.polarity === AdvicePolarity.Negate) return false;
+  if (coordination === "disjunction") return true;
+  if (from.args.length || before.head.end !== leftSource.end || before.unresolvedCoordinationTail ||
+      after.dependent || to.modality || right.head.dose || right.valence.prn ||
+      right.cont.scopedAdministrations?.length || right.cont.clinicalAdjunct) return false;
+  if (hasWithholdingOrigin(left.valence.instructionWithholding, selectedActionOrigin(from)) &&
+      isFollowUpAction(to)) return false;
+  // A duration alternative on this Method is a warning complement only if the
+  // selected right Action owns that same typed argument. No course donation.
+  const schedule = right.head.schedule;
+  if (!schedule) return true;
+  return Boolean(schedule.duration !== undefined && schedule.sourceRanges?.length &&
+    schedule.sourceRanges.every(range => to!.args.some(arg =>
+      arg.role === AdviceArgumentRole.Duration && arg.span?.start === range.start && arg.span.end === range.end)));
 }
 
 /** An implicit negative list with an unproved final nominal keeps one source

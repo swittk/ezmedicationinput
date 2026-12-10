@@ -17,7 +17,7 @@ import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAd
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
-import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeDisjunction, temporalArgument } from "./action-directives";
+import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectClockDaughters, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -5293,12 +5293,15 @@ function join(
   const boundary = connectiveSigns.get(connective)?.synsem.cont.coordinationMarker;
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
-  // A delimiter-bearing right daughter has already closed the prior command.
-  // A directly selected OR still belongs to its actual negative directive.
-  if (!connective.condition && boundary?.coordination === "disjunction" && boundary.sourceRange &&
+  // A directly selected warning coordinator belongs to the Action rule.
+  // Delimiters and independently timed or measured AND recipients stay local.
+  if (!connective.condition && boundary?.sourceRange &&
+      (boundary.coordination === "disjunction" ||
+        boundary.coordination === "conjunction" && !boundary.implicit &&
+        !hasAnchors(next.synsem.head.schedule) && !hasRecurringTiming(next.synsem.head.schedule)) &&
       sourceRange(right).start === boundary.sourceRange.start &&
-      requiresSharedNegativeDisjunction(prior.synsem, next.synsem, boundary.sourceRange,
-        prior.sourceRange, next.sourceRange)) return undefined;
+      requiresSharedNegativeCoordination(prior.synsem, next.synsem, boundary.sourceRange,
+        boundary.coordination, prior.sourceRange, next.sourceRange)) return undefined;
   // An implicit delimiter cannot turn the selected Amount owner's unmeasured,
   // untimed procedure into a second administration. The same Action/Amount
   // scope used by ordinary unification must admit this independent daughter.

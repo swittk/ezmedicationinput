@@ -1006,15 +1006,27 @@ function projectActionCoordinations(
   const spans = graph.connectorSpans, edges = valence?.instructionCoordinations;
   if (!spans?.length || !edges?.length) return;
   const occurrences = selectedActionOccurrences(graph.actions.slice());
+  // Preserve the first typed marker for a repeated occurrence. Endpoint
+  // membership is always resolved on the selected Action array, not this key.
+  const positions = new Map<string, number>(), explicitActions = new Set<number>();
+  for (let i = 0; i < spans.length; i++) {
+    const span = spans[i];
+    if (!span.coordination) continue;
+    const key = span.coordination + ":" + span.start + ":" + span.end;
+    if (!positions.has(key)) positions.set(key, i);
+  }
+  for (const directive of valence?.instructionDirectives ?? []) {
+    if (!directive.explicit || directive.dependent) continue;
+    const index = occurrences.get(directive.frame);
+    if (index !== undefined) explicitActions.add(index);
+  }
   for (const edge of edges) {
     if (edge.implicit) continue;
     const leftActionIndex = occurrences.get(edge.left), rightActionIndex = occurrences.get(edge.right);
     if (leftActionIndex === undefined || rightActionIndex === undefined || leftActionIndex === rightActionIndex) continue;
-    const position = spans.findIndex(span => span.coordination === edge.coordination &&
-      span.start === edge.sourceRange.start && span.end === edge.sourceRange.end);
-    if (position < 0) continue;
-    const explicit = valence?.instructionDirectives?.some(directive => directive.explicit && !directive.dependent &&
-      occurrences.get(directive.frame) === rightActionIndex);
+    const position = positions.get(edge.coordination + ":" + edge.sourceRange.start + ":" + edge.sourceRange.end);
+    if (position === undefined) continue;
+    const explicit = explicitActions.has(rightActionIndex);
     // Connector evidence is still owned by the selected clause.
     spans[position] = { ...spans[position], actionEndpoints: { leftActionIndex, rightActionIndex,
       ...(explicit ? { explicitRight: true as const } : {}) } };
@@ -3906,6 +3918,12 @@ function realizeInstructionGraphInternal(
   let prePrevious: typeof previous;
   let postPrevious: typeof previous;
   let firstPost: typeof previous;
+  let explicitAlternatives: Set<string> | undefined;
+  for (const span of graph.connectorSpans ?? []) {
+    const pair = span.actionEndpoints;
+    if (span.coordination === "disjunction" && pair?.explicitRight)
+      (explicitAlternatives ??= new Set<string>()).add(pair.leftActionIndex + ":" + pair.rightActionIndex);
+  }
   for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex++) {
     let node = nodes[nodeIndex];
     const ownerIndex = node.actionIndex ?? node.conditionTargetActionIndex;
@@ -4018,9 +4036,7 @@ function realizeInstructionGraphInternal(
           // affirmative already supplies its own surface marker.
           const independentAlternative = left.polarity === AdvicePolarity.Negate &&
             right.polarity !== AdvicePolarity.Negate && node.actionIndex === ownerIndex &&
-            graph.connectorSpans?.some(span => span.coordination === "disjunction" &&
-              span.actionEndpoints?.explicitRight && span.actionEndpoints.leftActionIndex === previous!.actionIndex &&
-              span.actionEndpoints.rightActionIndex === ownerIndex);
+            explicitAlternatives?.has(previous.actionIndex + ":" + ownerIndex);
           const gap = !independentAlternative && left.span.end <= right.span.start
             ? graph.sourceText.slice(left.span.end, right.span.start) : "";
           if (independentAlternative) {
