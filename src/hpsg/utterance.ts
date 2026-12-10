@@ -18,7 +18,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { selectClockDaughters, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -119,6 +119,21 @@ function recipientFragment(sign: HpsgSign): boolean {
   return !s.cont.utterance && !s.head.method && !s.head.dose &&
     Boolean(s.valence.site?.range && s.valence.site.attachmentClass !== "procedure") && closed(sign);
 }
+/** A direct NEXT daypart leaves its administration head open. It
+ * is not a second clock on the preceding civil day. */
+function nextDayFragment(sign: HpsgSign): boolean {
+  const s = sign.synsem, t = s.valence.temporal, onset = t?.dayOnset;
+  const schedule = s.head.schedule;
+  return Boolean(onset?.event && !t?.independentPhaseOrigin && t?.singleDayOnset &&
+    schedule?.phaseStartReference === "treatment-day-start" && schedule.when?.length === 1 &&
+    schedule.when[0] === onset.event && !schedule.timeOfDay?.length &&
+    !s.head.method && !s.head.dose && !s.cont.utterance && !s.valence.site &&
+    !s.valence.instructionActions?.length && !s.valence.prn &&
+    t.eventAnchors?.length === 1 && t.eventAnchors[0].onset && !t.eventAnchors[0].owner &&
+    t.eventAnchors[0].event === onset.event && t.eventAnchors[0].sourceRange.start === onset.sourceRange.start &&
+    t.eventAnchors[0].sourceRange.end === onset.sourceRange.end && closed(sign));
+}
+
 function eventFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
   return !s.head.method && !s.head.dose && !s.valence.site &&
@@ -4959,6 +4974,9 @@ function selectNextDayOrigin(
   const temporal = item.synsem.valence.temporal, schedule = item.synsem.head.schedule;
   if (!temporal?.dayOnset || temporal.independentPhaseOrigin ||
       schedule?.phaseStartReference !== "treatment-day-start") return item;
+  // An unbounded as-needed dose supplies no determined preceding day.
+  if (predecessor.synsem.valence.prn?.enabled && predecessor.synsem.head.schedule?.count === undefined &&
+      !predecessor.synsem.head.schedule?.duration) return item;
   // The complete selected NEXT daughter closes its occurrence valence before
   // its open relative origin is bound to this actual preceding phase.
   const original = selectClauseDurationValence(memberSigns.get(item)!);
@@ -5408,6 +5426,49 @@ function bindCivilPhaseInterval(
   return changedMember(item, synsem);
 }
 
+/** NEXT daypart coordination with an elided administration shares the
+ * measured head, never the clock on the predecessor. The two Time daughters
+ * discharge an open lexical Object only across their actual joined span. */
+function selectNextDayEllipsis(
+  prior: HpsgUtteranceMember, next: HpsgUtteranceMember, context: HpsgClauseContext
+): { prior: HpsgUtteranceMember; next: HpsgUtteranceMember } | undefined {
+  const source = prior.synsem, method = source.head.method, amount = source.head.dose;
+  const binding = amount?.actionBinding, clocks = source.valence.temporal?.clocks;
+  const onset = next.synsem.valence.temporal!.dayOnset!;
+  if (!binding || binding.preparation || !method || method.headClass !== "administration" ||
+      prior.choice || prior.allowance || source.cont.guard || source.cont.condition || source.valence.prn ||
+      orderedPointCount(prior, next) !== 1 || clocks?.length !== 1 ||
+      clocks[0].selectedScope !== "administration" || clocks[0].arguments?.length !== 1 ||
+      source.valence.instructionActions?.length !== 1) return undefined;
+  const head = source.valence.instructionActions[0], clock = clocks[0].arguments[0];
+  const origin = selectedActionOrigin(binding.administration ?? binding.frame);
+  if (!clock.span || selectedActionOrigin(head) !== origin || !selectedActionOwnsMethod(head, method) ||
+      head.polarity === AdvicePolarity.Negate || head.modality || head.force === AdviceForce.Warning ||
+      head.force === AdviceForce.Caution || head.args.indexOf(binding.argument) < 0 ||
+      head.args.some(arg => arg !== binding.argument && !(arg.span && arg.span.start === clock.span!.start &&
+        (arg.role === AdviceArgumentRole.Time && arg.span.end === clock.span!.end ||
+          arg.role === AdviceArgumentRole.Object && !arg.coding && arg.span.end === onset.sourceRange.end))))
+    return undefined;
+  const select = (item: HpsgUtteranceMember, time: AdviceArgument) => {
+    const s = item.synsem, temporal = s.valence.temporal!;
+    const span = { start: head.span.start, end: time.span!.end };
+    const frame = preserveSelectedActionOrigin(head, { ...head, args: [time, binding.argument], span,
+      relation: time.relation, sourceText: context.state.input.slice(span.start, span.end) });
+    const dose = { ...amount!, actionBinding: { frame, argument: binding.argument } };
+    const selected: HpsgSynsem = { ...s, head: { ...s.head, dose, method, route: source.head.route },
+      valence: { ...s.valence, instructionActions: [frame], instructionAmounts: [{ dose, method }],
+        instructionDirectives: source.valence.instructionDirectives?.filter(value =>
+          selectedActionOrigin(value.frame) === origin).map(value => ({ ...value, frame })),
+        temporal: item === prior
+          ? { ...temporal, clocks: selectClockDaughters(clocks, [frame], dose, method) }
+          : { ...temporal, eventAnchors: selectDirectEventAnchors(temporal.eventAnchors, undefined, [frame], dose, method) } } };
+    return changedMember(item, publishSelectedAdministrationAction(selected, method, frame, [frame]));
+  };
+  const span = onset.sourceRange;
+  return { prior: select(prior, clock), next: select(next, { role: AdviceArgumentRole.Time, span,
+    text: context.state.input.slice(span.start, span.end), normalized: onset.event }) };
+}
+
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext
@@ -5481,9 +5542,11 @@ function join(
     !hasAnchors(nextSchedule) && !hasScheduleKeys(nextSchedule, CONTINUATION_TIME) &&
     priorSchedule && (priorSchedule.duration !== undefined || priorSchedule.durationMax !== undefined ||
       priorSchedule.boundsEnd !== undefined);
-  // A selected treatment-relative onset preceding the Amount starts that
-  // administration's phase, even when it also specifies its own clocks.
-  const indexedStart = connective.kind !== "alternative" && !connective.condition &&
+  // A fronted treatment index licenses a phase boundary across a delimiter.
+  // An overt conjunction instead joins administrations: each can have its
+  // own onset, including an onset during its sibling's course.
+  const indexedStart = (connective.kind === "independent" ||
+      connective.kind === "coordination" && connective.implicit) && !connective.condition &&
     nextSchedule?.phaseStartReference === "treatment-day-start" &&
     nextSchedule.treatmentStartOffsetDays !== undefined && nextSchedule.treatmentStartOffsetDays > 0 &&
     next.synsem.valence.temporal?.independentPhaseOrigin && !next.synsem.valence.temporal.dayOnset &&
@@ -5547,7 +5610,15 @@ function join(
   let predecessor = a.members[a.members.length - 1];
   let successor = civilPhase ? bindCivilPhaseInterval(b.members[0], civilPhase, "treatment-start") : b.members[0];
   const connector = connectiveSigns.get(connective);
-  if (connector && !condition) {
+  if (connector && nextDayFragment(memberSigns.get(successor)!)) {
+    if (condition || connective.implicit || b.members.length !== 1 || b.links.length ||
+        connective.kind !== "coordination" && connective.kind !== "sequence") return undefined;
+    const selected = selectNextDayEllipsis(predecessor, successor, context);
+    if (!selected) return undefined;
+    predecessor = selected.prior;
+    successor = selected.next;
+    connective = selectedConnective(connector, { ...connective, kind: "sequence" });
+  } else if (connector && !condition) {
     const first = memberSigns.get(predecessor)!, second = memberSigns.get(successor)!;
     const selected = selectCoordinatedAdministrationComplements(first, second, connector, context.deps.sourceText);
     if (selected) {
@@ -7142,7 +7213,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       independentlyTimedAmount: independentlyTimedAmount(sign) || independentlyTargetedCadence(sign), connective,
       terminalBody: isAdministration || terminalInstruction(sign),
       acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
-        (indexedAddition(sign) ? 16 : 0) |
+        (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || additionSequenceFragment(sign) ? 4 : 0),
@@ -7299,6 +7370,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       return makeMother(left, right, { ...body, pending: marked }, context, this.id, acceptMother);
     }
     if (connective && (administration(right) || eventFragment(right) ||
+        (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
         connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || additionSequenceFragment(right)) ||

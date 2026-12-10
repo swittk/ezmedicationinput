@@ -783,8 +783,18 @@ function closesSelectedTemporalCoordination(
 ): boolean {
   const range = marker.sourceRange, a = left.valence.temporal, b = right.valence.temporal;
   if (!range || marker.coordination !== "conjunction" ||
-      left.cont.coordinationMarker && right.cont.coordinationMarker ||
-      !(a?.clocks?.length && b?.clocks?.length ||
+      left.cont.coordinationMarker && right.cont.coordinationMarker) return false;
+  // An Immediate anchor and a following measured interval can modify
+  // the same head. The interval is the recurrence, not another Amount.
+  if (a?.eventAnchors?.length === 1 && a.eventAnchors[0].event === EventTiming.Immediate &&
+      a.eventAnchors[0].sourceRange.end <= range.start && !a.independentCadence &&
+      !a.clocks?.length && !right.head.dose && !right.head.method && !right.valence.instructionActions?.length &&
+      b?.independentCadence && b.recurrenceRanges?.length === 1 && range.end <= b.recurrenceRanges[0].start &&
+      right.head.schedule?.period !== undefined && right.head.schedule.periodUnit &&
+      !b.eventAnchors?.length && !b.clocks?.length && !right.valence.prn &&
+      events?.length === 1 && events[0].event === EventTiming.Immediate &&
+      events[0].selectedScope !== "procedure") return true;
+  if (!(a?.clocks?.length && b?.clocks?.length ||
         a?.eventAnchors?.length && b?.clocks?.length || a?.clocks?.length && b?.eventAnchors?.length))
     return false;
   // A selected Amount after the coordinator starts another administration,
