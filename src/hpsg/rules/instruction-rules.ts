@@ -2404,6 +2404,15 @@ function matchLicensedInstructionBody(
     // A registered relation alone is an incomplete lexical head. Its actual
     // complement must close it before it can supply a complete instruction.
     if (!hasStructuredInstruction && resolveAdviceRelationSurface(text)) return [];
+    // An entire sequence daughter before its actual administration head is
+    // a linker, not an otherwise unframed advice row after punctuation.
+    if (!hasStructuredInstruction && consumed.length && bodyTokens.length) {
+      const end = bodyTokens[bodyTokens.length - 1].index + 1;
+      if (end < context.limit && OPAQUE_COORDINATION_RULE.match(context, bodyTokens[0].index).some(marker =>
+          marker.span.end === end && marker.synsem.cont.instructionRelationMarkers?.some(link =>
+            !link.implicit && link.kind === AdviceRelation.Then)) &&
+          actionMatchAt(context.tokens, end, context.options)) return [];
+    }
     const explicitFreeTextDirective = FREE_TEXT_DIRECTIVE_STARTS.has(
       normalizeTokenLower(bodyTokens[0])
     );

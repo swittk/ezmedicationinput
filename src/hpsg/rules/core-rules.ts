@@ -2227,10 +2227,11 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       synsem,
       score: 0
     })] : [];
-    if (sequenceTokens) {
+    const sequenceRelation = sequenceTokens && getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation");
+    if (sequenceTokens && sequenceRelation) {
       const selected = emptySynsem();
       selected.cont.instructionRelationMarkers = [{
-        kind: getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation"),
+        kind: sequenceRelation,
         sourceRange: { start: token.sourceStart, end: sequenceTokens[sequenceTokens.length - 1].sourceEnd }
       }];
       signs.push(lexicalSign({ type: "connector-sign", rule: "hpsg.lex.connector",

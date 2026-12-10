@@ -186,6 +186,13 @@ function prnSequenceFragment(sign: HpsgSign): boolean {
 }
 /** An explicit ADD with an authored Time can leave its Amount open. The
  * complete predecessor phase, not the last partial daughter, owns that ellipsis. */
+function indexedAddition(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  return s.cont.regimenAdjustment === "add" && s.head.schedule?.phaseStartReference === "treatment-day-start" &&
+    Boolean(s.valence.temporal?.independentPhaseOrigin && s.head.schedule.treatmentStartOffsetDays) &&
+    additionSequenceFragment(sign);
+}
+
 function additionSequenceFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
   return !s.cont.utterance && s.cont.regimenAdjustment === "add" &&
@@ -4651,7 +4658,13 @@ function retainedAntecedent(
   const times = operation === "add" ? before.timeOfDay : before.timeOfDay?.filter(value => !after?.timeOfDay?.some(selected => selected === value));
   if (operation === "replace-target" && (!after?.when?.length && !after?.timeOfDay?.length ||
       !when?.length && !times?.length)) return undefined;
-  const schedule: HpsgScheduleFeature = { ...before, when, timeOfDay: times, phaseStartReference: "previous-phase-end" };
+  // Retained and added administrations belong to the same new phase. An
+  // explicit onset on the adjustment supplies its origin to both members.
+  const onset = after?.phaseStartReference === "treatment-day-start" &&
+    target.valence.temporal?.independentPhaseOrigin ? after.treatmentStartOffsetDays : undefined;
+  const schedule: HpsgScheduleFeature = { ...before, when, timeOfDay: times,
+    phaseStartReference: onset === undefined ? "previous-phase-end" : "treatment-day-start" };
+  if (onset !== undefined) schedule.treatmentStartOffsetDays = onset;
   for (const field of COURSE) {
     delete schedule[field];
     if (after?.[field] !== undefined) (schedule as Record<string, unknown>)[field] = after[field];
@@ -4829,7 +4842,12 @@ function unboundedPoint(item: HpsgUtteranceMember, selectedCount?: 1): boolean {
 }
 /** A closed sequence may consume each proved predecessor position once.
  * Generic meals expand through caller configuration and supply no fixed count. */
-function orderedPointCount(item: HpsgUtteranceMember): number | undefined {
+function orderedPointCount(item: HpsgUtteranceMember, successor: HpsgUtteranceMember): number | undefined {
+  // A selected treatment-relative start bounds the predecessor's recurring
+  // clocks. It does not consume each position once before that date.
+  const start = successor.synsem.head.schedule;
+  if (start?.phaseStartReference === "treatment-day-start" && start.treatmentStartOffsetDays &&
+      successor.synsem.valence.temporal?.independentPhaseOrigin) return undefined;
   const schedule = item.synsem.head.schedule;
   if (!schedule?.timeOfDay?.length || !unboundedPoint(item)) return undefined;
   if (schedule.when?.some(event => event === EventTiming.Meal ||
@@ -4860,7 +4878,7 @@ function closeOrderedAdministrationPoints(value: HpsgUtterance, context: HpsgCla
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const predecessor = (members ?? value.members)[link.from], successor = (members ?? value.members)[link.to];
     if (predecessor.phase === successor.phase || !hasAnchors(successor.synsem.head.schedule)) continue;
-    const count = orderedPointCount(predecessor);
+    const count = orderedPointCount(predecessor, successor);
     if (count === undefined) continue;
     members ??= value.members.slice();
     members[link.from] = selectOrderedPoints(predecessor, count, link, context);
@@ -5603,7 +5621,7 @@ function join(
   const leftMembers = a.members.slice();
   leftMembers[leftMembers.length - 1] = predecessor;
   if (sequential && separate && hasAnchors(successor.synsem.head.schedule)) {
-    const count = orderedPointCount(predecessor);
+    const count = orderedPointCount(predecessor, successor);
     if (count !== undefined)
       leftMembers[leftMembers.length - 1] = selectOrderedPoints(predecessor, count, connective, context);
   }
@@ -7089,7 +7107,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       administration: isAdministration,
       independentlyTimedAmount: independentlyTimedAmount(sign) || independentlyTargetedCadence(sign), connective,
       terminalBody: isAdministration || terminalInstruction(sign),
-      acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
+      acceptsMarker: (isAdministration || eventFragment(sign) || indexedAddition(sign) ? 8 : 0) |
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || additionSequenceFragment(sign) ? 4 : 0),
@@ -7229,7 +7247,9 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         left.span.start === 0);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
-    const connective = marker(left);
+    let connective = marker(left);
+    if (connective?.implicit && connective.kind === "independent" && indexedAddition(right))
+      connective = selectedConnective(left, { ...connective, kind: "sequence" });
     // Punctuation delimits the actual following linker; it does not create
     // another regimen relation before that selected connector closes.
     if (punctuationDelimitsSelectedLinker(connective, right.synsem.cont.utterance?.pending)) {
