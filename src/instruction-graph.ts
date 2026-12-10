@@ -64,7 +64,7 @@ import {
   INSTRUCTION_QUANTITY_UNIT_LABELS,
   MEAL_TIMING_BY_RELATION
 } from "./hpsg/lexical-classes";
-import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, isFirstAdministrationReference, resolveMedicationInstructionConcept, getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -121,7 +121,7 @@ import {
   sameArgumentQuantity,
   amountSharesMeasuredAccompaniment, argumentContainsAmountOccurrence,
   inheritedFrameTimeRelation,
-  timeArgumentCoversSingleScheduledEvent, scheduledClockForTimeArgument,
+  timeArgumentCoversSingleScheduledEvent, scheduledClockForTimeArgument, selectedDirectClock,
   primaryDoseAmountOwner,
   type PrimaryDoseAmountOwner,
   frameWithCanonicalPrimaryContext,
@@ -1936,7 +1936,26 @@ function realizeAction(
       }
     }
     if (temporalPhrases.length) {
-      const phrase = temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases);
+      // A clock qualifies its Event or calendar. Only parallel clocks
+      // coordinate with one another. Keep explicit coordinators and caller
+      // wording intact, including a single clock paired with a weekday list.
+      let firstClock = 0;
+      if (temporalPhrases.length > 1 && temporalPhrases.length === temporalAdjuncts.length &&
+          timeArg?.quantity && isFirstAdministrationReference(timeArg) && !registeredWording) {
+        let index = temporalAdjuncts.length;
+        while (index && selectedDirectClock(frame, temporalAdjuncts[index - 1])) index--;
+        const prior = temporalAdjuncts[index - 1], clock = temporalAdjuncts[index];
+        if (clock?.span && prior?.span && prior.role === AdviceArgumentRole.Time && prior.normalized &&
+            prior.span.end <= clock.span.start && (!selectedGraph ||
+              !selectedCoordinationBetween(selectedGraph, prior.span.end, clock.span.start))) firstClock = index;
+      }
+      let phrase: string | undefined;
+      if (firstClock) {
+        const event = firstClock === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases.slice(0, firstClock));
+        const clocks = firstClock + 1 === temporalPhrases.length ? temporalPhrases[firstClock]
+          : advice.joinArguments(temporalPhrases.slice(firstClock));
+        phrase = joinLocalizedTokens(locale, [event, clocks?.trim()]);
+      } else phrase = temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases);
       // Separate independent Time adjuncts from an already measured anchor.
       complete = complete && timeArg?.quantity && temporalAdjuncts.some(arg =>
         arg.role === AdviceArgumentRole.Time && !arg.relation)

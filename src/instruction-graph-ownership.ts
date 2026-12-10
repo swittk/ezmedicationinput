@@ -800,7 +800,7 @@ function normalizedClockValue(time: string): string {
   return time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "");
 }
 
-function selectedDirectClock(frame: AdviceFrame, arg: AdviceArgument): string | undefined {
+export function selectedDirectClock(frame: AdviceFrame, arg: AdviceArgument): string | undefined {
   if (arg.role !== AdviceArgumentRole.Time || !arg.normalized ||
       !/^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized)) return undefined;
   const relation = arg.relation ?? inheritedFrameTimeRelation(frame);

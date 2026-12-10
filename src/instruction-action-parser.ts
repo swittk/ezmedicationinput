@@ -1807,19 +1807,29 @@ function directionQualifier(c: ActionArgumentParseContext, text: string) {
 /** A quantifier selects a complete Event nominal. A longer, unregistered
  * suffix cannot license splitting a measured reference at a familiar word. */
 function recurringEventTime(
-  parts: Lexeme[], start: number, end: number, text: string, span: TextRange, options?: ParseOptions
-): AdviceArgument | undefined {
+  parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions
+): AdviceArgument[] | undefined {
   if (!EVERY_INTERVAL_TOKENS.has(key(parts[start])) || start + 1 >= end) return undefined;
   const event = eventTimingExpressionAt(parts, start + 1);
-  if (!event || event.timing === EventTiming.Immediate || start + 1 + event.length !== end) return undefined;
+  if (!event || event.timing === EventTiming.Immediate) return undefined;
+  const boundary = start + 1 + event.length;
+  const clocks = boundary < end && CLOCK_LEAD_TOKENS.has(key(parts[boundary]))
+    ? referenceClocksAt(parts, boundary, input, offset, options) : undefined;
+  if (boundary !== end && (clocks?.extent !== end || clocks.alternative || clocks.args.some(value => !value.normalized))) return undefined;
   if (options?.instructionConceptMap) {
-    const head = canonicalTokenRange(parts, start + 1, end);
+    const head = canonicalTokenRange(parts, start + 1, boundary);
     if (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, end), options) ||
+        clocks && (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, boundary), options) ||
+          resolveMedicationInstructionConcept(canonicalTokenRange(parts, start + 1, end), options) ||
+          resolveMedicationInstructionConcept(sourceFor(parts, start + 1, end, input), options)) ||
         resolveMedicationInstructionConcept(head, options) !== resolveMedicationInstructionConcept(head)) return undefined;
   }
   const labels = recurringEventLabels(event.timing);
-  return { role: AdviceArgumentRole.Time, text, span, normalized: event.timing,
+  const time: AdviceArgument = { role: AdviceArgumentRole.Time,
+    text: trimSemanticText(sourceFor(parts, start, boundary, input)),
+    span: rangeFor(parts, start, boundary, offset), normalized: event.timing,
     authoredPhrase: true, ...(labels ? { i18n: labels } : {}) };
+  return clocks ? [time, ...clocks.args] : [time];
 }
 
 function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
@@ -1877,10 +1887,10 @@ function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArgum
     const text = trimSemanticText(sourceFor(parts, directionStart, directionEnd, input));
     const qualifier = directionQualifier(c, text);
     const span = rangeFor(parts, directionStart, directionEnd, offset);
-    const recurring = !qualifier && recurringEventTime(parts, directionStart, directionEnd, text, span, options);
+    const recurring = !qualifier && recurringEventTime(parts, directionStart, directionEnd, input, offset, options);
     if (qualifier || recurring) purposeBoundarySelected = true;
     if (qualifier) pushArgument(args, { role: AdviceArgumentRole.Manner, text, span });
-    else if (recurring) pushArgument(args, recurring);
+    else if (recurring) for (const argument of recurring) pushArgument(args, argument);
     else if (!tailRelation) {
       const opaque = argumentFromParts(parts, directionStart, directionEnd, input, AdviceArgumentRole.Object, options);
       // A contiguous unresolved nominal can still be part of the anchor.
@@ -5318,7 +5328,7 @@ export function referenceClockNominal(
 
 function referenceClocksAt(
   parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions
-): { args: AdviceArgument[]; end: number; extent: number } | undefined {
+): { args: AdviceArgument[]; end: number; extent: number; alternative: boolean } | undefined {
   let args: AdviceArgument[] | undefined;
   let next = start, end = start, extent = start;
   let relation: AdviceRelation | undefined;
@@ -5355,7 +5365,7 @@ function referenceClocksAt(
     args = [{ ...complete, role: AdviceArgumentRole.Time, relation: args[0].relation,
       span: rangeFor(parts, firstClockStart, extent, offset) }];
   }
-  return args && { args, end, extent };
+  return args && { args, end, extent, alternative };
 }
 
 /** A quantified action can supply the temporal event for a measured
@@ -6046,7 +6056,12 @@ export function instructionActionLexicalCandidates(
       if (primaryAmount?.unit && nominal.schedule.when?.length === 1 &&
           EVERY_INTERVAL_TOKENS.has(key(parts[index])) && prefix?.polarity !== AdvicePolarity.Negate) {
         const time = measuredFirstDoseArgumentFromParts(parts, argumentStart, index, sourceText, 0, options);
-        if (time?.span?.end === parts[index - 1].sourceEnd) {
+        const after = time?.span && partIndexAfterAbsoluteSourceEnd(parts, time.span.end, 0);
+        const relation = after !== undefined && after < index ? actionArgumentRelation(key(parts[after])) : undefined;
+        const bound = after !== undefined && (relationHasGrammarFeature(relation, "includeDuration") ||
+            relationHasGrammarFeature(relation, "durationComplement"))
+          ? durationArgumentAt(parts, after, index, sourceText, 0) : undefined;
+        if (time && (after === index || bound?.span?.end === parts[index - 1].sourceEnd)) {
           measuredReference = time;
           index = cadenceEnd - 1;
           continue;

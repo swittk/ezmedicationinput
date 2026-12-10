@@ -98,7 +98,7 @@ import {
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { timeOfDayRule, cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
-import { ACTION_DISCOURSE_CONNECTORS } from "../lexical-classes";
+import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const OPAQUE_COORDINATION_RULE = connectorLexicalRule();
@@ -566,20 +566,53 @@ function selectedReferenceEvents(
     const schedule = daughter.synsem.head.schedule;
     if (schedule?.when?.length !== 1 || schedule.when[0] !== time.normalized ||
         !schedule.period || !schedule.periodUnit || context.tokens[daughter.span.end - 1].sourceEnd !== time.span.end) continue;
+    const start = daughter.span.end;
+    const duration = frame.args.find(value => value.role === AdviceArgumentRole.Duration &&
+      value.span && value.span.start >= time.span!.end);
+    const clocks = start < sign.span.end && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[start]))
+      ? CLOCK_COMPLEMENT_RULE.match(context, start) : [undefined];
     const tokens = sign.tokens.slice(0, edge);
-    const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
-      synsem: sign.synsem, score: sign.score - (sign.tokens.length - tokens.length) });
-    const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.reference-event");
-    if (!complete) continue;
-    const selected = complete.synsem.valence.instructionActions?.[0];
-    if (!selected || selected.args.indexOf(time) < 0 ||
-        !(complete.synsem.valence.temporal?.constraints?.some(value => value.owner === selected &&
-          value.argument === time && value.selectedScope === "procedure") ||
-          complete.synsem.cont.eventSelections?.some(event => event.owner === selected &&
-            event.arguments?.[0] === time && event.daughters[0].recurring))) continue;
-    if (daughter.span.end === sign.span.end) results.push(complete);
-    else for (const duration of frame.args) if (duration.role === AdviceArgumentRole.Duration)
-      results.push(...closeReferenceBound(context, complete, duration, sign.span.end));
+    for (const clock of clocks) {
+      let synsem = sign.synsem;
+      if (clock) {
+        const values = clock.synsem.valence.temporal?.clocks?.[0].arguments;
+        if (clock.span.end > sign.span.end || !values?.length ||
+            (duration ? context.tokens[clock.span.end]?.sourceStart !== duration.span!.start
+              : clock.span.end !== sign.span.end)) continue;
+        // The Clock daughter must discharge the exact lexical values and
+        // spans. Reuse its actual arguments in every view of this occurrence.
+        const args = frame.args.slice();
+        let matched = 0;
+        for (let i = 0; i < args.length && matched < values.length; i++) {
+          const prior = args[i], value = values[matched];
+          if (prior.role !== AdviceArgumentRole.Time || !prior.span || !value.span ||
+              prior.span.start !== value.span.start || prior.span.end !== value.span.end ||
+              prior.normalized !== value.normalized || prior.relation !== value.relation ||
+              prior.text !== value.text || prior.conceptId || prior.coding || prior.components) continue;
+          args[i] = value;
+          matched++;
+        }
+        if (matched !== values.length) continue;
+        const owner = preserveSelectedActionOrigin(frame, { ...frame, args });
+        synsem = publishSelectedActionOccurrences(synsem, synsem.head.method, [owner]);
+      }
+      const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
+        synsem, score: sign.score - (sign.tokens.length - tokens.length) });
+      let complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.reference-event");
+      if (complete && clock)
+        complete = combineSigns(complete, clock, context.deps, "hpsg.cx.action.reference-clock");
+      if (!complete) continue;
+      const selected = complete.synsem.valence.instructionActions?.[0];
+      if (!selected || selected.args.indexOf(time) < 0 ||
+          clock && !complete.synsem.valence.temporal?.clocks?.some(value =>
+            value.owner === selected && value.selectedScope === "procedure") ||
+          !(complete.synsem.valence.temporal?.constraints?.some(value => value.owner === selected &&
+            value.argument === time && value.selectedScope === "procedure") ||
+            complete.synsem.cont.eventSelections?.some(event => event.owner === selected &&
+              event.arguments?.[0] === time && event.daughters[0].recurring))) continue;
+      if (complete.span.end === sign.span.end) results.push(complete);
+      else if (duration) results.push(...closeReferenceBound(context, complete, duration, sign.span.end));
+    }
   }
   return results;
 }
