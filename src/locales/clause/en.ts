@@ -1328,8 +1328,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
   let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   let independentTemporalInstructions: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
-  if (options?.realizationMode !== "roundtrip") for (const instruction of clause.additionalInstructions ?? []) {
-    const temporal = localizedTemporalInstruction(instruction, adviceLocale);
+  const roundTrip = options?.realizationMode === "roundtrip";
+  const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
+  for (const instruction of clause.additionalInstructions ?? []) {
+    const temporal = roundTrip ? undefined : localizedTemporalInstruction(instruction, adviceLocale);
     if (temporal?.placement === "independent") {
       (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
       continue;
@@ -1342,13 +1344,22 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       continue;
     }
     if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
+    // The wire attachment retains the selected administration's own Manner.
+    // Emitting a second Apply command instead creates another occurrence.
+    if (roundTrip) {
+      const frame = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
+      const manner = frame?.args.length === 1 ? frame.args[0] : undefined;
+      if (preparationSuppliesDose || clause.dose || instruction.attachment !== "administration" ||
+          methodDefinition?.code !== "apply" || frame?.predicate.lemma !== methodDefinition.code ||
+          frame.modality || frame.polarity === "negate" || frame.relation ||
+          manner?.role !== "manner" || manner.relation || manner.coding?.code !== instruction.coding.code) continue;
+    }
     const system = codingSystemWithSnomedDefault(instruction.coding);
     const definition = system !== undefined
       ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
     const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? instruction.coding.display;
     if (definition && isStockAdditionalInstructionWording(authored, definition)) integratedThinLayer = instruction;
   }
-  const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
   const directSiteObject = Boolean(
     !explicitDosePart && medicationInstructionActionLocaleRealizerConfig(
       methodDefinition?.realizerConfig,
@@ -1357,12 +1368,11 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   );
   const dosePart = explicitDosePart ?? (
     integratedThinLayer ? "a thin layer" :
-    (options?.realizationMode === "roundtrip" || !preparationSuppliesDose) && !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
+    (roundTrip || !preparationSuppliesDose) && !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
   );
   const renderedSite = formatSite(clause, grammar, directSiteObject, words, options?.i18n?.locale ?? options?.locale ?? locale,
     Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options));
   const sitePart = renderedSite?.text;
-  const roundTrip = options?.realizationMode === "roundtrip";
   const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
   let routePart = !retainedRoute && shouldSuppressRoutePhrase(clause, grammar, baseVerb)
     ? undefined

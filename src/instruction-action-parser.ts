@@ -6174,6 +6174,10 @@ export function instructionActionLexicalCandidates(
       (primary || definition.definesDose && definition.acceptsAmount)
       ? medicationAmountAt({ tokens: parts, options, limit: end }, doseStart) : undefined;
     const primaryAmount = primary ? measured : undefined;
+    const undosed = routeEndAt && !wholeNominal && primary && definition.administrationMethod &&
+      !measured && argumentStart < end && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate;
+    const mannerLimit = undosed && definition.applicationVerb
+      ? argumentStart + medicationInstructionConceptSpanLimit(key(parts[argumentStart]), options) : argumentStart;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let governedNominal: ReturnType<typeof buildActionFrame>;
     let completedValence: ReturnType<typeof buildActionFrame>;
@@ -6500,18 +6504,37 @@ export function instructionActionLexicalCandidates(
           break;
         }
       }
-      // An explicit Route can follow a complete dose or a dose-defining
-      // preparation. A bare preposition still governs its own complement,
-      // and a route adjective inside a longer nominal is not a boundary.
-      if (measured?.unit && measured.end === index && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
-        const routeEnd = routeEndAt?.(index, Boolean(argumentRelation));
+      // The administration can select an Amount, a medication reference or
+      // a registered Manner before a separately spelled Route. A complete
+      // nominal containing a route adjective keeps its own extent.
+      const nominalBeforeRoute = undosed && index > argumentStart && (index <= mannerLimit ||
+        (index === argumentStart + 1 || index === argumentStart + 2 &&
+          EVENT_ARTICLE_TOKENS.has(key(parts[argumentStart]))) &&
+        MEDICATION_OBJECT_FILLERS.has(key(parts[index - 1])));
+      if ((measured?.unit && measured.end === index || nominalBeforeRoute) &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+        const route = routeEndAt?.(index, Boolean(argumentRelation));
+        // A lexical route may include the terminal punctuation daughter.
+        const routeEnd = route !== undefined && route > end
+          ? semanticArgumentBounds(parts, index, route).endExclusive : route;
         if (routeEnd !== undefined && routeEnd <= end &&
             (routeEnd === end || isExplicitPrnClauseLead(parts, routeEnd) ||
               cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, routeEnd) ||
               relationHasGrammarFeature(actionArgumentRelation(key(parts[routeEnd])), "accompanimentComplement")) &&
             !resolveMedicationInstructionConcept(canonicalTokenRange(parts, index, routeEnd), options)) {
-          end = index;
-          break;
+          if (!nominalBeforeRoute) {
+            end = index;
+            break;
+          }
+          const whole = argumentFromParts(parts, argumentStart, routeEnd, sourceText, undefined, options);
+          const reference = whole && whole.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(whole)
+            ? argumentFromParts(parts, argumentStart, index, sourceText, undefined, options) : undefined;
+          if (reference?.conceptId && !reference.relation && !reference.components?.length && !reference.quantity &&
+              (reference.conceptId === "product" && reference.role === AdviceArgumentRole.Theme ||
+                definition.applicationVerb && reference.role === AdviceArgumentRole.Manner)) {
+            end = index;
+            break;
+          }
         }
       }
       // A registered PRN or marked count remains its own lexical daughter.
