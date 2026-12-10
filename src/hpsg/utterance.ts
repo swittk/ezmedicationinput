@@ -19,7 +19,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { combineSigns, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unifySynsem } from "./unification";
 import { hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import type { HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -4467,19 +4467,6 @@ function closeRelativePointDaughters(value: HpsgUtterance): HpsgUtterance {
   return members ? { ...value, members } : value;
 }
 
-/** A registered Repeat selects its own measured Event. The same action
- * occurrence has to govern the Method and the actual Event daughter. */
-function measuredRepeat(s: HpsgSynsem, context: HpsgClauseContext): AdviceFrame | undefined {
-  const events = s.cont.eventSelections, method = s.head.method;
-  if (events?.length !== 1 || !method || method.headClass !== "administration") return undefined;
-  const event = events[0], owner = event.owner;
-  if (!owner || owner.force !== AdviceForce.Sequence || owner.polarity === AdvicePolarity.Negate ||
-      !event.timing || event.condition || event.daughters.length !== 1 || !event.daughters[0].quantity ||
-      event.daughters[0].recurring || !selectedActionOwnsMethod(owner, method) ||
-      !isRepeatedAdministrationAction(frameActionDefinition(owner, context.options))) return undefined;
-  return owner;
-}
-
 /** An explicit product can be selected by a compound Method or an actual
  * direct object. Never treat an unclassified object as a missing one. */
 function repeatProduct(s: HpsgSynsem, frame: AdviceFrame): string | null | undefined {
@@ -4505,7 +4492,7 @@ function selectMeasuredRepeat(
       a.head.method.coding.system !== b.head.method.coding.system) return target;
   const first = inheritedTimeOwner(a);
   if (!first || first.polarity === AdvicePolarity.Negate) return target;
-  const head = measuredRepeat(b, context);
+  const head = measuredRepeat(b, context.options);
   if (!head || selectedActionOrigin(head) === selectedActionOrigin(first)) return target;
   const product = repeatProduct(a, first), repeated = repeatProduct(b, head);
   // The lexical default is available even before clause defaults have run.
@@ -6471,7 +6458,7 @@ function postposedAdjunctHasLocalTiming(
   // The explicit repeat owns the postfix guard even when the Amount is
   // elliptical. A preposed guard still scopes over the coordination.
   if ((prn?.enabled || predicate?.predicate || adjunct.synsem.cont.clinicalAdjunct?.condition) &&
-      measuredRepeat(adjacent.synsem, context)) return true;
+      measuredRepeat(adjacent.synsem, context.options)) return true;
   if (!localPrn && !clinicalPredicate) return false;
   const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(adjacent)!);
   if (!first || !last || first.end > last.start) return false;

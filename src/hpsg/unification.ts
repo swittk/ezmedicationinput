@@ -1,13 +1,13 @@
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
-import type { AdviceArgument } from "../types";
+import type { AdviceArgument, ParseOptions } from "../types";
 import { composeAdministrationTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { hasRecurringTiming } from "./schedule-recurrence";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, selectedActivityCondition, scopeSelectedSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { completeSelectedAdministrationNominal, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -52,6 +52,7 @@ export interface HpsgUnificationContext {
   isCompatibleRouteRefinement(current: RouteCode | undefined, next: RouteCode): boolean;
   sourceText?(start: number, end: number): string;
   sourceLocale?: string;
+  options?: ParseOptions;
 }
 
 function sameOptionalScalar<T>(left: T | undefined, right: T | undefined): boolean {
@@ -1824,7 +1825,7 @@ export function selectedConditionPredicateSign(condition: HpsgClosedInstructionC
 }
 
 function scopeSynsem(
-  conditionSign: HpsgSign, targetSign: HpsgSign, predicateSign: HpsgSign
+  conditionSign: HpsgSign, targetSign: HpsgSign, predicateSign: HpsgSign, options?: ParseOptions
 ): HpsgSynsem | undefined {
   let condition = conditionSign.synsem.cont.condition;
   if (!condition) return undefined;
@@ -1848,7 +1849,7 @@ function scopeSynsem(
     condition.frames.length && condition.frames.every(frame =>
       target.valence.instructionActions?.some(action =>
         selectedActionOrigin(action) === selectedActionOrigin(frame))));
-  const predicateDaughter = conditionSign.synsem.valence.instructionCondition;
+  let predicateDaughter = conditionSign.synsem.valence.instructionCondition;
   if (predicateDaughter && predicateDaughter.sourceStart === condition.sourceStart &&
       predicateDaughter.predicate === condition.predicate && predicateDaughter.sourceEnd <= condition.sourceEnd &&
       condition.frames.every(frame =>
@@ -1915,12 +1916,20 @@ function scopeSynsem(
   }
   const consequentMarker = predicateDaughter && condition.sourceEnd <= condition.targetStart
     ? conditionSign.synsem.cont.instructionRelationMarkers?.find(marker => !marker.implicit &&
-        marker.kind === AdviceRelation.Then && predicateDaughter.sourceEnd <= marker.sourceRange.start &&
+        marker.kind === AdviceRelation.Then && predicateDaughter!.sourceEnd <= marker.sourceRange.start &&
         condition!.frames.every(frame => marker.sourceRange.end <= frame.span.start)) ??
       target.cont.instructionRelationMarkers?.find(marker => !marker.implicit &&
-        marker.kind === AdviceRelation.Then && predicateDaughter.sourceEnd <= marker.sourceRange.start &&
+        marker.kind === AdviceRelation.Then && predicateDaughter!.sourceEnd <= marker.sourceRange.start &&
         condition!.frames.every(frame => marker.sourceRange.end <= frame.span.start))
     : undefined;
+  // A finite postfix state on a measured Repeat gates its own Event. The
+  // bare symptom PRN reading remains available to ordinary administrations.
+  if (predicateDaughter?.prnReading?.conditional && !predicateDaughter.clinicalGuard &&
+      predicateDaughter.relation === AdviceRelation.If && predicateDaughter.clinicalCondition?.kind === "state" &&
+      predicateDaughter.predicate && "aspect" in predicateDaughter.predicate && predicateDaughter.predicate.aspect &&
+      condition.targetEnd <= predicateDaughter.sourceStart && !target.valence.prn &&
+      condition.frames.length === 1 && measuredRepeat(target, options) === condition.frames[0])
+    predicateDaughter = { ...predicateDaughter, clinicalGuard: true };
   const closedDaughter: HpsgClosedInstructionCondition | undefined = predicateDaughter && {
     ...predicateDaughter, text: condition.text, sourceEnd: condition.sourceEnd,
     targetStart: condition.targetStart, targetEnd: condition.targetEnd, frames: condition.frames,
@@ -5405,7 +5414,7 @@ function combineSpecialOperation(
   context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
   const operation = selectedConstruction.construction.operation;
-  if (operation === "scope") return scopeSynsem(nonHead, target, leftHeads ? right : left);
+  if (operation === "scope") return scopeSynsem(nonHead, target, leftHeads ? right : left, context.options);
   if (operation === "form-site-relative") return siteRelativeSynsem(left, right, context);
   if (operation === "restrict-site") return restrictedSiteSynsem(target, nonHead, context);
   if (operation === "locate-site") return locatedSiteSynsem(target, nonHead, context);

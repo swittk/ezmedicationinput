@@ -1,3 +1,5 @@
+import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
+import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesOpaqueDirectiveScope } from "./action-directives";
@@ -6,7 +8,7 @@ import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./sig
 import { equalStructuredValues } from "../stable-structure";
 import { registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass } from "../relation-terminology";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
 import { preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
@@ -1354,6 +1356,19 @@ export function selectedOpaqueConditionTarget(target: HpsgSign) {
   if (tokens.some(token => !ranges.some(range =>
       range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
   return instruction;
+}
+
+/** A registered Repeat selects its own measured Event. The same action
+ * occurrence has to govern the Method and the actual Event daughter. */
+export function measuredRepeat(s: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
+  const events = s.cont.eventSelections, method = s.head.method;
+  if (events?.length !== 1 || !method || method.headClass !== "administration") return undefined;
+  const event = events[0], owner = event.owner;
+  if (!owner || owner.force !== AdviceForce.Sequence || owner.polarity === AdvicePolarity.Negate ||
+      !event.timing || event.condition || event.daughters.length !== 1 || !event.daughters[0].quantity ||
+      event.daughters[0].recurring || !selectedActionOwnsMethod(owner, method) ||
+      !isRepeatedAdministrationAction(frameActionDefinition(owner, options))) return undefined;
+  return owner;
 }
 
 export function selectedInstructionCondition(
