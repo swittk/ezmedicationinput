@@ -1520,8 +1520,8 @@ describe("selected measured follow-up qualifiers remain local", () => {
   const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
   it.each([
     { source: prefix + "." },
-    { source: prefix + " as directed.", opaqueQualifier: true },
-    { source: prefix + ", as directed." },
+    { source: prefix + " as directed.", attribution: "as directed" },
+    { source: prefix + ", as directed.", attribution: "as directed" },
     { source: `${prefix} ${attribution}.`, attribution },
     { source: `${thaiPrefix} ${thaiAttribution}`, attribution: thaiAttribution },
     { source: `${prefix} ${attribution} for 3 days.`, attribution, duration: true },
@@ -1630,11 +1630,7 @@ describe("selected measured follow-up qualifiers remain local", () => {
         expect(th.split(fixture.purpose)).toHaveLength(2);
         expectUnresolvedFollowUp(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: "d" }));
       }
-      if (fixture.opaqueQualifier) {
-        // Unknown wording remains complete source, including the selected Time.
-        expect(th).toContain("Take 1 tablet 7 days after the first dose as directed");
-        expect(en.match(/as directed/gu)).toHaveLength(1);
-      } else expect(th).toContain("หลังครั้งแรก");
+      expect(th).toContain("หลังครั้งแรก");
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
     }
