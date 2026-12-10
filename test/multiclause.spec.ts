@@ -603,15 +603,17 @@ describe("round48 clinical quantity and delayed PRN ownership", () => {
   ] as const)("keeps delay and authored PRN distinct from a one-time administration: %s", (input, count, prn) => {
     const selected = parseClauseSign(input)!;
     const original = selected.synsem.head.dose!.actionBinding!.frame;
-    expect(original.args).toEqual(expect.arrayContaining([expect.objectContaining({
-      role: AdviceArgumentRole.Activity, text: "6 hours", span: { start: 6, end: 13 }
-    })]));
+    // The interval has its own temporal daughter. It is not an Activity
+    // of Take, even on the lexical frame before clause projection.
+    expect(original).toMatchObject({ sourceText: "take 1 tablet", span: { start: 15, end: 28 },
+      args: [{ role: AdviceArgumentRole.Amount, text: "1 tablet", span: { start: 20, end: 28 } }] });
     const action = selected.synsem.valence.instructionActions![0];
+    expect(action).toBe(original);
     expect(action.args.some(argument => argument.role === AdviceArgumentRole.Activity)).toBe(false);
     expect(action.sourceText).toBe(original.sourceText);
     expect(action.span).toEqual(original.span);
     expect(selected.synsem.valence.temporal?.durations).toMatchObject([{
-      kind: "relative-interval", sourceRange: { start: 0, end: 13 }
+      kind: "relative-interval", relation: AdviceRelation.After, sourceRange: { start: 0, end: 13 }
     }]);
     const parsed = parsePublicSig(input);
     expect(parsed.meta.canonical.clauses[0].schedule?.administrationOffsetMinutes).toBe(360);
@@ -640,6 +642,12 @@ describe("round48 clinical quantity and delayed PRN ownership", () => {
       if (prn) expect(administration.asNeeded).toBe(true);
       else expect(administration.asNeeded).not.toBe(true);
       expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const query = { from: "2026-10-21T01:00:00Z", orderedAt: "2026-10-21T01:00:00Z",
+        timeZone: "UTC", limit: 2 };
+      expect(nextDueDoses(input, query)).toEqual(prn ? [] : ["2026-10-21T07:00:00+00:00"]);
+      const supply = () => calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" });
+      if (prn) expect(supply).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      else expect(supply()).toMatchObject({ totalUnits: 1, unit: "tab" });
       expect(JSON.stringify(input)).toBe(before);
     }
     const cold = JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)));
