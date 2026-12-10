@@ -884,9 +884,21 @@ function closesInstructionEventCoordination(
   selected: HpsgSynsem["cont"]["eventSelections"]
 ): boolean {
   const range = marker.sourceRange, before = left.cont.eventSelections, after = right.cont.eventSelections;
-  if (!range || marker.coordination !== "conjunction" || !before?.length || !after?.length ||
+  if (!range || marker.coordination !== "conjunction" || !after?.length ||
       left.cont.coordinationMarker && right.cont.coordinationMarker ||
       right.head.method || right.head.dose || right.valence.instructionActions?.length) return false;
+  // A selected head can satisfy a delimited adjunct directly. Its own
+  // dependent is not an open coordination with an absent second Action.
+  if (marker.implicit && after.length === 1 && range.end <= after[0].source.start &&
+      !right.head.schedule && !right.valence.prn && !right.cont.guard) {
+    const adjunct = selected?.find(value => value.source === after[0].source);
+    const owner = adjunct?.owner;
+    if (owner && adjunct.representation === "instruction" && adjunct.arguments?.length &&
+        adjunct.arguments.every(argument => argument.conceptId || argument.coding?.code) &&
+        left.valence.instructionActions?.some(action => action.span.end <= range.start &&
+          selectedActionOrigin(action) === selectedActionOrigin(owner))) return true;
+  }
+  if (!before?.length) return false;
   let authoredTime = false;
   let first: NonNullable<typeof selected>[number] | undefined;
   for (const side of [before, after]) for (const event of side) {

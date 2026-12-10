@@ -1331,6 +1331,14 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
       schedule.sourceRanges?.length)
     return Boolean(schedule.frequency !== undefined || schedule.period !== undefined ||
       schedule.timeOfDay?.length || schedule.when?.length || schedule.activityTiming?.length);
+  // A selected directive can carry a measured administration even when the
+  // Method/Dose daughters were not selected. Its own independent cadence
+  // cannot become a separate regimen just to license a procedural condition.
+  if (!method && !dose && frames.length === 1 && schedule && schedule.attachmentClass !== "procedure" &&
+      target.valence.temporal?.independentCadence && frames[0].predicate.semanticClass === "administration" &&
+      frames[0].args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
+      target.valence.instructionDirectives?.some(directive =>
+        selectedActionOrigin(directive.frame) === selectedActionOrigin(frames[0]))) return true;
   if (!method || method.headClass === "procedure" || frames.length > 1 ||
       frames.length && !selectedActionOwnsMethod(frames[0], method)) return false;
   // The selected medication-reference head remains an administration target;
