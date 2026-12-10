@@ -1,3 +1,4 @@
+import { localizedValue } from "./localization";
 import { anchoredScheduleDurationEnd } from "./regimen/regimen";
 import { administrationTechniqueFromCodings, serializeAdministrationTechnique } from "./administration-technique";
 import { resolveCourseLanguage } from "./i18n";
@@ -1355,6 +1356,18 @@ function getFallbackSiteText(site: FhirR6CodeableConcept | undefined): string | 
   return resolveBodySiteTargetText(site);
 }
 
+/** A compatible supplied label must win before a lower tier's exact key.
+ * Keep the original locale tags, including independent regional variants. */
+function withTranslationFallback(
+  supplied: Record<string, string> | undefined, fallback: Record<string, string> | undefined
+): Record<string, string> | undefined {
+  if (!supplied || !fallback) return supplied ?? fallback;
+  const selected = { ...supplied };
+  for (const locale of Object.keys(fallback))
+    if (localizedValue(supplied, locale) === undefined) selected[locale] = fallback[locale];
+  return selected;
+}
+
 function codeableConceptTranslationI18n(
   concept: FhirR6CodeableConcept | undefined,
   coding: FhirR6Coding | undefined,
@@ -1368,11 +1381,9 @@ function codeableConceptTranslationI18n(
   // separates them. Explicit concept translations still precede this fallback.
   const textFallback = fallback && display && (!concept?.text?.trim() ||
     coding?.display && normalizeSymptomKey(concept.text) === normalizeSymptomKey(coding.display))
-    ? { ...fallback, ...display } : fallback;
-  // Keep whole-concept wording separate from Coding/stock fallback so its
-  // compatible base-locale label keeps precedence over a regional display.
+    ? withTranslationFallback(display, fallback) : fallback;
   const text = getPrimitiveTranslations(concept?._text);
-  return { text: text ?? textFallback, display };
+  return { text: withTranslationFallback(text, textFallback), display };
 }
 
 /** Convert one coded reason without deciding whether its caller enables PRN. */
