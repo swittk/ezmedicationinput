@@ -3002,16 +3002,39 @@ describe("qualified quantities keep their meaning in action graph realization", 
 
 
 describe("source-owned action amounts remain editable across the whole graph", () => {
+  // A caller-owned graph declares the edited source owner; Action order, an
+  // equal quantity, and a primary span cannot supply a missing binding.
+  function withAmountOwner(
+    graph: CanonicalInstructionGraph, actionIndex: number,
+    role: "administration" | "preparation"
+  ): CanonicalInstructionGraph {
+    const action = graph.actions[actionIndex];
+    expect(action).toBeDefined();
+    const amounts: number[] = [];
+    for (let index = 0; index < action.args.length; index++)
+      if (action.args[index].role === AdviceArgumentRole.Amount) amounts.push(index);
+    expect(amounts).toHaveLength(1);
+    const argumentIndex = amounts[0], amount = action.args[argumentIndex];
+    expect(amount.quantity).toBeDefined();
+    expect(amount.span).toBeDefined();
+    expect(amount.span!.start).toBeGreaterThanOrEqual(action.span.start);
+    expect(amount.span!.end).toBeLessThanOrEqual(action.span.end);
+    expect(graph.sourceText.slice(action.span.start, action.span.end)).toBe(action.sourceText);
+    expect(graph.sourceText.slice(amount.span!.start, amount.span!.end)).toBe(amount.text);
+    return { ...graph, primaryOwnership: role === "administration"
+      ? { administrationActionIndex: actionIndex, dose: { actionIndex, argumentIndex } }
+      : { dose: { actionIndex, argumentIndex, preparation: "amount" } } };
+  }
   it.each([
-    ["Dissolve 2 tablets in water and drink 5 mL", 3, ["water", "drink 5 mL"], ["2 tablets"]],
-    ["Take 1 tablet of amoxicillin, drink 5 mL", 2, ["amoxicillin", "drink 5 mL"], ["1 tablet"]],
-    ["Take 1 tablet, then take 2 tablets", 2, ["take 2 tablets"], ["Take 1 tablet"]],
-    ["Dissolve 2 tablets in water, stir, then drink", 3, ["water", "stir", "drink"], ["2 tablets"]]
+    ["Dissolve 2 tablets in water and drink 5 mL", 3, ["water", "drink 5 mL"], ["2 tablets"], "preparation"],
+    ["Take 1 tablet of amoxicillin, drink 5 mL", 2, ["amoxicillin", "drink 5 mL"], ["1 tablet"], "administration"],
+    ["Take 1 tablet, then take 2 tablets", 2, ["take 2 tablets"], ["Take 1 tablet"], "administration"],
+    ["Dissolve 2 tablets in water, stir, then drink", 3, ["water", "stir", "drink"], ["2 tablets"], "preparation"]
   ] as const)(
     "replaces only the primary dose without erasing independent actions: %s",
-    (source, editedDose, retained, removed) => {
-      const graph = { sourceText: source, sourceLocale: "en",
-        actions: parseInstructionActions(source) };
+    (source, editedDose, retained, removed, role) => {
+      const graph = withAmountOwner({ sourceText: source, sourceLocale: "en",
+        actions: parseInstructionActions(source) }, 0, role);
       expect(graph.actions.length).toBeGreaterThan(1);
       const clause = structuredClone(parsePublicSig("Take 1 tablet").meta.canonical.clauses[0]);
       clause.dose = { value: editedDose, unit: "tab" };
@@ -3043,6 +3066,7 @@ describe("source-owned action amounts remain editable across the whole graph", (
         }
       }
       expect(JSON.stringify(graph)).toBe(snapshot);
+      expect(clause.dose).toEqual({ value: editedDose, unit: "tab" });
       // The later, independently authored amount remains in its source graph.
       if (source.includes("5 mL")) expect(graph.actions.at(-1)?.args.some(arg =>
         arg.role === AdviceArgumentRole.Amount && arg.quantity?.value === 5)).toBe(true);
@@ -3054,7 +3078,9 @@ describe("source-owned action amounts remain editable across the whole graph", (
     const actions = parseInstructionActions(source);
     const clause = { ...parsePublicSig("Take 2 tablets").meta.canonical.clauses[0] };
     clause.dose = { value: 2, unit: "tab" };
-    const graph = { sourceText: source, sourceLocale: "en", actions };
+    const graph = withAmountOwner({ sourceText: source, sourceLocale: "en", actions },
+      0, "administration");
+    const original = JSON.stringify(graph);
     const text = realizeInstructionGraph(graph, "en", {
       omitCanonicalAdministration: clause, preferSourceText: true
     })!;
@@ -3063,22 +3089,26 @@ describe("source-owned action amounts remain editable across the whole graph", (
     expect(instructionGraphSourceConflictsWithDose({
       ...clause, instructionGraph: graph
     })).toBe(true);
-    // An explicit primary span may instead identify the later action.
+    // Retarget both typed owners explicitly; the span retains source coverage.
     const last = actions[1];
     graph.actions = actions;
-    const targeted = { ...graph, primaryAdministrationSpan: { ...last.span } };
+    const targeted = withAmountOwner({
+      ...graph, primaryAdministrationSpan: { ...last.span }
+    }, 1, "administration");
     const editedClause = { ...clause, dose: { value: 3, unit: "tab" } };
     const selected = realizeInstructionGraph(targeted, "en", {
       omitCanonicalAdministration: editedClause
     })!;
     expect(selected).toContain("Take 1 tablet");
     expect(selected).not.toMatch(/take 2 tablets/iu);
+    expect(editedClause.dose).toEqual({ value: 3, unit: "tab" });
+    expect(JSON.stringify(graph)).toBe(original);
   });
 
   it("does not treat a later independent dose as a mismatch when the primary is unchanged", () => {
     const source = "Take 1 tablet, then drink 5 mL";
-    const graph = { sourceText: source, sourceLocale: "en",
-      actions: parseInstructionActions(source) };
+    const graph = withAmountOwner({ sourceText: source, sourceLocale: "en",
+      actions: parseInstructionActions(source) }, 0, "administration");
     const clause = parsePublicSig("Take 1 tablet").meta.canonical.clauses[0];
     expect(instructionGraphSourceConflictsWithDose({
       ...clause, instructionGraph: graph
@@ -3087,12 +3117,13 @@ describe("source-owned action amounts remain editable across the whole graph", (
       omitCanonicalAdministration: clause, preferSourceText: true
     })!;
     expect(text).toContain("drink 5 mL");
+    expect(clause.dose).toEqual({ value: 1, unit: "tab" });
   });
 
   it("retains an untranslated drug name without reviving a superseded dose in Thai", () => {
     const source = "Take 1 tablet of amoxicillin, drink 5 mL";
-    const graph = { sourceText: source, sourceLocale: "en",
-      actions: parseInstructionActions(source) };
+    const graph = withAmountOwner({ sourceText: source, sourceLocale: "en",
+      actions: parseInstructionActions(source) }, 0, "administration");
     const clause = parsePublicSig("Take 2 tablets").meta.canonical.clauses[0];
     const original = JSON.stringify(graph);
     const text = realizeInstructionGraph(graph, "th", {
@@ -3102,6 +3133,7 @@ describe("source-owned action amounts remain editable across the whole graph", (
     expect(text).not.toContain("1 tablet");
     expect(text).toContain("5");
     expect(JSON.stringify(graph)).toBe(original);
+    expect(clause.dose).toEqual({ value: 2, unit: "tab" });
   });
 });
 
