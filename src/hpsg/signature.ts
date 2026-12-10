@@ -448,6 +448,8 @@ export interface HpsgInstructionConditionDaughter {
   sourceEnd: number;
   predicate?: CanonicalInstructionCondition;
   predicateTiming?: AdviceArgument;
+  /** The selected guard marker restricts this predicate to the stated circumstances. */
+  restrictive?: true;
   /** The same selected Boolean predicate can license a clinical guard or withholding. */
   clinicalCondition?: MedicationCondition;
   calendarDayCondition?: MedicationCondition;

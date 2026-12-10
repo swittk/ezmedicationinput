@@ -659,6 +659,7 @@ function conditionRelationsFromHpsgScopes(
         text,
         ...(scope.boundWithholdingTargets?.some(bound =>
           bound.start === action.span.start && bound.end === action.span.end) ? { targetBindingComplete: true } : {}),
+        ...(scope.restrictive ? { restrictive: true as const } : {}),
         ...(scope.condition ? { condition: scope.condition } : {}),
         ...(scope.conditionTiming ? { conditionTiming: scope.conditionTiming } : {}),
         span: { ...scope.span }
@@ -2470,6 +2471,15 @@ export function instructionConditionRetainsAuthoredQualifier(
 ): boolean {
   const condition = relation.condition;
   if (!relation.text || !condition) return false;
+  // Only a complete selected predicate can replace the authored body.
+  // Incomplete imports and extra qualifications retain the entire phrase.
+  if (relation.restrictive && relation.kind === AdviceRelation.If) {
+    const span = relation.span, body = condition.span;
+    return !span || !body || relation.conditionTiming !== undefined ||
+      !("operator" in condition) && !condition.coding?.code ||
+      span.end - span.start !== relation.text.length || body.end !== span.end || body.start <= span.start ||
+      !selectedConditionCoversBody(condition, relation.text.slice(body.start - span.start), sourceLocale);
+  }
   if (!relation.conditionTiming && !("operator" in condition)) {
     const body = conditionRelationBody(relation.text, relation.kind);
     return Boolean(body && !selectedConditionCoversBody(condition, body, sourceLocale));
@@ -2512,8 +2522,9 @@ function localizeConditionRelationText(
       : timing ? joinLocalizedTokens(targetLocale, [predicate,
         timing.relation && localizeAdviceRelation(timing.relation, targetLocale),
         translatedArgument(timing, targetLocale)]) : predicate;
-    return targetAdapter.joinConditionLead(
-      localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
+    const lead = relation.restrictive && relation.kind === AdviceRelation.If
+      ? resolveCourseLanguage(targetLocale).onlyIf : localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
+    return targetAdapter.joinConditionLead(lead, body);
   }
   const rawBody = conditionRelationBody(text, relation.kind);
   let body: string | undefined;

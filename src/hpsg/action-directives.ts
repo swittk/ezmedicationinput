@@ -1060,6 +1060,33 @@ export function selectedAdviceCodingFrames(
   return scoped ?? frames;
 }
 
+/** An opaque instruction can supply the selected head's exact recipient.
+ * Once that argument has closed, its nominal is no longer an independent
+ * instruction. Keep coded, coordinated and only partly overlapping rows. */
+function selectedRecipientNominal(
+  row: CanonicalAdditionalInstructionExpr, selected: HpsgSynsem, actions: readonly AdviceFrame[]
+): boolean {
+  const directives = selected.valence.instructionDirectives;
+  if (!directives?.length || row.coding || row.i18n || row.unresolvedMaximum ||
+      row.attachment !== "administration" || row.evidence?.length !== 1) return false;
+  const evidence = row.evidence[0];
+  if (evidence.lexicalCategory !== "instruction" || evidence.spans?.length !== 1) return false;
+  const span = evidence.spans[0];
+  for (const directive of directives) {
+    if (directive.directObjectCategory !== "recipient" || directive.directObjectCoordinations?.length ||
+        directive.head.end > span.start) continue;
+    // Neither an ambiguous predecessor nor a sibling refinement can own this row.
+    const action = selectedActionOccurrences(actions).current(directive.frame);
+    if (action) {
+      for (const argument of action.args) {
+        if (argument.role === AdviceArgumentRole.Object && !argument.relation && argument.conceptId &&
+            argument.span?.start === span.start && argument.span.end === span.end) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Only the actual full selected Action rows receive support partitions here.
  * Local Event views and independently supplied rows keep their own authority. */
 function completeSelectedDirectiveRows(
@@ -1072,6 +1099,10 @@ function completeSelectedDirectiveRows(
   let result: CanonicalAdditionalInstructionExpr[] | undefined;
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index], frames = row.frames;
+    if (!frames?.length && selectedRecipientNominal(row, selected, actions)) {
+      if (!result) result = rows.slice(0, index);
+      continue;
+    }
     // An unchanged daughter already retains its lexical or earlier composed
     // support. Only this constructor's new row needs registered partitioning.
     if (row.coding?.code || !frames?.length ||
@@ -1089,7 +1120,7 @@ function completeSelectedDirectiveRows(
     if (!result && (next.length !== 1 || next[0] !== row)) result = rows.slice(0, index);
     if (result) for (const value of next) result.push(value);
   }
-  return result ? { ...selected, valence: { ...selected.valence, instructions: result } } : selected;
+  return result ? { ...selected, valence: { ...selected.valence, instructions: result.length ? result : undefined } } : selected;
 }
 
 /** A complete trailing complement selects the already coordinated directive.

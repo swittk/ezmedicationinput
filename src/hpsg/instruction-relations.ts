@@ -1,4 +1,5 @@
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
+import { isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { LexKind } from "../lexer/token-types";
 import { AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
@@ -534,11 +535,21 @@ export function composeInstructionRelations(
     // directive form a conditional consequent. Do not instead close a sequence
     // that leaves the same predicate attached to the preceding action.
     if (marker.implicit && from.action && to.action &&
-        to.action.force === AdviceForce.Instruction && to.action.polarity !== AdvicePolarity.Negate &&
-        right.synsem.valence.instructionDirectives?.some(directive => directive.explicit && !directive.dependent &&
+        to.action.polarity !== AdvicePolarity.Negate &&
+        right.synsem.valence.instructionDirectives?.some(directive => !directive.dependent &&
+          (directive.explicit && to!.action!.force === AdviceForce.Instruction ||
+           directive.directObjectCategory === "recipient" && to!.action!.force === AdviceForce.Sequence &&
+           !directive.directObjectCoordinations?.length && isMeasuredFollowUpAdministration(from!.action!)) &&
           selectedActionOrigin(directive.frame) === selectedActionOrigin(to!.action!))) {
       for (const { condition } of left.synsem.cont.scopedAdministrations ?? []) {
-        if (condition.predicateDaughter?.predicate && condition.targetEnd <= condition.sourceStart &&
+        // After an already closed dependent administration, a finite
+        // predicate can open the following communication directive. A bare
+        // indication, an exception or an exclusive guard stays with its dose.
+        const predicate = condition.predicateDaughter?.predicate;
+        if (to.action.force === AdviceForce.Sequence && (condition.relation !== AdviceRelation.If ||
+            condition.predicateDaughter?.restrictive || !predicate ||
+            !("operator" in predicate) && !predicate.aspect)) continue;
+        if (predicate && condition.targetEnd <= condition.sourceStart &&
             condition.sourceEnd === marker.sourceRange.start && condition.frames.some(frame =>
               selectedActionOrigin(frame) === selectedActionOrigin(from!.action!))) {
           // Implicit sequence markers also cover independent sentence boundaries.

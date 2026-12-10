@@ -2226,6 +2226,8 @@ export interface CanonicalInstructionRelation {
   /** The selected canonical administration is the source endpoint, with no action node. */
   administrationSource?: true;
   text?: string;
+  /** A restrictive condition marker belongs to the relation, not to its symptom. */
+  restrictive?: true;
   /** A complete registered predicate selected for this instruction scope. */
   condition?: CanonicalInstructionCondition;
   /** Temporal adjunct of the complete predicate, separate from its action. */
@@ -2425,7 +2427,7 @@ export interface CanonicalSigClause {
   /** Closed HPSG condition ownership, projected into instruction-graph relations. */
   instructionScopes?: Array<{
     kind: AdviceRelation; span: TextRange; target: TextRange;
-    condition?: CanonicalInstructionCondition; conditionTiming?: AdviceArgument;
+    condition?: CanonicalInstructionCondition; conditionTiming?: AdviceArgument; restrictive?: true;
     /** Complete selected medication targets, copied from the governing HPSG condition. */
     boundWithholdingTargets?: TextRange[];
   }>;

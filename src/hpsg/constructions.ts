@@ -1559,6 +1559,7 @@ function intrinsicConditionSign(
     relation, text: context.state.input.slice(first.sourceStart, sourceEnd),
     sourceStart: first.sourceStart, sourceEnd,
     predicate: selected.predicate,
+    ...(lead?.marker === "only-if" && !lead.intervalEligibility ? { restrictive: true as const } : {}),
     ...("predicateTiming" in selected && selected.predicateTiming ? { predicateTiming: selected.predicateTiming } : {}),
     ...(clinicalCondition ? { clinicalCondition } : {}),
     ...(guard ? { clinicalGuard: true as const } : {}),

@@ -481,6 +481,7 @@ export function buildInstructionGraphExtension(
     add(relationNested, valueBoolean("administrationTarget", relation.administrationTarget));
     add(relationNested, valueBoolean("administrationSource", relation.administrationSource));
     add(relationNested, valueString("text", relation.text));
+    if (relation.restrictive) add(relationNested, valueBoolean("restrictive", true));
     if (relation.condition) relationNested.push(buildConditionExtension(relation.condition));
     if (relation.conditionTiming) relationNested.push({ ...buildArgumentExtension(relation.conditionTiming), url: "conditionTiming" });
     add(relationNested, valueBoolean("targetBindingComplete", relation.targetBindingComplete));
@@ -1117,6 +1118,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   let sourceExtensions:FhirExtension[]|undefined;
   let condition: CanonicalInstructionCondition | undefined;
   let conditionTiming: AdviceArgument | undefined;
+  let restrictive: true | undefined;
   let targetBindingComplete: FhirExtension | undefined;
   let administrationTarget: FhirExtension | undefined;
   let administrationSource: FhirExtension | undefined;
@@ -1159,6 +1161,10 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       administrationSource ??= field;
       if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
       break;
+    case "restrictive":
+      if (field.valueBoolean === true) restrictive = true;
+      if (field.valueBoolean !== true || hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
+      break;
     case "targetBindingComplete":
       targetBindingComplete ??= field;
       if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
@@ -1184,6 +1190,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
   return {kind:relation,...(value ? {sourceKindCoding:readCoding(value)} : {}),fromActionIndex:from?.valueInteger,toActionIndex:to.valueInteger,text:text?.valueString,
     ...(condition ? { condition } : {}),
+    ...(restrictive ? { restrictive } : {}),
     ...(conditionTiming ? { conditionTiming } : {}),
     ...(targetBindingComplete?.valueBoolean !== undefined ? { targetBindingComplete: targetBindingComplete.valueBoolean } : {}),
     ...(administrationTarget?.valueBoolean === true ? { administrationTarget: true as const } : {}),
