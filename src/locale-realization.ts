@@ -33,6 +33,12 @@ export function localAsNeededLabels(reason?: Readonly<Record<string, string>>): 
   return labels;
 }
 
+/** Complete labels retain the overt recurrence of a selected Event. */
+export function recurringEventLabels(event: string): Record<string, string> | undefined {
+  const labels = (source.recurringEvents as Record<string, Record<string, string>>)[event];
+  return labels && { ...labels };
+}
+
 const TIME_ARGUMENTS = source.timeArguments as Record<string, Record<string, string>>;
 const CADENCE_ARGUMENTS = source.cadenceArguments as Record<string, Record<string, string>>;
 const MEDICATION_DOSE_SLOT_NOMINALS = source.medicationDoseSlotNominals as Record<string, Record<string, string>>;

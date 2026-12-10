@@ -45,6 +45,18 @@
     "WK": {"en": "once weekly", "th": "สัปดาห์ละครั้ง"},
     "MO": {"en": "once monthly", "th": "เดือนละครั้ง"}
   },
+  "recurringEvents": {
+    "MORN": { "en": "every morning", "th": "ทุกเช้า" },
+    "NOON": { "en": "every noon", "th": "ทุกเที่ยง" },
+    "AFT": { "en": "every afternoon", "th": "ทุกบ่าย" },
+    "EVE": { "en": "every evening", "th": "ทุกเย็น" },
+    "NIGHT": { "en": "every night", "th": "ทุกคืน" },
+    "HS": { "en": "every bedtime", "th": "ก่อนนอนทุกครั้ง" },
+    "CM": { "en": "every breakfast", "th": "ทุกมื้อเช้า" },
+    "CD": { "en": "every lunch", "th": "ทุกมื้อกลางวัน" },
+    "CV": { "en": "every dinner", "th": "ทุกมื้อเย็น" },
+    "C": { "en": "every meal", "th": "ทุกมื้ออาหาร" }
+  },
   "localAsNeededFor": { "en": "as needed for {reason}", "th": "เมื่อ{reason}" },
   "localAsNeeded": { "en": "as needed", "th": "เมื่อจำเป็น" },
   "timeArguments": {

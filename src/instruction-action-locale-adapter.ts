@@ -632,7 +632,10 @@ export function retainedTimeArgumentWording(
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   if (c.selectedTime && (c.selectedTime.authoredPhrase || isAuthoredMeasuredTime(c.selectedTime))) {
     if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
-    return c.selectedTime.text;
+    // A supplied translation of the complete phrase includes its governor.
+    const selected = c.selectedTime;
+    return selected.authoredPhrase && selected.normalized
+      ? localizedValue(selected.i18n, c.locale) ?? selected.text : selected.text;
   }
   if (!c.time) return undefined;
   const relation = c.timeRelation;

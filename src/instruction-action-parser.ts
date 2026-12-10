@@ -49,7 +49,7 @@ import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
-import { joinLocalizedTokens, medicationDoseSlotNominalLabels } from "./locale-realization";
+import { joinLocalizedTokens, medicationDoseSlotNominalLabels, recurringEventLabels } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
   BODY_SITE_LOCATIVE_RELATION_PHRASES,
@@ -1804,6 +1804,24 @@ function directionQualifier(c: ActionArgumentParseContext, text: string) {
   return configured !== sourceProvider ? configured?.directionQualifier?.(text) : undefined;
 }
 
+/** A quantifier selects a complete Event nominal. A longer, unregistered
+ * suffix cannot license splitting a measured reference at a familiar word. */
+function recurringEventTime(
+  parts: Lexeme[], start: number, end: number, text: string, span: TextRange, options?: ParseOptions
+): AdviceArgument | undefined {
+  if (!EVERY_INTERVAL_TOKENS.has(key(parts[start])) || start + 1 >= end) return undefined;
+  const event = eventTimingExpressionAt(parts, start + 1);
+  if (!event || event.timing === EventTiming.Immediate || start + 1 + event.length !== end) return undefined;
+  if (options?.instructionConceptMap) {
+    const head = canonicalTokenRange(parts, start + 1, end);
+    if (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, end), options) ||
+        resolveMedicationInstructionConcept(head, options) !== resolveMedicationInstructionConcept(head)) return undefined;
+  }
+  const labels = recurringEventLabels(event.timing);
+  return { role: AdviceArgumentRole.Time, text, span, normalized: event.timing,
+    authoredPhrase: true, ...(labels ? { i18n: labels } : {}) };
+}
+
 function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
   const { parts, segmentEnd, input, offset, options } = c;
   let time = c.firstAdministrationTime ?? measuredFirstDoseArgument(c);
@@ -1859,8 +1877,10 @@ function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArgum
     const text = trimSemanticText(sourceFor(parts, directionStart, directionEnd, input));
     const qualifier = directionQualifier(c, text);
     const span = rangeFor(parts, directionStart, directionEnd, offset);
-    if (qualifier) purposeBoundarySelected = true;
+    const recurring = !qualifier && recurringEventTime(parts, directionStart, directionEnd, text, span, options);
+    if (qualifier || recurring) purposeBoundarySelected = true;
     if (qualifier) pushArgument(args, { role: AdviceArgumentRole.Manner, text, span });
+    else if (recurring) pushArgument(args, recurring);
     else if (!tailRelation) {
       const opaque = argumentFromParts(parts, directionStart, directionEnd, input, AdviceArgumentRole.Object, options);
       // A contiguous unresolved nominal can still be part of the anchor.
@@ -5979,6 +5999,17 @@ export function instructionActionLexicalCandidates(
       const nominal = cadenceBoundaryNominalAt({ tokens: parts, options }, index);
       if (!nominal) continue;
       const cadenceEnd = nominal.end;
+      // A daily Event may itself also be a registered frequency. Keep the
+      // complete nominal local to an adjacent measured reference in that case.
+      if (primaryAmount?.unit && nominal.schedule.when?.length === 1 &&
+          EVERY_INTERVAL_TOKENS.has(key(parts[index])) && prefix?.polarity !== AdvicePolarity.Negate) {
+        const time = measuredFirstDoseArgumentFromParts(parts, argumentStart, index, sourceText, 0, options);
+        if (time?.span?.end === parts[index - 1].sourceEnd) {
+          measuredReference = time;
+          index = cadenceEnd - 1;
+          continue;
+        }
+      }
       // The measured reference can follow a complete cadence. Only the
       // exact Amount + cadence + measured Time licenses this local order;
       // ordinary recurring doses and opaque intervening text stay separate.

@@ -550,23 +550,46 @@ function closeReferenceBound(
   return results;
 }
 
+/** An overt recurring Event must select the same complete Time argument.
+ * Its period and anchor stay on the selected instruction occurrence. */
+function selectedReferenceEvents(
+  context: HpsgClauseContext, sign: HpsgSign, frame: AdviceFrame, anchorEnd: number
+): HpsgSign[] | undefined {
+  const time = frame.args.find(value => value.authoredPhrase && value.role === AdviceArgumentRole.Time &&
+    value.normalized && value.span && value.span.start >= anchorEnd);
+  if (!time?.span) return undefined;
+  const edge = sign.tokens.findIndex(token => token.sourceStart === time.span!.start);
+  if (edge <= 0) return undefined;
+  const results: HpsgSign[] = [];
+  for (const daughter of EVENT_COMPLEMENT_RULE.match(context, sign.tokens[edge].index)) {
+    const schedule = daughter.synsem.head.schedule;
+    if (schedule?.when?.length !== 1 || schedule.when[0] !== time.normalized ||
+        !schedule.period || !schedule.periodUnit || context.tokens[daughter.span.end - 1].sourceEnd !== time.span.end) continue;
+    const tokens = sign.tokens.slice(0, edge);
+    const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
+      synsem: sign.synsem, score: sign.score - (sign.tokens.length - tokens.length) });
+    const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.reference-event");
+    if (!complete) continue;
+    const selected = complete.synsem.valence.instructionActions?.[0];
+    if (!selected || selected.args.indexOf(time) < 0 ||
+        !(complete.synsem.valence.temporal?.constraints?.some(value => value.owner === selected &&
+          value.argument === time && value.selectedScope === "procedure") ||
+          complete.synsem.cont.eventSelections?.some(event => event.owner === selected &&
+            event.arguments?.[0] === time && event.daughters[0].recurring))) continue;
+    if (daughter.span.end === sign.span.end) results.push(complete);
+    else for (const duration of frame.args) if (duration.role === AdviceArgumentRole.Duration)
+      results.push(...closeReferenceBound(context, complete, duration, sign.span.end));
+  }
+  return results;
+}
+
 /** A governed Time nominal and a Clock are independent daughters. A single
  * event projection over both would lose the authored clock, and an open
  * clock could migrate to either surrounding administration. */
 function selectedReferenceClocks(
-  context: HpsgClauseContext, sign: HpsgSign, frame: AdviceFrame
+  context: HpsgClauseContext, sign: HpsgSign, frame: AdviceFrame,
+  edge: number, duration: AdviceArgument | undefined
 ): HpsgSign[] | undefined {
-  const reference = sign.synsem.valence.instructionReferences?.find(value => value.frame === frame);
-  if (!reference?.argument.span || reference.argument.span.end >= frame.span.end ||
-      frame.args.indexOf(reference.argument) < 0 || sign.synsem.cont.eventSelections?.length) return undefined;
-  const duration = frame.args.find(value => value.role === AdviceArgumentRole.Duration && value.span &&
-    value.span.start >= reference.argument.span!.end);
-  // Start exactly at the selected anchor, or at the edge of the adjacent
-  // bound. The complete calendar or Event nominal supplies the Clock edge.
-  const anchor = sign.tokens.findIndex(token => token.sourceEnd === reference.argument.span!.end);
-  if (anchor < 0) return undefined;
-  const preceding = duration?.span && duration.span.start === sign.tokens[anchor + 1]?.sourceStart;
-  const edge = preceding ? sign.tokens.findIndex(token => token.sourceEnd === duration!.span!.end) : anchor;
   const governor = edge >= 0 ? sign.tokens[edge + 1] : undefined;
   if (!governor || governor.index + 2 >= sign.span.end) return undefined;
   const relation = resolveActionRelationSurface(normalizeTokenLower(governor));
@@ -583,7 +606,7 @@ function selectedReferenceClocks(
   for (const daughter of CLOCK_COMPLEMENT_RULE.match(context, boundary)) {
     const clock = daughter.synsem.valence.temporal?.clocks?.[0];
     if (!clock?.arguments?.length || clock.relation || daughter.span.end > sign.span.end ||
-        (duration && !preceding ? context.tokens[daughter.span.end]?.sourceStart !== duration.span!.start
+        (duration ? context.tokens[daughter.span.end]?.sourceStart !== duration.span!.start
           : daughter.span.end !== sign.span.end)) continue;
     const end = context.tokens[daughter.span.end - 1].sourceEnd;
     if (context.options?.instructionConceptMap) {
@@ -619,7 +642,7 @@ function selectedReferenceClocks(
     const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.reference-clock");
     if (!complete?.synsem.valence.temporal?.clocks?.some(value => value.owner === owner &&
         value.selectedScope === "procedure")) continue;
-    if (duration && !preceding) results.push(...closeReferenceBound(context, complete, duration, sign.span.end));
+    if (duration) results.push(...closeReferenceBound(context, complete, duration, sign.span.end));
     else results.push(complete);
   }
   return results;
@@ -628,45 +651,34 @@ function selectedReferenceClocks(
 /** Only the actual Event head and its complete, registered nominal can
  * close an uncovered material complement. Preserve every derivation. */
 function selectedReferenceMaterials(
-  context: HpsgClauseContext, sign: HpsgSign, frame: AdviceFrame
+  context: HpsgClauseContext, sign: HpsgSign, frame: AdviceFrame,
+  edge: number, duration: AdviceArgument | undefined
 ): HpsgSign[] | undefined {
-  if (!sign.synsem.valence.instructionReferences?.some(reference => reference.frame === frame &&
-      frame.args.indexOf(reference.argument) >= 0) || sign.synsem.cont.eventSelections?.length) return undefined;
+  const governor = sign.tokens[edge + 1];
+  const relation = resolveAdviceRelationSurface(normalizeTokenLower(governor));
+  if (relation !== AdviceRelation.Without) return undefined;
   const results: HpsgSign[] = [];
-  for (const argument of frame.args) {
-    if (!argument.span || argument.span.end >= frame.span.end ||
-        argument.role !== AdviceArgumentRole.Duration && !isFirstAdministrationReference(argument)) continue;
-    const edge = sign.tokens.findIndex(token => token.sourceEnd === argument.span!.end);
-    const governor = edge >= 0 ? sign.tokens[edge + 1] : undefined;
-    if (!governor) continue;
-    const relation = resolveAdviceRelationSurface(normalizeTokenLower(governor));
-    if (relation !== AdviceRelation.Without) continue;
-    // A complete following bound can close the phrase independently. The
-    // nominal may not consume part of that bound or an unselected tail.
-    const duration = frame.args.find(value => value.role === AdviceArgumentRole.Duration &&
-      value.span && value.span.start > governor.sourceEnd);
-    const end = duration ? sign.tokens.find(token => token.sourceStart === duration.span!.start)?.index : sign.span.end;
-    if (end === undefined || end <= governor.index + 1) continue;
-    const last = context.tokens[end - 1].sourceEnd;
-    // The unfilled lexical span has no alternative fact to discharge. A
-    // selected argument, even an opaque enclosing one, keeps its own reading.
-    if (frame.args.some(value => !value.span ||
-        value.span.end > governor.sourceStart && value.span.start < last)) continue;
-    for (const candidate of eventComplementCandidatesAt(context, governor.index, undefined, end)) {
-      const event = candidate.synsem.cont.eventSelections?.[0];
-      if (!event || event.representation !== "instruction" || event.source.start !== governor.sourceStart ||
-          event.source.end !== last || event.daughters.length !== 1 || event.daughters[0].relation !== relation ||
-          !event.daughters[0].nominal.argument?.conceptId) continue;
-      const tokens = sign.tokens.slice(0, edge + 1);
-      const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
-        synsem: sign.synsem, score: sign.score - (sign.tokens.length - tokens.length) });
-      const complete = combineSigns(head, candidate, context.deps, "hpsg.cx.action.material-complement");
-      if (!complete?.synsem.cont.eventSelections?.some(selected => selected.owner &&
-          selected.daughters[0] === event.daughters[0] &&
-          complete.synsem.valence.instructionActions?.indexOf(selected.owner) === 0)) continue;
-      if (!duration) results.push(complete);
-      else results.push(...closeReferenceBound(context, complete, duration, sign.span.end));
-    }
+  const end = duration ? sign.tokens.find(token => token.sourceStart === duration.span!.start)?.index : sign.span.end;
+  if (end === undefined || end <= governor.index + 1) return undefined;
+  const last = context.tokens[end - 1].sourceEnd;
+  // The unfilled lexical span has no alternative fact to discharge. A
+  // selected argument, even an opaque enclosing one, keeps its own reading.
+  if (frame.args.some(value => !value.span ||
+      value.span.end > governor.sourceStart && value.span.start < last)) return undefined;
+  for (const candidate of eventComplementCandidatesAt(context, governor.index, undefined, end)) {
+    const event = candidate.synsem.cont.eventSelections?.[0];
+    if (!event || event.representation !== "instruction" || event.source.start !== governor.sourceStart ||
+        event.source.end !== last || event.daughters.length !== 1 || event.daughters[0].relation !== relation ||
+        !event.daughters[0].nominal.argument?.conceptId) continue;
+    const tokens = sign.tokens.slice(0, edge + 1);
+    const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
+      synsem: sign.synsem, score: sign.score - (sign.tokens.length - tokens.length) });
+    const complete = combineSigns(head, candidate, context.deps, "hpsg.cx.action.material-complement");
+    if (!complete?.synsem.cont.eventSelections?.some(selected => selected.owner &&
+        selected.daughters[0] === event.daughters[0] &&
+        complete.synsem.valence.instructionActions?.indexOf(selected.owner) === 0)) continue;
+    if (!duration) results.push(complete);
+    else results.push(...closeReferenceBound(context, complete, duration, sign.span.end));
   }
   return results;
 }
@@ -679,10 +691,29 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
   if (actions?.length !== 1 || !sign.tokens.length ||
       sign.tokens.some((token, index) => token.index !== sign.span.start + index)) return [sign];
   const frame = actions[0], last = sign.tokens[sign.tokens.length - 1];
-  const clocks = selectedReferenceClocks(context, sign, frame);
-  if (clocks?.length) return clocks;
-  const governed = selectedReferenceMaterials(context, sign, frame);
-  if (governed?.length) return governed;
+  // Resolve the actual reference once. Only an adjacent, already selected
+  // Duration can advance its boundary before the next governed daughter.
+  const reference = sign.synsem.valence.instructionReferences?.find(value =>
+    value.frame === frame && frame.args.indexOf(value.argument) >= 0);
+  const anchorEnd = reference?.argument.span?.end;
+  if (anchorEnd !== undefined && anchorEnd < frame.span.end && !sign.synsem.cont.eventSelections?.length) {
+    const recurring = selectedReferenceEvents(context, sign, frame, anchorEnd);
+    if (recurring?.length) return recurring;
+    let edge = sign.tokens.findIndex(token => token.sourceEnd === anchorEnd);
+    let duration = frame.args.find(value => value.role === AdviceArgumentRole.Duration &&
+      value.span && value.span.start >= anchorEnd);
+    if (edge >= 0 && duration?.span && duration.span.start === sign.tokens[edge + 1]?.sourceStart) {
+      const bound = duration.span;
+      edge = sign.tokens.findIndex(token => token.sourceEnd === bound.end);
+      duration = undefined;
+    }
+    if (edge >= 0 && edge + 2 < sign.tokens.length) {
+      const clocks = selectedReferenceClocks(context, sign, frame, edge, duration);
+      if (clocks?.length) return clocks;
+      const governed = selectedReferenceMaterials(context, sign, frame, edge, duration);
+      if (governed?.length) return governed;
+    }
+  }
   for (const argument of frame.args) {
     if ((argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) ||
         argument.relation !== AdviceRelation.With || !argument.span || argument.span.end !== last.sourceEnd) continue;

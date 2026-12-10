@@ -2316,6 +2316,17 @@ function selectEventTimeReading(frame: AdviceFrame, event: HpsgEventSelection): 
     const daughter = event.daughters[index];
     if (argument.role !== AdviceArgumentRole.Time || !argument.span || daughter.timing ||
         !daughter.nominal.event) return argument;
+    // A recurring Event takes the entire quantified Time. The nominal
+    // alone cannot replace its quantifier or the complete translated label.
+    if (daughter.recurring && event.daughters.length === 1 && !daughter.relation && !daughter.quantity) {
+      const recurring = frame.args.find(value => value.role === AdviceArgumentRole.Time && value.authoredPhrase &&
+        !value.quantity && !value.relation && value.normalized === daughter.nominal.event!.timing &&
+        value.span?.start === event.source.start && value.span.end === event.source.end);
+      if (recurring) {
+        if (recurring !== argument) changed = true;
+        return recurring;
+      }
+    }
     const existing = frame.args.find(value => value.role === AdviceArgumentRole.Time && value.span &&
       value.span.start === argument.span!.start && value.span.end === argument.span!.end &&
       value.normalized === daughter.nominal.event!.timing);

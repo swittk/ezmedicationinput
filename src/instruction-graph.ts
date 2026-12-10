@@ -1302,7 +1302,8 @@ function argumentTextFallback(arg: AdviceArgument): string {
 }
 
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
-  if (arg.authoredPhrase) return arg.text;
+  if (arg.authoredPhrase) return arg.role === AdviceArgumentRole.Time && arg.normalized
+    ? localizedValue(arg.i18n, locale) ?? arg.text : arg.text;
   // A comparator alone does not identify a numeric administration amount.
   // Keep the original source argument for review instead of displaying
   // a fabricated valueless "at most mg" quantity.
