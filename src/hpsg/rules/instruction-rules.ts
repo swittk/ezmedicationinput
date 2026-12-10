@@ -96,8 +96,8 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
-import { ACTION_DISCOURSE_CONNECTORS } from "../lexical-classes";
+import { weekdayNominalAt, timeOfDayRule, cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { ACTION_DISCOURSE_CONNECTORS, eventTimingExpressionAt, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const OPAQUE_COORDINATION_RULE = connectorLexicalRule();
@@ -105,6 +105,7 @@ const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
 const MODAL_METHOD_HEAD_RULE = methodLexicalRule();
 const DOSE_COMPLEMENT_RULE = doseLexicalRule();
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
+const CLOCK_COMPLEMENT_RULE = timeOfDayRule();
 const SCHEDULE_COMPLEMENT_RULES = [countAndDurationRule(), compactIntervalRule()];
 const COURSE_END_COMPLEMENT_RULE = openEndedScheduleRule();
 const EVENT_COMPLEMENT_RULE = eventTimingPhraseRule();
@@ -549,6 +550,81 @@ function closeReferenceBound(
   return results;
 }
 
+/** A governed Time nominal and a Clock are independent daughters. A single
+ * event projection over both would lose the authored clock, and an open
+ * clock could migrate to either surrounding administration. */
+function selectedReferenceClocks(
+  context: HpsgClauseContext, sign: HpsgSign, frame: AdviceFrame
+): HpsgSign[] | undefined {
+  const reference = sign.synsem.valence.instructionReferences?.find(value => value.frame === frame);
+  if (!reference?.argument.span || reference.argument.span.end >= frame.span.end ||
+      frame.args.indexOf(reference.argument) < 0 || sign.synsem.cont.eventSelections?.length) return undefined;
+  const duration = frame.args.find(value => value.role === AdviceArgumentRole.Duration && value.span &&
+    value.span.start >= reference.argument.span!.end);
+  // Start exactly at the selected anchor, or at the edge of the adjacent
+  // bound. The complete calendar or Event nominal supplies the Clock edge.
+  const anchor = sign.tokens.findIndex(token => token.sourceEnd === reference.argument.span!.end);
+  if (anchor < 0) return undefined;
+  const preceding = duration?.span && duration.span.start === sign.tokens[anchor + 1]?.sourceStart;
+  const edge = preceding ? sign.tokens.findIndex(token => token.sourceEnd === duration!.span!.end) : anchor;
+  const governor = edge >= 0 ? sign.tokens[edge + 1] : undefined;
+  if (!governor || governor.index + 2 >= sign.span.end) return undefined;
+  const relation = resolveActionRelationSurface(normalizeTokenLower(governor));
+  if (!relation || !relationHasGrammarFeature(relation, "timeComplement")) return undefined;
+  const first = governor.index + 1, start = context.tokens[first].sourceStart;
+  const calendar = relation === AdviceRelation.On ? weekdayNominalAt(context, first) : undefined;
+  const event = calendar ? undefined : eventTimingExpressionAt(context.tokens, first);
+  const boundary = calendar?.end ?? (event && first + event.length);
+  if (!boundary || calendar?.alternative || boundary >= sign.span.end ||
+      !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[boundary]))) return undefined;
+  const nominalEnd = context.tokens[boundary - 1].sourceEnd;
+  const text = context.state.input.slice(start, nominalEnd);
+  const results: HpsgSign[] = [];
+  for (const daughter of CLOCK_COMPLEMENT_RULE.match(context, boundary)) {
+    const clock = daughter.synsem.valence.temporal?.clocks?.[0];
+    if (!clock?.arguments?.length || clock.relation || daughter.span.end > sign.span.end ||
+        (duration && !preceding ? context.tokens[daughter.span.end]?.sourceStart !== duration.span!.start
+          : daughter.span.end !== sign.span.end)) continue;
+    const end = context.tokens[daughter.span.end - 1].sourceEnd;
+    if (context.options?.instructionConceptMap) {
+      const words = context.tokens.slice(first, daughter.span.end).map(normalizeTokenLower).join(" ");
+      if (resolveMedicationInstructionConcept(words, context.options) ||
+          resolveMedicationInstructionConcept(context.state.input.slice(start, end), context.options) ||
+          resolveMedicationInstructionConcept(text, context.options) !== resolveMedicationInstructionConcept(text)) continue;
+    }
+    const overlap = frame.args.filter(value => !value.span || value.span.start < end && start < value.span.end);
+    const args = frame.args.slice();
+    if (calendar && !overlap.length && calendar.dayOfWeek.length === 1) {
+      args.push({ role: AdviceArgumentRole.Time, text, normalized: calendar.dayOfWeek[0],
+        relation, span: { start, end: nominalEnd } });
+    } else if (calendar && overlap.length && overlap.length === calendar.dayOfWeek.length &&
+        overlap[0].span?.start === start && overlap[overlap.length - 1].span?.end === nominalEnd &&
+        overlap.every((value, index) => value.role === AdviceArgumentRole.Time &&
+          value.relation === relation && value.normalized === calendar.dayOfWeek[index])) {
+      // The lexical head already selected these exact weekday arguments.
+    } else if (event && overlap.length === 1 && overlap[0].span?.start === start &&
+        overlap[0].span.end === end && overlap[0].role === AdviceArgumentRole.Time &&
+        overlap[0].normalized === event.timing && overlap[0].relation === relation &&
+        Object.keys(overlap[0]).every(key => key === "role" || key === "text" ||
+          key === "normalized" || key === "relation" || key === "span")) {
+      // Narrow only this unannotated projection of the same registered Event.
+      args[args.indexOf(overlap[0])] = { ...overlap[0], text, span: { start, end: nominalEnd } };
+    } else continue;
+    args.push(...clock.arguments);
+    const owner = preserveSelectedActionOrigin(frame, { ...frame, args });
+    const synsem = publishSelectedActionOccurrences(sign.synsem, sign.synsem.head.method, [owner]);
+    const tokens = sign.tokens.slice(0, boundary - sign.span.start);
+    const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
+      synsem, score: sign.score - (sign.tokens.length - tokens.length) });
+    const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.reference-clock");
+    if (!complete?.synsem.valence.temporal?.clocks?.some(value => value.owner === owner &&
+        value.selectedScope === "procedure")) continue;
+    if (duration && !preceding) results.push(...closeReferenceBound(context, complete, duration, sign.span.end));
+    else results.push(complete);
+  }
+  return results;
+}
+
 /** Only the actual Event head and its complete, registered nominal can
  * close an uncovered material complement. Preserve every derivation. */
 function selectedReferenceMaterials(
@@ -603,6 +679,8 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
   if (actions?.length !== 1 || !sign.tokens.length ||
       sign.tokens.some((token, index) => token.index !== sign.span.start + index)) return [sign];
   const frame = actions[0], last = sign.tokens[sign.tokens.length - 1];
+  const clocks = selectedReferenceClocks(context, sign, frame);
+  if (clocks?.length) return clocks;
   const governed = selectedReferenceMaterials(context, sign, frame);
   if (governed?.length) return governed;
   for (const argument of frame.args) {
