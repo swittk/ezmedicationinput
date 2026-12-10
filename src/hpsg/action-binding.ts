@@ -2107,13 +2107,14 @@ function completeBoundEvent(
   };
   preserveSelectedActionOrigin(frame, local);
   // A bare governed Material starts with a provisional administration row.
-  // Once the actual procedure selects it, the same local Action view supplies
-  // its fallback wording; authored, coded and localized rows retain authority.
+  // Once its actual Action selects it, the same local view supplies its fallback
+  // wording, including administration heads such as Apply. Authored, coded and
+  // localized rows retain authority.
   const provisionalTake = !instruction.coding && !instruction.i18n && original &&
     original.force === AdviceForce.Instruction && original.authoredOccurrenceId === undefined &&
     original.predicate.lemma === "take" && original.predicate.semanticClass === "administration" &&
     intrinsicActionDirective(original) === undefined && intrinsicActionDirective(frame) !== undefined &&
-    frame.predicate.lemma !== "take" && frame.predicate.semanticClass !== "administration" &&
+    frame.predicate.lemma !== "take" &&
     event.arguments.every(argument => argument.role === AdviceArgumentRole.Substance ||
       argument.role === AdviceArgumentRole.Material);
   const selectedInstruction = { ...instruction, frames: [local] };
