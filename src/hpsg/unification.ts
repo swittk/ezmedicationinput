@@ -6549,7 +6549,14 @@ export function combineSigns(
   if ((operation === "unify" || operation === "coordinate-actions") &&
       prepared.selectedRight.cont.eventSelections?.length &&
       detachedProcedureActivity(left, right, prepared.selectedLeft, prepared.selectedRight)) return undefined;
-  const rawSynsem = operation === "unify" && selectedConstruction.motherType !== "site-coordination-phrase"
+  // Preparation may discharge a connector. After that selection ordinary
+  // unification has just one unresolved connector slot. Neither Event binding
+  // nor condition refinement can change it. Keep provider callbacks in order.
+  const ordinary = operation === "unify" && selectedConstruction.motherType !== "site-coordination-phrase";
+  if (ordinary && prepared.selectedLeft.cont.coordinationMarker && prepared.selectedRight.cont.coordinationMarker &&
+      !mergeCoordinationMarker(prepared.selectedLeft.cont.coordinationMarker, prepared.selectedRight.cont.coordinationMarker) &&
+      canPlanNativeUnification(context)) return undefined;
+  const rawSynsem = ordinary
     ? unifySynsem(prepared.selectedLeft, prepared.selectedRight, context)
     : combineSpecialOperation(selectedConstruction, left, right, target, nonHead, leftHeads,
         prepared.selectedLeft, prepared.selectedRight, context);
