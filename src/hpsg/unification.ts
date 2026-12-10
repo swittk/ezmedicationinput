@@ -2341,6 +2341,47 @@ function selectedActionCalendarDaughters(
       calendarEnd = nominalEnd = range.end;
     }
     const span = { start: nominalStart, end: nominalEnd };
+    const calendarMarker = calendar.cont.coordinationMarker;
+    let choice: { previous: AdviceArgument; argument: AdviceArgument } | undefined;
+    // The calendar operands can compose around an already selected Time:
+    // Monday OR [Wednesday, Hold ...]. Their OR belongs to that one nominal,
+    // not to two Actions or to a conjunction of executable exclusions.
+    if (weekdays && member && calendarMarker?.coordination === "disjunction" &&
+        calendarMarker.sourceRange && !target.cont.coordinationMarker) {
+      const boundary = calendarMarker.sourceRange;
+      const times = action.args.filter(value => value.role === AdviceArgumentRole.Time);
+      const previous = times.length === 1 ? times[0] : undefined;
+      const owned = target.valence.temporal?.constraints;
+      const selected = target.cont.clinicalAdjunct;
+      const selectedRange = selected?.conditionTarget?.sourceActionRanges;
+      if (previous?.span && previous.relation === AdviceRelation.On &&
+          owned?.length && owned.every(value => value.owner &&
+            occurrences.current(value.owner) === action && value.selectedScope === "procedure" &&
+            value.value.dayOfWeek?.length && previous.span!.start <= value.sourceRange.start &&
+            value.sourceRange.end <= previous.span!.end) &&
+          Math.min(...owned.map(value => value.sourceRange.start)) === previous.span.start &&
+          Math.max(...owned.map(value => value.sourceRange.end)) === previous.span.end &&
+          (span.end <= boundary.start && boundary.end <= previous.span.start ||
+            previous.span.end <= boundary.start && boundary.end <= span.start) &&
+          selectedRange?.length === 1 && selectedRange[0].start === action.span.start &&
+          selectedRange[0].end === action.span.end &&
+          Object.keys(selected!).every(key =>
+            key === "conditionTarget" || key === "localRanges" || key === "evidence") &&
+          selected!.localRanges.every(range => owned.some(value =>
+            value.sourceRange.start === range.start && value.sourceRange.end === range.end)) &&
+          calendarSign.tokens.every(token =>
+            boundary.start <= token.sourceStart && token.sourceEnd <= boundary.end ||
+            constraints!.some(value =>
+              value.sourceRange.start <= token.sourceStart && token.sourceEnd <= value.sourceRange.end))) {
+        const complete = { start: Math.min(span.start, previous.span.start),
+          end: Math.max(span.end, previous.span.end) };
+        choice = { previous, argument: { role: AdviceArgumentRole.Time, relation: AdviceRelation.On,
+          span: complete, text: context.sourceText?.(complete.start, complete.end) ??
+            calendarSign.tokens.concat(targetSign.tokens)
+              .filter(token => complete.start <= token.sourceStart && token.sourceEnd <= complete.end)
+              .sort((a, b) => a.sourceStart - b.sourceStart).map(token => token.original).join(" ") } };
+      }
+    }
     const existing = action.args.filter(argument => argument.role === AdviceArgumentRole.Time && argument.span &&
       argument.span.start < span.end && span.start < argument.span.end);
     // A partial weekday cannot discharge a longer authored Time complement.
@@ -2361,8 +2402,14 @@ function selectedActionCalendarDaughters(
         ? calendarText + " " + action.sourceText
         : action.sourceText + " " + calendarText;
     }
+    if (choice && context.sourceText?.(source.start, source.end) == null) {
+      selectedSourceText = calendarSign.tokens.concat(targetSign.tokens)
+        .filter(token => source.start <= token.sourceStart && token.sourceEnd <= source.end)
+        .sort((a, b) => a.sourceStart - b.sourceStart).map(token => token.original).join(" ");
+    }
     const frame = preserveSelectedActionOrigin(action, { ...action, predicate: member?.frame.predicate ?? action.predicate,
-      args: existing.length ? action.args : [...action.args, argument], span: source,
+      args: choice ? action.args.map(value => value === choice!.previous ? choice!.argument : value)
+        : existing.length ? action.args : [...action.args, argument], span: source,
       sourceText: selectedSourceText });
     const replace = (value: AdviceFrame) => occurrences.current(value) === action ? frame : value;
     // The actual preposed calendar has filled this head's Time valence. Its
@@ -2379,7 +2426,11 @@ function selectedActionCalendarDaughters(
       coordinationMarker: coordination?.implicit && coordination.sourceRange?.start === marker.sourceRange.start &&
         coordination.sourceRange.end === marker.sourceRange.end ? undefined : coordination } : calendar.cont;
     return {
-      target: { ...target, valence: { ...target.valence,
+      target: { ...target,
+        ...(choice ? { cont: { ...target.cont, clinicalAdjunct: undefined } } : {}),
+        valence: { ...target.valence,
+        ...(choice ? { temporal: { ...target.valence.temporal,
+          constraints: target.valence.temporal!.constraints!.map(value => ({ ...value, owner: frame })) } } : {}),
         instructionActions: target.valence.instructionActions!.map(replace),
         instructionDirectives: target.valence.instructionDirectives?.map(value => {
           if (occurrences.current(value.frame) !== action) return value;
@@ -2390,11 +2441,24 @@ function selectedActionCalendarDaughters(
             ? { complementSource: activityDay.localRanges[0] } : {}) };
         }),
         instructionWithholding: target.valence.instructionWithholding?.map(value =>
-          selectedActionOrigin(value.frame) === selectedActionOrigin(frame) ? { ...value, frame } : value),
-        instructions: target.valence.instructions?.map(value => value.frames
-          ? { ...value, frames: value.frames.map(replace) } : value) } },
+          (choice ? occurrences.current(value.frame) === action
+            : selectedActionOrigin(value.frame) === selectedActionOrigin(frame))
+            ? { ...value, frame, ...(choice ? { adviceOnly: true as const } : {}) } : value),
+        instructions: target.valence.instructions?.map(value => {
+          if (!value.frames) return value;
+          const frames = value.frames.map(replace);
+          // This constructor owns the newly completed Time and source extent.
+          // Explicit translations/coding retain their existing authority.
+          if (choice && frames.length === 1 && frames[0] === frame && !value.coding && !value.i18n)
+            return { ...value, frames, text: frame.sourceText, evidence: [...value.evidence ?? [], {
+              rule: "hpsg.cx.calendar-choice-time", lexicalCategory: "instruction",
+              spans: [{ ...frame.span, text: frame.sourceText }]
+            }] };
+          return { ...value, frames };
+        }) } },
       calendar: weekdays
-        ? { ...calendar, cont: content, valence: { ...calendar.valence, temporal: { ...calendar.valence.temporal,
+        ? { ...calendar, cont: choice ? { ...content, coordinationMarker: undefined } : content,
+          valence: { ...calendar.valence, temporal: { ...calendar.valence.temporal,
           constraints: constraints!.map(value => ({ ...value, owner: frame, selectedScope: "procedure" as const })) } } }
         : { ...calendar, cont: member ? content : { ...content,
           // The original Day predicate remains on the selected lexical daughter.
