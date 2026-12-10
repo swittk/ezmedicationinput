@@ -23,12 +23,13 @@ import { stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { getBodySiteText } from "./body-site-lookup";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
+import { scanSurfaceTokens } from "./lexer/surface";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
 import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
-import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "./medication-condition";
+import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
   hasRegisteredInstructionActionCallbacks,
@@ -346,21 +347,6 @@ function opaqueTextIsMeaningful(text: string): boolean {
   // Words retain authored meaning until a selected constituent owns their
   // source. Punctuation alone does not create another instruction.
   return /[^\s(),.;:\-]/u.test(text);
-}
-
-function leadingStructuralConnectorLength(text: string): number {
-  let consumed = 0;
-  for (const token of lexInput(text)) {
-    if (token.sourceStart > consumed && text.slice(consumed, token.sourceStart).trim()) break;
-    const canonical = key(token);
-    if (!(
-      ACTION_SEQUENCE_MARKERS.has(canonical) ||
-      ACTION_SEQUENCE_RELATION_TOKENS.has(canonical) ||
-      ACTION_COORDINATION_CONNECTORS.has(canonical)
-    )) break;
-    consumed = token.sourceEnd;
-  }
-  return consumed;
 }
 
 function selectedConnectorRanges(input: string, evidence: CanonicalSigClause["evidence"],
@@ -2914,20 +2900,55 @@ function inlineInstructionConditions(
   return conditions.length ? conditions : undefined;
 }
 
+/** A direct translation may change the preceding action or add another
+ * instruction. Only the matched guard's own clause can realize its Time. */
+function directTimedGuard(wording: string, relation: SelectedInstructionCondition, locale: string) {
+  const spaced = localeRealizationProfile(locale).tokenSeparator;
+  function locate(guard: string) {
+    const start = wording.indexOf(guard), end = start + guard.length;
+    if (!guard || start <= 0 || start !== wording.lastIndexOf(guard) ||
+        spaced && (!/\s/u.test(wording[start - 1]) ||
+          end < wording.length && !/[\s,;.!?]/u.test(wording[end]))) return undefined;
+    const tail = wording.slice(end);
+    let limit = medicationGuardClauseBoundary(tail);
+    // Use the registered connector surfaces without invoking a lexer or
+    // action renderer a second time to test a possible display anchor.
+    for (const token of scanSurfaceTokens(tail.slice(0, limit))) {
+      const surface = token.lower;
+      if (coordinationConnectorKind(surface) !== "unknown" || ACTION_SEQUENCE_MARKERS.has(surface) ||
+          ACTION_SEQUENCE_RELATION_TOKENS.has(surface)) {
+        limit = token.start;
+        break;
+      }
+    }
+    return { suffix: tail.slice(0, limit).trim(), terminal: !opaqueTextIsMeaningful(tail.slice(limit)) };
+  }
+  const retained = relation.text && locate(trimSemanticText(relation.text));
+  if (retained) return retained;
+  const condition = relation.condition;
+  const label = condition && !("operator" in condition) && localizedValue(condition.i18n, locale)?.trim();
+  const lead = label && localizeAdviceRelation(relation.kind, locale);
+  return lead && label ? locate(lead + spaced + label) : undefined;
+}
+
 /** Direct rows and replayed actions retain their own wording. Only a
  * terminal guard can accept a bare Time after the action. A leading
  * guard must keep its Time distinct from the intervening action. */
 function coveredConditionSupplement(
   relation: SelectedInstructionCondition, target: AdviceFrame,
   sourceLocale: string, locale: string, wordingLocale: string,
-  wording: string | undefined, terminal: boolean
+  wording: string | undefined, terminal: boolean, direct?: ReturnType<typeof directTimedGuard>
 ): string | undefined {
   const timing = relation.conditionTiming;
-  const time = timing && !guardIncludesTiming(relation, wording, wordingLocale)
+  const covered = timing && guardIncludesTiming(relation, wording, wordingLocale);
+  const time = timing && (!covered || direct && !direct.terminal)
     ? realizeConditionTiming(timing, locale) : undefined;
+  // The translated clause can cover the exact selected Time even when the
+  // action preceding it changed. A later instruction cannot cover it.
+  if (time && direct?.suffix && direct.suffix.toLowerCase() === time.trim().toLowerCase()) return undefined;
   const measured = missingGuardMeasurement(relation,
     wording && conditionRelationBody(wording, relation.kind), wordingLocale, locale);
-  if (time && !terminal) {
+  if (time && !(direct?.terminal ?? terminal)) {
     const guard = measured && !relation.restrictive
       ? getInstructionActionLocaleAdapter(locale).joinConditionLead(
         localizeAdviceRelation(relation.kind, locale) ?? relation.kind, measured)
@@ -4150,8 +4171,10 @@ function realizeInstructionGraphInternal(
           const guard = node.text.startsWith(before) && node.text.endsWith(after)
             ? node.text.slice(before.length, node.text.length - after.length) : undefined;
           const terminal = span.end === node.end && span.start > target.span.start;
+          const selected = terminal && relation.conditionTiming && !measured
+            ? directTimedGuard(node.text, relation, locale) : undefined;
           const supplement = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
-            guard, terminal);
+            guard, terminal, selected);
           if (supplement) node.text = joinLocalizedTokens(locale, [node.text, supplement]);
         }
         coveredRanges?.push(relation.span!);

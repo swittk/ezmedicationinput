@@ -7581,13 +7581,17 @@ function nextDueDosesSingle(
 /** Recorded in-course administrations replace nominal history for a finite
  * count. Outside-window or absent history leaves the existing replay intact. */
 function recordedCountInWindow(
-  stamps: readonly (Date | string)[] | undefined, origin: Date | null, before: Date
+  stamps: readonly (Date | string)[] | undefined, origin: Date | null, before: Date,
+  completion?: { last?: Date }
 ): number | undefined {
   if (!origin || before <= origin || !stamps?.length) return undefined;
   let count = 0;
   for (const stamp of stamps) {
     const actual = coerceDate(stamp, "priorDoseTimes");
-    if (actual >= origin && actual < before) count++;
+    if (actual >= origin && actual < before) {
+      count++;
+      if (completion && (!completion.last || completion.last < actual)) completion.last = actual;
+    }
   }
   return count || undefined;
 }
@@ -11580,8 +11584,15 @@ function explicitAdministrationCompletion(
   const localCount = localAdmission && count !== undefined;
   const query = localCount && (options.priorCount !== undefined || options.priorDoseTimes?.length)
     ? coerceDate(options.from, "from") : undefined;
-  const priorCount = query ? options.priorCount ??
-    recordedCountInWindow(options.priorDoseTimes, eligibleFrom > start ? eligibleFrom : start, query) : undefined;
+  // Only starts admitted within this component can establish its occupied
+  // end. A recorded infusion may continue beyond that admission window.
+  const recorded: { last?: Date } | undefined = query && options.priorCount !== 0 &&
+    options.priorDoseTimes?.length ? {} : undefined;
+  const recordedCount = recorded && query
+    ? recordedCountInWindow(options.priorDoseTimes, eligibleFrom > start ? eligibleFrom : start,
+        ownedEnd && ownedEnd < query ? ownedEnd : query, recorded)
+    : undefined;
+  const priorCount = query ? options.priorCount ?? recordedCount : undefined;
   const from = priorCount !== undefined && query && query > eligibleFrom ? query : eligibleFrom;
   const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
     candidateOnly: true, explicitEventStatus: eventStatus,
@@ -11591,8 +11602,12 @@ function explicitAdministrationCompletion(
   // opportunities determine its completion; a final finite tail has no fence.
   let ownedCount = due.length;
   if (ownedEnd) while (ownedCount && new Date(due[ownedCount - 1]) >= ownedEnd) ownedCount--;
-  if (eventStatus.possible && (count === undefined || ownedCount < count - Math.floor(priorCount ?? 0))) return undefined;
-  const last = ownedCount ? new Date(due[ownedCount - 1]) : undefined;
+  const spent = Math.floor(priorCount ?? 0);
+  if (eventStatus.possible && (count === undefined || ownedCount < count - spent)) return undefined;
+  // A later accepted event establishes the end regardless of history.
+  // Otherwise each spent start needs a date before the latest can close it.
+  const last = ownedCount ? new Date(due[ownedCount - 1])
+    : recordedCount !== undefined && spent > 0 && recordedCount >= spent ? recorded?.last : undefined;
   return last ? completionAfterAcceptedAdministration(dosage, last, zone) : undefined;
 }
 interface FiniteAdministrationResult {

@@ -49,12 +49,15 @@ function suppliedTranslation(locale: string, element?: FhirR6PrimitiveElement,
     Boolean(getPrimitiveTranslation(element, locale)?.trim() || localizedValue(i18n, locale));
 }
 
-function missingCompanionWording(element: FhirR6PrimitiveElement | undefined, locale: string): string | undefined {
+function missingCompanionWording(
+  element: FhirR6PrimitiveElement | undefined, locale: string, roleCoding?: FhirCoding
+): string | undefined {
   if (!element?.extension?.length || getPrimitiveTranslation(element, locale)) return undefined;
   for (const extension of element.extension) {
     if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
     const parts = getTranslationParts(extension);
-    if (parts.locale && parts.content) return parts.content;
+    if (parts.locale && parts.content &&
+        (!roleCoding || independentAmountRoleText(undefined, roleCoding, parts.content))) return parts.content;
   }
   return undefined;
 }
@@ -347,7 +350,12 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
   if (suppliedAmountRoleWording(role, locale) !== undefined) return false;
   for (const coding of role?.coding ?? []) {
     if (!standardAmountRoleCode(coding)) continue;
-    if (!independentAmountRoleText(role, coding)) return false;
+    // The selected role may carry its only qualification on a primitive.
+    if (!independentAmountRoleText(role, coding)) {
+      const display = (coding as FhirCoding)._display;
+      return Boolean(missingCompanionWording(role?._text, locale, coding) ||
+        missingCompanionWording(display, locale, coding));
+    }
     return untranslatedWording(role, locale, "concept", undefined, undefined, coding);
   }
   return untranslatedWording(role, locale);
