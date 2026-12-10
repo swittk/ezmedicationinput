@@ -1760,6 +1760,12 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
   // existing timing sign rather than exposing that word as independent advice.
   if (EVENT_COMPLEMENT_RULE.match(context, start).some(sign => sign.synsem.head.schedule)) return false;
   if (routeComplementHasSign(context, start)) return false;
+  // A complement with a lexical governor is not an unresolved tail.
+  // This fallback has no independent directive or delimiter license.
+  const owner = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
+  if (owner && owner.frame.span.start < token.sourceStart &&
+      owner.complements.some(item => item.span?.start === token.sourceStart &&
+        item.span.end >= token.sourceEnd)) return false;
   // An unfinished source-final provider lexeme is not a complete advice body.
   // Exact spellings keep their authority, and explicit detached instructions
   // are admitted by the separate licensed-source pathway.

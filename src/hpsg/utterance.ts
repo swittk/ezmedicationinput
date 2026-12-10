@@ -597,7 +597,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // and still be available for attachment to an administration.
   const anchors = right.synsem.valence.temporal?.eventAnchors;
   const temporal = connective.implicit === true && schedule &&
-    (anchors?.length === 1 && !anchors[0].owner && !anchors[0].onset &&
+    (anchors?.length === 1 && anchors[0].bare && !anchors[0].owner && !anchors[0].onset &&
       anchors[0].sourceRange.start === right.tokens[0].sourceStart &&
       anchors[0].sourceRange.end === right.tokens[right.tokens.length - 1].sourceEnd &&
       right.synsem.head.schedule?.when?.some(event => event === anchors[0].event) ||
