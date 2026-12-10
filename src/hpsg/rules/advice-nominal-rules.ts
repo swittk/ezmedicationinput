@@ -1,3 +1,5 @@
+import { connectorLexicalRule, productLexicalRule } from "./core-rules";
+import { combineSigns } from "../unification";
 import { preserveSelectedActionOrigin } from "../action-binding";
 import { selectedActionValenceAt } from "../procedural-context";
 import { realizeSelectedInstructionAction } from "../../instruction-graph";
@@ -6,7 +8,7 @@ import { selectAdditionalInstructionFromFrames, selectedWarningWording, realizeA
   resolveCompoundAdviceNominalAt } from "../../advice";
 import { argumentFromConceptDefinition, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { localeKeys } from "../../localization";
-import { INSTRUCTION_LEADING_SEPARATORS } from "../lexical-classes";
+import { INSTRUCTION_LEADING_SEPARATORS, isInstructionQuantityNominalConnector, QUALITATIVE_DOSE_MODIFIERS, QUALITATIVE_DOSE_UNITS } from "../lexical-classes";
 import { HpsgClauseContext, lexicalRule, normalizeTokenLower, rangeFromTokens,
   tokensAvailable } from "../rule-context";
 import { HpsgLexicalRule, lexicalSign } from "../signature";
@@ -127,14 +129,42 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         labels[locale] = realizeSelectedInstructionAction(selectedFrame, locale);
       if (Object.keys(labels).length) row.i18n = labels;
     }
+    // A selected qualitative presentation is a patient direction. The
+    // action already carries its complete Manner and Material, so the bare
+    // modifier must not generate an additional, objectless imperative.
+    const presentation = !independent && !row.coding?.code && owner?.attachmentClass === "administration" &&
+      frame.polarity === AdvicePolarity.Affirm && !frame.modality &&
+      selectedArgument?.role === AdviceArgumentRole.Manner &&
+      selectedArgument.components?.some(part => part.role === "head" && QUALITATIVE_DOSE_UNITS.has(part.text)) &&
+      selectedArgument.components.some(part => part.role === "qualifier" && QUALITATIVE_DOSE_MODIFIERS.has(part.text));
     const sign = lexicalSign({ type: "instruction-sign", rule: "hpsg.cx.advice-nominal", tokens,
-      synsem: { head: {}, valence: {
+      synsem: { head: {}, valence: presentation ? {
+        patientInstruction: { text: argumentText, sourceRange: argumentSpan }
+      } : {
         instructions: [row],
         ...(owner && argument.role === AdviceArgumentRole.Manner ? {
           instructionManners: [{ frame: owner.frame, argument, instruction: row }]
         } : {})
       }, cont: { clauseKind: "administration" } },
       score: 18 + tokens.length });
+    // The selected application already licenses both daughters. Compose
+    // the exact connector and lexical product here before either can take
+    // an independent schedule, target or another modifier.
+    if (!independent && selectedArgument?.role === AdviceArgumentRole.Manner &&
+        owner?.definition?.applicationVerb && end + 1 < context.limit &&
+        isInstructionQuantityNominalConnector(normalizeTokenLower(context.tokens[end]))) {
+      const material = owner.frame.args.find(value => value.role === AdviceArgumentRole.Material &&
+        !value.relation && value.span?.start === context.tokens[end + 1].sourceStart);
+      if (material?.span) {
+        const link = connectorLexicalRule().match(context, end).find(value => value.span.end === end + 1);
+        const product = link && productLexicalRule(true).match(context, end + 1).find(value =>
+          value.span.start === end + 1 && value.tokens[value.tokens.length - 1].sourceEnd === material.span!.end &&
+          value.synsem.head.route?.productFormKey && !value.synsem.head.method);
+        const nominal = product && link && combineSigns(link, product, context.deps, "hpsg.cx.action.qualifiedProduct");
+        const qualified = nominal && combineSigns(sign, nominal, context.deps, "hpsg.cx.action.productManner");
+        if (qualified) return [qualified];
+      }
+    }
     if (!negative && !effect) return [sign];
     const head = lexicalSign({ type: "instruction-sign",
       rule: effect ? "hpsg.lex.advice-modal-head" : "hpsg.lex.advice-negative-head", tokens: [first],

@@ -1428,24 +1428,37 @@
         }
       ],
       "matcher": {
-        "normalizedTexts": [
-          "thickly",
-          "apply thickly",
-          "use thickly",
-          "thick layer",
-          "a thick layer",
-          "apply thick layer",
-          "apply a thick layer",
-          "use thick layer",
-          "use a thick layer",
-          "thick coat",
-          "a thick coat",
-          "apply thick coat",
-          "apply a thick coat",
-          "ทาหนาๆ",
-          "ทาหนา ๆ",
-          "หนาๆ",
-          "หนา ๆ"
+        "anyOf": [
+          {
+            "normalizedTexts": [
+              "thickly",
+              "apply thickly",
+              "use thickly",
+              "thick layer",
+              "a thick layer",
+              "apply thick layer",
+              "apply a thick layer",
+              "use thick layer",
+              "use a thick layer",
+              "thick coat",
+              "a thick coat",
+              "apply thick coat",
+              "apply a thick coat",
+              "ทาหนาๆ",
+              "ทาหนา ๆ",
+              "หนาๆ",
+              "หนา ๆ"
+            ]
+          },
+          {
+            "frame": {
+              "predicateLemmas": ["apply", "spread"],
+              "polarity": "affirm",
+              "argConcepts": [
+                { "role": "manner", "conceptIds": ["thick layer", "thick_layer", "thick-application-manner"] }
+              ]
+            }
+          }
         ]
       }
     },

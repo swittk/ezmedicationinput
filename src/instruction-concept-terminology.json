@@ -172,6 +172,68 @@
       ]
     },
     {
+      "code": "thick-ribbon-manner",
+      "role": "manner",
+      "display": "in a thick ribbon",
+      "i18n": { "th": "เป็นแถบหนาๆ" },
+      "aliases": ["thick ribbon", "a thick ribbon"],
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "thick-ribbon-manner", "display": "Thick ribbon"},
+      "components": [{"role": "head", "text": "ribbon"}, {"role": "qualifier", "text": "thick"}]
+    },
+    {
+      "code": "thin-strip-manner",
+      "role": "manner",
+      "display": "in a thin strip",
+      "i18n": { "th": "เป็นแถบบางๆ" },
+      "aliases": ["thin strip", "a thin strip"],
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "thin-strip-manner", "display": "Thin strip"},
+      "components": [{"role": "head", "text": "strip"}, {"role": "qualifier", "text": "thin"}]
+    },
+    {
+      "code": "thick-strip-manner",
+      "role": "manner",
+      "display": "in a thick strip",
+      "i18n": { "th": "เป็นแถบหนาๆ" },
+      "aliases": ["thick strip", "a thick strip"],
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "thick-strip-manner", "display": "Thick strip"},
+      "components": [{"role": "head", "text": "strip"}, {"role": "qualifier", "text": "thick"}]
+    },
+    {
+      "code": "thin-line-manner",
+      "role": "manner",
+      "display": "in a thin line",
+      "i18n": { "th": "เป็นเส้นบางๆ" },
+      "aliases": ["thin line", "a thin line"],
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "thin-line-manner", "display": "Thin line"},
+      "components": [{"role": "head", "text": "line"}, {"role": "qualifier", "text": "thin"}]
+    },
+    {
+      "code": "thick-line-manner",
+      "role": "manner",
+      "display": "in a thick line",
+      "i18n": { "th": "เป็นเส้นหนาๆ" },
+      "aliases": ["thick line", "a thick line"],
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "thick-line-manner", "display": "Thick line"},
+      "components": [{"role": "head", "text": "line"}, {"role": "qualifier", "text": "thick"}]
+    },
+    {
+      "code": "thick-film-manner",
+      "role": "manner",
+      "display": "in a thick film",
+      "i18n": { "th": "เป็นชั้นหนาๆ" },
+      "aliases": ["thick film", "a thick film"],
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "thick-film-manner", "display": "Thick film"},
+      "components": [{"role": "head", "text": "film"}, {"role": "qualifier", "text": "thick"}]
+    },
+    {
+      "code": "thick-application-manner",
+      "coding": {"system": "http://snomed.info/sct", "code": "246703001", "display": "Thick"},
+      "role": "manner",
+      "display": "thickly",
+      "i18n": { "th": "หนาๆ" },
+      "aliases": ["thickly", "thick layer", "a thick layer", "thick coat", "a thick coat", "หนาๆ", "หนา ๆ"]
+    },
+    {
       "code": "thin-application-manner",
       "coding": {"system": "http://snomed.info/sct", "code": "420162004", "display": "To be spread thinly"},
       "role": "manner",

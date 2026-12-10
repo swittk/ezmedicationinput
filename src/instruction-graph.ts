@@ -1926,6 +1926,10 @@ function realizeAction(
   const genericRealizer = ACTION_REALIZERS[realizerKey];
   const genericText = relativeAction ?? (genericRealizer && (!negated ||
       realizerKey === "amount-material-destination" ||
+      // A prohibition retains its selected product and application manner
+      // just as the affirmative does. The locale supplies the negative head.
+      realizerKey === "default" && defaultArguments?.objectArg?.role === AdviceArgumentRole.Material &&
+        !defaultArguments.objectArg.relation && input.manner && input.site ||
       realizerKey === "default" && defaultArguments?.relationTargetArg &&
         (relationHasSemanticClass(defaultArguments.relationTargetArg.relation ?? frame.relation, "accompaniment") ||
           defaultArguments.relationTargetArg.role === AdviceArgumentRole.MealState) ||

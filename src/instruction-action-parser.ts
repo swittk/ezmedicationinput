@@ -2322,7 +2322,12 @@ function appendDefaultRelationArguments(
     argumentFromParts(parts, relIndex + 1, relationTargetEnd, input, fallbackRole, options);
   // Complete registered sites retain priority. Only an unresolved locative
   // can compose a separately proven Site with complete Manner/Time daughters.
-  if (complement && unresolvedObjectArgument(complement) && relationHasSemanticClass(relation, "locative")) {
+  // Application predicates assign Site as their fallback role even to
+  // an opaque locative. It is not an established site until a complete
+  // lexical daughter supplies evidence.
+  if (complement && relationHasSemanticClass(relation, "locative") &&
+      (unresolvedObjectArgument(complement) || fallbackRole === AdviceArgumentRole.Site &&
+        complement.role === AdviceArgumentRole.Site && !hasAdviceArgumentFacts(complement))) {
     const selected = siteWithTerminalAdjuncts(parts, relIndex + 1, relationTargetEnd, input, offset, options);
     if (selected) {
       // The locative selected the Site daughter; its trailing Time/Manner

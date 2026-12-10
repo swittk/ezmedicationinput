@@ -2573,6 +2573,16 @@ function matchLicensedInstructionBody(
     const unresolvedSeparatedBody = (consumed.length > 0 || unresolvedTail) && !firstBodyAction &&
       !selectedFrame && (!bodyRelation || unresolvedCircumstance) && !isScheduleLead(context, cursor);
     const styleNominalEnd = licensedBody ? administrationStyleNominalEnd(context, cursor) : undefined;
+    // A complete application manner already has a lexical daughter bound
+    // to its actual predicate. A second bare instruction here would separate
+    // that modifier from the product it qualifies.
+    if (styleNominalEnd !== undefined && cursor === start) {
+      const begin = context.tokens[cursor].sourceStart, end = context.tokens[styleNominalEnd - 1].sourceEnd;
+      const action = selectedActionValenceAt(context, begin, end);
+      if (action?.definition?.applicationVerb && action.attachmentClass === "administration" &&
+          action.complements.some(value => value.argument.role === AdviceArgumentRole.Manner &&
+            value.span?.start === begin && value.span.end === end && value.argument.coding?.code)) return [];
+    }
     const opaqueBody = unresolvedSeparatedBody || !firstBodyAction && !selectedFrame && !bodyRelation &&
       FREE_TEXT_DIRECTIVE_STARTS.has(firstBodyLower);
     // An independently licensed opaque body is not an argument of an

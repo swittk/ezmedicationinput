@@ -1655,6 +1655,14 @@ function matchDoseQualitative(
   // uncoded free text. Unrecognized shapes remain editable directions:
   // a thin ribbon is NOT an invented one-centimetre ribbon.
   const selected = source && selectedActionValenceAt(context, source.start, source.end);
+  // The selected Manner already owns its complete source, including any
+  // determiner. Its lexical daughter supplies the direction. An overlapping
+  // bare modifier + unit would duplicate it as an unrelated patient fragment.
+  if (source && selected?.attachmentClass === "administration" && selected.definition?.applicationVerb &&
+      selected.frame.polarity !== AdvicePolarity.Negate && !selected.frame.modality &&
+      selected.complements.some(value => value.argument.role === AdviceArgumentRole.Manner &&
+        value.argument.conceptId && value.argument.coding?.code && value.span &&
+        value.span.start <= source.start && value.span.end === source.end)) return [];
   const argument = selected?.complements.find(complement =>
     complement.span?.start === source?.start && complement.span?.end === source?.end)?.argument;
   const matched = selectAdditionalInstructionFromFrames(phrase, selected && argument
