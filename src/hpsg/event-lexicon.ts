@@ -94,23 +94,23 @@ function eventOffsetLeadLength(
   return 0;
 }
 
-const EVENT_OFFSET_BOUND_COMPARATORS = new Set([">=", "<=", ">", "<"]);
-const EVENT_OFFSET_BOUND_LEADS = new Set([
+const EVENT_OFFSET_COMPARATORS = new Set([">=", "<=", ">", "<", "~"]);
+const EVENT_OFFSET_QUALIFIED_LEADS = new Set([
   ...EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES.map((sequence) => sequence[0]),
   ...EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES.map((sequence) => sequence[0]),
   ...Array.from(DOSE_COMPARATOR_PREFIXES, ([lead, meanings]) =>
-    meanings.some(meaning => EVENT_OFFSET_BOUND_COMPARATORS.has(meaning.comparator)) ? lead : undefined),
+    meanings.some(meaning => EVENT_OFFSET_COMPARATORS.has(meaning.comparator)) ? lead : undefined),
   ...Object.keys(DOSE_COMPARATOR_SYMBOLS).filter(lead =>
-    EVENT_OFFSET_BOUND_COMPARATORS.has(DOSE_COMPARATOR_SYMBOLS[lead]))
+    EVENT_OFFSET_COMPARATORS.has(DOSE_COMPARATOR_SYMBOLS[lead]))
 ].filter((value): value is string => Boolean(value)));
 
-/** Keep attached comparison numerals under the same bounded-duration owner. */
-export function isEventOffsetBoundLead(context: QuantityLexicalContext, start: number, lower: string): boolean {
-  if (EVENT_OFFSET_BOUND_LEADS.has(lower)) return true;
+/** Keep comparison and approximation prefixes under the same duration owner. */
+export function isEventOffsetQualifiedLead(context: QuantityLexicalContext, start: number, lower: string): boolean {
+  if (EVENT_OFFSET_QUALIFIED_LEADS.has(lower)) return true;
   if (!DOSE_COMPARATOR_SYMBOLS[lower[0]]) return false;
   const comparison = doseComparatorNumberAt(context.tokens, start,
     context.limit ?? context.tokens.length, lower, false);
-  return comparison !== undefined && EVENT_OFFSET_BOUND_COMPARATORS.has(comparison.comparator);
+  return comparison !== undefined && EVENT_OFFSET_COMPARATORS.has(comparison.comparator);
 }
 
 export function eventOffsetMinutes(value: number, unit: FhirPeriodUnit): number | undefined {
@@ -151,15 +151,15 @@ export function eventOffsetQuantityAt(
     (first.kind === LexKind.Number && first.value !== undefined) || first.kind === LexKind.NumberRange ||
     FREQUENCY_NUMBER_WORDS[firstLower] !== undefined || EVENT_OFFSET_FRACTIONS.has(firstLower) ||
     RANGE_HEAD_CONNECTORS.has(firstLower);
-  if (!canStartWithValue && !isEventOffsetBoundLead(context, start, firstLower)) return undefined;
-  // The shared duration owns the complete comparison. Inclusive scalar bounds
-  // retain their existing execution; strict bounds and ranges remain authored
-  // adjuncts without a fabricated exact minute offset.
+  if (!canStartWithValue && !isEventOffsetQualifiedLead(context, start, firstLower)) return undefined;
+  // The shared duration owns the complete qualifier. Inclusive scalar bounds
+  // retain their existing execution; strict bounds, approximation and ranges
+  // remain authored adjuncts without a fabricated exact minute offset.
   const qualified = !canStartWithValue ? clinicalDurationAt(context, start, true) : undefined;
-  if (qualified?.comparator && EVENT_OFFSET_BOUND_COMPARATORS.has(qualified.comparator)) {
+  if (qualified?.comparator && EVENT_OFFSET_COMPARATORS.has(qualified.comparator)) {
     for (let index = start + 1; index < qualified.end; index++)
       if (!quantityTokenAvailable(context, index)) return undefined;
-    if (qualified.comparator === ">" || qualified.comparator === "<") return {
+    if (qualified.comparator !== ">=" && qualified.comparator !== "<=") return {
       value: qualified.value, unit: qualified.unit, comparator: qualified.comparator,
       bound: undefined, next: qualified.end
     };

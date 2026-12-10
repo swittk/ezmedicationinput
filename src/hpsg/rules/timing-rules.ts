@@ -1,7 +1,7 @@
 import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule } from "../event-constituents";
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
-  eventOffsetQuantityAt, isEventOffsetBoundLead, eventOffsetMinutes, type EventOffsetQuantity } from "../event-lexicon";
+  eventOffsetQuantityAt, isEventOffsetQualifiedLead, eventOffsetMinutes, type EventOffsetQuantity } from "../event-lexicon";
 export { relatedEventTimingExpression, eventOffsetQuantityAt } from "../event-lexicon";
 import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
 import type { CanonicalBoundary } from "../../canonical/course";
@@ -2792,7 +2792,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (monthlyOrdinalWeekdaySign(context, index)) return true;
   // Keep a complete bounded event constituent with timing after punctuation;
   // its governor alone must not become an independent advice fragment.
-  if (isEventOffsetBoundLead(context, index, lower)) {
+  if (isEventOffsetQualifiedLead(context, index, lower)) {
     const quantity = eventOffsetQuantityAt(context, index);
     const relationToken = quantity && context.tokens[quantity.next];
     const relation = relationToken && mealRelationFromToken(normalizeTokenLower(relationToken));

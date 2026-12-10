@@ -2475,3 +2475,47 @@ describe("item FHIR preserves selected Activity course boundaries", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+
+describe("qualified Event offsets retain approximation", () => {
+  const options: ParseOptions = { instructionConceptMap: {
+    "care review": { code: "care-review", display: "care review", role: AdviceArgumentRole.Activity,
+      coding: { system: "https://example.test/activity", code: "review" } }
+  } };
+  it.each([
+    { source: "Take 1 tablet about 30 minutes before showering BID", phrase: "about 30 minutes before showering" },
+    { source: "Take 1 tablet approximately 1 hour after showering BID", phrase: "approximately 1 hour after showering" },
+    { source: "Take 1 tablet approx. 30 minutes before dialysis BID", phrase: "approx. 30 minutes before dialysis" },
+    { source: "Take 1 tablet ~30 minutes before care review BID", phrase: "~30 minutes before care review", options },
+    { source: "รับประทาน 1 เม็ด ประมาณ 30 นาที ก่อนฟอกไต วันละ 2 ครั้ง", phrase: "ประมาณ 30 นาที ก่อนฟอกไต" },
+    { source: "รับประทาน 1 เม็ด ประมาณ 1 ชั่วโมง หลังฟอกไต วันละ 2 ครั้ง", phrase: "ประมาณ 1 ชั่วโมง หลังฟอกไต" },
+    { source: "Take 1 tablet about 30 minutes before food BID", phrase: "about 30 minutes before food" },
+    { source: "รับประทาน 1 เม็ด ประมาณ 30 นาที ก่อนอาหาร วันละ 2 ครั้ง", phrase: "ประมาณ 30 นาที ก่อนอาหาร" },
+    { source: "Take 1 tablet about 30 minutes before unlisted care BID", phrase: "about 30 minutes before unlisted care" }
+  ])("retains the complete qualified offset without inventing an exact timing: $source", fixture => {
+    const parsed = parsePublicSig(fixture.source, fixture.options), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
+      const member = course.stages[0].administrations[0], row = projectCanonicalCourse(course).fhir[0];
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
+      expect(row.asNeededBoolean).not.toBe(true);
+      expect(member.courseLength).toBeUndefined();
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.activityTiming).toBeUndefined();
+      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      expect(member.schedule?.recurrence?.offset).toBeUndefined();
+      expect(member.schedule?.recurrence?.offsetMin).toBeUndefined();
+      expect(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        expect(text.split(fixture.phrase)).toHaveLength(2);
+      }
+      expect(course.instruction).toBe(fixture.source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+});

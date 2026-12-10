@@ -33,7 +33,7 @@ import {
   coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
-  eventExpressionPartsAt, eventOffsetQuantityAt, isEventOffsetBoundLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation,
+  eventExpressionPartsAt, eventOffsetQuantityAt, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation,
   type EventOffsetQuantity
 } from "./event-lexicon";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
@@ -404,8 +404,22 @@ function eventLexeme(context: HpsgClauseContext, start: number, end: number,
 }
 
 function boundedEventLexicon(context: HpsgClauseContext): boolean {
-  return context.clinicalCache.boundedEventLexemes ??= context.tokens.some((token, index) =>
-    isEventOffsetBoundLead(context, index, normalizeTokenLower(token)));
+  if (context.clinicalCache.boundedEventLexemes !== undefined)
+    return context.clinicalCache.boundedEventLexemes;
+  for (let index = 0; index < context.limit; index++) {
+    const token = context.tokens[index];
+    if (!isEventOffsetQualifiedLead(context, index, normalizeTokenLower(token))) continue;
+    const quantity = eventOffsetQuantityAt(context, index);
+    const head = quantity && context.tokens[quantity.next];
+    if (!head || !quantityTokenAvailable(context, quantity!.next)) continue;
+    const lower = normalizeTokenLower(head);
+    // A qualified duration enables Event nominals only with an Event head.
+    // An independent course or procedure duration does not select this lexicon.
+    if (mealRelationFromToken(lower) || EVENT_PREPOSITIONS.has(lower) ||
+        EVENT_OFFSET_UNRESOLVED_CONNECTORS.has(lower))
+      return context.clinicalCache.boundedEventLexemes = true;
+  }
+  return context.clinicalCache.boundedEventLexemes = false;
 }
 
 export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
