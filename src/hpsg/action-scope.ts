@@ -1397,11 +1397,12 @@ export function selectedInstructionCondition(
   // antecedent can precede it; that does not make an earlier dose its target.
   if (daughter.alternative && daughter.sourceEnd > first.sourceStart) return undefined;
   // An explicit coordinator on the condition daughter still needs its other
-  // conjunct. Neither postfix nor preposed scope discharges that operator.
+  // conjunct. A linker before a fronted predicate belongs to the whole
+  // guarded constituent. Scope must close inside that linker first.
   const conditionMarker = conditionSign.synsem.cont.coordinationMarker;
   if (conditionMarker && !conditionMarker.implicit && conditionMarker.sourceRange &&
-      (last.sourceEnd <= conditionMarker.sourceRange.start &&
-        conditionMarker.sourceRange.end <= daughter.sourceStart ||
+      (conditionMarker.sourceRange.end <= daughter.sourceStart &&
+        (last.sourceEnd <= conditionMarker.sourceRange.start || daughter.sourceEnd <= first.sourceStart) ||
        daughter.sourceEnd <= conditionMarker.sourceRange.start &&
         conditionMarker.sourceRange.end <= first.sourceStart)) return undefined;
   const marker = targetSign.synsem.cont.coordinationMarker;
