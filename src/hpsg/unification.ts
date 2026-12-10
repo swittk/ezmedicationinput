@@ -4,6 +4,7 @@ import type { AdviceArgument, ParseOptions } from "../types";
 import { composeAdministrationTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { hasRecurringTiming } from "./schedule-recurrence";
+import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import { completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
@@ -3803,6 +3804,12 @@ function locatedSiteSynsem(
   if (!site?.range || site.spatialRelation || !location?.range ||
       !(location.locativeGovernor || location.spatialRelation) || governorStart === undefined ||
       site.range.end > governorStart) return undefined;
+  // A bare site abbreviation with an independent cadence reading is
+  // not a treatment locus for another explicit administration site.
+  // Preserve the ordinary cadence + Site combination and genuine spatial relations.
+  if (site.source === "abbreviation" && headSign.tokens.length === 1 &&
+      location.locativeGovernor && !location.spatialRelation &&
+      getTimingAbbreviationMeaning(headSign.tokens[0])?.period) return undefined;
   // A selected anatomical nominal can be located by another actual known Site.
   // Declared treatment loci retain their existing source-backed open locations.
   if (!site.treatmentLocus && !(site.coding &&
