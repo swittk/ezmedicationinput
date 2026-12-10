@@ -532,6 +532,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     RIGHT_START: { valueType: "number", required: true }, RIGHT_END: { valueType: "number", required: true }
   } },
   { name: "method-feature", parents: ["top"], features: {
+    OWNER: { valueType: "selected-action-feature" },
     PROCEDURE_HEAD: { valueType: "boolean" },
     HEAD_CLASS: { valueType: "string" }
   } },

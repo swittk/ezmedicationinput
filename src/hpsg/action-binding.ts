@@ -76,6 +76,12 @@ function originOwnsMethod(origin: AdviceFrame, method: HpsgMethodFeature): boole
 }
 
 export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodFeature): boolean {
+  if (method.actionOwner) {
+    // The constructor chose this occurrence, not another reading of its origin.
+    for (let current: AdviceFrame | undefined = frame; current; current = bindings.get(current)?.predecessor)
+      if (current === method.actionOwner) return true;
+    return false;
+  }
   return originOwnsMethod(selectedActionOrigin(frame), method);
 }
 
@@ -115,7 +121,7 @@ export function selectedActionAttachment(
   // a preparation remains local to the separately named consuming head.
   if (binding?.administration && !binding.preparation &&
       selectedActionOrigin(binding.frame) === origin) return dose?.attachmentClass ?? "administration";
-  if (method && selectedActionOwnsMethod(origin, method)) return method.headClass ?? "administration";
+  if (method && selectedActionOwnsMethod(owner, method)) return method.headClass ?? "administration";
   if (bound === origin) return dose?.attachmentClass ?? "administration";
   return "procedure";
 }
@@ -1012,8 +1018,12 @@ export function publishSelectedActionOccurrences(
     return next;
   };
   const site = first.valence.site, temporal = first.valence.temporal, reference = method?.doseReference;
-  const selectedMethod = method && reference && current(reference.frame) !== reference.frame
+  let selectedMethod = method && reference && current(reference.frame) !== reference.frame
     ? { ...method, doseReference: { ...reference, frame: current(reference.frame) } } : method;
+  if (method?.actionOwner) {
+    const actionOwner = current(method.actionOwner);
+    if (actionOwner !== method.actionOwner) selectedMethod = { ...selectedMethod!, actionOwner };
+  }
   const condition = first.cont.condition, clinical = first.cont.clinicalAdjunct, technique = first.cont.administrationTechnique;
   const eventReplacements = new Map<HpsgEventSelection, HpsgEventSelection>();
   for (const change of eventChanges) eventReplacements.set(change.before, change.after);

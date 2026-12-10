@@ -933,6 +933,7 @@ export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<Hpsg
                   sourceRange: { start: previous.sourceStart, end: tokens[tokens.length - 1].sourceEnd },
                   headClass: "administration",
                   productFormKey: productPhrase,
+                  ...(selectedAction ? { actionOwner: selectedAction } : {}),
                   lexicalHeadLength: tokens.length + 1,
                   text: method.text,
                   textElement: method.textElement,

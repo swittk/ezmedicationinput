@@ -172,7 +172,7 @@ type CompleteEventAnchorFields = AssertNoMissingFields<
 >;
 type CompleteMethodFeatureFields = AssertNoMissingFields<
   Exclude<keyof HpsgMethodFeature,
-    "defaultRoute" | "usesSiteRoute" | "verb" | "productFormKey" | "lexicalHeadLength" |
+    "defaultRoute" | "usesSiteRoute" | "verb" | "productFormKey" | "actionOwner" | "lexicalHeadLength" |
     "sourceRange" | "sourceRanges" | "doseReference" | "durationValence" | "supportVerb" |
     "applicationVerb" | "procedureHead" | "headClass" | "text" | "textElement" | "coding">
 >;
@@ -603,7 +603,8 @@ function equalMethodFeature(a: HpsgMethodFeature | undefined, b: HpsgMethodFeatu
       a.productFormKey !== b.productFormKey || a.lexicalHeadLength !== b.lexicalHeadLength ||
       a.supportVerb !== b.supportVerb || a.applicationVerb !== b.applicationVerb ||
       a.procedureHead !== b.procedureHead || a.headClass !== b.headClass || a.text !== b.text) return false;
-  if (!equalRange(a.sourceRange, b.sourceRange) || !equalRangeList(a.sourceRanges, b.sourceRanges)) return false;
+  if (!equalRange(a.sourceRange, b.sourceRange) || !equalRangeList(a.sourceRanges, b.sourceRanges) ||
+      !equalAdviceFrame(a.actionOwner, b.actionOwner)) return false;
   if (a.doseReference !== b.doseReference) {
     if (!a.doseReference || !b.doseReference || a.doseReference.unit !== b.doseReference.unit ||
         !equalAdviceFrame(a.doseReference.frame, b.doseReference.frame) ||
@@ -1460,6 +1461,7 @@ export class NativeRelationAdmissionHash {
     if (m.defaultRoute !== undefined) { hash = (hash + Math.imul(K_DEFAULT_ROUTE ^ hashStr(m.defaultRoute), 0x01000193)) >>> 0; count++; }
     if (m.usesSiteRoute !== undefined) { hash = (hash + Math.imul(K_USES_SITE_ROUTE ^ hashBool(m.usesSiteRoute), 0x01000193)) >>> 0; count++; }
     if (m.productFormKey !== undefined) { hash = (hash + Math.imul(K_PROD_FORM_KEY ^ hashStr(m.productFormKey), 0x01000193)) >>> 0; count++; }
+    if (m.actionOwner !== undefined) { hash = (hash + Math.imul(K_ACTION_OWNER ^ this.hashAdviceFrame(m.actionOwner), 0x01000193)) >>> 0; count++; }
     if (m.lexicalHeadLength !== undefined) { hash = (hash + Math.imul(K_LEX_HEAD_LEN ^ hashNumber(m.lexicalHeadLength), 0x01000193)) >>> 0; count++; }
     if (m.sourceRange !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGE ^ hashRange(m.sourceRange), 0x01000193)) >>> 0; count++; }
     if (m.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ hashRangeList(m.sourceRanges), 0x01000193)) >>> 0; count++; }

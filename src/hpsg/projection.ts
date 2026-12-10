@@ -605,7 +605,9 @@ export function projectHpsgSignToState(
   const technique = sign.synsem.cont.administrationTechnique;
   state.primaryClause.administrationTechnique = technique?.kind === "occlusive-dressing" ||
     technique?.kind === "swish-spit" || technique?.kind === "swish-swallow" ? technique.kind : undefined;
-  state.selectedAdministrationHead = state.primaryClause.administrationTechnique ? technique?.head : undefined;
+  state.selectedAdministrationHead = state.primaryClause.administrationTechnique ? technique?.head :
+    method?.headClass !== "procedure" && method?.actionOwner
+      ? selectedActionOccurrences(selectedActions).current(method.actionOwner) : undefined;
   const selectedInstructions = sign.synsem.valence.instructions;
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;

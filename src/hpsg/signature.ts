@@ -233,6 +233,8 @@ export interface HpsgMethodFeature {
   verb: string;
   /** The registered product specializes an otherwise generic support head. */
   productFormKey?: string;
+  /** Actual Action selected by this complete lexical Method construction. */
+  actionOwner?: AdviceFrame;
   /** Token extent of a complete registered compound head, independent of display. */
   lexicalHeadLength?: number;
   sourceRange?: TextRange;

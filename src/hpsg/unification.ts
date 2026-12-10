@@ -130,6 +130,8 @@ function mergeMethod(
   return {
     verb: left.verb,
     productFormKey: preferred.productFormKey ?? other.productFormKey,
+    ...((preferred.actionOwner ?? other.actionOwner)
+      ? { actionOwner: preferred.actionOwner ?? other.actionOwner } : {}),
     lexicalHeadLength: preferred.lexicalHeadLength ?? other.lexicalHeadLength,
     sourceRange: preferred.sourceRange ?? other.sourceRange,
     sourceRanges: sourceRanges.length > 1 ? sourceRanges : undefined,

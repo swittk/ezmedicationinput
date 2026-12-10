@@ -666,7 +666,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
   for (const scope of synsem.cont.scopedAdministrations ?? [])
     if (scope.condition.predicateDaughter) predicateDaughters.push(scope.condition.predicateDaughter);
   const headCopy = Object.assign({}, synsem.head, {
-    method: synsem.head.method ? Object.assign({}, synsem.head.method, { procedureHead: undefined }) : undefined,
+    method: synsem.head.method ? Object.assign({}, synsem.head.method, { procedureHead: undefined, actionOwner: undefined }) : undefined,
     dose: synsem.head.dose ? Object.assign({}, synsem.head.dose, { actionBinding: undefined, allocation: undefined }) : undefined
   });
   const valenceCopy = Object.assign({}, synsem.valence, {
@@ -695,11 +695,12 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
   const valence = base.features.VALENCE as HpsgFeatureNode;
   const content = base.features.CONT as HpsgFeatureNode;
   const selectedFeatures: HpsgFeatureNode["features"] = Object.assign({}, base.features);
-  if (synsem.head.method?.procedureHead || synsem.head.dose?.actionBinding || synsem.head.dose?.allocation) {
+  if (synsem.head.method?.procedureHead || synsem.head.method?.actionOwner || synsem.head.dose?.actionBinding || synsem.head.dose?.allocation) {
     const headFeatures: HpsgFeatureNode["features"] = Object.assign({}, (base.features.HEAD as HpsgFeatureNode).features);
-    if (synsem.head.method?.procedureHead) {
+    if (synsem.head.method?.procedureHead || synsem.head.method?.actionOwner) {
       headFeatures.METHOD = featureNode("method-feature", {
-        PROCEDURE_HEAD: featureAtom(true, "boolean"),
+        ...(synsem.head.method.procedureHead ? { PROCEDURE_HEAD: featureAtom(true, "boolean") } : {}),
+        ...(synsem.head.method.actionOwner ? { OWNER: selectedActionFeature(synsem.head.method.actionOwner) } : {}),
         HEAD_CLASS: featureAtom(synsem.head.method.headClass ?? "administration", "string")
       });
     }
@@ -802,7 +803,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
 }
 
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
-  if (synsem.head.method?.procedureHead || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
+  if (synsem.head.method?.procedureHead || synsem.head.method?.actionOwner || synsem.valence.instructionCondition || synsem.valence.instructionConditionAntecedents?.length || synsem.valence.instructionWithholding?.length || synsem.head.dose?.allocation || synsem.head.dose?.actionBinding || synsem.valence.instructionAmounts?.length || synsem.valence.nominalArgument || hasTemporalDaughters(synsem) || hasInstructionComplements(synsem) || synsem.valence.instructionActions?.length || synsem.valence.instructionSiteEllipsis || synsem.valence.site?.actionOwner || synsem.valence.site?.nominalRange || synsem.cont.utterance || synsem.cont.eventSyntax || synsem.cont.eventSelections?.length ||
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length || synsem.cont.administrationTechnique ||
       synsem.cont.guard?.nominalComplements?.length || synsem.cont.condition?.predicateDaughter || synsem.cont.scopedAdministrations?.some(scope => scope.condition.predicateDaughter)) {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
