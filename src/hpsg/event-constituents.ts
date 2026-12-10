@@ -12,7 +12,7 @@ import { hasTimingAbbreviationMeaning, hasDayOfWeekMeaning, hasRouteMeaning, has
 import { EVENT_TIMING_TOKENS, WORD_FREQUENCIES } from "../maps";
 import { normalizeUnit } from "../unit-lexicon";
 import { inferMedicationLocale } from "../locale-detection";
-import { actionMatchAt } from "../instruction-action-parser";
+import { actionMatchAt, administrationSiteHead } from "../instruction-action-parser";
 import { resolveAdviceNominalArgument, resolveCompoundAdviceNominalAt, selectAdditionalInstructionFromFrames, resolveSelectedRelationAlternativeInstruction } from "../advice";
 import {
   qualifiedMealStateNominalAt, resolveEventTimingExpression, eventTimingNominalFacts, isAccompanimentClauseBoundary,
@@ -1126,7 +1126,8 @@ function combineEventLeftWithClinicalRight(
           // a code. Its governed nominal is not an unknown local location.
           !site.coding && !site.routeHint && !site.treatmentLocus &&
           !(site.locativeGovernor && site.lookupRequest?.nominalModifiers?.length) &&
-          !site.spatialRelation?.targetCoding && site.administrationTargetCount === undefined);
+          !site.spatialRelation?.targetCoding && site.administrationTargetCount === undefined &&
+          !administrationSiteHead(context.tokens[right.span.start], context.options));
       if (!site.actionOwner && (site.attachmentClass === "procedure" || localSite) && selectedNominal &&
           selectedNominal.siteValence !== "action" &&
           (selectedNominal.kind === "activity" ||

@@ -3764,6 +3764,15 @@ function resultativeTail(
   return undefined;
 }
 
+/** A registered Site head can introduce a target even when its
+ * anatomical qualifier has no terminology code. */
+export function administrationSiteHead(part: Lexeme, options?: ParseOptions): boolean {
+  const anchor = key(part);
+  if (!SITE_ANCHORS.has(anchor)) return false;
+  const head = resolveMedicationInstructionConcept(anchor, options);
+  return head?.role === AdviceArgumentRole.Site && !!head.administrationSiteReference;
+}
+
 const LOCATIVE_RELATION_CLASS = ["locative"] as const;
 const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, options, relIndex, relation } = c;
@@ -3823,6 +3832,23 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       ? partIndexForAbsoluteSourceStart(parts, c.duration.span.start, c.offset) : undefined;
     const directEnd = durationStart === undefined ? nominalEnd : Math.min(nominalEnd, durationStart);
     let nominal = argumentFromParts(parts, argumentStart, directEnd, input, preferredRinseRole(relation), options);
+    // An incorporated material governor selects its own adjacent noun.
+    // A declared administration Site head can start a second nominal, but
+    // cannot split a complete registered or otherwise qualified material.
+    const incorporated = c.definition.argumentParserConfig?.incorporatedMaterialAlias;
+    if (incorporated && parts[c.actionIndex].lower === incorporated && c.actionIndex + 1 === argumentStart &&
+        c.polarity !== AdvicePolarity.Negate &&
+        !c.amount && !c.duration && !resultTail && nominal && nominal.role === AdviceArgumentRole.Object &&
+        !hasAdviceArgumentFacts(nominal)) {
+      for (let index = argumentStart + 1; index + 1 < directEnd; index++) {
+        if (!administrationSiteHead(parts[index], options)) continue;
+        const medium = argumentFromParts(parts, argumentStart, index, input, undefined, options);
+        if (medium && medium.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(medium))
+          return { args: [{ ...medium, role: AdviceArgumentRole.Substance, relation: AdviceRelation.With,
+            span: rangeFor(parts, argumentStart, index, c.offset) }], semanticEnd: index };
+        break;
+      }
+    }
     // A complete Site and a terminal Route are separate daughters.
     // Whole configured nominals keep their first match under either polarity.
     if (nominal && unresolvedObjectArgument(nominal)) {
