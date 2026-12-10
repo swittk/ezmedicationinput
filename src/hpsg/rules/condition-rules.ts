@@ -1,5 +1,5 @@
 import { argumentEventTiming } from "../../instruction-graph-ownership";
-import { preserveSelectedActionOrigin } from "../action-binding";
+import { intrinsicActionDirective, preserveSelectedActionOrigin } from "../action-binding";
 import { actionMatchAt } from "../../instruction-action-parser";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 export { actionArgumentSpan } from "../procedural-context";
@@ -24,7 +24,8 @@ import {
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan } from "../procedural-context";
+import { actionArgumentSpan, prepareInstructionCandidates } from "../procedural-context";
+import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
@@ -1036,13 +1037,44 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
 
 function hasStrongBoundary(text: string): boolean { return /[.!?;]/u.test(text); }
 
+/** A bare unresolved state cannot swallow both an independently licensed
+ * predicate and a complete finite administration ending in its own rate.
+ * The existing quantity lookahead supplies the very same lexical daughter
+ * to the chart. Scope and any intervening opaque material remain unselected. */
+function absorbsGuardedRate(context: HpsgClauseContext, state: HpsgSign, readings: HpsgSign[]): boolean {
+  const whole = state.synsem.valence.instructionCondition;
+  if (!whole || whole.clinicalGuard || whole.clinicalCondition?.kind !== "state") return false;
+  for (const reading of readings) {
+    const guard = reading.synsem.valence.instructionCondition;
+    if (!guard?.clinicalGuard || guard.sourceStart !== whole.sourceStart ||
+        guard.relation !== whole.relation || guard.sourceEnd >= whole.sourceEnd) continue;
+    for (const action of prepareInstructionCandidates(context).actions) {
+      if (action.attachmentClass !== "administration" || !action.definition?.acceptsAmount ||
+          action.frame.span.start !== guard.sourceEnd || action.frame.span.end !== whole.sourceEnd) continue;
+      const head = intrinsicActionDirective(action.frame);
+      if (!head || head.head.start !== guard.sourceEnd || head.activityForm === "nonfinite") continue;
+      for (let i = reading.span.end; i < state.span.end; i++) {
+        if (context.tokens[i].sourceStart < head.head.end) continue;
+        for (const sign of clinicalQuantityAt(context, i)) {
+          const quantity = sign.synsem.head.dose?.clinicalQuantity;
+          if (sign.span.end === state.span.end && quantity?.representation === "rate-quantity" &&
+              quantity.status === "resolved") return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 export function conditionLexicalRule(
   allowOverlappingGuard = false,
   nextLexicalRule?: HpsgLexicalRule<HpsgClauseContext>
 ): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.condition", (context, start) => {
     const alternative = otherwiseConditionMarkerAt(context, start);
-    const primary = alternative ? [alternative] : intrinsicConditionCandidatesAt(context, start);
+    const intrinsic = alternative ? [alternative] : intrinsicConditionCandidatesAt(context, start);
+    const primary = intrinsic.length < 2 ? intrinsic :
+      intrinsic.filter(sign => !absorbsGuardedRate(context, sign, intrinsic));
     const next = nextLexicalRule?.match(context, start);
     // Clinical guards are already among the intrinsic candidates. The only
     // extra readings are guards shadowed by an overlapping alternative cue.
