@@ -1,3 +1,4 @@
+import { CompactSurfaceTrie, DeclaredSurfacePostings, type DeclaredSurfaceRow } from "./declared-surface-postings";
 import type { LexToken } from "./lexer/token-types";
 import source from "./instruction-action-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedConfig } from "./localization";
@@ -170,39 +171,68 @@ for (const definition of DEFAULT_ACTIONS) {
   }
 }
 
-/** Bound phrase matching by the declared lexicon without widening unrelated scans.
- * @param lead Normalized first token of a possible instruction action.
- */
+type CustomActionMap = NonNullable<ParseOptions["instructionActionMap"]>;
+type ActionRow = DeclaredSurfaceRow<MedicationInstructionActionInput>;
+const customActionPostings = new WeakMap<CustomActionMap, {
+  ordinary: DeclaredSurfacePostings<MedicationInstructionActionInput>;
+  sequence: Map<string, ActionRow>;
+  exactCodes: Map<string, ActionRow>;
+  normalizedCodes: Map<string, ActionRow>;
+  compact: CompactSurfaceTrie;
+}>();
+
+/** Index only declared lexical incidence on an immutable dictionary.
+ * Match order and the selected definition are resolved afresh per call. */
+function actionPostings(map: CustomActionMap) {
+  const compiled = customActionPostings.get(map);
+  if (compiled) return compiled;
+  const ordinary = new DeclaredSurfacePostings<MedicationInstructionActionInput>();
+  const compact = new CompactSurfaceTrie();
+  const sequence = new Map<string, ActionRow>();
+  const exactCodes = new Map<string, ActionRow>(), normalizedCodes = new Map<string, ActionRow>();
+  const add = (value: string, row?: ActionRow) => {
+    const term = normalizeActionSurface(value);
+    ordinary.add(term, row);
+    compact.add(term);
+    return term;
+  };
+  let ordinal = 0;
+  for (const surface of Object.keys(map)) {
+    const input = map[surface], row = { surface, input, ordinal: ordinal++ };
+    const head = add(surface, row);
+    for (const alias of input.aliases ?? []) add(alias, row);
+    for (const alias of flattenLocaleAliases(input.localeAliases)) add(alias, row);
+    for (const alias of input.sequenceAliases ?? []) {
+      const term = add(alias);
+      if (!sequence.has(term)) sequence.set(term, row);
+    }
+    if (input.code) add(input.code);
+    const code = input.code?.trim() || head.replace(/\s+/g, "-");
+    if (!exactCodes.has(code)) exactCodes.set(code, row);
+    const normalized = normalizeActionSurface(code);
+    if (!normalizedCodes.has(normalized)) normalizedCodes.set(normalized, row);
+  }
+  const index = { ordinary, sequence, exactCodes, normalizedCodes, compact };
+  customActionPostings.set(map, index);
+  return index;
+}
+
+/** Bound phrase matching by the declared lexicon without widening unrelated scans. */
 export function medicationInstructionActionSpanLimit(
   lead: string, options?: ParseOptions, tokens?: readonly LexToken[], start = 0
 ): number {
   let limit = DEFAULT_SPAN_BY_LEAD.get(lead) ?? 4;
-  const customMap = options?.instructionActionMap;
-  if (!customMap) return limit;
+  const map = options?.instructionActionMap;
+  if (!map) return limit;
+  const { ordinary, compact } = actionPostings(map);
   const original = tokens?.[start] && normalizeActionSurface(tokens[start].original);
-  for (const surface of Object.keys(customMap)) {
-    const input = customMap[surface];
-    for (const alias of [
-      surface, input.code ?? "", ...(input.aliases ?? []),
-      ...(input.sequenceAliases ?? []), ...flattenLocaleAliases(input.localeAliases)
-    ]) {
-      const normalized = normalizeActionSurface(alias);
-      if (!normalized) continue;
-      const words = normalized.split(" ");
-      if (words[0] === lead || words[0] === original) limit = Math.max(limit, words.length);
-      // actionPhraseCandidates also offers the original contiguous spelling.
-      // Its lexical token count can exceed its word count. Extend only for
-      // an exact alias, using the same source boundaries as the matcher.
-      if (!tokens || !original || words.length !== 1 || !normalized.startsWith(original) ||
-          normalized.length <= limit || start + limit >= tokens.length) continue;
-      let spelling = original;
-      for (let i = start + 1; i < tokens.length && spelling.length < normalized.length; i++) {
-        if (tokens[i - 1].sourceEnd !== tokens[i].sourceStart) break;
-        spelling += tokens[i].original.toLowerCase();
-        if (!normalized.startsWith(spelling)) break;
-        if (spelling === normalized) limit = Math.max(limit, i + 1 - start);
-      }
-    }
+  limit = Math.max(limit, ordinary.maxLead.get(lead) ?? 0, original ? ordinary.maxLead.get(original) ?? 0 : 0);
+  if (!tokens || !original || start + limit >= tokens.length) return limit;
+  let cursor = compact.step(original);
+  for (let i = start + 1; cursor && i < tokens.length; i++) {
+    if (tokens[i - 1].sourceEnd !== tokens[i].sourceStart) break;
+    cursor = cursor.step(tokens[i].original.toLowerCase());
+    if (cursor?.terminal && i + 1 - start > limit) limit = i + 1 - start;
   }
   return limit;
 }
@@ -474,6 +504,8 @@ function normalizeCustomDefinition(
   };
 }
 
+// Method coding selects a specific declaration first. A different row
+// can share its alias, so the first lexical posting cannot decide this tie.
 function customDefinitionMatchesSurface(
   surface: string, input: MedicationInstructionActionInput, normalized: string
 ): boolean {
@@ -486,59 +518,45 @@ function customDefinitionMatchesSurface(
   return false;
 }
 
-/** Select a configured candidate in one map traversal. A sequence alias
- * has priority within a candidate, including the stock sequence fallback. */
+/** Candidate order precedes dictionary order except for the two forms
+ * of a separable single head. There the first configured spelling wins,
+ * with the canonical spelling first within the same declaration. */
 export function resolveMedicationInstructionActionCandidates(
   surfaces: readonly string[],
-  map: NonNullable<ParseOptions["instructionActionMap"]>,
+  map: CustomActionMap,
   includeSequence = false,
   singleHead = false
 ): { surface: string; definition: MedicationInstructionActionDefinition; authoredLead?: true } | undefined {
-  const targets = surfaces.map(normalizeActionSurface);
-  let ordinary: { index: number; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
-  let sequence: { index: number; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
-  for (const configuredSurface of Object.keys(map)) {
-    const input = map[configuredSurface];
-    for (let index = 0; index < targets.length; index++) {
-      const target = targets[index];
-      if (includeSequence && (sequence === undefined || index < sequence.index) &&
-          (input.sequenceAliases ?? []).some(alias => normalizeActionSurface(alias) === target)) {
-        // Candidate order owns canonical versus authored selection; map order
-        // breaks ties only after the same candidate has matched.
-        if (index === 0)
-          return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
-        sequence = { index, configuredSurface, input };
-      }
-      if ((!ordinary || index < ordinary.index) && customDefinitionMatchesSurface(configuredSurface, input, target)) {
-        if (!includeSequence && index === 0)
-          return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
-        // A separable lead can choose a different action when a particle follows.
-        // Its override owns that decision, including a bare use. Tie only the
-        // two spellings of the same registered head, in configured map order.
-        if (!includeSequence && singleHead && index === 1 && targets.length === 2 &&
-            DEFAULT_SEPARABLE_BY_LEAD.has(target) && DEFAULT_BY_ALIAS.has(target) &&
-            DEFAULT_BY_ALIAS.get(target) === DEFAULT_BY_ALIAS.get(targets[0]))
-          return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input), authoredLead: true };
-        ordinary = { index, configuredSurface, input };
+  const { ordinary, sequence } = actionPostings(map);
+  if (singleHead && !includeSequence && surfaces.length === 2) {
+    const authored = normalizeActionSurface(surfaces[1]);
+    if (DEFAULT_SEPARABLE_BY_LEAD.has(authored) && DEFAULT_BY_ALIAS.has(authored)) {
+      const canonical = normalizeActionSurface(surfaces[0]);
+      const first = ordinary.exact.get(canonical), second = ordinary.exact.get(authored);
+      if (second && (!first || second.ordinal < first.ordinal) &&
+          DEFAULT_BY_ALIAS.get(authored) === DEFAULT_BY_ALIAS.get(canonical)) {
+        return { surface: surfaces[1], definition: normalizeCustomDefinition(second.surface, second.input), authoredLead: true };
       }
     }
   }
-  const last = ordinary?.index ?? surfaces.length - 1;
-  if (sequence && sequence.index <= last) return {
-    surface: surfaces[sequence.index],
-    definition: normalizeCustomDefinition(sequence.configuredSurface, sequence.input)
-  };
+  let last = surfaces.length - 1;
+  let row: ActionRow | undefined;
+  for (let i = 0; i < surfaces.length; i++) {
+    const target = normalizeActionSurface(surfaces[i]);
+    const alias = includeSequence && sequence.get(target);
+    if (alias) return { surface: surfaces[i], definition: normalizeCustomDefinition(alias.surface, alias.input) };
+    row = ordinary.exact.get(target);
+    if (row) { last = i; break; }
+  }
+  // A configured sequence up to the first ordinary match takes priority
+  // over the stock sequence fallback at any earlier position.
   if (includeSequence) {
-    for (let index = 0; index <= last; index++) {
-      const surface = surfaces[index];
-      const definition = resolveMedicationInstructionSequenceAction(surface);
+    for (let i = 0; i <= last; i++) {
+      const surface = surfaces[i], definition = resolveMedicationInstructionSequenceAction(surface);
       if (definition) return { surface, definition };
     }
   }
-  return ordinary && {
-    surface: surfaces[ordinary.index],
-    definition: normalizeCustomDefinition(ordinary.configuredSurface, ordinary.input)
-  };
+  return row && { surface: surfaces[last], definition: normalizeCustomDefinition(row.surface, row.input) };
 }
 
 export function resolveMedicationInstructionSequenceAction(
@@ -547,14 +565,8 @@ export function resolveMedicationInstructionSequenceAction(
 ): MedicationInstructionActionDefinition | undefined {
   const target = normalizeActionSurface(surface);
   const map = options?.instructionActionMap;
-  if (map) {
-    for (const configuredSurface of Object.keys(map)) {
-      const input = map[configuredSurface];
-      if ((input.sequenceAliases ?? []).some((alias) => normalizeActionSurface(alias) === target)) {
-        return normalizeCustomDefinition(configuredSurface, input);
-      }
-    }
-  }
+  const row = map && actionPostings(map).sequence.get(target);
+  if (row) return normalizeCustomDefinition(row.surface, row.input);
   for (const definition of DEFAULT_ACTIONS) {
     if ((definition.sequenceAliases ?? []).some((alias) => normalizeActionSurface(alias) === target)) {
       return definition;
@@ -639,24 +651,13 @@ export function resolveMedicationInstructionAction(
   const target = normalizeActionSurface(surface);
   const builtin = DEFAULT_BY_ALIAS.get(target);
   const map = options?.instructionActionMap;
-  let exactCode: string | undefined, codeFallback: string | undefined;
-  if (map) {
-    // A proposal may name either a surface or a saved code. Surfaces keep
-    // their lexical meaning across the complete vocabulary; a code match
-    // is only a fallback. Both custom candidates share this one map walk.
-    for (const configuredSurface of Object.keys(map)) {
-      const input = map[configuredSurface];
-      if (customDefinitionMatchesSurface(configuredSurface, input, target))
-        return normalizeCustomDefinition(configuredSurface, input);
-      if (includeCode && !builtin) {
-        const code = input.code?.trim() || normalizeActionSurface(configuredSurface).replace(/\s+/g, "-");
-        if (code === surface.trim()) exactCode ??= configuredSurface;
-        else if (normalizeActionSurface(code) === target) codeFallback ??= configuredSurface;
-      }
-    }
-  }
-  const savedCode = exactCode ?? codeFallback;
-  return builtin ?? (savedCode !== undefined ? normalizeCustomDefinition(savedCode, map![savedCode]) : undefined);
+  if (!map) return builtin;
+  const index = actionPostings(map);
+  const row = index.ordinary.exact.get(target);
+  if (row) return normalizeCustomDefinition(row.surface, row.input);
+  if (builtin || !includeCode) return builtin;
+  const code = index.exactCodes.get(surface.trim()) ?? index.normalizedCodes.get(target);
+  return code && normalizeCustomDefinition(code.surface, code.input);
 }
 
 /** The package lookup accepts saved codes as well as registered surfaces.

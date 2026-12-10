@@ -1,3 +1,4 @@
+import { DeclaredSurfacePostings } from "./declared-surface-postings";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import source from "./instruction-concept-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedValue } from "./localization";
@@ -123,22 +124,34 @@ export function normalizeConceptSurface(value: string): string {
   return value.trim().toLowerCase().replace(/[{}]/g, " ").replace(/\s+/g, " ").trim();
 }
 
+type CustomConceptMap = NonNullable<ParseOptions["instructionConceptMap"]>;
+const customConceptPostings = new WeakMap<CustomConceptMap, DeclaredSurfacePostings<CustomConceptMap[string]>>();
+
+function conceptPostings(map: CustomConceptMap) {
+  const compiled = customConceptPostings.get(map);
+  if (compiled) return compiled;
+  const index = new DeclaredSurfacePostings<CustomConceptMap[string]>();
+  let ordinal = 0;
+  for (const surface of Object.keys(map)) {
+    const input = map[surface], row = { surface, input, ordinal: ordinal++ };
+    index.add(normalizeConceptSurface(surface), row);
+    index.add(normalizeConceptSurface(input.code ?? ""), row);
+    for (const alias of input.aliases ?? []) index.add(normalizeConceptSurface(alias), row);
+    for (const alias of flattenLocaleAliases(input.localeAliases)) index.add(normalizeConceptSurface(alias), row);
+  }
+  customConceptPostings.set(map, index);
+  return index;
+}
+
 /** Bound complete nominal arbitration by the same registered surfaces as exact lookup. */
 export function medicationInstructionConceptSpanLimit(
   anchor: string, options?: ParseOptions, edge: "start" | "end" = "start"
 ): number {
-  let limit = (edge === "start" ? DEFAULT_SPAN_BY_LEAD : DEFAULT_SPAN_BY_END).get(anchor) ?? 1;
+  const limit = (edge === "start" ? DEFAULT_SPAN_BY_LEAD : DEFAULT_SPAN_BY_END).get(anchor) ?? 1;
   const map = options?.instructionConceptMap;
   if (!map) return limit;
-  for (const surface of Object.keys(map)) {
-    const input = map[surface];
-    for (const alias of [surface, input.code ?? "", ...(input.aliases ?? []),
-      ...flattenLocaleAliases(input.localeAliases)]) {
-      const words = normalizeConceptSurface(alias).split(" ");
-      if (words[edge === "start" ? 0 : words.length - 1] === anchor) limit = Math.max(limit, words.length);
-    }
-  }
-  return limit;
+  const index = conceptPostings(map);
+  return Math.max(limit, (edge === "start" ? index.maxLead : index.maxEnd).get(anchor) ?? 0);
 }
 
 function cloneCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
@@ -236,18 +249,8 @@ function customDefinitionForSurface(
 ): MedicationInstructionConceptDefinition | undefined {
   const map = options?.instructionConceptMap;
   if (!map) return undefined;
-  const target = normalizeConceptSurface(surface);
-  for (const configuredSurface of Object.keys(map)) {
-    const input = map[configuredSurface];
-    const candidates = [
-      configuredSurface, input.code ?? "", ...(input.aliases ?? []),
-      ...flattenLocaleAliases(input.localeAliases)
-    ];
-    if (candidates.some((candidate) => normalizeConceptSurface(candidate) === target)) {
-      return normalizeCustomDefinition(configuredSurface, input);
-    }
-  }
-  return undefined;
+  const row = conceptPostings(map).exact.get(normalizeConceptSurface(surface));
+  return row && normalizeCustomDefinition(row.surface, row.input);
 }
 
 /** Dictionary definitions are immutable by caller contract. Repeated
