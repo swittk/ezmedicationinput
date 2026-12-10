@@ -3041,6 +3041,14 @@ function trailingTimeArgument(
     const governor = governorIndex >= start && governorIndex < index &&
       parts.slice(governorIndex + 1, index).every(part => EVENT_ARTICLE_TOKENS.has(key(part)))
       ? governingRelation : undefined;
+    // A single temporal governor can select an entire clock choice. Close it
+    // before a suffix clock could leave the first option inside the Object.
+    if (!declared && governor !== undefined && relationHasGrammarFeature(governor, "timeComplement") &&
+        canonical.some(word => coordinationConnectorKind(word) === "disjunction")) {
+      const clocks = referenceClocksAt(parts, index, input, offset, options);
+      if (clocks?.alternative && clocks.extent === end && clocks.args.length === 1)
+        return { start: index, argument: clocks.args[0] };
+    }
     const time = timeArgumentFromParts(parts, index, end, input, true, options, true, governor);
     if (time) return { start: index, argument: time.quantity
       ? { ...time, span: rangeFor(parts, index, end, offset) } : time };
