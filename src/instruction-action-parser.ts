@@ -2481,10 +2481,13 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
 };
 const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, options, relIndex } = c;
+  // A following guard closes this segment before its relation marker.
+  // Neither the Container nor its Activity may consume the next predicate.
+  const localRelation = relIndex >= 0 && relIndex < segmentEnd;
   const args = parsedArgs(argumentFromParts(parts, argumentStart,
-    relIndex >= 0 ? relIndex : segmentEnd, input, AdviceArgumentRole.Container, options));
+    localRelation ? relIndex : segmentEnd, input, AdviceArgumentRole.Container, options));
   let semanticEnd: number | undefined;
-  if (relIndex >= 0) {
+  if (localRelation) {
     let activityEnd = c.relationTargetEnd;
     for (let index = relIndex + 1; index < activityEnd; index += 1) {
       const current = key(parts[index]);
@@ -3828,7 +3831,6 @@ function analyzeFrameRelations(
         definition.preferredRelationSemanticClasses
       )
     : undefined;
-  const relationTargetEnd = nextRelationIndex >= 0 ? nextRelationIndex : argumentLimit;
   // A condition starts its own daughter after any number of complements.
   // Select that boundary before a quantity or temporal argument can absorb it.
   let semanticEnd = argumentLimit;
@@ -3856,6 +3858,10 @@ function analyzeFrameRelations(
       break;
     }
   }
+  // The condition may also own a leading coordinator. Its boundary
+  // limits every selected nominal, including the first accompaniment.
+  const relationTargetEnd = nextRelationIndex >= 0 && nextRelationIndex < semanticEnd
+    ? nextRelationIndex : semanticEnd;
   const relation = conditionalTail ? undefined : rawRelation;
   const secondaryActivityTarget = nextRelationIndex >= 0
     ? resolveMedicationInstructionAction(key(parts[nextRelationIndex + 1]), options)
