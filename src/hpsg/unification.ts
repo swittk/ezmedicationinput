@@ -1,3 +1,4 @@
+import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument } from "../types";
 import { composeAdministrationTechnique } from "./administration-technique";
@@ -2292,7 +2293,32 @@ function selectedActionCalendarDaughters(
       !calendar.head.schedule ? adjunct : undefined;
     const weekdays = constraints?.length &&
       constraints.every(value => !value.owner && value.value.dayOfWeek?.length);
-    if ((!weekdays && !activityDay) ||
+    // A trailing standalone recurrence can qualify a prohibition. It is
+    // advice on the selected negative Action, never an executable regimen.
+    // A frequency alone cannot select which existing dose is withheld.
+    const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
+    const duration = temporal?.durations?.length === 1 && temporal.durations[0].kind === "duration" &&
+      !temporal.durations[0].selectedScope && schedule?.duration && schedule.durationUnit
+        ? temporal.durations[0].sourceRange : undefined;
+    const cadence = !weekdays && !adjunct && !constraints?.length &&
+      targetSign.span.end === calendarSign.span.start && target.valence.instructionWithholding?.length &&
+      schedule?.period && schedule.periodUnit && schedule.sourceRanges?.length === (duration ? 2 : 1) &&
+      (!duration || schedule.sourceRanges[0].end <= duration.start &&
+        schedule.sourceRanges[1].start === duration.start && schedule.sourceRanges[1].end === duration.end) &&
+      temporal?.independentCadence && temporal.recurrenceRanges?.length === 1 &&
+      schedule.sourceRanges[0].start === temporal.recurrenceRanges[0].start &&
+      schedule.sourceRanges[0].end === temporal.recurrenceRanges[0].end &&
+      !calendar.cont.coordinationMarker && !calendar.cont.instructionRelationMarkers?.length &&
+      !calendar.cont.eventSelections?.length &&
+      Object.keys(schedule).every(key => schedule[key as keyof HpsgScheduleFeature] === undefined ||
+        duration && (key === "duration" || key === "durationMax" || key === "durationUnit" || key === "attachmentClass") ||
+        key === "sourceRanges" || key === "frequency" || key === "frequencyMax" ||
+        key === "period" || key === "periodMax" || key === "periodUnit" || key === "timingCode") &&
+      Object.keys(temporal).every(key => temporal[key as keyof typeof temporal] === undefined ||
+        duration && key === "durations" || key === "recurrenceRanges" || key === "countCadences" ||
+        key === "independentFrequency" || key === "dailyFrequencyDefault" || key === "independentCadence")
+      ? schedule.sourceRanges[0] : undefined;
+    if ((!weekdays && !activityDay && !cadence) ||
         calendar.head.method || calendar.head.dose || calendar.valence.instructionActions?.length ||
         calendar.valence.site || calendar.valence.prn || calendar.cont.condition ||
         !(targetSign.span.end === calendarSign.span.start || calendarSign.span.end === targetSign.span.start))
@@ -2329,6 +2355,15 @@ function selectedActionCalendarDaughters(
     if (!tokens.length) return undefined;
     const localHead = actions.length === 1 && targetSign.tokens.every(token => /^[,;.!?:]$/u.test(token.original) ||
       action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end);
+    if (cadence) {
+      if (!member || member.requiresNegation && action.polarity !== AdvicePolarity.Negate ||
+          action.span.end !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd ||
+          !tokens.every(token => cadence.start <= token.sourceStart && token.sourceEnd <= cadence.end ||
+            duration && duration.start <= token.sourceStart && token.sourceEnd <= duration.end)) return undefined;
+      // An already coordinated prescription must not collect this local
+      // recurrence first. The selected adjacent negative head can take it.
+      if (!localHead) return null;
+    }
     if (!localHead) {
       if (activityDay && !weekdays) {
         const range = activityDay.localRanges[0];
@@ -2358,10 +2393,11 @@ function selectedActionCalendarDaughters(
         }
       }
     } else {
-      const range = activityDay!.localRanges[0];
-      if (tokens.some(token => token.sourceStart < range.start || range.end < token.sourceEnd)) return undefined;
+      const range = cadence ?? activityDay!.localRanges[0];
+      if (!cadence && tokens.some(token => token.sourceStart < range.start || range.end < token.sourceEnd)) return undefined;
       calendarStart = nominalStart = range.start;
-      calendarEnd = nominalEnd = range.end;
+      nominalEnd = range.end;
+      calendarEnd = cadence && duration ? duration.end : nominalEnd;
     }
     const span = { start: nominalStart, end: nominalEnd };
     const calendarMarker = calendar.cont.coordinationMarker;
@@ -2405,10 +2441,16 @@ function selectedActionCalendarDaughters(
     if (existing.some(argument => argument.span!.start < span.start || span.end < argument.span!.end)) return undefined;
     // A registered day constituent owns its whole governor; preserve that
     // complete Time phrase rather than add another point-time preposition.
-    const argument = existing[0] ?? { role: AdviceArgumentRole.Time,
-      ...(weekdays ? { relation: AdviceRelation.On } : { authoredPhrase: true as const }), span,
-      text: context.sourceText?.(span.start, span.end) ??
-        tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end).map(token => token.original).join(" ") };
+    let argument = existing[0];
+    if (!argument) {
+      const text = context.sourceText?.(span.start, span.end) ??
+        tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end)
+          .map(token => token.original).join(" ");
+      argument = cadence
+        ? { ...selectedCadenceTimeArgument(calendar, span, action.args, text), authoredPhrase: true }
+        : { role: AdviceArgumentRole.Time, span, text,
+            ...(weekdays ? { relation: AdviceRelation.On } : { authoredPhrase: true as const }) };
+    }
     const source = { start: Math.min(action.span.start, calendarStart), end: Math.max(action.span.end, calendarEnd) };
     let selectedSourceText = context.sourceText?.(source.start, source.end);
     if (selectedSourceText === undefined || selectedSourceText === null) {
@@ -2423,9 +2465,13 @@ function selectedActionCalendarDaughters(
         .filter(token => source.start <= token.sourceStart && token.sourceEnd <= source.end)
         .sort((a, b) => a.sourceStart - b.sourceStart).map(token => token.original).join(" ");
     }
+    let args = choice ? action.args.map(value => value === choice!.previous ? choice!.argument : value)
+      : existing.length ? action.args : [...action.args, argument];
+    if (cadence && duration) args = [...args, { role: AdviceArgumentRole.Duration, authoredPhrase: true,
+      span: duration, text: context.sourceText?.(duration.start, duration.end) ??
+        tokens.filter(t => duration.start <= t.sourceStart && t.sourceEnd <= duration.end).map(t => t.original).join(" ") }];
     const frame = preserveSelectedActionOrigin(action, { ...action, predicate: member?.frame.predicate ?? action.predicate,
-      args: choice ? action.args.map(value => value === choice!.previous ? choice!.argument : value)
-        : existing.length ? action.args : [...action.args, argument], span: source,
+      args, span: source,
       sourceText: selectedSourceText });
     const replace = (value: AdviceFrame) => occurrences.current(value) === action ? frame : value;
     // The actual preposed calendar has filled this head's Time valence. Its
@@ -2459,20 +2505,23 @@ function selectedActionCalendarDaughters(
         instructionWithholding: target.valence.instructionWithholding?.map(value =>
           (choice ? occurrences.current(value.frame) === action
             : selectedActionOrigin(value.frame) === selectedActionOrigin(frame))
-            ? { ...value, frame, ...(choice ? { adviceOnly: true as const } : {}) } : value),
+            ? { ...value, frame, ...(choice || cadence ? { adviceOnly: true as const } : {}) } : value),
         instructions: target.valence.instructions?.map(value => {
           if (!value.frames) return value;
           const frames = value.frames.map(replace);
           // This constructor owns the newly completed Time and source extent.
           // Explicit translations/coding retain their existing authority.
-          if (choice && frames.length === 1 && frames[0] === frame && !value.coding && !value.i18n)
+          if ((choice || cadence) && frames.length === 1 && frames[0] === frame && !value.coding && !value.i18n)
             return { ...value, frames, text: frame.sourceText, evidence: [...value.evidence ?? [], {
-              rule: "hpsg.cx.calendar-choice-time", lexicalCategory: "instruction" as const,
+              rule: cadence ? "hpsg.cx.prohibited-action-time" : "hpsg.cx.calendar-choice-time", lexicalCategory: "instruction" as const,
               spans: [{ ...frame.span, text: frame.sourceText }]
             }] };
           return { ...value, frames };
         }) } },
-      calendar: weekdays
+      calendar: cadence
+        ? { ...calendar, head: { ...calendar.head, schedule: undefined },
+          valence: { ...calendar.valence, temporal: undefined } }
+        : weekdays
         ? { ...calendar, cont: choice ? { ...content, coordinationMarker: undefined } : content,
           valence: { ...calendar.valence, temporal: { ...calendar.valence.temporal,
           constraints: constraints!.map(value => ({ ...value, owner: frame, selectedScope: "procedure" as const })) } } }
@@ -5161,7 +5210,8 @@ function prepareComplexCombineDaughters(
   const wcLeft = recurringProcedure?.left ?? recLeft;
   const wcRight = recurringProcedure?.right ?? recRight;
   const withholdingCalendar = operation === "unify" &&
-      (wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length ||
+      (wcLeft.valence.instructionWithholding?.length && wcRight.valence.temporal?.independentCadence ||
+       wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length ||
        wcLeft.cont.clinicalAdjunct?.calendarDayCondition || wcRight.cont.clinicalAdjunct?.calendarDayCondition)
     ? selectedActionCalendarDaughters(left, right, wcLeft, wcRight, context)
     : undefined;
@@ -5208,6 +5258,9 @@ function prepareCombineDaughters(
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||
       hasActionAdjunctOperands(ls, rs) ||
+      ls.valence.instructionWithholding?.length && rs.valence.temporal?.independentCadence &&
+        ls.valence.instructionWithholding.some(member => !member.requiresNegation ||
+          member.frame.polarity === AdvicePolarity.Negate) ||
       ls.valence.instructionActions?.length && rs.cont.clinicalAdjunct?.calendarDayCondition ||
       rs.valence.instructionActions?.length && ls.cont.clinicalAdjunct?.calendarDayCondition ||
       (ls.cont.instructionRelationMarkers?.length || rs.cont.instructionRelationMarkers?.length) &&
@@ -5399,6 +5452,31 @@ function finalizeCombinedSynsem(
     }
   }
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
+  // A resolved withholding Action cannot donate a local suffix to an
+  // executable schedule. Bind the entire cadence on its actual adjacent
+  // Action first. A preceding prescription keeps its own source ranges.
+  const retained = synsem.valence.instructionActions;
+  if (synsem.valence.instructionWithholding?.length && synsem.head.schedule &&
+      retained?.length && !synsem.cont.condition && !synsem.cont.guard) {
+    const owner = retained[retained.length - 1], temporal = synsem.valence.temporal;
+    for (const member of synsem.valence.instructionWithholding) {
+      if (member.requiresNegation || member.calendarAdviceOnly ||
+          selectedActionOrigin(member.frame) !== selectedActionOrigin(owner)) continue;
+      const local = (range: TextRange) => {
+        if (range.start <= owner.span.start) return false;
+        const count = relationView?.markerSlots ?? synsem.cont.instructionRelationMarkers?.length ?? 0;
+        for (let i = 0; i < count; i++) {
+          const marker = relationView ? relationView.markerAtSlot(i) : synsem.cont.instructionRelationMarkers![i];
+          if (marker && !marker.implicit && owner.span.end <= marker.sourceRange.start &&
+              marker.sourceRange.end <= range.start) return false;
+        }
+        return true;
+      };
+      if (temporal?.recurrenceRanges?.some(local) ||
+          temporal?.durations?.some(duration => !duration.selectedScope &&
+            local(duration.sourceRange))) return undefined;
+    }
+  }
   // Shared directives may close through an ordinary procedure mother as well
   // as the dedicated coordination construction. Consume the same actual
   // completed Action/Directive endpoints here, once, before mother admission.
