@@ -3,7 +3,7 @@ import { courseToR6,R5_SOURCE_ONLY_MAXIMUM_URL } from "../src/adapters/canonical
 import { courseFromR5 } from "../src/adapters/r5-course";
 import { R6_DRAFT_STEPS_SOURCE_URL,R6_SCOPED_SAFETY_MODIFIER_URL,R6_SINGLE_STEP_SAFETY_SOURCE_URL } from "../src/adapters/canonical-course";
 import { conditionToR6,COURSE_CYCLE_COUNT_EXTENSION_URL,decodeR5RetainedFields,decodeR6SourceMetadata,DOSAGE_ALTERNATIVE_CHOICE_URL,DOSAGE_CONDITION_R5_URL,DOSAGE_DETAILS_R5_URL,DOSAGE_EXCLUDED_DATES_R5_URL,DOSAGE_EXCLUDED_WEEKDAYS_R5_URL,DOSAGE_RECONCILIATION_SOURCE_URL,DOSAGE_RENDERED_INSTRUCTION_R5_URL,DOSAGE_RETAINED_R5_SEQUENCE_URL,dosageMatchesSavedProjection,encodeR5RetainedFields,encodeR6SourceMetadata,getCourseCycleCount,getDosageCalendarDayCondition,getDosageCondition,getDosageExcludedDates,isExactConditionBridge,PARALLEL_COMPONENT_PHASE_ORIGIN_URL,R5_RATE_MODIFIERS_R6_URL,readRetainedField,retainField,setDosageCondition,setDosageExcludedDates,setDosageExcludedWeekdays,sourceWithoutNestedHistory,toEzDosages,withDosageEditProvenance } from "../src/dosage-course";
-import { ADMINISTRATION_OFFSET_EXTENSION_URL,ANCHORED_COURSE_DURATION_EXTENSION_URL,canonicalFromFhir,canonicalToFhir,CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,getAnchoredCourseDuration,getTimingClocks,PRN_TRIGGER_PHASE_EXTENSION_URL,TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,TIMING_ADMINISTRATION_DURATION_EXTENSION_URL,TIMING_DAY_OF_MONTH_EXTENSION_URL,TIMING_FREQUENCY_MIN_EXTENSION_URL,TIMING_OFFSET_EXACT_EXTENSION_URL,TIMING_OFFSET_MAX_EXTENSION_URL,TIMING_OFFSET_MIN_EXTENSION_URL } from "../src/fhir";
+import { ADMINISTRATION_OFFSET_EXTENSION_URL,ANCHORED_COURSE_DURATION_EXTENSION_URL,canonicalFromFhir,canonicalToFhir,CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,getAnchoredCourseDuration,getTimingClocks,PRN_TRIGGER_PHASE_EXTENSION_URL,TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,TIMING_CLOCK_QUALIFIER_EXTENSION_URL,TIMING_ADMINISTRATION_DURATION_EXTENSION_URL,TIMING_DAY_OF_MONTH_EXTENSION_URL,TIMING_FREQUENCY_MIN_EXTENSION_URL,TIMING_OFFSET_EXACT_EXTENSION_URL,TIMING_OFFSET_MAX_EXTENSION_URL,TIMING_OFFSET_MIN_EXTENSION_URL } from "../src/fhir";
 import { EMA_QUANTITY_COMPARATOR_EXTENSION_URL,EMA_QUANTITY_OPERATOR_SYSTEM,getQuantityComparator,QUANTITY_OPERATOR_SOURCE_URL,quantityForR5,quantityFromR5,simpleQuantityForR5 } from "../src/fhir-quantity-operator";
 import { AdviceArgumentRole,AdviceForce,AdvicePolarity,buildInstructionGraphExtension,calculateTotalUnits,EventTiming,FhirDayOfWeek,FhirPeriodUnit,formatCanonicalAdministration,formatCanonicalCourse,formatParseBatch,formatSig,formatSigBatch,fromDosageDetails,fromFhir,fromFhirDosage,getMedicationInstructionAction,importCanonicalCourse,nextDueDoses,parseInstructionGraphExtension,parseSig as parsePublicSig,projectCanonicalCourse,toDosageDetails,toFhirR5Dosages,type CanonicalInstructionGraph,type EzDosage,type FhirDosage,type FhirElement,type FhirExtension,type FhirR6Dosage,type FhirR6DosageCondition,type FhirR6DosageInstructionInput,type FhirR6DosageStep,type FhirR6Quantity,type FhirR6Timing,type FhirRatio } from "../src/index";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../src/instruction-graph-fhir";
@@ -1873,23 +1873,55 @@ describe("round33 mixed clock carrier ownership", () => {
       for (const candidate of [wire, rows]) {
         expect(JSON.stringify(candidate)).toContain("unmeasured-clock-note");
         expect(JSON.stringify(candidate)).toContain("retain without a clock");
-        expect(importCanonicalCourse(candidate).stages[0].administrations[0].schedule?.recurrence?.clocks)
-          .toEqual(["09:00:00"]);
+        // A single precise daily clock with a coarse daypart has one
+        // occurrence. The second primitive carries an annotation only.
+        const recurrence = importCanonicalCourse(candidate).stages[0].administrations[0].schedule?.recurrence;
+        expect(recurrence?.clocks).toEqual(["09:00:00"]);
+        expect(recurrence?.anchors).toEqual([EventTiming.Morning]);
+        expect(recurrence?.clockQualifier).toBe(EventTiming.Morning);
+        const repeat = Array.isArray(candidate) ? candidate[0].timing!.repeat! : candidate.step![0].component[0].timing!.repeat!;
+        expect(repeat.timeOfDay).toEqual(["09:00:00", null]);
+        expect(repeat._timeOfDay).toEqual(timing.repeat._timeOfDay);
+        expect(repeat.extension?.some(item => item.url === TIMING_ADDITIONAL_CLOCK_EXTENSION_URL)).not.toBe(true);
         expect(nextDueDoses(candidate, {
           orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
           timeZone: "UTC", eventClock: { MORN: "08:00" }, limit: 3,
-        })).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T09:00:00+00:00", "2026-12-02T08:00:00+00:00"]);
+        })).toEqual(["2026-12-01T09:00:00+00:00", "2026-12-02T09:00:00+00:00", "2026-12-03T09:00:00+00:00"]);
       }
       wire = toDosageDetails(rows);
     }
     expect(JSON.stringify(source)).toBe(before);
     delete wire.step![0].component[0].timing!.repeat!.when;
-    const withoutAnchor = r6Save(wire);
-    expect(JSON.stringify(withoutAnchor)).toContain("unmeasured-clock-note");
-    expect(withoutAnchor.step![0].component[0].timing!.repeat!.timeOfDay).toEqual(["09:00:00", null]);
-    expect(withoutAnchor.step![0].component[0].timing!.repeat!._timeOfDay)
+    const withoutCoreWhen = r6Save(wire);
+    expect(JSON.stringify(withoutCoreWhen)).toContain("unmeasured-clock-note");
+    expect(withoutCoreWhen.step![0].component[0].timing!.repeat!.timeOfDay).toEqual(["09:00:00", null]);
+    expect(withoutCoreWhen.step![0].component[0].timing!.repeat!._timeOfDay)
       .toEqual([null, timing.repeat._timeOfDay[1]]);
-    expect(nextDueDoses(withoutAnchor, {
+    expect(nextDueDoses(withoutCoreWhen, {
+      orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 2,
+    })).toEqual(["2026-12-01T09:00:00+00:00", "2026-12-02T09:00:00+00:00"]);
+
+    // The qualifier now lives in its extension. Deleting core when above
+    // leaves it in force. Edit, then remove, the active primitive itself.
+    const edit = persist(withoutCoreWhen);
+    const qualifier = edit.step![0].component[0].timing!.repeat!.extension!
+      .find(item => item.url === TIMING_CLOCK_QUALIFIER_EXTENSION_URL)!;
+    expect(qualifier.valueCode).toBe(EventTiming.Morning);
+    qualifier.valueCode = EventTiming["Late Morning"];
+    const edited = r6Save(edit);
+    expect(importCanonicalCourse(edited).stages[0].administrations[0].schedule?.recurrence)
+      .toMatchObject({ clocks: ["09:00:00"], anchors: [EventTiming["Late Morning"]], clockQualifier: EventTiming["Late Morning"] });
+    const current = edited.step![0].component[0].timing!.repeat!;
+    current.extension = current.extension?.filter(item => item.url !== TIMING_CLOCK_QUALIFIER_EXTENSION_URL);
+    const removed = r6Save(edited);
+    const remaining = importCanonicalCourse(removed).stages[0].administrations[0].schedule?.recurrence;
+    expect(remaining?.clockQualifier).toBeUndefined();
+    expect(remaining?.anchors).toBeUndefined();
+    expect(remaining?.clocks).toEqual(["09:00:00"]);
+    expect(removed.step![0].component[0].timing!.repeat).toMatchObject({
+      timeOfDay: ["09:00:00", null], _timeOfDay: timing.repeat._timeOfDay,
+    });
+    expect(nextDueDoses(removed, {
       orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 2,
     })).toEqual(["2026-12-01T09:00:00+00:00", "2026-12-02T09:00:00+00:00"]);
   });
