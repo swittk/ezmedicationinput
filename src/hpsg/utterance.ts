@@ -586,6 +586,16 @@ function selectedOccurrenceCount(sign: HpsgSign): boolean {
   return false;
 }
 
+/** Occurrence counts and Course durations range over the administrations
+ * of one phase. Keep this domain in both associations of the sequence. */
+function phaseLocalScheduleAdjunct(sign: HpsgSign): boolean {
+  if (selectedOccurrenceCount(sign)) return true;
+  if (sign.type !== "utterance-adjunct-phrase" || sign.synsem.head.schedule?.duration === undefined ||
+      !scheduleAdjunct(sign)) return false;
+  return !!sign.synsem.valence.temporal?.durations?.some(duration =>
+    duration.kind === "duration" && !duration.selectedScope && !duration.treatmentOrigin);
+}
+
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
@@ -1396,6 +1406,36 @@ function shareSchedule(
   memberSigns.set(scoped, memberSigns.get(result)!);
   return scoped;
 }
+/** A bare weekday filter can restrict the days of a continued daily
+ * position. When the cadence daughter itself selected that position, keep
+ * its Event with the count. A separate timing adjunct is not inherited. */
+function countedEventContinuation(donor: HpsgUtteranceMember, target: HpsgUtteranceMember): boolean {
+  const a = donor.synsem, b = target.synsem;
+  const source = a.head.schedule, next = b.head.schedule;
+  const days = next?.dayOfWeek, time = b.valence.temporal;
+  if (!days?.length || next?.weekdayOrdinal !== undefined || next?.dayOfMonth?.length ||
+      next?.boundsStart || next?.calendarEvents?.length || next?.timingReference ||
+      time?.independentPhaseOrigin || time?.independentCadence || time?.singleDayOnset ||
+      !time?.constraints?.some(item => item.value.dayOfWeek === days) ||
+      hasScheduleKeys(next, CONTINUATION_TIME)) return false;
+  const anchor = a.valence.temporal?.eventAnchors;
+  if (source?.periodUnit !== FhirPeriodUnit.Day || source.period !== 1 || source.frequency !== 1 ||
+      source.periodMax !== undefined || source.frequencyMax !== undefined || source.when?.length !== 1 ||
+      source.timeOfDay?.length || source.eventAlternatives?.length || source.eventWindow || source.clockWindow ||
+      source.activityTiming?.length || source.offset !== undefined || source.when[0] === EventTiming.Immediate ||
+      anchor?.length !== 1 || anchor[0].selectedScope !== "administration" || anchor[0].event !== source.when[0]) return false;
+  // Both amounts are authored without another Action. Local Route stays
+  // with its own Amount and two explicit routes must agree.
+  const left = a.head.dose, right = b.head.dose;
+  if (donor.choice || target.choice || a.head.method || b.head.method || a.valence.site || b.valence.site ||
+      a.valence.prn?.enabled || b.valence.prn?.enabled || !left?.unit || left.unit !== right?.unit ||
+      left.defaulted || right.defaulted || left.actionBinding || right.actionBinding ||
+      left.attachmentClass === "procedure" || right.attachmentClass === "procedure" ||
+      a.head.route && b.head.route && a.head.route.code !== b.head.route.code) return false;
+  return memberSigns.get(donor)!.evidence.some(proof =>
+    proof.scheduleFields?.some(key => key === "frequency") && proof.scheduleFields.some(key => key === "when"));
+}
+
 /** A sequence's Cadence closes after its local daughters. The actual link
  * retains the antecedent while later authored recurrence or single-day onset
  * can still select the successor's own temporal valence. */
@@ -1472,8 +1512,10 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
         target.synsem.valence.temporal?.constraints?.some(constraint =>
           constraint.value.dayOfWeek === schedule.dayOfWeek &&
           target.sourceRange.start <= constraint.sourceRange.start && constraint.sourceRange.end <= target.sourceRange.end);
+      const countedEvent = link.phaseBoundary && countedEventContinuation(donor, target) &&
+        !members.some(peer => peer !== donor && peer.phase === donor.phase);
       let selected = delayedPoint || localClock || localWeekday || !schedule || target.synsem.valence.prn?.enabled
-        ? target : shareSchedule(target, donor, monthly ? MONTHLY_CADENCE : CADENCE, context);
+        ? target : shareSchedule(target, donor, monthly ? MONTHLY_CADENCE : countedEvent ? [...CADENCE, "when"] : CADENCE, context);
       if (unboundedPoint(selected) && (selected.synsem.valence.relativeInterval ||
           selected.synsem.head.schedule?.relativeAdministrationInterval))
         selected = selectOrderedPoints(selected, 1, link, context);
@@ -5369,9 +5411,9 @@ function extendSelectedScope(
 ): HpsgUtteranceAdjunct | undefined {
   if (scope.boundaryPending) return movedScope(scope, from, to);
   const adjunct = utteranceAdjunctSigns.get(scope)!, anatomical = anatomicalCalendarTargets(adjunct);
-  // The count can close before the preceding or following phase joins.
+  // The bound can close before the preceding or following phase joins.
   // Keep sharing with other conjuncts of its own phase in either association.
-  if ((from < scope.from || to > scope.to) && selectedOccurrenceCount(adjunct)) {
+  if ((from < scope.from || to > scope.to) && phaseLocalScheduleAdjunct(adjunct)) {
     while (from < scope.from && members[from].phase !== members[scope.from].phase) from++;
     while (to > scope.to && members[to].phase !== members[scope.to].phase) to--;
   }
@@ -7708,7 +7750,7 @@ function extend(
     // across independent punctuation. A sequence still closes this domain.
     const siteGroup = headSide === "left" && anatomical &&
       (anatomical.length > 1 || anatomical[0].site!.administrationTargetCount === 2);
-    const phaseLocal = siteGroup || selectedOccurrenceCount(adjunct);
+    const phaseLocal = siteGroup || phaseLocalScheduleAdjunct(adjunct);
     for (let i = 0; i < value.links.length; i++) {
       const link = value.links[i];
       if (siteGroup && link.kind === "independent" && link.implicit) continue;
