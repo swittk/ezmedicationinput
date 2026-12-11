@@ -1,7 +1,8 @@
 import { prepareInstructionCandidates } from "../procedural-context";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { eventOffsetQuantityAt } from "../event-lexicon";
-import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { argumentFromConceptDefinition, getMedicationInstructionConcept, isElapsedRepeatReference,
+  medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { relationHasGrammarFeature, resolveActionRelationSurface } from "../../relation-terminology";
 import { actionMatchAt } from "../../instruction-action-parser";
 import {
@@ -87,7 +88,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
-import { isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
+import { cadenceNominalEnd, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
 
@@ -906,6 +907,44 @@ function prnBoundAt(context: HpsgClauseContext, start: number, lower: string): b
       (maximumOccurrenceAt(context, start + 1) || clinicalDurationAt(context, start + 1, true)));
 }
 
+/** A complete PRN before a timed Repeat is its need predicate. The
+ * lexical Action and elapsed or cadence complement license the boundary;
+ * ordinary reason nouns and a selected indication still own their text. */
+function preposedNeedCondition(
+  context: HpsgClauseContext, tokens: Token[], start: number, next: number
+): HpsgSign | undefined {
+  if (start === 0 || !quantityTokenAvailable(context, start - 1) ||
+      !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[start - 1]))) return;
+  if (context.tokens[next]?.original === "," && quantityTokenAvailable(context, next)) next++;
+  const head = context.tokens[next];
+  if (!head || !quantityTokenAvailable(context, next)) return;
+  const match = actionMatchAt(context.tokens, next, context.options);
+  if (!match?.definition.procedural || match.definition.semanticClass !== "repeat" ||
+      isKnownPrnReasonText(context, head.original)) return;
+  const range = rangeFromTokens(tokens)!;
+  const text = context.state.input.slice(range.start, range.end);
+  const definition = resolveMedicationInstructionConcept(text, context.options) ??
+    (tokens.length === 1 && PRN_LEADS.has(normalizeTokenLower(tokens[0])) ? getMedicationInstructionConcept("needed") : undefined);
+  if (definition?.code !== "needed" || definition.role !== AdviceArgumentRole.Condition ||
+      selectedPrnReasonEnd(context, [], next, true) !== undefined) return;
+  for (const action of prepareInstructionCandidates(context).actions) {
+    const frame = action.frame;
+    if (frame.span.start !== head.sourceStart || frame.predicate.semanticClass !== "repeat" ||
+        frame.polarity === AdvicePolarity.Negate || frame.modality) continue;
+    let elapsed = false;
+    for (const argument of frame.args) if (isElapsedRepeatReference(argument)) { elapsed = true; break; }
+    if (!elapsed && cadenceNominalEnd(context, next + match.length) === undefined) continue;
+    const predicate = { ...argumentFromConceptDefinition(definition, text), span: range };
+    const daughter: HpsgInstructionConditionDaughter = {
+      relation: AdviceRelation.If, text, sourceStart: range.start, sourceEnd: range.end, predicate,
+      clinicalCondition: { kind: "state", name: definition.code, expected: true, text }
+    };
+    return lexicalSign({ type: "conditional-sign", rule: "hpsg.lex.prn.need-condition", tokens,
+      synsem: { head: {}, valence: { instructionCondition: daughter }, cont: {} } });
+  }
+  return;
+}
+
 function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -961,6 +1000,10 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       cursor = start + 1;
     } else if (!PRN_LEADS.has(leadLower)) {
       return [];
+    }
+    if (!hasConditionalReasonLead) {
+      const condition = preposedNeedCondition(context, tokens, start, cursor);
+      if (condition) return [condition];
     }
     const nominal = context.clinicalCache.prnNominalLookahead?.get(start);
     if (nominal) return nominal;

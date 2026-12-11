@@ -6660,16 +6660,18 @@ function finalizeCombinedSynsem(
       owner.polarity === AdvicePolarity.Negate &&
       synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
         selectedActionOccurrences(retained).current(d.frame) === owner);
-    // A predicate selecting a bare Repeat must not strand its adjacent
-    // cadence outside the guard on an earlier administration.
-    const dependentRepeat = owner.predicate.semanticClass === "repeat" && !owner.args.length &&
+    // The entire local cadence belongs to the guarded Repeat. A
+    // completed frequency prefix cannot export the remaining period
+    // to the earlier administration (e.g. Twice + Daily).
+    const dependentRepeat = owner.predicate.semanticClass === "repeat" &&
+      (!owner.args.length || owner.args.length === 1 && isCadenceArgument(owner.args[0])) &&
       (modalRepeat(owner) || owner.polarity === AdvicePolarity.Negate ||
         synsem.cont.scopedAdministrations?.some(scope => scope.condition.frames.length === 1 &&
           scope.condition.targetEnd === owner.span.end &&
           selectedActionOrigin(scope.condition.frames[0]) === selectedActionOrigin(owner)));
     if (withholding || negativeHead || dependentRepeat) {
       const local = (range: TextRange) => {
-        if (range.start <= owner.span.start) return false;
+        if (range.start <= owner.span.start || dependentRepeat && range.end <= owner.span.end) return false;
         const count = relationView?.markerSlots ?? synsem.cont.instructionRelationMarkers?.length ?? 0;
         for (let i = 0; i < count; i++) {
           const marker = relationView ? relationView.markerAtSlot(i) : synsem.cont.instructionRelationMarkers![i];
