@@ -172,14 +172,27 @@ export function retainedMedicationMeasurementWording(
     ? undefined : authored;
 }
 
+/** Stock renderers separate an observation name from its live comparison.
+ * A provider's own renderer retains control of its complete comparison. */
+export function usesNativeMeasurementComparison(adapter: InstructionActionLocaleAdapter): boolean {
+  const renderer = adapter.renderConditionMeasurement;
+  if (!renderer) return true;
+  for (const native of NATIVE_ADAPTERS.values()) if (native.renderConditionMeasurement === renderer) return true;
+  return false;
+}
+
+export function measurementComparisonSuffix(condition: Extract<MedicationCondition, { kind: "measurement" }>): string {
+  const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
+  return " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
+}
+
 export function realizeMedicationMeasurement(
   condition: Extract<MedicationCondition, { kind: "measurement" }>,
   words?: Pick<CourseLanguage, "measurementName">,
   preserveAuthoredWording = false,
   normalized?: string
 ): string {
-  const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
-  const value = " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
+  const value = measurementComparisonSuffix(condition);
   const canonical = condition.name + value;
   const comparison = (words?.measurementName(condition.name) ?? condition.name) + value;
   const authored = preserveAuthoredWording &&

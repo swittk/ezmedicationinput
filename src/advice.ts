@@ -1432,6 +1432,30 @@ export function adviceTemplateRepresentedActions(
   return represented;
 }
 
+/** Locate the guard in the exact localized template only after the
+ * complete selected frame set has been proved. An opaque or independently
+ * worded row cannot establish a clause position. */
+export function localizedStockGuardClause(
+  coding: Pick<FhirCoding, "system" | "code" | "_system">, locale: string, wording: string,
+  relation: AdviceRelation, target: AdviceFrame
+): { clauses: string[]; index: number } | undefined {
+  const system = codingSystemWithSnomedDefault(coding);
+  const rule = coding.code && system !== undefined && findRuleByCoding(system, coding.code);
+  if (!rule || localizedValue(rule.definition.i18n, locale) !== wording) return undefined;
+  let index = -1;
+  for (let i = 0; i < rule.frames.length; i++) {
+    const frame = rule.frames[i];
+    if (frame.relation !== relation || frame.predicate.lemma !== target.predicate.lemma ||
+        (frame.polarity ?? AdvicePolarity.Affirm) !== (target.polarity ?? AdvicePolarity.Affirm) ||
+        !frame.args.some(arg => arg.role === AdviceArgumentRole.Condition)) continue;
+    if (index >= 0) return undefined;
+    index = i;
+  }
+  if (index < 0) return undefined;
+  const clauses = wording.split("; ");
+  return clauses.length === rule.frames.length ? { clauses, index } : undefined;
+}
+
 function findRuleByCoding(system: string, code: string): AdviceCodingRule | undefined {
   for (let index = 0; index < ADDITIONAL_INSTRUCTION_RULES.length; index++) {
     const rule = ADDITIONAL_INSTRUCTION_RULES[index];

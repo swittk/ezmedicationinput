@@ -1,3 +1,4 @@
+import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
@@ -9,7 +10,7 @@ import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdv
 import {
   composedCodedAdviceActions,
   partitionSelectedAdviceInstruction,
-  adviceTemplateRepresentedActions,
+  adviceTemplateRepresentedActions, localizedStockGuardClause,
   selectedWarningWording,
   findAdditionalInstructionDefinitionByCoding,
   buildAdditionalInstructionFramesFromCoding,
@@ -51,7 +52,7 @@ import {
   realizeTimeArgument,
   realizeArgumentRelationAlternatives,
   realizeDurationArgument,
-  realizeMedicationMeasurement,
+  realizeMedicationMeasurement, measurementComparisonSuffix, usesNativeMeasurementComparison,
   localizedWeekdayArgument,
   InstructionActionRealizationInput,
   type InstructionActionLocaleAdapter
@@ -2771,6 +2772,17 @@ export function selectedConditionCoversMeasurementSource(condition: CanonicalIns
 export function measurementConditionWordingCovered(
   condition: CanonicalInstructionCondition, locale: string, displayedWording: string | undefined = undefined
 ): boolean {
+  // A distinct measurement translation can carry the observation name or
+  // the entire comparison. Compare the chosen label, not the source scalar.
+  // Reuse the exact displayed suffix even for a translated, qualified name
+  // outside the observation lexicon. This never determines a cutoff.
+  if (!("operator" in condition) && condition.measurement && condition.sourceExtensions &&
+      measurementTextTranslation(condition, locale)) {
+    const label = displayedWording ?? localizedValue(condition.i18n, locale);
+    if (!label) return false;
+    if (label.trim().endsWith(measurementComparisonSuffix(condition.measurement))) return true;
+    displayedWording = label;
+  }
   return measurementWordingExtent(condition, locale, displayedWording) !== undefined;
 }
 
@@ -2840,6 +2852,19 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   if (condition.measurement) {
     const supplied = localizedValue(condition.i18n, locale);
     if (supplied && measurementConditionWordingCovered(condition, locale)) return supplied;
+    const translated = measurementTextTranslation(condition, locale);
+    if (translated) {
+      let observation = translated;
+      if (!measurementConditionWordingCovered(condition, locale, translated)) {
+        const comparison = !usesNativeMeasurementComparison(adapter)
+          ? adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized, false)?.trim()
+          : undefined;
+        observation = comparison ? joinLocalizedTokens(locale, [translated, "(" + comparison + ")"])
+          : translated + measurementComparisonSuffix(condition.measurement);
+      }
+      return supplied && supplied !== translated
+        ? joinLocalizedTokens(locale, [supplied, "(" + observation + ")"]) : observation;
+    }
     const measured = (supplied && selectedConditionCoversMeasurementSource(condition)
       ? adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized, false)
       : adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized))?.trim();
@@ -2876,7 +2901,8 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
 
 
 function conditionHasRequestedWording(condition: CanonicalInstructionCondition, locale: string): boolean {
-  if (!("operator" in condition)) return localizedValue(condition.i18n, locale) !== undefined;
+  if (!("operator" in condition)) return localizedValue(condition.i18n, locale) !== undefined ||
+    Boolean(condition.measurement && measurementTextTranslation(condition, locale));
   for (const operand of condition.operands) {
     if (conditionHasRequestedWording(operand, locale)) return true;
   }
@@ -4468,8 +4494,9 @@ function realizeInstructionGraphInternal(
     const localizedOwner = localizedOwnerByAction?.get(actionIndex);
     if (localizedOwner) {
       if (!renderedRows!.has(localizedOwner.rowIndex)) {
-        const text = preview!.render(localizedOwner.instruction);
-        if (text) {
+        const rendered = preview!.render(localizedOwner.instruction);
+        if (rendered) {
+          let text = rendered.trim().replace(/[.!?]+$/u, "");
           renderedRows!.add(localizedOwner.rowIndex);
           for (const index of localizedOwner.actionIndices) {
             coveredActions!.add(index);
@@ -4481,13 +4508,27 @@ function realizeInstructionGraphInternal(
           let start = sourceFrame.span.start, end = sourceFrame.span.end;
           for (const relation of graph.relations ?? []) if (relation.fromActionIndex === undefined &&
               localizedOwner.actionIndices.indexOf(relation.toActionIndex) >= 0) {
+            // A proved template action does not cover the separate timing
+            // daughter of its guard. Keep the supplement on that clause.
+            if (relation.conditionTiming) {
+              const target = graph.actions[relation.toActionIndex];
+              const slot = localizedStockGuardClause(localizedOwner.instruction.coding!, locale,
+                text, relation.kind, target);
+              if (!slot) continue;
+              const clause = slot.clauses[slot.index];
+              const extra = coveredConditionSupplement(relation, target, sourceLocale, locale, locale, clause, true);
+              if (extra) {
+                slot.clauses[slot.index] = joinLocalizedTokens(locale, [clause, extra]);
+                text = slot.clauses.join("; ");
+              }
+            }
             coveredConditions!.add(relation);
             if (relation.span) {
               coveredRanges?.push(relation.span);
               start = Math.min(start, relation.span.start); end = Math.max(end, relation.span.end);
             }
           }
-          nodes.push({ start, end, text: text.trim().replace(/[.!?]+$/u, ""), understood: true,
+          nodes.push({ start, end, text, understood: true,
             actionIndex, rowIndex: localizedOwner.rowIndex, warning: true, completeAction: true });
         }
       }

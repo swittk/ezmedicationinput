@@ -21,7 +21,7 @@ import {
   FhirR6Extension
 } from "./types";
 import {
-  getPrimitiveTranslations,
+  getPrimitiveTranslation, getPrimitiveTranslations,
   mergeTranslationPrimitiveElement
 } from "./fhir-translations";
 import relationTerms from "./relation-terminology.json";
@@ -1037,6 +1037,14 @@ export function buildConditionExtension(condition: CanonicalInstructionCondition
     else nested.push(node);
   }
   return {...leaf, url: "condition", extension: nested};
+}
+
+/** A measurement label is local to its own selected predicate leaf. */
+export function measurementTextTranslation(condition: CanonicalInstructionCondition, locale: string): string | undefined {
+  if ("operator" in condition || !condition.measurement) return undefined;
+  const node = condition.sourceExtensions?.find(field => field.url === "measurement");
+  const text = node?.extension?.find(field => field.url === "text");
+  return getPrimitiveTranslation(text?._valueString, locale)?.trim() || undefined;
 }
 
 export function parseConditionExtension(extension: FhirExtension): CanonicalInstructionCondition | undefined {

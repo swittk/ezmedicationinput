@@ -331,9 +331,13 @@ function applySiteDefinition(
           : text;
         if (registered && modifiers?.length && adapter.bodySiteNominalModifiers) {
           const selected = resolveBodySitePhrase(wholeText, undefined, { allowTerminalModifierInheritance: true });
+          // A clinic identifier without a scalar label does not replace the
+          // selected anatomical head when comparing whole-site translations.
+          const head = internal.siteLookupRequest?.canonical;
+          const anatomy = head ? DEFAULT_BODY_SITE_SNOMED[head]?.coding : undefined;
           const sourceCoding = selectedText && resolveBodySitePhrase(selectedText)?.coding ||
-            coding || (internal.siteLookupRequest?.canonical
-              ? DEFAULT_BODY_SITE_SNOMED[internal.siteLookupRequest.canonical]?.coding : undefined);
+            (!selectedText && coding?.system && coding.system !== SNOMED_SYSTEM && anatomy) ||
+            coding || anatomy;
           // Only a recognized label for the same anatomy omits these source-owned
           // modifiers. Complete or opaque provider wording retains its authority.
           if (selected?.coding?.code && sourceCoding?.code === selected.coding.code &&

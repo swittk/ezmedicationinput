@@ -1,4 +1,5 @@
-import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
+import { measurementTextTranslation } from "./instruction-graph-fhir";
+import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement, retainedMedicationMeasurementWording, usesNativeMeasurementComparison } from "./instruction-action-locale-adapter";
 import { inheritedFrameTimeRelation } from "./instruction-graph-ownership";
 import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
@@ -249,7 +250,8 @@ function untranslatedArgument(
     locale, argument.role === "site" ? "site" : "concept", undefined, sourceLocale);
 }
 
-function untranslatedCondition(condition: MedicationCondition | undefined, locale: string, sourceLocale?: string): boolean {
+function untranslatedCondition(condition: MedicationCondition | undefined, locale: string, sourceLocale?: string,
+  suppliedName = false): boolean {
   if (!condition || compatibleLocale(sourceLocale, locale)) return false;
   switch (condition.kind) {
     case "not": return untranslatedCondition(condition.condition, locale, sourceLocale);
@@ -257,11 +259,13 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
       return condition.conditions.some(item => untranslatedCondition(item, locale, sourceLocale));
     case "measurement": {
       if (!resolveSigLocalization(locale)) return true;
-      const words = resolveCourseLanguage(locale);
-      const name = condition.name.toLowerCase();
-      const translated = words.lookupMeasurementName
-        ? words.lookupMeasurementName(name) : words.measurementName(name);
-      if (!translated?.trim()) return true;
+      if (!suppliedName) {
+        const words = resolveCourseLanguage(locale);
+        const name = condition.name.toLowerCase();
+        const translated = words.lookupMeasurementName
+          ? words.lookupMeasurementName(name) : words.measurementName(name);
+        if (!translated?.trim()) return true;
+      }
       const unit = condition.unit?.trim();
       if (!unit || isRegisteredMeasurementUnitSymbol(unit)) return false;
       // The measurement realizer retains this exact unit; dose-label translations
@@ -292,8 +296,11 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
   if (condition.measurement) {
     const supplied = suppliedTranslation(locale, undefined, condition.i18n, sourceLocale);
     if (supplied && measurementConditionWordingCovered(condition, locale)) return false;
-    if (untranslatedCondition(condition.measurement, locale, sourceLocale)) return true;
-    if (compatibleLocale(sourceLocale, locale)) return false;
+    const translated = measurementTextTranslation(condition, locale);
+    if (translated && measurementConditionWordingCovered(condition, locale, translated)) return false;
+    const suppliedName = Boolean(translated && usesNativeMeasurementComparison(getInstructionActionLocaleAdapter(locale)));
+    if (untranslatedCondition(condition.measurement, locale, sourceLocale, suppliedName)) return true;
+    if (translated || compatibleLocale(sourceLocale, locale)) return false;
     if (supplied && selectedConditionCoversMeasurementSource(condition) &&
         getInstructionActionLocaleAdapter(locale).renderConditionMeasurement) return false;
     const canonical = realizeMedicationMeasurement(condition.measurement);
