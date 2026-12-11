@@ -4295,7 +4295,14 @@ function selectedRowsUseActionWording(
         (i === 0 ? selected.span.start !== action.span.start || selected.span.end !== action.span.end
           : !row.derivedQualifier)) return false;
     const label = localizedValue(instruction.i18n, locale);
-    if (label && label !== realizeSelectedInstructionAction(selected, locale, graph, false)) return false;
+    if (!label || label === realizeSelectedInstructionAction(selected, locale, graph, false)) continue;
+    // A projected Activity can carry its own stock adjunct translation
+    // alongside the complete Action. Require the same occurrence and the
+    // same presentation used on export. Distinct supplied labels stand.
+    if (!row.derivedQualifier || instruction.attachment !== "administration" ||
+        selected.args.length !== 1 || selected.args[0].role !== AdviceArgumentRole.Activity ||
+        !selectedAdviceFrameMatchesGraph(selected, action) ||
+        label !== realizeSelectedInstructionAction(selected, locale, graph, false, "adjunct")) return false;
   }
   return true;
 }
