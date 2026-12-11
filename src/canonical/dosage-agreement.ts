@@ -383,6 +383,28 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         if (b.kind !== a.kind || b.expected !== a.expected || a.wording?.aspect !== b.wording?.aspect) return false;
         if (state?.policy.unknownContent === "exact" &&
             (a.text !== b.text || !equalStructuredValues(a.wording, b.wording))) return false;
+        // A finding can be encoded directly, on one Coding, or on repeated
+        // argument Codings. Different sets cannot prove agreement merely
+        // because the observation labels match. Retain all supplied entries.
+        if (a.wording?.coding?.code || b.wording?.coding?.code ||
+            a.wording?.codings?.length || b.wording?.codings?.length) {
+          if (a.finding && b.finding) {
+            if (codedIdentity(a.finding) !== codedIdentity(b.finding)) return false;
+          } else if (a.name !== b.name) return false;
+          const codes = (value: typeof a) => {
+            const keys: string[] = [];
+            if (value.finding?.code) keys.push(codedIdentity(value.finding));
+            if (value.wording?.coding?.code) keys.push(codedIdentity(value.wording.coding));
+            for (const entry of value.wording?.codings ?? []) if (entry.code) keys.push(codedIdentity(entry));
+            return keys;
+          };
+          const before = codes(a), after = codes(b);
+          if (!sameSet(before, after)) {
+            if (!state || state.policy.unknownContent === "exact") return false;
+            uncertain(state, path, a, b, "uncompared-modifier");
+          } else if (state?.policy.unknownContent !== "exact" && before.length)
+            return sameStateDetail(a, b, state, path);
+        }
         if (!!a.finding !== !!b.finding) {
           // A selected wording may already contain the complete finding.
           // Without two independent findings, retain the observation key.
