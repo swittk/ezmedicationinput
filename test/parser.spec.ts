@@ -9689,11 +9689,27 @@ describe("reviewb89 trailing prohibition source ownership", () => {
     const source = "Take 1 tablet in the morning and 2 tablets in the evening; do not drive. " + tail;
     const batch = parsePublicSig(source);
     expect(batch.fhir).toHaveLength(2);
-    const donor = batch.meta.canonical.clauses[batch.meta.canonical.clauses.length - 1];
-    const instruction = donor.additionalInstructions?.find(candidate => candidate.evidence?.some(
-      entry => entry.rule === "hpsg.cx.instruction.semicolon-trailing-negative-adjunct"));
-    const evidence = instruction?.evidence?.find(
-      entry => entry.rule === "hpsg.cx.instruction.semicolon-trailing-negative-adjunct");
+    const clauses = batch.meta.canonical.clauses;
+    expect(clauses).toHaveLength(2);
+    const negativeSpan = { start: source.indexOf("do not drive"), end: source.indexOf(". " + tail) };
+    const diarySpan = { start: source.indexOf(tail), end: source.length };
+    for (const clause of clauses) {
+      const rows = clause.additionalInstructions ?? [];
+      expect(rows.filter(row => row.text === "Do not drive")).toHaveLength(1);
+      expect(rows.find(row => row.text === "Do not drive")?.frames).toMatchObject([{
+        polarity: "negate", predicate: { lemma: "drive" }, sourceText: "do not drive", span: negativeSpan
+      }]);
+      expect(clause.evidence).toContainEqual(expect.objectContaining({
+        rule: "hpsg.cx.regimen.trailing-shared-negative-instruction"
+      }));
+      expect(rows.find(row => row.text === tail)?.evidence).toContainEqual(expect.objectContaining({
+        rule: "hpsg.lex.instruction", spans: [{ ...diarySpan, text: tail }]
+      }));
+    }
+    const donor = clauses[clauses.length - 1];
+    const evidence = donor.evidence.find(entry =>
+      entry.rule === "hpsg.lex.patientInstruction.procedure" &&
+      entry.spans.some(span => span.start === negativeSpan.start && span.end === negativeSpan.end));
     expect(evidence).toBeDefined();
     if (!evidence) throw new Error("shared prohibition evidence missing");
     expect(evidence.spans).toHaveLength(1);
