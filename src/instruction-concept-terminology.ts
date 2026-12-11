@@ -50,9 +50,19 @@ export function hasNeedRecipient(frame: AdviceFrame): boolean {
   return !!recipient && !!(recipient.conceptId || recipient.coding?.code || frame.args.some(isElapsedRepeatReference));
 }
 
-/** Before the selected interval, only an elided object,
- * a selected amount or an explicit medication-dose reference can refer
- * back to the dose. An unrelated object retains its own meaning. */
+/** A Repeat can name a medication by its dose, product or dosage form.
+ * A reference leaves its amount open. Even an explicit form supplies
+ * neither a number nor a conversion from a different earlier form. */
+export function repeatMedicationReference(nominal: AdviceArgument): boolean {
+  const id = nominal.conceptId;
+  if (!id || nominal.relation) return false;
+  if (nominal.role === AdviceArgumentRole.Object && id === "medication-dose") return true;
+  if (!(nominal.role === AdviceArgumentRole.Object && isMedicationDosageFormConcept(id) ||
+        nominal.role === AdviceArgumentRole.Theme && id === "product")) return false;
+  const coding = nominal.coding;
+  return !!coding?.code && getMedicationInstructionConcept(coding.code, coding.system) === getMedicationInstructionConcept(id);
+}
+
 export function selectsRepeatDose(
   action: AdviceFrame, measured: boolean, interval = action.args[action.args.length - 1]
 ): boolean {
@@ -60,7 +70,7 @@ export function selectsRepeatDose(
   if (!interval) return false;
   const nominal = action.args[0];
   return nominal === interval || action.args[1] === interval &&
-    (nominal.role === AdviceArgumentRole.Object && nominal.conceptId === "medication-dose" ||
+    (repeatMedicationReference(nominal) ||
      nominal.role === AdviceArgumentRole.Amount && !!nominal.quantity);
 }
 

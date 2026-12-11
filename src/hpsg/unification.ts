@@ -14,7 +14,7 @@ import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
-import { repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
+import { repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedActionLink, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
@@ -6797,11 +6797,12 @@ function completeSelectedProcedureCoordination(
       !dose.defaulted && dose.attachmentClass !== "procedure" && ranges?.length === 1 &&
       a.head.schedule?.when?.[0] === EventTiming.Immediate && synsem.head.dose === dose &&
       ranges[0].end <= boundary.start && boundary.end <= frame.span.start) {
-    // A measured but unresolved Object is itself a complete modal
-    // complement. Keep it as advice even without a time daughter.
+    // A medication reference or an unresolved measured Object is a
+    // complete modal complement even without a separate time daughter.
     const licensed = frame.predicate.semanticClass === "repeat"
       ? repeat || frame === current && (modalRepeatCadence(frame) ||
-        frame.args.length === 1 && intrinsicActionDirective(frame)?.possibleRepeatAmount)
+        frame.args.length === 1 && (repeatMedicationReference(frame.args[0]) ||
+          intrinsicActionDirective(frame)?.possibleRepeatAmount))
       : frame === current && (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction) &&
         !b.head.dose && !b.head.schedule && !b.valence.prn && !b.cont.guard && !b.cont.condition &&
         !b.cont.clinicalAdjunct && !b.cont.scopedAdministrations?.length &&
