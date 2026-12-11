@@ -1570,7 +1570,9 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const hasExplicitMethod = hasExplicitAdministrationMethod(clause);
   if (
     !authoredPrimary && !hasCalendarQualifiers && !schedule.clockWindow && roundTrip &&
-    (!hasExplicitMethod || primaryGraphAction && !needsCurrentPrimary) && graphSourceMatchesLocale &&
+    (!hasExplicitMethod || primaryGraphAction && (!needsCurrentPrimary ||
+      !administrationTimingNote && clause.sourceProjectionVerified === undefined &&
+      clause.instructionGraph?.sourceProjectionVerified === false)) && graphSourceMatchesLocale &&
     (!condition || clause.sourceProjectionVerified !== false)
   ) {
     const source = instructionGraphRoundTripSource(clause, options);

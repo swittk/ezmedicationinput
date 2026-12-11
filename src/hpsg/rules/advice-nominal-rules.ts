@@ -1,6 +1,6 @@
 import { connectorLexicalRule, measuredClockSeparator, productLexicalRule } from "./core-rules";
 import { combineSigns } from "../unification";
-import { preserveSelectedActionOrigin } from "../action-binding";
+import { preserveSelectedActionOrigin, unannotatedCoordinatedArgument } from "../action-binding";
 import { selectedActionValenceAt } from "../procedural-context";
 import { realizeSelectedInstructionAction } from "../../instruction-graph";
 import { selectAdditionalInstructionFromFrames, selectedWarningWording, realizeAdviceFramesText, resolveAdviceEllipticalEffectAt,
@@ -79,10 +79,24 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (supplied && supplied !== resolveMedicationInstructionConcept(text)) return [];
     }
     const owner = negative || effect ? undefined : selectedActionValenceAt(context, argumentSpan.start, argumentSpan.end);
-    // A complete object such as "water slowly" owns its internal style word.
-    if (owner?.complements.some(complement => complement.span &&
-        complement.span.start <= argumentSpan.start && argumentSpan.end <= complement.span.end &&
-        (complement.span.start !== argumentSpan.start || complement.span.end !== argumentSpan.end))) return [];
+    // A complete object such as "water slowly" owns its internal style.
+    // The lexical style can also be a declared Method-bound Manner in a
+    // provisional relational nominal. Keep that candidate with its own span.
+    let repeated: AdviceArgument | undefined;
+    if (owner) for (const { span, argument } of owner.complements) {
+      if (!span || argumentSpan.start < span.start || argumentSpan.end > span.end ||
+          argumentSpan.start === span.start && argumentSpan.end === span.end) continue;
+      const licenses = owner.definition?.methodBoundMannerConcepts;
+      if (!licenses?.length || owner.attachmentClass !== "administration" ||
+          argument.role !== AdviceArgumentRole.Object || argument.quantity || !argument.relation ||
+          !unannotatedCoordinatedArgument(argument)) return [];
+      const term = registeredStyleAtSpan(context, nominalStart, end);
+      if (term?.role !== AdviceArgumentRole.Manner || licenses.indexOf(term.code) < 0 ||
+          !owner.frame.args.some(arg => arg.role === term.role && arg.conceptId === term.code &&
+            arg.span && arg.span.end <= span.start)) return [];
+      repeated = { ...argumentFromConceptDefinition(term,
+        context.state.input.slice(argumentSpan.start, argumentSpan.end)), span: argumentSpan };
+    }
     // A complete registered wording can supply an argument without a surface
     // span (for example, the "thinly" alias of Thin Layer). The nominal daughter
     // retains that unique selected lexical value; its frame owns the exact
@@ -90,7 +104,7 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const lexicalArguments = nominal.conceptId ? owner?.frame.args.filter(argument =>
       !argument.span && argument.role === nominal.role && argument.conceptId === nominal.conceptId &&
       (argument.role === AdviceArgumentRole.Manner || argument.role === AdviceArgumentRole.Amount)) : undefined;
-    const selectedArgument = owner?.complements.find(complement =>
+    const selectedArgument = repeated ?? owner?.complements.find(complement =>
       complement.span?.start === argumentSpan.start && complement.span.end === argumentSpan.end &&
       (complement.argument.role === AdviceArgumentRole.Manner || complement.argument.role === AdviceArgumentRole.Amount))?.argument ??
       (lexicalArguments?.length === 1 ? lexicalArguments[0] : undefined);

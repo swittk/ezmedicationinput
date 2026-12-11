@@ -373,7 +373,7 @@ export function actionMatchesCanonicalMethod(
 }
 
 function sourceRangeCoveredByOwners(
-  sourceFrame: AdviceFrame, start: number, end: number, covered: readonly TextRange[]
+  sourceFrame: Pick<AdviceFrame, "sourceText" | "span">, start: number, end: number, covered: readonly TextRange[]
 ): boolean {
   let cursor = start;
   while (cursor < end) {
@@ -1115,6 +1115,50 @@ export function instructionGraphRoundTripSource(
   if (graph.sourceProjectionVerified !== false)
     return instructionGraphSourceConflictsWithDose(clause, options) ? undefined : graph.sourceText.trim();
   const binding = graph.primaryOwnership, primary = graph.primaryAdministrationSpan;
+  // Native members of a course have independent clause evidence. The
+  // surrounding graph cannot replay the course, and its primary Action may
+  // end before this member's cadence. Only the Action and its own selected
+  // schedule may account for the complete local source.
+  const span = clause.span, schedule = clause.schedule;
+  if (clause.sourceProjectionVerified === undefined && clause.dose &&
+      clause.dose.sourceDoseVerified === undefined && span && schedule?.evidence?.length &&
+      clause.raw.start === span.start && clause.raw.end === span.end && !clause.leftovers.length &&
+      clause.rawText === clause.raw.text && graph.sourceText.slice(span.start, span.end) === clause.rawText &&
+      graph.actions.length === 1 && binding?.administrationActionIndex === 0 && primary &&
+      graph.coverage?.complete && !graph.relations?.length && !graph.opaqueSpans?.length &&
+      !clause.prn && !clause.site && !clause.provisionalSchedule && !clause.patientInstruction &&
+      !(clause.clinicalAdjuncts && (Object.keys(clause.clinicalAdjuncts) as (keyof typeof clause.clinicalAdjuncts)[])
+        .some(field => clause.clinicalAdjuncts![field] !== undefined))) {
+    const action = instructionGraphRoundTripPrimaryAction(clause);
+    const amount = binding.dose?.actionIndex === 0 && action?.args[binding.dose.argumentIndex];
+    const local = (value?: TextRange) => value && span.start <= value.start && value.end <= span.end;
+    if (!action?.authoredOccurrenceId || !local(primary) || !local(action.span) ||
+        graph.sourceText.slice(action.span.start, action.span.end) !== action.sourceText ||
+        !action.args.every(arg => local(arg.span)) ||
+        !(amount ? quantityCoveredByDose(amount, clause.dose) : !binding.dose && hasUnchangedDefaultDose(clause.dose)) ||
+        clause.additionalInstructions?.some(item => !item.frames?.length || item.frames.some(frame =>
+          frame.authoredOccurrenceId !== action.authoredOccurrenceId || !local(frame.span)))) return undefined;
+    const covered = [action.span], fields = new Set<string>();
+    for (const evidence of schedule.evidence) {
+      if (!evidence.scheduleFields?.length || !evidence.spans.length) continue;
+      for (const range of evidence.spans) {
+        if (!local(range)) return undefined;
+        covered.push(range);
+      }
+      for (const field of evidence.scheduleFields) {
+        if (schedule[field] === undefined) return undefined;
+        fields.add(field);
+      }
+    }
+    // The projected duration repeats its canonical unit as the display
+    // label. A distinct supplied wording remains an independent field.
+    if (fields.has("durationUnit") && schedule.durationUnitLabel === schedule.durationUnit)
+      fields.add("durationUnitLabel");
+    for (const field of Object.keys(schedule) as (keyof typeof schedule)[])
+      if (field !== "evidence" && schedule[field] !== undefined && !fields.has(field)) return undefined;
+    return sourceRangeCoveredByOwners({ sourceText: clause.rawText, span }, span.start, span.end, covered)
+      ? clause.rawText : undefined;
+  }
   if (!clause.sourceProjectionVerified || !clause.dose?.sourceDoseVerified ||
       graph.actions.length !== 1 || binding?.administrationActionIndex !== 0 || binding.dose?.actionIndex !== 0 ||
       !primary || !graph.coverage?.complete || graph.relations?.length || graph.opaqueSpans?.length ||

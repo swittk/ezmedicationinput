@@ -1636,7 +1636,7 @@ function candidateCoordinatedArgument(
     span.start < link.start && link.end < span.end && provisionalAmountObject(binding, argument);
 }
 
-function unannotatedCoordinatedArgument(argument: AdviceArgument): boolean {
+export function unannotatedCoordinatedArgument(argument: AdviceArgument): boolean {
   return !(argument.conceptId || argument.coding || argument.codings?.length || argument.components?.length ||
     argument.i18n || argument.medicationReferenceI18n || argument.authoredPhrase ||
     argument.sourceRelationCoding || argument.relationAlternatives?.length || argument.administrationSiteReference ||
@@ -1777,11 +1777,17 @@ export function selectCoordinatedAdministrationComplements(
     rightBinding && rightBinding.argument === binding.argument &&
     selectedActionOrigin(rightBinding.administration ?? rightBinding.frame) === origin;
   const isDisjunction = connective.synsem.cont.coordinationMarker.coordination === "disjunction";
+  const separateDose = connective.synsem.cont.coordinationMarker.coordination === "conjunction" &&
+    right.consumedTokenIndices.length === right.span.end - right.span.start &&
+    !connective.synsem.cont.coordinationMarker.implicit &&
+    second.head.dose?.unit && !second.head.dose.defaulted && !second.valence.instructionActions?.length &&
+    second.valence.temporal?.doseRanges?.length === 1 && second.valence.temporal.doseRanges[0].start >= link.end;
   // Only this same-head path can refine an owner without discharging an argument.
   if (!sameHead) {
     let candidate = false;
     for (const argument of owner.args) {
-      if (candidateCoordinatedArgument(argument, isDisjunction, link,
+      if (separateDose && argument.role === AdviceArgumentRole.Time && argument.span && argument.span.start >= link.end ||
+          candidateCoordinatedArgument(argument, isDisjunction, link,
           isDisjunction && argument.role === AdviceArgumentRole.Time && Boolean(argument.relation), binding)) {
         candidate = true; break;
       }
@@ -1879,6 +1885,26 @@ export function selectCoordinatedAdministrationComplements(
   const discharged: AdviceArgument[] = [];
   for (let i = 0; i < owner.args.length; i++) {
     const argument = owner.args[i];
+    // Binding the first Event can already have consumed the provisional
+    // nominal crossing the conjunction. Its trailing Time belongs to the
+    // second Dose only if its selected Event supplies precisely that argument
+    // and the coordinated daughters account for the entire intervening source.
+    if (separateDose && events.length && coordinatedAmount && argument.role === AdviceArgumentRole.Time &&
+        argument.span && coordinatedAmount.end <= argument.span.start && !argument.quantity &&
+        unannotatedCoordinatedArgument(argument) && rightEvents.some(event =>
+          event.representation === "schedule" && event.timing!.arguments.some(time =>
+            time.role === argument.role && time.relation === argument.relation &&
+            time.span?.start === argument.span!.start && time.span?.end === argument.span!.end))) {
+      const coverage = rightRanges.slice();
+      for (const manner of second.valence.instructionManners ?? []) {
+        if (manner.argument.span && selectedActionOrigin(manner.frame) === origin)
+          coverage.push(manner.argument.span);
+      }
+      if (coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
+          { start: coordinatedAmount.start, end: argument.span.end }, coverage)) {
+        discharged.push(argument); continue;
+      }
+    }
     const relationChoice = coordinatedRelationChoice(argument, isDisjunction, events);
     if (!candidateCoordinatedArgument(argument, isDisjunction, link, relationChoice, binding)) continue;
     const span = argument.span!;
