@@ -2811,6 +2811,7 @@ function realizeAdviceFramesThai(frames: AdviceFrame[], attachment?: NonNullable
   // A selected object and manner are distinct valence roles even when the
   // action uses the default realizer; the legacy argument list would conjoin them.
   if (selected && (selected.predicate.realizer || selected.predicate.realizerConfig ||
+      selected.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === AdviceRelation.Without) ||
       selected.args.some(arg => arg.role === AdviceArgumentRole.Manner) &&
         selected.args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) ||
       selected.polarity === AdvicePolarity.Negate && relationHasGrammarFeature(selected.relation, "conditionScope") &&

@@ -579,6 +579,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
       (daughter.nominal.kind === "activity" || daughter.nominal.kind === "opaque")) &&
       daughters.some(daughter => daughter.nominal.action)) return [{
     role: AdviceArgumentRole.Activity, text: source(context, daughters[0].nominal.start, selection.end),
+    ...(single?.nominal.argument?.i18n ? { i18n: single.nominal.argument.i18n } : {}),
     normalized: single?.nominal.action && !single.nominal.action.args.length &&
       single.nominal.action.span.end === context.tokens[single.nominal.end - 1].sourceEnd
       ? single.nominal.argument?.normalized ?? single.nominal.action.predicate.lemma
@@ -1385,9 +1386,15 @@ function combineEventLeftWithClinicalRight(
           ? resolveMedicationInstructionConcept(declared ??
             context.state.input.slice(lexicalHead.start, lexicalHead.end), context.options) : undefined);
         const conceptRange = registeredActivity ? range : lexicalHead;
+        // A bare selected Activity alias still owns its lexical identity.
+        // A qualified Action cannot be realized from the head alone.
+        const bare = !concept && activity && !args.length && lexicalHead?.start === range.start &&
+          lexicalHead.end === range.end && !completed.modality && completed.polarity !== AdvicePolarity.Negate;
         const argument: AdviceArgument = concept?.role === AdviceArgumentRole.Activity && conceptRange
           ? { ...argumentFromConceptDefinition(concept,
               context.state.input.slice(conceptRange.start, conceptRange.end)), span: conceptRange }
+          : bare ? { role: AdviceArgumentRole.Activity, text, span: range, normalized: completed.predicate.lemma,
+            i18n: { ...completed.predicate.i18n, [inferMedicationLocale(text, "en")]: text } }
           : { role: AdviceArgumentRole.Activity, text, span: range };
         // A registered head retains its identity with complete selected Time
         // daughters. Those arguments remain advice, not a bare Activity schedule.

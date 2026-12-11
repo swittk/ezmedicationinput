@@ -2857,7 +2857,8 @@ function bindEvent(
   }
   const previous = prior?.events.find(value =>
     value.source.start === event.source.start && value.source.end === event.source.end);
-  const eventRelation = event.daughters.length === 1 &&
+  const eventRelation = withoutActivity && selected.length === 1 && selected[0].role === AdviceArgumentRole.Activity
+    ? AdviceRelation.Without : event.daughters.length === 1 &&
     event.daughters[0].nominal.argument?.role === AdviceArgumentRole.Activity &&
     (event.daughters[0].relation === "before" || event.daughters[0].relation === "after")
       ? event.daughters[0].relation as AdviceRelation : undefined;
@@ -3357,7 +3358,10 @@ export function bindSelectedActionEvents(
               frame.span.start !== selectedActionOrigin(owner).span.start) continue;
           // This complete directive row shares the actual head's newly closed
           // Activity; retaining its preliminary nominal would duplicate advice.
-          const replacement = { ...selectAdditionalInstructionFromFrames(bound.sourceText, [bound]),
+          // The head's Amount and the governed Activity are not conjuncts.
+          const wording = bound.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
+            arg.relation === AdviceRelation.Without) ? realizeSelectedInstructionAction(bound, "en", undefined, false) : undefined;
+          const replacement = { ...selectAdditionalInstructionFromFrames(bound.sourceText, [bound], wording),
             attachment: row.attachment, evidence: row.evidence };
           (updatedRows ??= rows.slice())[r] = replacement;
         }
