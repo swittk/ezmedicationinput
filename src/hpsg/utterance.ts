@@ -6937,8 +6937,19 @@ function selectedDailyPositions(
       if (!local.when?.length || anchors?.length !== local.when.length) return undefined;
       for (const point of local.when) {
         const meal = closedMealEvent(point);
-        if (!meal || points.has(meal.nominal) || !anchors.some(a => a.event === point)) return undefined;
-        points.add(meal.nominal);
+        // A directly selected named Time can supply one daily position
+        // just like a named meal. Immediate and generic meal events do
+        // not prove one daily occurrence. Keep the original nominal for
+        // relational meals so two relations cannot count it twice.
+        const nominal = meal?.nominal ?? point;
+        if (points.has(nominal) || !anchors.some(a => a.event === point)) return undefined;
+        if (!meal && (!explicit || point === EventTiming.Immediate || point === EventTiming.Meal ||
+            point === EventTiming["Before Meal"] || point === EventTiming["After Meal"] ||
+            !temporal?.eventAnchors?.some(anchor => anchor.event === point && anchor.nominalEvent === point &&
+              anchor.selectedScope !== "procedure" && anchor.administration &&
+              item.sourceRange.start <= anchor.sourceRange.start && anchor.sourceRange.end <= item.sourceRange.end)))
+          return undefined;
+        points.add(nominal);
       }
     }
     // A sole edge selector can restrict the joint cadence. Keep independently
