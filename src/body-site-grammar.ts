@@ -221,63 +221,44 @@ export function bodySiteModifierNominalAt(
   return nominalEnd !== undefined && site ? { start, end: nominalEnd, site } : undefined;
 }
 
-const BODY_SITE_ALIAS_INDEXES = new WeakMap<
-  Record<string, BodySiteDefinition>,
-  Map<string, BodySiteDefinition>
->();
+interface BodySiteAliasIndex {
+  normalized: Map<string, BodySiteDefinition>;
+  firstConflict?: Map<string, BodySiteDefinition>;
+}
 
-function buildOrGetBodySiteAliasIndex(
-  map: Record<string, BodySiteDefinition>
-): Map<string, BodySiteDefinition> {
-  const existing = BODY_SITE_ALIAS_INDEXES.get(map);
-  if (existing) {
-    return existing;
+const BODY_SITE_ALIAS_INDEXES = new WeakMap<Record<string, BodySiteDefinition>, BodySiteAliasIndex>();
+
+function buildOrGetBodySiteAliasIndex(map: Record<string, BodySiteDefinition>): BodySiteAliasIndex {
+  const cached = BODY_SITE_ALIAS_INDEXES.get(map);
+  if (cached) return cached;
+  const index: BodySiteAliasIndex = { normalized: new Map() };
+  function add(name: string, definition: BodySiteDefinition) {
+    const key = normalizeBodySiteKey(name);
+    const previous = index.normalized.get(key);
+    if (previous && previous !== definition) {
+      // The clinical grammar uses the latest normalized alias. Final site
+      // resolution uses the earliest declared one. Exact keys precede both.
+      if (!key) return;
+      if (!index.firstConflict?.has(key)) (index.firstConflict ??= new Map()).set(key, previous);
+    }
+    index.normalized.set(key, definition);
   }
-  const index = new Map<string, BodySiteDefinition>();
   for (const [key, definition] of objectEntries(map)) {
-    const normalizedKey = normalizeBodySiteKey(key);
-    if (normalizedKey) {
-      index.set(normalizedKey, definition);
-    }
-    for (const alias of definition.aliases ?? []) {
-      const normalizedAlias = normalizeBodySiteKey(alias);
-      if (normalizedAlias) {
-        index.set(normalizedAlias, definition);
-      }
-    }
+    add(key, definition);
+    for (const alias of definition.aliases ?? []) add(alias, definition);
   }
   BODY_SITE_ALIAS_INDEXES.set(map, index);
   return index;
 }
 
 export function lookupBodySiteDefinition(
-  map: Record<string, BodySiteDefinition> | undefined,
-  canonical: string
+  map: Record<string, BodySiteDefinition> | undefined, canonical: string, firstMatch = false
 ): BodySiteDefinition | undefined {
-  if (!map) {
-    return undefined;
-  }
+  if (!map) return;
   const direct = map[canonical];
-  if (direct) {
-    return direct;
-  }
-  const indexed = buildOrGetBodySiteAliasIndex(map).get(canonical);
-  if (indexed) {
-    return indexed;
-  }
-  for (const [key, definition] of objectEntries(map)) {
-    if (normalizeBodySiteKey(key) === canonical) {
-      return definition;
-    }
-    if (definition.aliases) {
-      for (const alias of definition.aliases) {
-        if (normalizeBodySiteKey(alias) === canonical) {
-          return definition;
-        }
-      }
-    }
-  }
-  return undefined;
+  if (direct) return direct;
+  const index = buildOrGetBodySiteAliasIndex(map);
+  return (firstMatch ? index.firstConflict?.get(canonical) : undefined) ?? index.normalized.get(canonical);
 }
 
 function contextContainsAny(context: string | undefined, keys: Set<string>): boolean {

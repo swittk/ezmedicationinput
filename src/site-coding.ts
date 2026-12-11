@@ -13,7 +13,7 @@ import { objectEntries, objectFromEntries } from "./utils/object";
 import { baseLanguageTag } from "./localization";
 import { getInstructionActionLocaleAdapter, selectedSiteWording } from "./instruction-action-locale-adapter";
 import { lexInput } from "./lexer/lex";
-import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
+import { composeBodySiteNominalModifiers, lookupBodySiteDefinition as lookupSiteDefinition, resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithInheritedLaterality, getBodySiteAdministrationTargetCount } from "./body-site-target";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
@@ -203,26 +203,7 @@ export function lookupBodySiteDefinition(
   map: Record<string, BodySiteDefinition> | undefined,
   canonical: string
 ): BodySiteDefinition | undefined {
-  if (!map) {
-    return undefined;
-  }
-  const direct = map[canonical];
-  if (direct) {
-    return direct;
-  }
-  for (const [key, definition] of objectEntries(map)) {
-    if (normalizeBodySiteKey(key) === canonical) {
-      return definition;
-    }
-    if (definition.aliases) {
-      for (const alias of definition.aliases) {
-        if (normalizeBodySiteKey(alias) === canonical) {
-          return definition;
-        }
-      }
-    }
-  }
-  return undefined;
+  return lookupSiteDefinition(map, canonical, true);
 }
 
 function pickSiteSelection(
