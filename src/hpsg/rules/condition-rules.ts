@@ -294,6 +294,10 @@ function calendarPrefixBeforeTime(
   const connector = context.tokens[end], head = context.tokens[end + 1];
   if (!connector || !head || head.sourceStart >= scopeEnd ||
       coordinationConnectorKind(normalizeTokenLower(connector)) === "unknown") return undefined;
+  // A new measured Dose can start a conjunct in its own right.
+  // Leave its amount and timing for the ordinary Dose and Event signs.
+  const dose = explicitDoseLexicalEnd(context.tokens, end + 1, context.options, context.limit);
+  if (dose !== undefined && context.tokens[dose - 1].sourceEnd <= scopeEnd) return connector.sourceStart;
   const start = CLOCK_LEAD_TOKENS.has(normalizeTokenLower(head)) ? end + 2 : end + 1;
   const clock = parseClockAt(context.tokens, start, context.limit, context.state.consumed);
   if (clock && clock.tokens[clock.tokens.length - 1].sourceEnd <= scopeEnd) return connector.sourceStart;
