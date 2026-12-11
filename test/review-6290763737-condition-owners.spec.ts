@@ -89,6 +89,24 @@ describe("FULL6290763737 independent actions and condition fields", () => {
     expect([left, right]).toStrictEqual(before);
   }
 
+  it("compares the sided finding even when the condition uses repeated Coding fields", () => {
+    const eye = (id: string, url = "argumentCoding", second?: string) => {
+      const finding = (value: string): Field => ({ url, valueCoding: { system: "urn:clinic:eye-pain", code: value } });
+      return independent([code("kind", "state"), str("name", "eye pain"), str("text", "eye pain"),
+        { url: "expected", valueBoolean: true }, group("wording", code("role", "condition"), str("text", "eye pain"),
+          finding(id), ...(second ? [finding(second)] : []))]);
+    };
+    for (const [a, b, equal] of [
+      [eye("left"), eye("right"), false], [eye("left"), eye("left", "coding"), true],
+      [eye("left"), eye("left", "argumentCoding", "right"), false]
+    ] as const) {
+      const before = structuredClone([a, b]);
+      expect(release626347.areDosagesEquivalent(a, b)).toBe(equal);
+      expect(release626347.areDosagesEquivalent(b, a)).toBe(equal);
+      expect([a, b]).toStrictEqual(before);
+    }
+  });
+
   it("B05 compares singleton measurement fields by name without certifying a changed cutoff or annotation", () => {
     function measured(reordered: boolean, threshold = 90, annotated = false) {
       const value: Field = { url: "value", valueDecimal: threshold, ...(annotated ? { id: "clinic-reading" } : {}) };
