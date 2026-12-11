@@ -1,5 +1,5 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
-import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT } from "./locales/clause/en";
+import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
 import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
@@ -57,7 +57,7 @@ import {
   DEFAULT_BODY_SITE_SNOMED_SOURCE,
   findPrnReasonDefinitionByCoding,
   normalizeBodySiteKey, splitBodySiteLaterality,
-  WORD_FREQUENCIES, ROUTE_TEXT
+  WORD_FREQUENCIES, ROUTE_TEXT, EVENT_TIMING_TOKENS
 } from "./maps";
 import { prnPredicateWording, getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
@@ -1349,11 +1349,17 @@ const TH_FREQUENCY_CODE_TEXT: Readonly<Record<string, string>> = {
 
 /** Only complete lexical matches establish stock coverage. A registered
  * clause callback or a translated Coding is not an alias declaration. */
-export function stockFrequencyLabel(code: string, text: string): boolean | undefined {
+export function stockTimingLabel(code: string, text: string): boolean | undefined {
   const english = EN_FREQUENCY_CODE_TEXT[code], thai = TH_FREQUENCY_CODE_TEXT[code];
-  if (!english && !thai) return undefined;
   const label = text.trim();
-  return label.toUpperCase() === code || label.toLowerCase() === english || label === thai;
+  if (english || thai) return label.toUpperCase() === code || label.toLowerCase() === english || label === thai;
+  const descriptor = timingPreviewDescriptor(code);
+  if (descriptor?.when?.length !== 1 || descriptor.frequency !== undefined || descriptor.periodUnit !== undefined)
+    return undefined;
+  const anchor = descriptor.when[0];
+  const key = label.toLowerCase();
+  return label.toUpperCase() === code || EVENT_TIMING_TOKENS[key] === anchor ||
+    key === EN_WHEN_TEXT[anchor] || label === WHEN_TEXT_THAI[anchor];
 }
 
 /** Stock wording is used only to distinguish independent display text. */

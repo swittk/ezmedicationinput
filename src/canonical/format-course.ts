@@ -19,7 +19,7 @@ import type {
 import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 export { courseNeedsAuthoredHeader } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
-import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
+import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingPreviewDescriptor } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics } from "../ir";
 import { equalStructuredValues } from "../stable-structure";
 import { authoredWarningOccurrence } from "../instruction-occurrence";
@@ -35,7 +35,7 @@ import {
   resolveSigLocalization,
   resolveNativeClauseRendering,
   resolveSigDoseFormatter,
-  stockFrequencyLabel,
+  stockTimingLabel,
   hasClauseFormatOverride,
   resolveCourseLanguage,
   appendClinicalConditionText,
@@ -1140,7 +1140,7 @@ export function stockTimingConcept(coding: FhirCoding, text?: string): boolean {
   const label = text?.trim();
   if (!label) return true;
   const code = coding.code?.toUpperCase();
-  return !!code && (label.toUpperCase() === code || stockFrequencyLabel(code, label) === true);
+  return !!code && (label.toUpperCase() === code || stockTimingLabel(code, label) === true);
 }
 
 /** Wording beside a daily code is independent of the executable cadence.
@@ -1154,8 +1154,8 @@ export function independentTimingDisplay(
   // Distinct authored wording has priority. Identical concept and display
   // wording share one label, including any qualification on that label.
   if (!stockTimingConcept(coding, concept.text) && concept.text?.trim() !== coding.display?.trim()) return undefined;
-  // The interval and event formatters own their own lexical expansions.
-  const independent = (label: string) => stockFrequencyLabel(code, label) === false;
+  // Unclassified interval and compound descriptors retain their ordinary expansion.
+  const independent = (label: string) => stockTimingLabel(code, label) === false;
   if (concept._text?.extension?.length) {
     const translated = getPrimitiveTranslation(concept._text, locale);
     if (translated) {
@@ -1277,12 +1277,17 @@ function formatCanonicalBaseNative(
       condition: undefined, excludedDates: undefined, excludedWeekdays: undefined
     }) })
     : clause;
+  let eventQualification: string | undefined;
   // An offset display copy omits the Coding to suppress its unrestricted
   // cadence. Only the original component can supply its independent wording.
   if (displayClause.schedule && source.schedule?.code?.coding?.length) {
     const coding = preferredTimingCoding(source.schedule) as FhirCoding | undefined;
     const label = independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", source.schedule.code);
-    if (label)
+    // The event label qualifies this administration. It must not add an
+    // occasion alongside an explicit clock, shifted event or recurrence.
+    if (label && coding?.code && timingPreviewDescriptor(coding.code)?.when?.length)
+      eventQualification = label.text;
+    else if (label)
       displayClause = { ...displayClause, schedule: { ...displayClause.schedule, timingText: label.text, timingTextIsLiteral: true } };
   }
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
@@ -1373,6 +1378,8 @@ function formatCanonicalBaseNative(
     administrationTimingNote = administrationTimingNote
       ? joinGeneratedClauses([administrationTimingNote, countNote]) : countNote;
   }
+  if (eventQualification) administrationTimingNote = administrationTimingNote
+    ? joinGeneratedClauses([administrationTimingNote, eventQualification]) : eventQualification;
   let rendered = formatNativeCanonicalClause(displayClause, style, env.localization, options,
     style === "long" ? authoredPrimary : undefined, primaryDirections, sharedCountAlreadyDisplayed,
     administrationTimingNote, displayedWarnings);
