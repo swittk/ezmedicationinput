@@ -2380,7 +2380,9 @@ function adjacentSiteHead(
         headSign.tokens[0]?.sourceStart === site.actionOwner.span.start;
     return touches ? selectedActionOccurrences(actions).current(site.actionOwner) : undefined;
   }
-  const range = adjunct.valence.site?.range;
+  // A selected Site argument can include a determiner. Match the whole
+  // nominal daughter while keeping its coded anatomical anchor intact.
+  const range = adjunct.valence.site?.nominalRange ?? adjunct.valence.site?.range;
   if (side !== "left" || site || !range || actions.length !== 1 ||
       adjunct.valence.site?.actionOwner || adjunct.valence.site?.administrationOwner ||
       adjunctSign.tokens[0]?.sourceStart !== range.start) return undefined;
