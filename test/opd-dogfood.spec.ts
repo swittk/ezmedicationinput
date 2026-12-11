@@ -246,7 +246,9 @@ describe("OPD clinician dogfood grammar", () => {
     const parsed = parseSig("dissolve 1 tab under tongue prn chest pain");
     expect(parsed.meta.leftoverText).toBeUndefined();
     expect(parsed.meta.canonical.clauses[0]?.prn?.reason?.text).toBe("chest pain");
-    expect(parsed.longText).toBe("Dissolve 1 tab under tongue as needed for chest pain.");
+    expect(parsed.longText).toBe("Dissolve 1 tablet under the tongue as needed for chest pain.");
+    expect(parsed.meta.canonical.clauses[0].route).toBeUndefined();
+    expect(parsed.meta.canonical.clauses[0].site?.spatialRelation?.targetCoding?.code).toBe("21974007");
     expect(parsed.longText.match(/\b1 tab(?:let)?\b/gi)).toHaveLength(1);
   });
 
