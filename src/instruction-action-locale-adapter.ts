@@ -1990,7 +1990,11 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const object = c.theme ?? c.container;
       const time = realizeTimeArgument(c);
       const fallback = medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.fallbackObject ?? "";
-      return `${c.label}${object ?? fallback}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ?? ""}`;
+      // A named device may have its own measured WITH complement.
+      // Keep its governor distinct from a following temporal adjunct.
+      const lead = object && c.amount && !c.material && c.frame.relation === AdviceRelation.With
+        ? thaiAccompanimentRelation(c.frame.relation, c.locale) : "";
+      return `${c.label}${object ?? fallback}${c.amount ? `${lead} ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ?? ""}`;
     }
     case "amount-duration": {
       const relationTarget = c.activity;

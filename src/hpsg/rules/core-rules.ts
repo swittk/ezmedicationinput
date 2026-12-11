@@ -759,7 +759,15 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
       const token = tokens[index];
       if (!token || state.consumed.has(token.index)) break;
       const part = normalizeTokenLower(token);
-      if (!isPunctuation(part)) phrase += phrase ? " " + part : part;
+      // A sentence separator cannot extend a Route merely by adding
+      // no lookup text. An attached mark may finish an actual alias.
+      // Commas retain their independent list and rate readings.
+      const boundary = token.kind === LexKind.Separator && INSTRUCTION_LEADING_SEPARATORS.has(token.original) &&
+        !LIST_SEPARATORS.has(token.original);
+      if (boundary) {
+        if (!phrase || tokens[index - 1].sourceEnd !== token.sourceStart) break;
+        phrase += token.original;
+      } else if (!isPunctuation(part)) phrase += phrase ? " " + part : part;
       const end = index + 1;
       if (!phrase) continue;
       const span = end - start;
@@ -781,7 +789,7 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
         ? { code: customCode, text: ROUTE_TEXT[customCode] }
         : (span === 1 ? intrinsicRoute : undefined) ??
           registeredRouteAlias(normalized, DEFAULT_ROUTE_SYNONYMS) ??
-          routeFromSitePrepositionPhrase(context, start, end);
+          (boundary ? undefined : routeFromSitePrepositionPhrase(context, start, end));
       if (!route) {
         continue;
       }

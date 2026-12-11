@@ -1987,13 +1987,13 @@ function realizeAction(
       relationHasSemanticClass(arg.relation, "temporal");
     const temporalRelation = arg.relation ?? (additionalTime ? inheritedTimeRelation : undefined);
     const additionalPointTime = additionalTime && !temporalRelation;
-    // The stock material renderer owns its participants and the duration
+    // Stock material and device renderers own participants and the duration
     // renderer its recipient and elapsed duration. A separately selected
     // temporal Activity remains an adjunct even when its relation also
     // supplies the frame summary. A custom renderer keeps its own selection.
     const activityAdjunct = arg.role === AdviceArgumentRole.Activity &&
       (realizerKey === "object-duration" ||
-       (realizerKey === "mix-substance" || realizerKey === "duration") &&
+       (realizerKey === "mix-substance" || realizerKey === "duration" || realizerKey === "prime") &&
         !hasRegisteredInstructionActionWording(locale, frame.polarity === AdvicePolarity.Negate));
     if (additionalPointTime || (independentTemporal || additionalTime || additionalActivity || activityAdjunct || temporalResult || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
         arg.role === AdviceArgumentRole.Activity) && arg.relation !== frame.relation) &&
