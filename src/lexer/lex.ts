@@ -933,7 +933,12 @@ function tryNumericSlashToken(
     // clock and the next complete clock still license the same local list.
     if (!parts[0]) {
       const separator = buildToken("/", [left], input, start, start + 1, true);
-      if (!hasClockListContext(preceding, input, locale, separator)) return undefined;
+      // A provider may already have licensed a complete hour and suffix.
+      // The next divider can begin its own surface after whitespace.
+      const tail = preceding[preceding.length - 1];
+      const suffix = precedingSuffix?.tokens[precedingSuffix.tokens.length - 1];
+      if ((!tail || !suffix || suffix.sourceEnd !== tail.sourceEnd) &&
+          !hasClockListContext(preceding, input, locale, separator)) return undefined;
       tokens.push(separator);
       start++;
     }
@@ -1124,9 +1129,7 @@ function tryNumericSlashToken(
         !(leadingClockIndex !== undefined && hasClockListContext(preceding, input, locale, undefined, true, leadingClockIndex)))
       return undefined;
     if (followingFraction) tokens.push(...followingFraction);
-    if (followingSuffix && input[followingSuffix.tokens[followingSuffix.tokens.length - 1].sourceEnd] === "/")
-      return { tokens, nextIndex, followingSuffix };
-    return { tokens, nextIndex };
+    return { tokens, nextIndex, followingSuffix };
   }
 
   if (isSurfaceText(left) && slash?.original.startsWith("/")) {

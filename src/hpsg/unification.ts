@@ -4435,7 +4435,17 @@ function selectedDailyCadence(
       schedule.eventAlternatives?.length || schedule.activityTiming?.length || schedule.clockWindow ||
       schedule.eventWindow || schedule.offset !== undefined || schedule.offsetMin !== undefined ||
       schedule.offsetMax !== undefined) return schedule;
-  const events = schedule.when!, clocks = schedule.timeOfDay!;
+  const clocks = schedule.timeOfDay!;
+  // A bare daily cadence distributes over distinct selected Clock
+  // positions. The same daughter may carry several coordinated times.
+  // An explicitly counted cadence or local procedural limit stays intact.
+  const events = schedule.when;
+  if (!events?.length) {
+    if (clocks.length < 2 || clocks.length === schedule.frequency ||
+        !temporal.clocks?.length || temporal.clocks.some(clock =>
+          clock.relation || clock.selectedScope === "procedure")) return schedule;
+    return dividedFrequency(schedule, clocks.length);
+  }
   const count = events.length + clocks.length;
   for (const link of temporal.coordinationRanges ?? []) {
     if (link.implicit || link.coordination !== "conjunction") continue;
@@ -4487,7 +4497,8 @@ function buildUnifiedSynsem(
     const link = { ...marker.sourceRange, coordination: marker.coordination, ...(marker.implicit ? { implicit: true as const } : {}) };
     temporal = { ...temporal, coordinationRanges: appendSourceRanges(temporal.coordinationRanges, [link]) };
   }
-  if (schedule?.frequency === 1 && temporal && schedule.timeOfDay?.length && schedule.when?.length)
+  if (schedule?.frequency !== undefined && temporal && schedule.timeOfDay?.length &&
+      (schedule.timeOfDay.length > 1 || schedule.when?.length))
     schedule = selectedDailyCadence(schedule, temporal, eventSelections);
   const instructionSupports = adjunct?.instructionSupports;
   const instructionDirectives = mergeInstructionDirectives(left.valence.instructionDirectives, right.valence.instructionDirectives);

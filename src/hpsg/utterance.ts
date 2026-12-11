@@ -34,7 +34,7 @@ import { elapsedComplement, frontedElapsedComplement, bindAdministrationDuration
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
-import { clockHourInRange, INSTRUCTION_NOMINAL_ARTICLES, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
+import { clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -6842,6 +6842,22 @@ function composeUtteranceDaughters(
       // for both conjuncts to close so a local Route or Site always wins.
       const a = previous.synsem, b = current.synsem, route = a.head.route;
       const left = a.head.dose, right = b.head.dose;
+      // A bare hour may join before its meridiem adjoins. Check the
+      // completed daughters: a Clock argument in the same coordination
+      // cannot also take the preceding administration's unit by ellipsis.
+      if (!link.condition && previous.phase === current.phase && left?.unit && right?.unit === left.unit &&
+          !right.actionBinding && a.head.method === b.head.method && a.head.schedule?.timeOfDay?.length &&
+          b.valence.temporal?.eventAnchors?.length === 1) {
+        const amount = b.valence.temporal.doseRanges, event = b.valence.temporal.eventAnchors[0];
+        if (event.bare && !event.owner && amount?.length === 1 && amount[0].start === current.sourceRange.start &&
+            a.valence.temporal?.clocks?.some(clock => !clock.relation && clock.selectedScope === "administration" &&
+              clock.sourceRange.end <= link.sourceRange.start)) {
+          const [hour, suffix] = memberSigns.get(current)!.tokens;
+          if (hour && suffix && hour.sourceStart === amount[0].start && hour.sourceEnd === amount[0].end &&
+              suffix.sourceStart === event.sourceRange.start && suffix.sourceEnd === event.sourceRange.end &&
+              parseClockToken(hour, suffix)?.tokens.length === 2) return undefined;
+        }
+      }
       if (!a.head.method && !b.head.method && route?.code && route.sourceRange &&
           route.attachmentClass !== "procedure" && !b.valence.site &&
           (!b.head.route || site && b.head.route.code === route.code) &&
