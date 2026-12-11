@@ -715,6 +715,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     START: { valueType: "number", required: true }, END: { valueType: "number", required: true },
     RELATION: { valueType: "string" }, NOMINAL_RELATION: { valueType: "string" }, ARGUMENT_RELATION: { valueType: "string" },
     BARE: { valueType: "boolean" }, RECURRING: { valueType: "boolean" }, UNRESOLVED: { valueType: "boolean" },
+    CALENDAR_COMPLEMENT: { valueType: "boolean" },
     QUANTITY: { valueType: "event-quantity-feature" },
     NOMINAL: { valueType: "event-nominal-feature" }, EVENT: { valueType: "string" }, CONNECTOR: { valueType: "string" }
   } },
