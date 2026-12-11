@@ -83,11 +83,12 @@ export const TIMING_CODE_DAILY_FREQUENCIES: Readonly<Record<string, number>> = {
 };
 
 type DailyClockCadence = Pick<CanonicalRecurrence, "frequency" | "frequencyMax" | "period" | "periodMax" |
-  "periodUnit" | "dayOfWeek" | "weekdayOrdinal" | "activityTiming" | "clockWindow" | "eventWindow" |
+  "periodUnit" | "weekdayOrdinal" | "activityTiming" | "clockWindow" | "eventWindow" |
   "offset" | "offsetMin" | "offsetMax">;
 
 /** Numeric comparison only. A daily default can also apply to every clock,
- * so the positions by themselves do not prove a conflict. */
+ * so the positions by themselves do not prove a conflict. A weekday
+ * filter selects eligible days without dividing the count among them. */
 function excessDailyClockPositions(
   repeat: DailyClockCadence, clocks: readonly string[] | undefined,
   events: readonly EventTiming[] | undefined, monthDays: readonly number[] | undefined
@@ -96,7 +97,7 @@ function excessDailyClockPositions(
   if (!clocks || count === undefined || clocks.length <= count ||
       repeat.period !== 1 || repeat.periodUnit !== FhirPeriodUnit.Day ||
       repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
-      events?.length || monthDays?.length || repeat.dayOfWeek?.length || repeat.weekdayOrdinal !== undefined ||
+      events?.length || monthDays?.length || repeat.weekdayOrdinal !== undefined ||
       repeat.activityTiming?.length || repeat.clockWindow || repeat.eventWindow ||
       repeat.offset !== undefined || repeat.offsetMin !== undefined || repeat.offsetMax !== undefined) return false;
   const positions = new Set<string>();
