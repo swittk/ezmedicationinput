@@ -287,7 +287,7 @@ describe("independent unmeasured ingestion timing ownership", () => {
       due: ["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
         "2027-01-01T22:00:00+00:00", "2027-01-02T08:00:00+00:00"],
       en: "Take 1 tablet at 08:00 and 20:00. Then swallow it daily at bedtime.",
-      th: "รับประทาน 1 เม็ด เวลา 08:00:00 เวลา 20:00:00. จากนั้นกลืนยานี้ ทุกวัน ก่อนนอน." }
+      th: "รับประทาน 1 เม็ด เวลา 08:00:00 และ เวลา 20:00:00. จากนั้นกลืนยานี้ ทุกวัน ก่อนนอน." }
   ])("renders each dose-owned clock once before the reference administration: $source", fixture => {
     const parsed = parseSig(fixture.source), original = JSON.stringify(parsed);
     for (const input of freshViews(parsed)) {

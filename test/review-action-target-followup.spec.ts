@@ -447,7 +447,7 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
         expect(text).toContain("5");
         expect(text).toContain("30");
         if (connector === "or") expect(text).toContain("8 am or 8 pm");
-        else expect(text).toContain(locale === "en" ? "8 am and 8 pm" : "08:00:00 และ  เวลา 20:00:00");
+        else expect(text).toContain(locale === "en" ? "8 am and 8 pm" : "08:00:00 และ เวลา 20:00:00");
       }
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
