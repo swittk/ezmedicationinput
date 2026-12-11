@@ -6,7 +6,7 @@ import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
-import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept } from "./canonical/format-course";
+import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept } from "./canonical/format-course";
 import { registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
 import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -191,6 +191,9 @@ function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
   // physical code cannot cover different wording that remains in the output.
   const labels = selectedDoseUnitLabels(locale);
   if (registeredDoseUnitLabel(text, labels)) return false;
+  // The whole registered English infusion rate can be literal even when
+  // the corresponding standalone dose label would be unrecognized.
+  if (baseLanguageTag(locale) === "en" && getDoseUnitKind(text) === "infusion_rate") return false;
   return getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
     if (baseLanguageTag(locale) === "en" || authoredLabel === code) return true;
     const kind = getDoseUnitKind(canonical);
@@ -341,11 +344,13 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
   if (!(registered && registeredTranslation(locale, registered.i18n)) &&
       untranslatedWording(context, locale, "concept", undefined, undefined, coding)) return true;
   const reference = boundary.contextReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
-  const contextSuppliesLabel = boundary.contextCode?.text?.trim() ||
-    boundary.contextCode?.coding?.some(coding => coding.display?.trim() || coding.code?.trim());
-  if (!contextSuppliesLabel && reference && (reference.display?.trim()
-    ? untranslatedWording({ text: reference.display, _text: reference._display }, locale)
-    : missingCompanionWording(reference._display, locale))) return true;
+  if (reference) {
+    const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
+    // A whole translation can stand alone, but an offset can still name the reference.
+    if (!event && (!whole || boundary.displacement?.value !== undefined || boundary.displacementRange) &&
+        (reference.display?.trim() ? untranslatedWording({ text: reference.display, _text: reference._display }, locale)
+          : missingCompanionWording(reference._display, locale))) return true;
+  }
   const companion = boundary.provenance?._text as FhirR6PrimitiveElement | undefined;
   return boundary.description?.trim()
     ? boundary.description !== boundary.contextCode?.text && !suppliedTranslation(locale, companion)

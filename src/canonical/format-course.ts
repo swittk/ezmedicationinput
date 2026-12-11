@@ -19,7 +19,7 @@ import type {
 import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 export { courseNeedsAuthoredHeader } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
-import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingPreviewDescriptor } from "../timing-summary";
+import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingPreviewDescriptor, TIMING_CODE_HOURLY_PERIODS } from "../timing-summary";
 import { matchesCadenceArgument } from "../locale-realization";
 import { canonicalClauseHasAdministrationSemantics } from "../ir";
 import { equalStructuredValues } from "../stable-structure";
@@ -392,16 +392,10 @@ function calendarBoundaryNote(
   return label === position || label.endsWith(position) && timing.toLowerCase().includes(label) ? undefined : note;
 }
 
-/** Show a known external event and displacement without inventing its date. */
-function boundaryEventText(
-  boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string, locale = "en"
-): string | undefined {
-  // A bare origin can clarify a review note. An authored displacement must
-  // still resolve through the position owner; a unit alone is not a point.
-  if (!boundary || boundary.anchor === "treatment-start" &&
-      (boundary.displacement || boundary.displacementRange) &&
-      !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
-  const selectedCoding = boundaryContextCoding(boundary);
+/** Select the event label once under the same precedence for preview and translation coverage. */
+export function boundaryEventWording(
+  boundary: CanonicalBoundary, selectedCoding: FhirCoding | undefined, locale: string
+): { context?: string; whole?: string } {
   let context = localizedInstructionConceptText({
     text: boundary.contextCode?.text, coding: selectedCoding, i18n: boundary.contextCode?.i18n
   }, locale)?.trim();
@@ -419,6 +413,20 @@ function boundaryEventText(
     const code = coding.code?.trim();
     if (code) { context = code; break; }
   }
+  return { context, whole };
+}
+
+/** Show a known external event and displacement without inventing its date. */
+function boundaryEventText(
+  boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string, locale = "en"
+): string | undefined {
+  // A bare origin can clarify a review note. An authored displacement must
+  // still resolve through the position owner; a unit alone is not a point.
+  if (!boundary || boundary.anchor === "treatment-start" &&
+      (boundary.displacement || boundary.displacementRange) &&
+      !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
+  const selectedCoding = boundaryContextCoding(boundary);
+  const { context, whole } = boundaryEventWording(boundary, selectedCoding, locale);
   const referenceLabel = !context && boundary.contextReference
     ? getPrimitiveTranslation((boundary.contextReference as { _display?: FhirR6PrimitiveElement })._display, locale)
     : undefined;
@@ -1186,8 +1194,11 @@ export function independentTimingDisplay(
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
   if (selected && independent(selected)) return { text: selected };
   const label = coding.display?.trim();
-  // Keep the existing scalar expansion for unclassified interval and compound codes.
-  if (label && stockTimingLabel(code, label) === false) return { text: label, scalarDisplay: true };
+  // Hourly codes have their complete labels in the cadence vocabulary.
+  // Only that complete match can suppress an independently qualified display.
+  if (label && (TIMING_CODE_HOURLY_PERIODS[code]
+    ? independent(label)
+    : stockTimingLabel(code, label) === false)) return { text: label, scalarDisplay: true };
   const source = firstTranslationContent(coding._display, independent);
   return source ? { text: source, retained: true } : undefined;
 }
