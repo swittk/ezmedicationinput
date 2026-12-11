@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AdviceArgumentRole, AdviceRelation } from "../src/types";
 import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
 
 describe("uncoded anatomy before an independent opaque temporal phrase", () => {
@@ -8,6 +9,13 @@ describe("uncoded anatomy before an independent opaque temporal phrase", () => {
     expect(parsed.meta.canonical.clauses[0].site).toMatchObject({ text: "right forearm skin",
       range: { start: source.indexOf("right"), end: source.indexOf(" after") } });
     expect(parsed.meta.canonical.clauses[0].site?.coding).toBeUndefined();
+    const action = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
+    const activity = action.args.find(arg => arg.role === AdviceArgumentRole.Activity);
+    expect(activity).toMatchObject({
+      relation: AdviceRelation.After, text: "the clinic procedure",
+      span: { start: source.indexOf("the clinic"), end: source.indexOf(" BID") }
+    });
+    expect(activity?.coding).toBeUndefined();
     for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -23,7 +31,9 @@ describe("uncoded anatomy before an independent opaque temporal phrase", () => {
         timeZone: "UTC", durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "g" });
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-        expect(text).toContain("after the clinic procedure");
+        // The selected relation is localizable. Only the unknown
+        // procedure nominal retains its original English wording.
+        expect(text).toContain(locale === "th" ? "หลังthe clinic procedure" : "after the clinic procedure");
         expect(text.split("clinic procedure")).toHaveLength(2);
       }
       expect(course.instruction).toBe(source);
