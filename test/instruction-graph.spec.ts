@@ -18552,3 +18552,26 @@ describe("FULL621209 root independent condition ownership", () => {
     expect(direct.split(supplied ? selected : "เวียนศีรษะ")).toHaveLength(2);
   });
 });
+
+it("keeps unlinked graph actions distinct from a supplied dose without inventing an owner", () => {
+  const source = "Take 1 tablet";
+  const graph: CanonicalInstructionGraph = {
+    sourceLocale: "en", sourceText: source, actions: parseInstructionActions(source),
+    primaryAdministrationSpan: { start: 0, end: source.length }
+  };
+  const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    extension: [buildInstructionGraphExtension(graph)!] };
+  const original = structuredClone(row);
+  const r6 = structuredClone(toDosageDetails([row]));
+  for (const input of [[row], r6]) {
+    const before = structuredClone(input);
+    const item = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(item.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    const preserved = item.syntax!.instructionGraph!;
+    expect(preserved.actions[0].args[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(preserved.primaryOwnership?.dose).toBeUndefined();
+    expect(preserved.primaryOwnership?.administrationActionIndex).toBeUndefined();
+    expect(input).toStrictEqual(before);
+  }
+  expect(row).toStrictEqual(original);
+});
