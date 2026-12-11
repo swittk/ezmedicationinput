@@ -29,7 +29,7 @@ import { baseLanguageTag, localizedConfig, localizedValue, quantityComparatorTex
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { inferMedicationLocale } from "./locale-detection";
 import { hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
-import { joinLocalizedTokens, localizedTimeArgument, registeredTimeArgument, localizedCadenceArgument, localeRealizationProfile } from "./locale-realization";
+import { joinLocalizedTokens, localizedTimeArgument, registeredTimeArgument, registeredCadenceArgument, matchesCadenceArgument, localizedCadenceArgument, localeRealizationProfile } from "./locale-realization";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
 import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
@@ -1570,6 +1570,32 @@ function stockTimeArgumentHasMeaning(time: string, selected: AdviceArgument | un
     !selected && resolveMedicationInstructionConcept(value)?.role === AdviceArgumentRole.Time;
 }
 
+/** Both the indicator and the stock renderer need the same lexical
+ * proof. A timing identifier does not translate an added qualifier. */
+function completeCadenceWording(selected: AdviceArgument, code: string): boolean {
+  const cadence = TIMING_ABBREVIATIONS[code.toLowerCase()];
+  const text = selected.text.trim().toLowerCase();
+  const word = WORD_FREQUENCIES[text];
+  return !text || TIMING_ABBREVIATIONS[text]?.code === cadence.code ||
+    !!word && word.frequency === cadence.frequency && cadence.period === 1 && word.periodUnit === cadence.periodUnit ||
+    matchesCadenceArgument(code.toUpperCase(), text);
+}
+
+function cadenceCode(selected: AdviceArgument | undefined, relation?: AdviceRelation): string | undefined {
+  const code = selected?.coding?.code;
+  if (!code || relation || selected.authoredPhrase || selected.quantity ||
+      selected.normalized && selected.normalized !== code) return undefined;
+  return code;
+}
+
+export function translatedCadenceTime(selected: AdviceArgument, locale: string, relation?: AdviceRelation): boolean {
+  const code = cadenceCode(selected, relation);
+  if (!code || !isStandardTimingCoding(selected.coding)) return false;
+  const cadence = TIMING_ABBREVIATIONS[code.toLowerCase()];
+  return !!(cadence?.period && cadence.periodUnit && !cadence.when?.length &&
+    registeredCadenceArgument(code, locale) && completeCadenceWording(selected, code));
+}
+
 /** A selected complete standard cadence is an adverb, not a point-time anchor. */
 function directCadenceTime(
   time: string, selected: AdviceArgument | undefined, relation: AdviceRelation | undefined, locale: string
@@ -1583,9 +1609,8 @@ function directCadenceTime(
     const prefix = localizedValue(selected.i18n, locale) ?? localizedTimeArgument(selected.normalized, locale);
     return prefix ? prefix + localeRealizationProfile(locale).quantitySeparator + time : selected.text;
   }
-  const code = selected?.coding?.code;
-  if (!code || relation || selected.authoredPhrase || selected.quantity ||
-      selected.normalized && selected.normalized !== code) return undefined;
+  const code = cadenceCode(selected, relation);
+  if (!selected || !code) return undefined;
   if (!isStandardTimingCoding(selected.coding)) {
     // An identifier from another namespace is not itself the supplied
     // wording, even when the normalized slot repeats that identifier.
@@ -1596,13 +1621,8 @@ function directCadenceTime(
   if (!cadence?.period || !cadence.periodUnit || cadence.when?.length) return undefined;
   const supplied = localizedValue(selected.i18n, locale);
   if (supplied) return supplied;
-  // A standard code selects cadence wording, not a license to drop a
-  // qualifier. Only a complete registered abbreviation or label can stand in.
-  const text = selected.text.trim().toLowerCase();
-  const word = WORD_FREQUENCIES[text];
-  const bare = TIMING_ABBREVIATIONS[text]?.code === cadence.code ||
-    word && word.frequency === cadence.frequency && cadence.period === 1 && word.periodUnit === cadence.periodUnit;
-  return localizedCadenceArgument(code, locale, bare ? undefined : selected.text) ?? time;
+  if (!completeCadenceWording(selected, code)) return selected.text;
+  return localizedCadenceArgument(code, locale) ?? time;
 }
 
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {

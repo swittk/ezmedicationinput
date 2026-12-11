@@ -1,16 +1,17 @@
-import { modalRepeatCadence, isRepeatTime } from "./cadence-argument";
+import { closedCadenceNominalEnd } from "./rules/timing-rules";
+import { isCadenceArgument, modalRepeatCadence, isRepeatTime } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
-import { guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
+import { clinicalDurationAt, normalizeTokenLower, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
-import { relationHasSemanticClass } from "../relation-terminology";
+import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A refinement keeps the coordination selected by its lexical heads. */
@@ -350,14 +351,21 @@ export function selectedReviewOnlyFollowUp(
           selectedActionLink(synsem, previous, action)?.coordination === "conjunction")) continue;
       return true;
     }
-    // A PRN cadence with its own total count bounds the shared Amount.
-    // A single immediate opportunity cannot account for a dependent
-    // Repeat even when there is a ceiling on the total number of doses.
-    if (dose.defaulted || synsem.valence.prn?.enabled && synsem.head.schedule?.countMax !== undefined &&
-        synsem.head.schedule.when?.[0] !== EventTiming.Immediate ||
-        action.predicate.semanticClass !== "repeat" || action.polarity === AdvicePolarity.Negate) continue;
+    if (dose.defaulted || action.predicate.semanticClass !== "repeat" ||
+        action.polarity === AdvicePolarity.Negate) continue;
     const modal = modalRepeat(action);
     if (!modal && action.force !== AdviceForce.Sequence) continue;
+    const prnTime = selectedPrnRepeatTime(action);
+    if (prnTime && (action.args[1] === prnTime || action.args[0].role === AdviceArgumentRole.Amount ||
+        repeatMedicationReference(action.args[0]))) {
+      const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
+      if (prior && prior.end <= action.span.start) return true;
+    }
+    // A PRN cadence with its own total count can bound a shared
+    // Amount. It cannot settle an independent local PRN Repeat above,
+    // or turn one Immediate opportunity into repeated administrations.
+    if (synsem.valence.prn?.enabled && synsem.head.schedule?.countMax !== undefined &&
+        synsem.head.schedule.when?.[0] !== EventTiming.Immediate) continue;
     const cadence = modal && modalRepeatCadence(action);
     if (modal && action.args.length === 1 && (measuredModalRepeat(action) || repeatMedicationReference(action.args[0]))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
@@ -368,14 +376,14 @@ export function selectedReviewOnlyFollowUp(
     // the Object intact, without promoting a second executable Dose.
     let possibleAmount = false;
     if (action.args[0] && repeatObject(action.args[0]) &&
-        (cadence || modal && action.args.length === 1 ||
+        (cadence || prnTime || modal && action.args.length === 1 ||
           action.args.length === 2 && isElapsedRepeatReference(action.args[1]))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       const measure = intrinsicActionDirective(action)?.possibleRepeatAmount?.span;
       const object = action.args[0].span;
       if (prior && prior.end <= action.span.start && object && measure &&
           object.start <= measure.start && measure.end <= object.end) {
-        if (synsem.head.schedule?.when?.[0] === EventTiming.Immediate ||
+        if (prnTime || synsem.head.schedule?.when?.[0] === EventTiming.Immediate ||
             modal && action.args.length === 1) return true;
         // A recurring antecedent still requires a selected link to
         // the modal, whether it has an interval or a cadence.
@@ -384,7 +392,7 @@ export function selectedReviewOnlyFollowUp(
     }
     const scope = synsem.cont.scopedAdministrations?.find(scope => scope.condition.frames.length === 1 &&
       occurrences.current(scope.condition.frames[0]) === action);
-    const argument = cadence || action.args[action.args.length - 1];
+    const argument = cadence || scope && action.args.find(isCadenceArgument) || action.args[action.args.length - 1];
     if (!argument || !selectsRepeatDose(action, possibleAmount || !!scope?.head.dose, argument) ||
         !(isElapsedRepeatReference(argument) || (modal || scope) && isRepeatTime(argument))) continue;
     // A local modal Repeat selects its antecedent without requiring
@@ -1744,7 +1752,8 @@ export function independentlyGuardedConjunct(
 
 export function selectedInstructionCondition(
   conditionSign: HpsgSign, targetSign: HpsgSign,
-  sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"]
+  sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"],
+  options?: ParseOptions
 ): HpsgConditionFeature | undefined {
   const daughter = conditionSign.synsem.valence.instructionCondition;
   if (!daughter || targetSign.synsem.valence.instructionCondition) return undefined;
@@ -2005,7 +2014,25 @@ export function selectedInstructionCondition(
     daughter.predicate.conceptId;
   // A complete registered instruction predicate remains a closed daughter
   // when the same lexical head also offers a medication PRN interpretation.
-  if (!administration && daughter.prnReading && !daughter.clinicalGuard && !closedPredicateConcept) return undefined;
+  if (!administration && daughter.prnReading && !daughter.clinicalGuard && !closedPredicateConcept) {
+    // A complete coded symptom can end before an independent recurrence
+    // on a repeat or prohibition. A bare duration still belongs to the
+    // predicate. The actual cadence sign must unify with the same action.
+    const frame = frames.length === 1 ? frames[0] : undefined;
+    if (!frame || last.sourceEnd > daughter.sourceStart ||
+        frame.predicate.semanticClass !== "repeat" && frame.polarity !== AdvicePolarity.Negate ||
+        !daughter.predicate || "operator" in daughter.predicate || !daughter.predicate.coding?.code ||
+        !sourceTokens) return undefined;
+    const start = conditionSign.span.end, next = sourceTokens[start];
+    if (!next) return undefined;
+    const context = { tokens: sourceTokens, options };
+    if (closedCadenceNominalEnd(context, start) === undefined) {
+      const relation = resolveActionRelationSurface(normalizeTokenLower(next), ["temporal"]);
+      if (relation !== AdviceRelation.After && relation !== AdviceRelation.In) return undefined;
+      const duration = clinicalDurationAt(context, start + 1, true);
+      if (!duration || duration.maximum !== undefined || duration.comparator) return undefined;
+    }
+  }
   const delimiter = daughter.sourceEnd <= first.sourceStart
     ? [...conditionSign.tokens, ...targetSign.tokens].filter(token => (/^[,:]$/u.test(token.original) || measurementPeriod && token.original === ".") &&
       daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart)

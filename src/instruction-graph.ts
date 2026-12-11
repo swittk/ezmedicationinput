@@ -61,7 +61,7 @@ import {
   type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
 import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
-import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, registeredTimeArgument, medicationDoseSlotNominalLabels, renderLocaleTemplate } from "./locale-realization";
+import { localAsNeededLabels, joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, registeredTimeArgument, medicationDoseSlotNominalLabels, renderLocaleTemplate } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
   getAdviceRelationDefinition,
@@ -2118,7 +2118,18 @@ function realizeAction(
   const time = timeArg ? argumentText(timeArg, timeArg.relation ?? inheritedTimeRelation) : undefined;
   const duration = first(AdviceArgumentRole.Duration);
   const material = objectArg?.role === AdviceArgumentRole.Material ? objectText : first(AdviceArgumentRole.Material);
-  const manner = first(AdviceArgumentRole.Manner);
+  let manner = first(AdviceArgumentRole.Manner);
+  // A reason may follow the interval of a PRN Repeat. A complete
+  // localized reason includes its own indication. Otherwise keep both
+  // authored arguments available to the wording adapter.
+  if (manner && timeArg && frame.predicate.semanticClass === "repeat") {
+    const indication = firstArguments[AdviceArgumentRole.Manner];
+    const index = frame.args.indexOf(timeArg), reason = frame.args[index + 1];
+    if (index > 0 && frame.args[index - 1] === indication &&
+        reason?.role === AdviceArgumentRole.Manner && equalStructuredValues(indication?.i18n, localAsNeededLabels())) {
+      manner = localizedValue(reason.i18n, locale) ?? joinLocalizedTokens(locale, [manner, argumentText(reason)]);
+    }
+  }
   let input: ActionRealizationContext = {
     frame: argumentFrame, locale, label, amount, theme, container, destination, site,
     // Object-time selects the Theme directly. Expose it to the stock

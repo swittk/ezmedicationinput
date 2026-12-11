@@ -7396,6 +7396,20 @@ export function instructionActionLexicalCandidates(
           continue;
         }
       }
+      // The explicit indication before a selected cadence is an
+      // adjunct to Repeat. The preceding nominal, if any, still has to
+      // meet the action's own Object or Amount requirements.
+      if (!wholeNominal && definition.semanticClass === "repeat" && prefix?.polarity !== AdvicePolarity.Negate &&
+          index > argumentStart && !(options?.instructionConceptMap && resolveMedicationInstructionConcept(
+            canonicalTokenRange(parts, argumentStart, index), options))) {
+        let lead = argumentStart;
+        while (lead < index && (PRN_STANDALONE_REASON_LEADS.has(key(parts[lead])) ||
+            !isExplicitPrnClauseLead(parts, lead))) lead++;
+        if (lead < index) {
+          end = lead;
+          break;
+        }
+      }
       cadenceBoundary = index;
       end = index;
       break;

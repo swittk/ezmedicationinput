@@ -67,6 +67,11 @@ export function matchesCadenceArgument(code: string, text: string): boolean {
   return false;
 }
 
+/** Only a label in the requested language attests translation. */
+export function registeredCadenceArgument(code: string, locale: string | undefined): string | undefined {
+  return localizedValue(CADENCE_ARGUMENTS[code.toUpperCase()], locale);
+}
+
 /** Wording for a complete cadence whose standard coding the caller has selected. */
 export function localizedCadenceArgument(
   value: string, locale: string | undefined, wording?: string
@@ -74,8 +79,7 @@ export function localizedCadenceArgument(
   const code = value.toUpperCase();
   const text = wording?.trim().toLowerCase();
   if (text && !matchesCadenceArgument(code, text)) return wording;
-  const labels = CADENCE_ARGUMENTS[code];
-  return localizedValue(labels, locale) ?? localizedValue(labels, "en");
+  return registeredCadenceArgument(code, locale) ?? registeredCadenceArgument(code, "en");
 }
 
 /** A display fallback does not attest a translation in the requested locale. */

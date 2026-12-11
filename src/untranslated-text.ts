@@ -8,7 +8,7 @@ import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept } from "./canonical/format-course";
 import { registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
-import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
+import { translatedCadenceTime, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -245,6 +245,7 @@ function untranslatedArgument(
         locale, "concept", argument.i18n, sourceLocale);
     return false;
   }
+  if (argument.role === "time" && translatedCadenceTime(argument, locale, timeRelation)) return false;
   if (suppliedTranslation(locale, undefined, argument.i18n)) return false;
   const definition = argument.conceptId ? getMedicationInstructionConcept(argument.conceptId) : undefined;
   // Selected concept translations cover a whole registered nominal, not arbitrary qualified wording.

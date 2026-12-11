@@ -286,6 +286,60 @@ export function directProcedureIndication(owner: AdviceFrame, v: HpsgSynsem["val
     manner.span.end === prn.sourceRange.end;
 }
 
+/** A selected PRN daughter immediately after Repeat precedes
+ * its cadence. Both belong to the same predicate. */
+export function repeatIndicationBeforeCadence(target: HpsgSynsem, action: AdviceFrame): boolean {
+  if (action.predicate.semanticClass !== "repeat" || action.polarity === AdvicePolarity.Negate) return false;
+  const { prn, temporal } = target.valence;
+  // The PRN can already have joined this exact occurrence when a
+  // following meal Event closes. It still selects the intervening Time.
+  const local = bindings.get(action)?.localPrn;
+  if (local?.span && action.args.indexOf(local) >= 0) {
+    const end = local.span.end;
+    return !!(temporal?.independentCadence && temporal.recurrenceRanges?.some(time => end <= time.start));
+  }
+  // An unframed predicate can select the direct nominal before
+  // Repeat takes it as Object. The same range cannot license a
+  // second Dose with the previously administered Method.
+  const nominal = action.args[0]?.span;
+  const interval = target.valence.relativeInterval;
+  if (nominal && (temporal?.independentCadence || interval) && target.valence.instructionConditionAntecedents?.some(guard =>
+      guard.prnReading && !guard.frames.length && guard.targetStart === nominal.start &&
+      nominal.end <= guard.targetEnd && guard.targetEnd <= guard.sourceStart &&
+      (interval && guard.sourceEnd <= interval.sourceRange.start ||
+        temporal?.recurrenceRanges?.some(time => guard.sourceEnd <= time.start ||
+          nominal.end <= time.start && time.end <= guard.targetEnd)))) return true;
+  const span = prn?.sourceRange;
+  return !!(span && prn.enabled && !prn.conditional && (action.args[0]?.span?.end ?? action.span.end) <= span.start &&
+    prn.instructionArguments?.some(argument => argument.role === AdviceArgumentRole.Manner &&
+      argument.span?.start === span.start && argument.span.end === span.end) &&
+    (temporal?.independentCadence && temporal.recurrenceRanges?.some(time => span.end <= time.start) ||
+      action.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+        argument.span && span.end <= argument.span.start)));
+}
+
+/** A local indication and a cadence selected by the very same Repeat.
+ * A generic manner or a separate object is not evidence of a dose. */
+export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | undefined {
+  if (action.predicate.semanticClass !== "repeat") return;
+  const indication = bindings.get(action)?.localPrn;
+  if (!indication) return;
+  const first = action.args[0] === indication ? 0 : 1;
+  const time = action.args[first + 1];
+  if (action.args[first] === indication && time && isCadenceArgument(time)) return time;
+}
+
+/** Two explicitly disjoined Repeat predicates can contrast intervals.
+ * A bare second operand cannot donate its cadence to an administration. */
+export function prnRepeatChoice(synsem: HpsgSynsem): boolean {
+  const actions = synsem.valence.instructionActions;
+  if (actions?.length !== 2 || actions[1].predicate.semanticClass !== "repeat" ||
+      actions[1].polarity === AdvicePolarity.Negate || !selectedPrnRepeatTime(actions[0])) return false;
+  return !!synsem.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction" &&
+    selectedActionOrigin(edge.left) === selectedActionOrigin(actions[0]) &&
+    selectedActionOrigin(edge.right) === selectedActionOrigin(actions[1]));
+}
+
 /** Actual PRN, count and cadence daughters fill the adjacent local action's
  * manner valence. Their selected owner determines execution before projection. */
 export function selectedActionAdjunctDaughters(
@@ -367,10 +421,10 @@ export function selectedActionAdjunctDaughters(
     }
     if (!owner || selectedActionAttachment(owner, target.head.dose, target.head.method) !== "procedure")
       return undefined;
-    // A positive procedure may localize a selected indication. Preserve
-    // the full authored manner of warnings and modal instructions.
-    const localNeed = references?.length || (!owner.modality && owner.polarity !== AdvicePolarity.Negate &&
-      owner.predicate.semanticClass !== "repeat");
+    // A positive procedure or permissive Repeat can localize a complete
+    // indication. Preserve the authored manner on warnings.
+    const localNeed = references?.length || owner.polarity !== AdvicePolarity.Negate &&
+      (!owner.modality || owner.predicate.semanticClass === "repeat");
     if (localNeed && prn?.enabled && !prn.conditional) for (let i = 0; i < arguments_.length; i++) {
       const argument = arguments_[i];
       // A PRN can be localized only when its entire reason is known.
@@ -416,6 +470,8 @@ export function selectedActionAdjunctDaughters(
         selected = Boolean(prior && prior.span?.end === owner.span.end && owner.args.indexOf(prior) >= 0 ||
           prn?.instructionArguments?.some(arg => arg.role === AdviceArgumentRole.Manner && arg.span &&
             arg.span.end <= cadences[0].start));
+        if (!selected && !owner.args.length && actions?.[1] === owner && prnRepeatChoice(target))
+          selected = true;
         if (!selected && !target.head.method && !target.head.dose && !target.head.schedule)
           selected = directProcedureIndication(owner, adjunct.valence);
       }
@@ -479,7 +535,13 @@ export function selectedActionAdjunctDaughters(
       args: [...owner.args, ...arguments_], span, sourceText: sourceText(span.start, span.end) });
     if (localNeed && prn?.enabled && !prn.conditional && prn.instructionArguments?.length) {
       const manner = arguments_.find(argument => argument.role === AdviceArgumentRole.Manner);
-      if (manner) bindings.get(frame)!.localPrn = manner;
+      // A reason after the cadence refines the preceding PRN. The
+      // original indication still licenses that cadence on this Repeat.
+      if (manner) {
+        const binding = bindings.get(frame)!;
+        if (owner.predicate.semanticClass !== "repeat" || !binding.localPrn ||
+            owner.args.indexOf(binding.localPrn) < 0) binding.localPrn = manner;
+      }
     }
     // Rebind the selected reference and its temporal daughters together.
     // Event-local rows retain their own arguments, even with a common origin.
@@ -1641,6 +1703,17 @@ export function publishSelectedActionOccurrences(
     if (previous) return previous;
     const frames = mapSelectedCarriers(value.frames, current);
     let next = frames === value.frames ? value : { ...value, frames };
+    // The lexical label of a modal Repeat can precede its indication
+    // and cadence. Retain the full source wording on the row so it
+    // still identifies this occurrence after localized reordering.
+    // Never replace an independently supplied label.
+    if (frames !== value.frames && frames?.length === 1 && value.attachment === "independent" &&
+        !value.coding && !value.i18n && value.text && frames[0].modality &&
+        frames[0].predicate.semanticClass === "repeat" && bindings.get(frames[0])?.localPrn &&
+        frames[0].span.end > value.frames![0].span.end && frames[0].sourceText &&
+        !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en") &&
+        (value.text === value.frames![0].sourceText || value.text === realizeSelectedInstructionAction(value.frames![0], "en")))
+      next = { ...next, text: frames[0].sourceText };
     // Rebinding can complete a generated row with either a measured trailing
     // Activity or a preceding verbal Activity. A local or supplied row keeps
     // its own wording. The retained argument must belong to this occurrence.
@@ -3445,7 +3518,10 @@ function bindEvent(
     ...(provenance ? { sourceText: provenance(span.start, span.end) } : {})
   };
   const selectedEvents = (prior?.events ?? []).filter(value => value !== previous);
+  // An additional Event (for example, a meal) leaves an already
+  // selected indication bound while its argument remains present.
   bindings.set(next, { origin: prior?.origin ?? frame, predecessor: frame, events: selectedEvents,
+    localPrn: prior?.localPrn && args.indexOf(prior.localPrn) >= 0 ? prior.localPrn : undefined,
     sourceText: provenance, dischargedArguments: prior?.dischargedArguments, selectedArguments: prior?.selectedArguments });
   // The row and actual Action retain the same completed Event identity.
   // An independent lexical row and an adjunct can realize the very same
