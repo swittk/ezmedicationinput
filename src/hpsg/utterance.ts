@@ -9315,6 +9315,23 @@ function extend(
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
           !!continuation, index !== edge);
     if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
+    // A local procedural Activity cannot simultaneously supply an unowned
+    // administration Time to another conjunct. Test the actual selected
+    // complement after attachment, while genuinely shared Times remain open.
+    if (index === edge && edge > 0 && distribute && event?.timing?.schedule.activityTiming?.length &&
+        event.representation === "instruction" && selected.synsem.head.schedule?.attachmentClass === "procedure") {
+      const local = selected.synsem.cont.eventSelections?.[0];
+      if (local?.owner && local.representation === "instruction" && local.timing === event.timing &&
+          local.daughters === event.daughters && local.arguments?.[0]?.role === AdviceArgumentRole.Activity &&
+          nestedProcedureTiming(selected.synsem, local.owner)) {
+        for (let prior = 0; prior < edge; prior++) {
+          if (members[prior] === value.members[prior]) continue;
+          for (const inherited of members[prior].synsem.cont.eventSelections ?? [])
+            if (inherited.representation === "schedule" && !inherited.owner && !inherited.administration &&
+                inherited.timing === local.timing && inherited.daughters === local.daughters) return undefined;
+        }
+      }
+    }
     // A completed negative directive may reclassify the former command as
     // a procedure. That member must still satisfy its original administration
     // admission before an existing regimen relation can retain it.
