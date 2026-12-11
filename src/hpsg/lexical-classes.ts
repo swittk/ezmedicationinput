@@ -777,6 +777,13 @@ function coordinationSurfaceSet(canonical: string, defaults: readonly string[]):
 }
 const CONJUNCTIVE_COORDINATION_SURFACES = coordinationSurfaceSet("and", ["and"]);
 const DISJUNCTIVE_COORDINATION_SURFACES = coordinationSurfaceSet("or", ["or", "and/or"]);
+/** Commas may delimit a connector, but another word or a sentence
+ * boundary prevents the connector from owning the complete gap. */
+export function connectorCoversGap(input: string, start: number, end: number, left: number, right: number): boolean {
+  return left >= start && right <= end &&
+    !/[^\s,]/u.test(input.slice(start, left)) && !/[^\s,]/u.test(input.slice(right, end));
+}
+
 export function coordinationConnectorKind(surface: string):
   "conjunction" | "disjunction" | "unknown" {
   const normalized = surface.trim().replace(/^[,;]+|[,;]+$/gu, "").trim().replace(/\s+/gu, " ").toLowerCase();

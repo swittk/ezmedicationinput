@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseSig, parseSigAsync, lintSig, importCanonicalCourse, projectCanonicalCourse, nextDueDosesDetailed,
   calculateTotalUnits, formatSig, toFhirR5Dosages, FhirPeriodUnit,
-  AdviceArgumentRole, evaluateMedicationCondition
+  AdviceArgumentRole, evaluateMedicationCondition, getMedicationLexerLocalePack, registerMedicationLexerLocalePack
 } from "../src";
 import { setDosageAlternativeChoice } from "../src/dosage-course";
 import type { FhirR6DosageInstruction } from "../src/types";
@@ -1188,6 +1188,29 @@ describe("Guarded action choices and bounded treatment courses", () => {
         expect(JSON.stringify(input)).toBe(saved);
       }
     }
+  });
+
+  it("preserves the registered alternative connector and a preceding comma", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    registerMedicationLexerLocalePack({ ...original, apply(tokens, input) {
+      return original.apply(tokens, input).map(token =>
+        token.lower === "alternatively" ? { ...token, canonical: "or" } : token);
+    } });
+    try {
+      for (const connector of [" alternatively ", ", alternatively "]) {
+        for (const actions of [["skip this dose", "call the clinic"], ["call the clinic", "skip this dose"]]) {
+          for (const input of orders("Take 1 tablet daily. If dizzy, " + actions.join(connector) + ".")) {
+            const dose = importCanonicalCourse(input).stages[0].administrations[0];
+            expect(dose.predicate).toBeUndefined();
+            expect(dose.syntax!.instructionGraph!.actions.map(action => action.sourceText)).toEqual(actions);
+            const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+            expect(text).toContain("หรือ");
+            expect(text).not.toContain("alternatively");
+            expect(text.match(/เวียนศีรษะ/g)).toHaveLength(1);
+          }
+        }
+      }
+    } finally { registerMedicationLexerLocalePack(original); }
   });
 
   it("counts the surviving breakfast after an after-dinner dose increase", () => {

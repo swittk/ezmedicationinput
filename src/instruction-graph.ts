@@ -63,7 +63,7 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DISCOURSE_CONNECTORS,
-  coordinationConnectorKind,
+  coordinationConnectorKind, connectorCoversGap,
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_TOKENS,
   CONNECTORS,
@@ -4399,9 +4399,8 @@ function selectedCoordinationBetween(
   graph: CanonicalInstructionGraph, start: number, end: number
 ): CanonicalSourceSpan["coordination"] {
   for (const connector of graph.connectorSpans ?? []) {
-    if (!connector.coordination || connector.start < start || connector.end > end ||
-        graph.sourceText.slice(start, connector.start).trim() ||
-        graph.sourceText.slice(connector.end, end).trim()) continue;
+    if (!connector.coordination ||
+        !connectorCoversGap(graph.sourceText, start, end, connector.start, connector.end)) continue;
     return connector.coordination;
   }
   return undefined;

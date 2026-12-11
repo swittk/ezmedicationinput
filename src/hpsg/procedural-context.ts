@@ -16,7 +16,7 @@ import { clinicalDurationAt, medicationGuardForContext, maximumCountLeadAt, maxi
 import { guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { dottedDoseUnitAt } from "../lexer/lex";
-import { FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
+import { FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind, connectorCoversGap } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./rules/timing-rules";
 import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefore, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
@@ -295,10 +295,16 @@ export function hasConditionalAdviceBoundary(
 
 /** The connector belongs to the selected lexer, including registered aliases. */
 export function instructionActionsAreAlternatives(context: HpsgClauseContext, start: number, end: number): boolean {
-  return context.tokens.some(token => token.sourceStart >= start && token.sourceEnd <= end &&
-    coordinationConnectorKind(normalizeTokenLower(token)) === "disjunction" &&
-    !context.state.input.slice(start, token.sourceStart).trim() &&
-    !context.state.input.slice(token.sourceEnd, end).trim());
+  const input = context.state.input;
+  for (const token of context.tokens) {
+    if (token.sourceStart >= end) break;
+    if (token.sourceStart < start || token.sourceEnd > end) continue;
+    const kind = coordinationConnectorKind(normalizeTokenLower(token));
+    if (kind !== "unknown" && connectorCoversGap(input, start, end, token.sourceStart, token.sourceEnd))
+      return kind === "disjunction";
+  }
+  // A registered multi-word surface can span more than one token.
+  return coordinationConnectorKind(input.slice(start, end)) === "disjunction";
 }
 
 /** Compose the consecutive action daughters selected by one fronted condition. */

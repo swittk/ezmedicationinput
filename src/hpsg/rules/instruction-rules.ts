@@ -1262,12 +1262,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       cursor += 1;
     }
     const sequenceLead = context.tokens[cursor];
-    // Conjunction and the following scheduled administration remain chart
-    // daughters; they are not the beginning of a detached prose fragment.
-    if (sequenceLead && coordinationConnectorKind(normalizeTokenLower(sequenceLead)) === "conjunction") {
-      if (startsScheduledAdministration(context, cursor + 1)) return [];
-      // The selected procedural daughter owns its conjunction. Admitting the
-      // connector alone as free advice duplicates a complete conditional program.
+    // Keep the selected connector with its procedural daughter. A preceding
+    // comma must not license the connector alone as free advice.
+    const coordination = sequenceLead ? coordinationConnectorKind(normalizeTokenLower(sequenceLead)) : "unknown";
+    if (coordination !== "unknown") {
+      if (coordination === "conjunction" && startsScheduledAdministration(context, cursor + 1)) return [];
       const following = context.tokens[cursor + 1];
       if (following && proceduralFrames(context).some(frame =>
           frame.span.start === following.sourceStart)) return [];
