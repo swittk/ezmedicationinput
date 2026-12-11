@@ -1,3 +1,4 @@
+import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
 import { selectsCompleteSite, preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
@@ -2487,7 +2488,7 @@ function primaryConditionOwnsRelation(
   // Timing and symptom aspect remain owned by the richer instruction relation;
   // the medication predicate has no corresponding fields to prove their coverage.
   if (relation.conditionTiming || selected && instructionConditionHasAspect(selected)) return false;
-  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative, true))
+  if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative))
     return selectedConditionCoversRelationSource(relation);
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
   return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected));
@@ -2503,7 +2504,7 @@ function instructionConditionHasAspect(condition: CanonicalInstructionCondition)
  * Neither Boolean topology nor the polarity of a daughter is flattened. */
 function samePrimaryConditionOccurrence(
   condition: MedicationCondition, selected: CanonicalInstructionCondition, negative: boolean,
-  requireFindingAgreement = false
+  allowAdditionalFinding = false
 ): boolean {
   let conditionNegative = false;
   while (condition.kind === "not") {
@@ -2520,16 +2521,17 @@ function samePrimaryConditionOccurrence(
         condition.kind !== selected.operator || (conditionNegative !== selectedNegative) !== negative ||
         !condition.conditions.length || condition.conditions.length !== selected.operands.length) return false;
     for (let index = 0; index < condition.conditions.length; index++) {
-      if (!samePrimaryConditionOccurrence(condition.conditions[index], selected.operands[index], false, requireFindingAgreement)) return false;
+      if (!samePrimaryConditionOccurrence(condition.conditions[index], selected.operands[index], false, allowAdditionalFinding)) return false;
     }
     return true;
   }
   const negativeLeaf = conditionNegative !== (condition.kind === "state" && !condition.expected);
   if ((negativeLeaf !== selectedNegative) !== negative) return false;
-  if (requireFindingAgreement) {
-    const finding = condition.kind === "state" ? condition.finding : undefined;
-    if ((finding || selected.coding) && !codingEquivalent(finding, selected.coding)) return false;
-  }
+  // A rendered instruction may add a coded finding to the same uncoded
+  // state. In the reverse direction that coding must never be discarded.
+  const finding = condition.kind === "state" ? condition.finding : undefined;
+  if ((finding || selected.coding && (!allowAdditionalFinding || condition.kind !== "state")) &&
+      !codingEquivalent(finding, selected.coding)) return false;
   if (selected.measurement && condition.kind !== "measurement") return false;
   if (condition.kind === "measurement") {
     const measurement = selected.measurement;
@@ -2537,6 +2539,27 @@ function samePrimaryConditionOccurrence(
         condition.value !== measurement.value || condition.unit !== measurement.unit) return false;
   }
   return normalizedInstructionSurface(condition.text) === normalizedInstructionSurface(selected.text);
+}
+
+/** A warning can express an eligibility predicate in full without a primary
+ * administration. Compare only conditions actually emitted for one bound
+ * action. A surrounding guard conjoins its antecedent inside the complement. */
+function emittedWithholdingMatches(
+  current: MedicationCondition, guards: readonly CanonicalInstructionRelation[]
+): boolean {
+  if (guards.length === 1) {
+    const guard = guards[0];
+    return samePrimaryConditionOccurrence(current, guard.condition!,
+      guard.kind !== AdviceRelation.Unless, true);
+  }
+  if (current.kind !== "not" || current.condition.kind !== "all" ||
+      current.condition.conditions.length !== guards.length) return false;
+  for (let i = 0; i < guards.length; i++) {
+    const guard = guards[i];
+    if (!samePrimaryConditionOccurrence(current.condition.conditions[i], guard.condition!,
+        guard.kind === AdviceRelation.Unless, true)) return false;
+  }
+  return true;
 }
 
 /** A live guard subsumes retained graph wording only when every permitted
@@ -2556,7 +2579,7 @@ function primaryConditionOwnsSource(
   }
   const negativeLeaf = negated !== (condition.kind === "state" && !condition.expected);
   return negative === negativeLeaf && normalizedInstructionSurface(condition.text) === source &&
-    (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, true));
+    (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated));
 }
 
 function sameAuthoredInstructionConditionScope(
@@ -3882,6 +3905,11 @@ function realizeInstructionGraphInternal(
     .filter(Boolean);
   const position = options?.position ?? "all";
   const primary = graph.primaryAdministrationSpan;
+  // Only a real administration can express withholding as its own qualifier.
+  // With a standalone warning the graph must still speak the actual command.
+  const standaloneGuard = !primary && preview?.clause.clinicalAdjuncts?.condition &&
+    !canonicalClauseHasAdministrationSemantics(preview.clause)
+    ? preview.clause.clinicalAdjuncts.condition : undefined;
   let patientRanges: TextRange[] | undefined;
   if (preview?.clause.patientInstruction) {
     const exact = instructionSourceRange(graph, preview.clause.patientInstruction, preview.source);
@@ -4014,7 +4042,7 @@ function realizeInstructionGraphInternal(
     // action. Resolve that one target even when the action is outside PRE.
     if (!inPosition && !(position === "pre" && primaryAction >= 0 &&
         sourceFrame === graph.actions[primaryAction] && options?.omitCanonicalAdministration)) continue;
-    const withholding = options?.omitCanonicalAdministration?.clinicalAdjuncts
+    const withholding = !standaloneGuard && options?.omitCanonicalAdministration?.clinicalAdjuncts
       ? canonicalWithholdingOccurrence(graph, actionIndex, options.omitCanonicalAdministration) : undefined;
     if (withholding) {
       // The guard represents the selected withholding decision, not extra
@@ -4633,6 +4661,7 @@ function realizeInstructionGraphInternal(
   }
   let output = "";
   let previous: typeof nodes[number] | undefined;
+  let emittedGuards: CanonicalInstructionRelation[] | undefined;
   let preOutput = "";
   let postOutput = "";
   let prePrevious: typeof previous;
@@ -4854,15 +4883,19 @@ function realizeInstructionGraphInternal(
       }
     }
     if (preview && node.scheduledClocks?.length) preview.result.renderedDoseClocks = node.scheduledClocks;
-    // A bound prohibition may express the live predicate without a separate
-    // administration. Only count an IF actually emitted with its own target.
-    if (preview && !primary && preview.clause.clinicalAdjuncts?.condition) {
+    if (preview && standaloneGuard) {
       const guard = node.emittedGuard ?? (node.postposedCondition ? node.conditionRelation : undefined);
-      const current = preview.clause.clinicalAdjuncts.condition;
-      if (guard?.targetBindingComplete && guard.kind === AdviceRelation.If && guard.condition &&
-          graph.actions[guard.toActionIndex]?.polarity === AdvicePolarity.Negate &&
-          samePrimaryConditionOccurrence(current, guard.condition, true, true))
-        preview.result.renderedWithholdingCondition = current;
+      if (guard?.targetBindingComplete && guard.condition &&
+          (guard.kind === AdviceRelation.If || guard.kind === AdviceRelation.When || guard.kind === AdviceRelation.Unless)) {
+        const action = graph.actions[guard.toActionIndex];
+        if (action && (action.polarity === AdvicePolarity.Negate ||
+            action.predicate.semanticClass === "withhold-administration")) {
+          if (!emittedGuards || emittedGuards[0].toActionIndex !== guard.toActionIndex) emittedGuards = [];
+          emittedGuards.push(guard);
+          if (emittedWithholdingMatches(standaloneGuard, emittedGuards))
+            preview.result.renderedWithholdingCondition = standaloneGuard;
+        }
+      }
     }
     // Record actual emitted actions after condition/node selection. A complete
     // authored row can realize several actions; each keeps its own source ID.
