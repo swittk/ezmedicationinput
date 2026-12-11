@@ -100,3 +100,52 @@ it("continues to independently timed visits across a gap and then a treatment-re
     { administrations: [undated(), second] }, restart()],
     [breakfast, "2027-01-05T11:00:00+00:00", restartTime], 10);
 });
+
+const datedAtNine = "2027-01-05T09:00:00Z";
+const visitAtNine = "2027-01-05T09:00:00+00:00";
+const followup = "2027-01-06T09:00:00+00:00";
+function nextDay(): CanonicalStage {
+  return { start: { anchor: "previous-phase-next-day" },
+    administrations: [dose(3, { ...day, count: 1, clocks: ["09:00:00"] })] };
+}
+
+it("supplies the breakfast date and independent timestamp in the same visit schedule", () => {
+  const course: CanonicalCourse = { kind: "course", stages: [
+    beginning(), { administrations: [visit({}, [visitDay, datedAtNine])] }
+  ] };
+  const projected = projectCanonicalCourse(course);
+  const query = { from: "2027-01-04T00:00:00Z", orderedAt, timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 3 };
+  for (const input of [course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+    const saved = structuredClone(input);
+    expect(nextDueDoses(input, query)).toEqual([breakfast, visitAtNine]);
+    expect(nextDueDosesDetailed(input, query)).toMatchObject([
+      { time: breakfast, origins: [{ kind: "date", value: visitDay }, { kind: "anchor", code: "CM" }] },
+      { time: visitAtNine, origins: [{ kind: "date", value: datedAtNine }] }
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 48, durationUnit: "h" }).totalUnits).toBe(4);
+    expect(input).toStrictEqual(saved);
+  }
+});
+
+it("opens the next morning after an independently resolved breakfast visit", () => {
+  check([beginning(), { administrations: [visit()] }, nextDay()], [breakfast, visitAtNine], 5);
+});
+
+it("uses the last actual appointment for a next-day phase even when the timestamp is listed first", () => {
+  check([beginning(), { administrations: [visit({}, [datedAtNine, visitDay])] }, nextDay()],
+    [breakfast, visitAtNine, followup], 7);
+});
+
+it("remembers a completed visit before the requested interval without restarting the count", () => {
+  check([beginning(), { administrations: [visit({ count: 1 }, [visitDay, datedAtNine])] }, nextDay()],
+    [visitAtNine], 3, "2027-01-04T15:00:00Z");
+});
+
+it("does not treat the last known visit as the completion of an unfinished three-dose course", () => {
+  check([beginning(), { administrations: [visit({ count: 3 }, [visitDay, datedAtNine])] }, nextDay()],
+    [breakfast, visitAtNine], 4);
+});
+
+it("requires a clock for each date that supplies the independent opening", () => {
+  check([beginning(), { administrations: [dose(2, {}, [visitDay, datedAtNine])] }, nextDay()], [], 0);
+});
