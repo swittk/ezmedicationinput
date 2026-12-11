@@ -348,7 +348,7 @@ describe("FHIR R5 Timing invariant and clinical scheduling safety", () => {
     const text = "1 tab po daily at 08:00 and 20:00";
     const parsed = parseSig(text);
     expect(parsed.fhir[0].timing?.repeat).toMatchObject({
-      frequency: 1,
+      frequency: 2,
       period: 1,
       periodUnit: "d",
       timeOfDay: ["08:00:00", "20:00:00"]
