@@ -2587,6 +2587,12 @@ function scopeSynsem(
         scopeClosed: true } };
   }
   if (predicateDaughter?.prnReading && !predicateDaughter.clinicalGuard && administrationTarget) {
+    // A postfix indication cannot discharge an overt coordinator
+    // following its target Amount. The connector still needs a right
+    // conjunct, which can itself begin with the conditional predicate.
+    const marker = target.cont.coordinationMarker, amount = target.head.dose?.actionBinding?.argument.span;
+    if (marker?.sourceRange && !marker.implicit && amount && amount.end <= marker.sourceRange.start &&
+        marker.sourceRange.end === condition.targetEnd && condition.targetEnd <= condition.sourceStart) return undefined;
     const prn = mergePrn(target.valence.prn, { ...predicateDaughter.prnReading, conditional: undefined });
     if (!prn) return undefined;
     return { ...target, valence: { ...target.valence, prn,

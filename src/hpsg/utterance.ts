@@ -3243,6 +3243,28 @@ function immediateMeasuredAntecedent(s: HpsgSynsem): boolean {
     !head.schedule.relativeAdministrationInterval && !hasRecurringTiming(head.schedule, false, false));
 }
 
+/** A symptom predicate can delimit its own measured consequent. Require
+ * the selected guard to target this Amount, not an embedded instruction
+ * or a free indication beside another dose. A guard can include the comma
+ * after its predicate in the antecedent span. */
+function measuredGuardPosition(sign: HpsgSign, amount: TextRange): "before" | "after" | undefined {
+  const { prn, instructionConditionAntecedents } = sign.synsem.valence;
+  const source = prn?.sourceRange;
+  if (!source || !instructionConditionAntecedents || !qualifiedMeasuredDirective(sign)) return undefined;
+  for (const guard of instructionConditionAntecedents) {
+    if (!guard.prnReading?.conditional || guard.sourceStart !== source.start ||
+        guard.sourceEnd < source.end || guard.targetStart > amount.start || amount.end > guard.targetEnd) continue;
+    // Both edges must belong to the selected guard and its target.
+    // An exterior connector must instead supply its own relation.
+    const range = sourceRange(sign);
+    if (guard.sourceStart === range.start && guard.sourceEnd <= guard.targetStart &&
+        guard.targetEnd === range.end) return "before";
+    if (guard.targetStart === range.start && guard.targetEnd <= guard.sourceStart &&
+        guard.sourceEnd === range.end) return "after";
+  }
+  return undefined;
+}
+
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
@@ -3250,7 +3272,11 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   const from = doseSource(first), to = doseSource(second);
   if (!from || !to || from.end > to.start) return false;
   const followUp = immediateMeasuredAntecedent(first.synsem) && qualifiedMeasuredDirective(second);
-  if (!followUp && (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
+  // Parallel conditionals introduce distinct administration slots even
+  // without a comma. Neither predicate is an alternative for the other dose.
+  const position = measuredGuardPosition(first, from);
+  const parallel = position && position === measuredGuardPosition(second, to);
+  if (!followUp && !parallel && (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
       !indexedAdministrationPair(first, second)) {
     if (!independentlyTargetedCadence(first) || !independentlyTargetedCadence(second)) return false;
     const firstTarget = first.synsem.valence.site!.coding!, secondTarget = second.synsem.valence.site!.coding!;
