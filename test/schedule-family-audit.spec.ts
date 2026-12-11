@@ -8116,7 +8116,14 @@ describe("current schedule windows and nominal targets", () => {
   it.each(["500 mg", "0.5 g"])("binds the equivalent %s nominal hold without rewriting either authored dose", target => {
     const source = "Take 0.5 g at breakfast and 0.25 g at dinner; hold the " + target + " dose if dizzy";
     const parsed = parseSig(source), saved = JSON.stringify(parsed);
-    const object = parsed.meta.canonical.clauses[1].instructionGraph?.actions[0].args[0];
+    const [morning, evening] = parsed.meta.canonical.clauses;
+    expect(morning.schedule?.when).toEqual([EventTiming.Breakfast]);
+    expect(evening.schedule?.when).toEqual([EventTiming.Dinner]);
+    const graph = morning.instructionGraph;
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["hold"]);
+    expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0, condition: { text: "dizzy" } }]);
+    expect(evening.instructionGraph?.actions.some(action => action.predicate.lemma === "hold")).not.toBe(true);
+    const object = graph?.actions[0].args[0];
     expect(object).toMatchObject({ role: "object", conceptId: "medication-dose", text: "the " + target + " dose",
       quantity: target === "500 mg" ? { value: 500, unit: "mg" } : { value: 0.5, unit: "g" } });
     expect(source.slice(object!.span!.start, object!.span!.end)).toBe(object!.text);
@@ -8124,6 +8131,11 @@ describe("current schedule windows and nominal targets", () => {
       const before = JSON.stringify(input), course = importCanonicalCourse(input), [breakfast, dinner] = course.stages[0].administrations;
       expect(breakfast.amounts?.[0].quantity).toMatchObject({ value: 0.5, unit: "g" });
       expect(dinner.amounts?.[0].quantity).toMatchObject({ value: 0.25, unit: "g" });
+      expect(breakfast.syntax?.instructionGraph?.actions).toMatchObject([{
+        predicate: { lemma: "hold" }, args: [{ role: "object", conceptId: "medication-dose",
+          text: object!.text, quantity: object!.quantity, span: object!.span }]
+      }]);
+      expect(dinner.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "hold")).not.toBe(true);
       expect(breakfast.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
       expect(dinner.predicate).toBeUndefined();
       for (const dizzy of [false, true]) {
