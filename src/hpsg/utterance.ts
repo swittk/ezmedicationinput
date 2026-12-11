@@ -3141,6 +3141,15 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
       relativeDayOffset(first.synsem.head.schedule) !== undefined &&
       recurringAmount(first.synsem, from, open.sourceRange.start) &&
       recurringAmount(second.synsem, to, sourceRange(second).end)) return false;
+  // A leading prohibition explicitly sequenced to the next headless
+  // Amount cannot open an implicit administration boundary as well.
+  // The warning closes on the preceding dose and Then links the doses.
+  for (const link of second.synsem.cont.instructionRelations ?? []) {
+    if (link.kind === AdviceRelation.Then && !link.implicit && link.to.administration &&
+        link.from.action?.polarity === AdvicePolarity.Negate &&
+        link.from.sourceRange.start === sourceRange(second).start &&
+        ownsAdministrationAmount(second, link.to)) return false;
+  }
   // Unmarked Amount succession cannot move a preposed condition across the
   // preceding complete administration. The measured follow-up above
   // already owns its local predicate. Other guards require a connector.
