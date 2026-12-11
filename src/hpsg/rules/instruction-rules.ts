@@ -1145,10 +1145,28 @@ function matchProceduralActionAt(
             !argument.relation && (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
             (argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
               isMedicationDosageFormConcept(argument.conceptId)));
+          const instruction: CanonicalAdditionalInstructionExpr = {
+            text: frame.sourceText, frames: [frame], attachment: "independent"
+          };
+          // A complete independent nominal has the same lexical extent as
+          // its selected frame. Pending polarity and extended readings keep
+          // their original evidence until their own arguments are closed.
+          if (!medicationNominal && directNominal && head?.definition.code === frame.predicate.lemma &&
+              members[0].sourceStart === frame.span.start && members[members.length - 1].sourceEnd === frame.span.end &&
+              frame.args.every(argument => isDirectInstructionNominal(argument) && argument.span &&
+                frame.span.start <= argument.span.start && argument.span.end <= frame.span.end)) {
+            instruction.evidence = [{ rule: "hpsg.lex.action.directiveComplement", lexicalCategory: "instruction",
+              spans: [{ ...frame.span, text: frame.sourceText }] }];
+            // Only adopt the registered predicate's initial casing. Preserve
+            // every authored argument, alias and qualifier verbatim.
+            const display = frame.predicate.display, source = frame.sourceText;
+            const end = context.tokens[frameStart + head.length - 1].sourceEnd - frame.span.start;
+            if (display && display === source.charAt(0).toUpperCase() + source.slice(1, end))
+              instruction.text = display + source.slice(end);
+          }
           const candidate = lexicalSign({
             type: "instruction-sign", rule: "hpsg.lex.action.directiveComplement", tokens: members,
-            synsem: { head: {}, valence: { instructionActions: [frame],
-              instructions: [{ text: frame.sourceText, frames: [frame], attachment: "independent" }] },
+            synsem: { head: {}, valence: { instructionActions: [frame], instructions: [instruction] },
               cont: { clauseKind: "administration" } },
             score: 18 + members.length + frame.args.length * 2
           });
