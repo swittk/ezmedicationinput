@@ -43,7 +43,7 @@ import {
   separatedIntervalRule,
   singleOccurrencePhraseRule,
   timeOfDayRule,
-  durationNominalAt, weekdayNominalAt,
+  durationNominalAt,
   timingLexicalRule
 } from "./rules/timing-rules";
 import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
@@ -58,7 +58,7 @@ import {
   weekdayComplementReferenceLexicalRule,
   containsCalendarExclusionSourceCue,
   conditionLexicalRule,
-  selectedWithholdingDaughter
+  selectedWithholdingDaughter, completeWithholdingCalendar
 } from "./rules/condition-rules";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
@@ -269,8 +269,7 @@ function withLexicalArguments(
             if (argument.role !== AdviceArgumentRole.Time || !argument.span) continue;
             const temporal = sign.tokens.filter(token =>
               argument.span!.start <= token.sourceStart && token.sourceEnd <= argument.span!.end);
-            const calendar = weekdayNominalAt({ tokens: temporal, options: context.options }, 0);
-            if (!calendar || calendar.alternative || calendar.end !== temporal.length || !temporal.length) continue;
+            if (!completeWithholdingCalendar(context, temporal, argument.relation)) continue;
             const first = sign.tokens.indexOf(temporal[0]);
             const marker = sign.tokens[first - 1];
             if (marker && argument.relation && argument.relation !== AdviceRelation.Until &&

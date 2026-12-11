@@ -2681,11 +2681,16 @@ function selectedWithholdingCalendar(
     const days = Array.from(new Set(recurring.reduce<NonNullable<HpsgScheduleFeature["dayOfWeek"]>>(
       (values, constraint) => values.concat(constraint.value.dayOfWeek ?? []), [])));
     const ranges = recurring.map(constraint => constraint.sourceRange);
-    const target = Object.assign({}, member.target, { excludedWeekdays: days });
+    const dates = new Set<string>();
+    for (const constraint of recurring) for (const event of constraint.value.calendarEvents ?? [])
+      dates.add(event.isoDate);
+    const exclusion = dates.size ? { excludedWeekdays: days, excludedDates: Array.from(dates) }
+      : { excludedWeekdays: days };
+    const target = Object.assign({}, member.target, exclusion);
     // The selected calendar scopes over every member of this actual target.
     // Preserve each selector and its source owner when exposing recipient leaves.
     if (target.members) target.members = target.members.map(selector =>
-      Object.assign({}, selector, { excludedWeekdays: days }));
+      Object.assign({}, selector, exclusion));
     const value: HpsgClinicalAdjunctFeature = {
       conditionTarget: target, localRanges: ranges,
       evidence: [{ rule: "hpsg.cx.medication-withholding-calendar-target", kind: "calendar-exclusion", ranges }]
@@ -2725,7 +2730,7 @@ function selectedActionCalendarDaughters(
   context: HpsgUnificationContext
 ): { left: HpsgSynsem; right: HpsgSynsem } | null | undefined {
   const bind = (targetSign: HpsgSign, calendarSign: HpsgSign, target: HpsgSynsem, calendar: HpsgSynsem) => {
-    const constraints = calendar.valence.temporal?.constraints;
+    let constraints = calendar.valence.temporal?.constraints;
     const adjunct = calendar.cont.clinicalAdjunct;
     // A day-domain constituent can fill this selected withholding head's Time
     // valence. An If/Unless predicate remains a condition, not a Time nominal.
@@ -2800,6 +2805,27 @@ function selectedActionCalendarDaughters(
       }
     }
     if (!action) return undefined;
+    // A coordinated weekday and date can fill one selected withholding
+    // Time. Move the complete calendar into its constraint: neither value
+    // may remain an independent positive administration schedule.
+    if (weekdays && member && schedule?.calendarEvents?.length) {
+      const ranges = schedule.sourceRanges;
+      if (!ranges || ranges.length < 2 || !schedule.dayOfWeek?.length ||
+          !Object.keys(schedule).every(key => key === "sourceRanges" || key === "attachmentClass" ||
+            key === "dayOfWeek" || key === "calendarEvents")) return undefined;
+      const join = calendar.cont.coordinationMarker, boundary = join?.sourceRange;
+      const last = ranges[ranges.length - 1];
+      if (!boundary || join?.coordination !== "conjunction" || join.implicit ||
+          ranges[ranges.length - 2].end > boundary.start || boundary.end > last.start) return undefined;
+      const start = ranges[0].start, end = last.end;
+      if (!action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
+          arg.span?.start === start && arg.span.end === end)) return undefined;
+      constraints = [{ sourceRange: { start: calendarSign.tokens[0].sourceStart, end }, value: schedule }];
+      // This actual conjunction relates the two selected calendar operands.
+      // It cannot remain open to coordinate the directive with another head.
+      calendar = { ...calendar, head: { ...calendar.head, schedule: undefined },
+        cont: { ...calendar.cont, coordinationMarker: undefined } };
+    }
     const tokens = calendarSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
     if (!tokens.length) return undefined;
     const localHead = actions.length === 1 && targetSign.tokens.every(token => /^[,;.!?:]$/u.test(token.original) ||

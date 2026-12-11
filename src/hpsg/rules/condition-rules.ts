@@ -30,7 +30,7 @@ import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { weekdayNominalAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
+import { weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
@@ -395,7 +395,23 @@ function withholdingSiteAt(
   return undefined;
 }
 
-/** A calendar-advice target must be the complete selected weekday nominal. */
+/** The Time argument must be a complete nominal. A weekday list can
+ * coordinate with an already resolved event-date constituent. Only actual
+ * schedule daughters can subsequently supply either exclusion. */
+export function completeWithholdingCalendar(
+  context: HpsgClauseContext, tokens: HpsgClauseContext["tokens"], relation: AdviceFrame["args"][number]["relation"]
+): boolean {
+  const calendar = weekdayNominalPrefixAt({ tokens, options: context.options }, 0);
+  if (!calendar || calendar.alternative) return false;
+  if (!calendar.pendingMember) return calendar.end === tokens.length;
+  const first = tokens[calendar.end + 1];
+  return relation === AdviceRelation.On && !!first &&
+    coordinationConnectorKind(normalizeTokenLower(tokens[calendar.end])) === "conjunction" &&
+    context.dateSpans.some(date => date.start === first.sourceStart && date.end === tokens[tokens.length - 1].sourceEnd &&
+      date.relation === "event" && !date.unresolved && date.events.length > 0);
+}
+
+
 function isCompleteWithholdingWeekdayArgument(
   context: HpsgClauseContext, frame: AdviceFrame, argument: AdviceFrame["args"][number]
 ): boolean {
@@ -403,8 +419,7 @@ function isCompleteWithholdingWeekdayArgument(
   const span = actionArgumentSpan(context.state.input, frame, argument);
   const tokens = span ? context.tokens.filter(token =>
     span.start <= token.sourceStart && token.sourceEnd <= span.end) : [];
-  const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
-  return Boolean(calendar && !calendar.alternative && calendar.end === tokens.length);
+  return completeWithholdingCalendar(context, tokens, argument.relation);
 }
 
 /** Direction belongs to the complete selected Time, never to its bare clock. */
