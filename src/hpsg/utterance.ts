@@ -3153,6 +3153,10 @@ function completeWeekdayPositions(
   // calendar is licensed separately by the coordination, never by the head.
   const donor: HpsgSynsem = { ...second, head: { ...second.head, schedule: undefined },
     valence: { ...second.valence, temporal: { ...second.valence.temporal,
+      // The Action and Amount are shared. A recurrence belongs to its
+      // actual temporal daughter. The coordination shares its cadence
+      // once, without manufacturing a second overt frequency.
+      recurrenceRanges: undefined, independentFrequency: undefined, independentCadence: undefined,
       constraints: second.valence.temporal?.constraints?.filter(c => !c.value.dayOfWeek?.length || c.selectedScope === "procedure"),
       eventAnchors: second.valence.temporal?.eventAnchors?.filter(t => t.selectedScope === "procedure"),
       clocks: second.valence.temporal?.clocks?.filter(t => t.selectedScope === "procedure") } },
@@ -6803,7 +6807,10 @@ function selectedMealPositions(
     }
     // A sole edge selector can restrict the joint cadence. Keep independently
     // authored calendars local and never cross an unselected intervening word.
-    if (local.dayOfWeek?.length) {
+    // The complement of an excluded weekday is a local restriction,
+    // not a positive weekday selector for the other positions.
+    if (local.dayOfWeek?.length && (!hasCalendarRestriction(item.synsem) ||
+        temporal?.constraints?.some(c => c.value.dayOfWeek?.length))) {
       selectors++;
       const days = temporal?.constraints?.filter(c => c.value.dayOfWeek?.length);
       const selected = temporal?.constraints;
