@@ -3,6 +3,24 @@ import { nextDueDoses, parseSig } from "../src";
 
 describe("independently measured phases", () => {
   it.each([
+    ["en", "Take 1 tablet by mouth twice daily after meals"],
+    ["th", "รับประทาน 1 เม็ด วันละ 2 ครั้ง หลังอาหาร"]
+  ] as const)("attaches the %s meal Event to the measured oral administration", (locale, source) => {
+    const parsed = parseSig(source, { locale });
+    const clauses = parsed.meta.canonical.course!.stages[0].administrations;
+    expect(clauses).toHaveLength(1);
+    const syntax = clauses[0].syntax!;
+    expect(syntax.dose).toMatchObject({ value: 1, unit: "tab" });
+    expect(syntax.route?.code).toBe("26643006");
+    expect(syntax.site).toBeUndefined();
+    expect(syntax.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d", when: ["PC"] });
+    for (const dosage of [parsed.fhir[0], parsed.fhirNext.step![0].component[0]]) {
+      expect(dosage.doseAndRate?.[0].doseQuantity?.value).toBe(1);
+      expect(dosage.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d", when: ["PC"] });
+    }
+  });
+
+  it.each([
     ["en", "2 tablets QID x2d then TID x3d then BID"],
     ["th", "2 เม็ด วันละ 4 ครั้ง เป็นเวลา 2 วัน จากนั้น วันละ 3 ครั้ง เป็นเวลา 3 วัน จากนั้น วันละ 2 ครั้ง"]
   ] as const)("inherits only the measured amount across %s cadence fragments", (locale, source) => {
