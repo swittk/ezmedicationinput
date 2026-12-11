@@ -379,7 +379,11 @@ function calendarBoundaryNote(
 ): string | undefined {
   if (!boundary || !point || boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start" &&
       !isPreviousPhaseAnchor(boundary.anchor)) return undefined;
-  const note = boundaryDescriptionText(boundary, locale)?.trim().replace(/[.。]$/u, "");
+  // With only a translation companion, keep the supplied qualification
+  // visible even when the requested language has no corresponding text.
+  const supplied = boundaryDescriptionText(boundary, locale) ??
+    firstTranslationContent(boundary.provenance?._text as FhirR6PrimitiveElement | undefined);
+  const note = supplied?.trim().replace(/[.。]$/u, "");
   if (!note) return undefined;
   const label = note.toLowerCase(), position = point.toLowerCase();
   // The window supplies its own prepositions. Only a complete point with
@@ -1575,8 +1579,17 @@ function formatStageScope(
     const point = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
       courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart) ??
       boundaryEventText(step.end, words, cycleStart, environment.locale ?? environment.localization?.locale);
-    const limit = point ? words.upTo(point) : words.reviewTiming(boundaryDescriptionText(step.end, environment.locale ?? environment.localization?.locale), "end");
+    const locale = environment.locale ?? environment.localization?.locale;
+    // A one-sided upper range already carries its own upper limit.
+    const range = step.end.displacementRange;
+    const upperOnly = range && range.low?.value === undefined && range.high?.value !== undefined &&
+      range.high.value >= 0 && !range.high.comparator &&
+      (step.end.anchor === "treatment-start" || step.end.anchor === "treatment-day-start");
+    const limit = point ? upperOnly ? point : words.upTo(point)
+      : words.reviewTiming(boundaryDescriptionText(step.end, locale), "end");
     timing = timing ? timing + "; " + limit : limit;
+    const qualification = calendarBoundaryNote(step.end, point, limit, locale);
+    if (qualification) timing += "; " + qualification;
   }
   const stageCount = step.countUnresolved ? words.unresolvedPhaseCount
     : step.count !== undefined ? words.phaseCount(step.count) : "";
