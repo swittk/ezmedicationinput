@@ -26,7 +26,9 @@ import { canPlanNativeUnification } from "./native-unification-context";
  * command after coordination. Consult only the selected lexical noun, either
  * before or after the Site has joined its argument. */
 export function selectedVerbalActivitySite(nominal: HpsgEventNominal, site?: HpsgSiteFeature): boolean {
-  if (!site || site.locativeGovernor || site.actionOwner || site.administrationOwner ||
+  if (!site || site.locativeGovernor &&
+      (nominal.siteValence !== "action" || site.locativeGovernor !== AdviceRelation.To) ||
+      site.actionOwner || site.administrationOwner ||
       nominal.kind !== "activity" || nominal.action || nominal.actionSynsem ||
       nominal.eventPhase || nominal.specificity === 4) return false;
   const argument = nominal.argument;
@@ -36,6 +38,31 @@ export function selectedVerbalActivitySite(nominal: HpsgEventNominal, site?: Hps
   const activity = getMedicationInstructionConcept(coding.code, coding.system);
   return activity?.role === AdviceArgumentRole.Activity &&
     (activity.verbalAliases?.indexOf(nominal.lead) ?? -1) >= 0;
+}
+
+// The shorter verbal Activity cannot borrow the preceding temporal
+// relation while shedding its own treatment Site. A locative can stay
+// on the Site or join as the last marker of the left daughter.
+export function detachedVerbalTreatmentSite(left: HpsgSign, right: HpsgSign): boolean {
+  const site = right.synsem.valence.site, events = left.synsem.cont.eventSelections;
+  if (!site?.treatmentLocus || !site.range || !events ||
+      right.synsem.head.method || right.synsem.head.dose || right.synsem.valence.instructionActions?.length ||
+      right.synsem.cont.coordinationMarker || right.synsem.cont.guard || right.synsem.cont.condition) return false;
+  for (const event of events) {
+    if (event.kind !== "coordination") continue;
+    const last = event.daughters[event.daughters.length - 1];
+    if (!last?.bare || last.nominal.siteValence !== "action" || last.nominal.end !== event.end ||
+        last.relation !== "before" && last.relation !== "after") continue;
+    if (event.end !== right.span.start) {
+      if (event.end + 1 !== right.span.start || left.synsem.cont.coordinationMarker ||
+          left.synsem.cont.instructionRelationMarkers?.some(marker => marker.sourceRange.end > event.source.end) ||
+          (site.nominalRange ?? site.range).start !== right.tokens[0]?.sourceStart) continue;
+      const connector = left.tokens[left.tokens.length - 1];
+      if (!connector || resolveActionRelationSurface(normalizeTokenLower(connector)) !== AdviceRelation.To) continue;
+    }
+    if (selectedVerbalActivitySite(last.nominal, site)) return true;
+  }
+  return false;
 }
 
 /** A relative clause extends the anatomical complement, without extending
