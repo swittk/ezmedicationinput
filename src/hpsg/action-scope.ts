@@ -1491,16 +1491,14 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
         schedule.when?.length || schedule.activityTiming?.length));
 }
 
-/** The condition and its target are opposite daughters. No source program or
- * preassigned target interval participates in this selection. */
-/** An unframed instruction head owns its selected timing suffix as opaque
- * source. It cannot acquire an omitted medication head from that suffix.
- * Require complete actual source coverage and no other semantic owner. */
+/** A complete unframed consequent can be lexical, or own a separate
+ * timing suffix. Require actual coverage without a second semantic
+ * owner. Neither shape supplies an omitted medication head. */
 export function selectedOpaqueConditionTarget(target: HpsgSign) {
   const { head, valence, cont } = target.synsem;
   const instructions = valence.instructions, schedule = head.schedule;
-  if (head.method || head.route || head.dose || !schedule?.sourceRanges?.length ||
-      instructions?.length !== 1) return undefined;
+  if (head.method || head.route || head.dose || instructions?.length !== 1 ||
+      (schedule ? !schedule.sourceRanges?.length : target.type !== "instruction-sign" || valence.temporal)) return undefined;
   const instruction = instructions[0];
   if (!instruction.text || instruction.coding || instruction.i18n ||
       instruction.frames?.length || instruction.unresolvedMaximum || instruction.textualMaximum) return undefined;
@@ -1519,9 +1517,9 @@ export function selectedOpaqueConditionTarget(target: HpsgSign) {
   for (const evidence of instruction.evidence ?? []) ranges.push(...evidence.spans);
   if (!ranges.length || Math.min(...ranges.map(range => range.start)) !== tokens[0].sourceStart) return undefined;
   const end = Math.max(...ranges.map(range => range.end));
-  if (schedule.sourceRanges.some(range => range.start < end ||
+  if (schedule?.sourceRanges?.some(range => range.start < end ||
       range.end > tokens[tokens.length - 1].sourceEnd)) return undefined;
-  ranges.push(...schedule.sourceRanges);
+  if (schedule?.sourceRanges) ranges.push(...schedule.sourceRanges);
   if (tokens.some(token => !ranges.some(range =>
       range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
   return instruction;
@@ -1559,7 +1557,7 @@ export function independentlyGuardedConjunct(
 
 export function selectedInstructionCondition(
   conditionSign: HpsgSign, targetSign: HpsgSign,
-  sourceText?: (start: number, end: number) => string
+  sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"]
 ): HpsgConditionFeature | undefined {
   const daughter = conditionSign.synsem.valence.instructionCondition;
   if (!daughter || targetSign.synsem.valence.instructionCondition) return undefined;
@@ -1666,6 +1664,13 @@ export function selectedInstructionCondition(
     }
   }
   const opaqueTarget = sourceText && selectedOpaqueConditionTarget(targetSign);
+  if (opaqueTarget && !targetSign.synsem.head.schedule) {
+    // An opaque lexical prefix may overlap a separate temporal phrase.
+    // It can close the guard only at a witnessed source boundary.
+    const end = targetSign.span.end;
+    if (sourceTokens?.[end - 1]?.sourceEnd !== last.sourceEnd ||
+        end < sourceTokens.length && !/^[;.!?]$/u.test(sourceTokens[end].original)) return undefined;
+  }
   if (!actions.length && !targetSign.synsem.head.dose) {
     // A fronted predicate may form a guarded timing daughter for coordination.
     // A postfix condition still requires its action or Amount; an adjacent

@@ -6143,9 +6143,9 @@ function preselectCombineDaughters(
   const requiresPreparationUse = closureStatus === 2;
   if (left.synsem.valence.prn?.conditional && prnConditionalBlockedBySentenceBoundary(left, right) ||
       right.synsem.valence.prn?.conditional && prnConditionalBlockedBySentenceBoundary(right, left)) return undefined;
-  const leftCondition = selectedInstructionCondition(left, right, context.sourceText) ??
+  const leftCondition = selectedInstructionCondition(left, right, context.sourceText, context.sourceTokens) ??
     selectedActivityCondition(left, right, context.sourceText);
-  const rightCondition = leftCondition ? undefined : selectedInstructionCondition(right, left, context.sourceText) ??
+  const rightCondition = leftCondition ? undefined : selectedInstructionCondition(right, left, context.sourceText, context.sourceTokens) ??
     selectedActivityCondition(right, left, context.sourceText);
   if (!leftCondition && left.synsem.cont.eventSyntax?.kind === "phrase" &&
         left.synsem.cont.eventSyntax.selection.representation === "condition" ||
