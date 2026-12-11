@@ -1,7 +1,8 @@
+import { deserializeCanonicalContext } from "./fhir";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
-import { courseFromR5 } from "./adapters/r5-course";
+import { courseFromR5, hasAgreedSingleMemberHeader } from "./adapters/r5-course";
 import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5Administration } from "./adapters/r5-course";
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
@@ -1322,7 +1323,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
 /** Apply display defaults without changing the supplied plain options. */
 function defaultFormatOptions(options?: FormatBatchOptions, separator?: string): FormatBatchOptions {
   if (options?.realizationMode !== undefined && separator === undefined) return options;
-  const result = { ...options };
+  const result: FormatBatchOptions = options ? Object.assign({}, options) : {};
   result.realizationMode = options?.realizationMode ?? "normalized";
   if (separator !== undefined) result.separator = separator;
   return result;
@@ -1366,8 +1367,24 @@ export function formatSig(
     }
     return rendered;
   }
-  if (needsNativeR5Preview(dosage, options))
-    return formatCanonicalCourse(courseFromR5([dosage], undefined, undefined, undefined, true), style, options ?? {});
+  if (needsNativeR5Preview(dosage, options)) {
+    // An agreed, fully covered graph is already a canonical clause. Only
+    // independent directions and course facts require member reconciliation.
+    if (options?.realizationMode === "normalized" && !dosage.doseAndRate?.length && !dosage.method &&
+        !dosage._text && !dosage.timing && !dosage.modifierExtension?.length && !dosage.route &&
+        !dosage.site && !dosage.siteReference && !dosage.condition?.length && !dosage.excludedDates?.length &&
+        !dosage.safety && !hasMaximumDoseForDisplay(dosage) && hasAgreedSingleMemberHeader(dosage)) {
+      const localization = resolveSigLocalization(options?.locale, options?.i18n);
+      if (!hasClauseFormatOverride(localization, style)) {
+        const clause = deserializeCanonicalContext(dosage, options);
+        if (clause.instructionGraph?.actions.length && clause.instructionGraph.coverage?.complete) {
+          markOriginalGraphSource(dosage, clause, options);
+          return formatCanonicalClause(clause, style, localization, options);
+        }
+      }
+    }
+    return formatCanonicalCourse(courseFromR5([dosage], undefined, undefined, undefined, true), style, options);
+  }
   const hasModifiers = Boolean(dosage.modifierExtension?.length);
   let displayCondition = dosage.condition?.length
     ? getDosageCondition(dosage)

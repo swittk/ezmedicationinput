@@ -1,3 +1,4 @@
+import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "../fhir";
 /**
  * Direct CanonicalCourse -> R5 writer.
@@ -1139,6 +1140,24 @@ function instructionBaseline(marker: FhirExtension | undefined): {
     rows.push(row);
   }
   return { instruction, rows, complete: complete && rows.length > 0, sourceAgreement, sourceTextAgreed };
+}
+
+/** A single verified row may render its own graph without an independently
+ * authored header. The normal importer retains all other source metadata. */
+export function hasAgreedSingleMemberHeader(row: FhirDosage): boolean {
+  if (!row.extension) return false;
+  let marker: FhirExtension | undefined, graph = false;
+  for (const field of row.extension) {
+    if (field.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL && !graph) graph = true;
+    else if (!marker && isRenderedInstructionMarker(field)) marker = field;
+    else return false;
+  }
+  if (!graph || !marker) return false;
+  const baseline = instructionBaseline(marker);
+  if (!baseline.complete || baseline.rows.length !== 1 || baseline.sourceAgreement === false) return false;
+  const member = baseline.rows[0];
+  return getDosageSourceTextAgreement(row, false) === true &&
+    member.text === dosageTextFingerprint(row) && matchesDosageProjectionFingerprint(row, member.projection);
 }
 
 /** A returned draft baseline identifies the complete lifted membership list.

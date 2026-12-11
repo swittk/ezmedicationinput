@@ -2639,6 +2639,7 @@ export function isStockAdditionalInstructionWording(
 ): boolean {
   const normalize = (value: string | undefined) => value?.trim().replace(/[.!?]+$/u, "")
     .replace(/,/gu, ";").toLowerCase();
+  if (!text || text === definition.text || text === definition.coding?.display) return true;
   const wording = normalize(text);
   return !wording || wording === normalize(definition.text) || wording === normalize(definition.coding?.display);
 }

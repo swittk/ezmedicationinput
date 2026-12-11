@@ -1366,29 +1366,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? instruction.coding.display;
     if (definition && isStockAdditionalInstructionWording(authored, definition)) integratedThinLayer = instruction;
   }
-  const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
-  const directSiteObject = Boolean(
-    !explicitDosePart && medicationInstructionActionLocaleRealizerConfig(
-      methodDefinition?.realizerConfig,
-      locale
-    )?.directSiteObject
-  );
-  const dosePart = explicitDosePart ?? (
-    integratedThinLayer ? "a thin layer" :
-    !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
-  );
-  const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale,
-    Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options),
-    resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n));
-  const sitePart = renderedSite?.text;
   const roundTrip = options?.realizationMode === "roundtrip";
-  const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
-  let routePart = !retainedRoute && shouldSuppressRoutePhrase(clause, grammar, baseVerb)
-    ? undefined
-    : buildRoutePhrase(clause, grammar, Boolean(sitePart), retainedRoute);
-  if (roundTrip && clause.route?.code && !retainedRoute) {
-    routePart = explicitRoundTripRoutePhrase(clause.route.code) ?? routePart;
-  }
   const graphSourceMatchesLocale = !clause.instructionGraph?.sourceLocale ||
     baseLanguageTag(clause.instructionGraph.sourceLocale) === baseLanguageTag(locale);
   const primaryGraphAction = roundTrip
@@ -1417,6 +1395,28 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   let timingText: string | undefined;
   let richGraphAdministrationSentence: string | undefined;
   if (hasCanonicalAdministration) {
+    const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
+    const directSiteObject = Boolean(
+      !explicitDosePart && medicationInstructionActionLocaleRealizerConfig(
+        methodDefinition?.realizerConfig,
+        locale
+      )?.directSiteObject
+    );
+    const dosePart = explicitDosePart ?? (
+      integratedThinLayer ? "a thin layer" :
+      !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
+    );
+    const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale,
+      Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options),
+      resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n));
+    const sitePart = renderedSite?.text;
+    const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
+    let routePart = !retainedRoute && shouldSuppressRoutePhrase(clause, grammar, baseVerb)
+      ? undefined
+      : buildRoutePhrase(clause, grammar, Boolean(sitePart), retainedRoute);
+    if (roundTrip && clause.route?.code && !retainedRoute) {
+      routePart = explicitRoundTripRoutePhrase(clause.route.code) ?? routePart;
+    }
     const standaloneOccurrenceCount = describeStandaloneOccurrenceCount(schedule);
     const alternateEventCadence = options?.realizationMode !== "roundtrip"
       ? describeAlternateEventCadenceEnglish(schedule)
@@ -1532,7 +1532,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     return independent === undefined ? formatAdditionalInstruction(instruction, baseVerb, adviceLocale)
       : formatPatientInstructionSentence(independent, false);
   },
-    [...(integratedThinLayer ? [integratedThinLayer] : []), ...(temporalQualifiers?.keys() ?? [])]);
+    temporalQualifiers ? [...(integratedThinLayer ? [integratedThinLayer] : []), ...temporalQualifiers.keys()]
+      : integratedThinLayer ? [integratedThinLayer] : undefined);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
   const graphInstruction = instructionPreview.whole ?? postGraphInstruction;

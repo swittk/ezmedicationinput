@@ -236,7 +236,7 @@ export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: A
 export function instructionSourceRange(graph: Pick<CanonicalInstructionGraph, "sourceText">, text: string | undefined,
   source = graph.sourceText.toLocaleLowerCase("en")): TextRange | undefined {
   if (!text?.trim()) return undefined;
-  const phrase = text.trim().toLocaleLowerCase("en");
+  const phrase = text.trim().toLowerCase();
   const start = source.indexOf(phrase);
   return start < 0 || source.indexOf(phrase, start + 1) !== -1
     ? undefined : { start, end: start + phrase.length };

@@ -1075,6 +1075,9 @@ export function formatCanonicalClause(
 ): string {
   const resolvedMethod = options?.instructionActionMap && clause.method
     ? resolveMedicationInstructionActionForMethod(clause.method, options) : undefined;
+  if (!localization || !hasClauseFormatOverride(localization, style)) {
+    return nativeDefault ? nativeDefault(style) : formatNativeCanonicalClause(clause, style, localization, options);
+  }
   let shortDefault: string | undefined;
   let longDefault: string | undefined;
 
@@ -1092,10 +1095,6 @@ export function formatCanonicalClause(
         return longDefault;
     }
   };
-
-  if (!localization || !hasClauseFormatOverride(localization, style)) {
-    return formatDefault(style);
-  }
 
   if (style === "short" && localization.formatShort) {
     const context: SigShortContext = {

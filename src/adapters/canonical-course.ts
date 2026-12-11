@@ -945,7 +945,7 @@ function baseAdministration(
       asNeededFor: raw.asNeededFor,
       additionalInstruction: raw.additionalInstruction,
       patientInstruction: raw.patientInstruction,
-      ...(raw._patientInstruction ? { _patientInstruction: raw._patientInstruction } : {}),
+      _patientInstruction: raw._patientInstruction,
     });
     // The existing typed carrier feature supplies only its current material
     // label to presentation; native amounts still own every dose/rate value.

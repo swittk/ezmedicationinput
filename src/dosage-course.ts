@@ -1609,6 +1609,10 @@ function projectionFingerprintValue(
     updateProjectionFingerprint(state, "}");
     return;
   }
+  fingerprintPrimitive(state, value);
+}
+
+function fingerprintPrimitive(state: ProjectionFingerprintState, value: unknown): void {
   const primitive = String(value);
   updateProjectionFingerprint(state, typeof value);
   updateProjectionFingerprint(state, String(primitive.length));
@@ -1633,7 +1637,8 @@ function finishProjectionFingerprint(state:ProjectionFingerprintState):string {
 
 export function compactProjectionFingerprint(value: unknown): string {
   const state = { first: 0x811c9dc5, second: 0x9e3779b9 };
-  projectionFingerprintValue(state, value);
+  if (typeof value === "string") fingerprintPrimitive(state, value);
+  else projectionFingerprintValue(state, value);
   return finishProjectionFingerprint(state);
 }
 

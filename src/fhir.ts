@@ -2400,9 +2400,7 @@ export function deserializeCanonicalContext(
             display: coding.display,
             system: coding.system,
             _system: clonePrimitiveElement(coding._system),
-            version: coding.version,
-            ...(coding._display ? { i18n: getPrimitiveTranslations(coding._display, coding.i18n) }
-              : coding.i18n ? { i18n: coding.i18n } : {})
+            version: coding.version
           }
           : undefined,
         frames: ownedFrames?.length ? ownedFrames : coding?.code && system !== undefined
@@ -2414,6 +2412,8 @@ export function deserializeCanonicalContext(
           )
           : undefined
       };
+      if (selected.coding && coding && (coding._display || coding.i18n))
+        selected.coding.i18n = coding._display ? getPrimitiveTranslations(coding._display, coding.i18n) : coding.i18n;
       const evidence = rowInstructionEvidence(ownedGraph);
       if (evidence) selected.evidence = evidence;
       clause.additionalInstructions.push(selected);

@@ -242,10 +242,9 @@ export function getPrimitiveTranslation(
   element: FhirR6PrimitiveElement | undefined,
   locale: string | undefined
 ): string | undefined {
+  if (!element?.extension?.length) return undefined;
   const targetLocale = normalizeLocaleKey(locale);
-  if (!targetLocale || !element?.extension?.length) {
-    return undefined;
-  }
+  if (!targetLocale) return undefined;
 
   let languagePrefixMatch: string | undefined;
 

@@ -4130,8 +4130,8 @@ function completeInstructionAdviceWordingBinding(
         actionIndices.push(index);
     }
   }
-  const externalCondition = actionIndices.some(index => graph.relations?.some(relation =>
-    relation.fromActionIndex === undefined && relation.toActionIndex === index));
+  const externalCondition = graph.relations?.some(relation =>
+    relation.fromActionIndex === undefined && actionIndices.indexOf(relation.toActionIndex) >= 0);
   if (externalCondition && completeFrames && actionIndices.length === 1) {
     // Action evidence does not include an external qualifier. Retain the
     // selected row's own range when its wording also owns that relation.
@@ -4140,6 +4140,10 @@ function completeInstructionAdviceWordingBinding(
     if (rowRange && rowRange.start < action.span.end && action.span.start < rowRange.end) range = rowRange;
   }
   let completeRow = completeFrames;
+  if (!completeRow && range && actionIndices.length === 1) {
+    const span = graph.actions[actionIndices[0]].span;
+    completeRow = span.start <= range.start && span.end >= range.end;
+  }
   if (!completeRow && range && actionIndices.length) {
     const selectedRanges = actionIndices.map(index => graph.actions[index].span);
     for (const relation of graph.relations ?? []) {
@@ -4193,8 +4197,8 @@ function associateInstructionAdvice(
   const coding = instruction.coding;
   const definition = coding?.code
     ? composedAdviceCodingDefinition(coding.system ?? SNOMED_SYSTEM, coding.code) : undefined;
-  const wordingDefinition = coding?.code
-    ? findAdditionalInstructionDefinitionByCoding(coding.system ?? SNOMED_SYSTEM, coding.code) : undefined;
+  const wordingDefinition = definition ?? (coding?.code
+    ? findAdditionalInstructionDefinitionByCoding(coding.system ?? SNOMED_SYSTEM, coding.code) : undefined);
   const translation = wordingDefinition ? localizedValue(instruction.i18n, locale) : undefined;
   const stockWording = Boolean(wordingDefinition &&
     isStockAdditionalInstructionWording(instruction.text ?? coding?.display, wordingDefinition) &&
@@ -4202,8 +4206,8 @@ function associateInstructionAdvice(
   // Localized realization uses the selected indexed qualifiers in the existing matcher.
   // Parser promotion and imported-row association retain their original ownership.
   if (definition && stockWording && !context.codingGraph) context.codingGraph = {
-    actions: scopeAdviceCodingFrames(graph.actions,
-      (graph.relations ?? []).filter(relation => relation.fromActionIndex === undefined)),
+    actions: graph.relations?.length ? scopeAdviceCodingFrames(graph.actions,
+      graph.relations.filter(relation => relation.fromActionIndex === undefined)) : graph.actions,
     sourceLocale: graph.sourceLocale
   };
   const associationGraph = definition && stockWording ? context.codingGraph! : graph;
@@ -4469,7 +4473,7 @@ export function realizeClauseInstructions(
     return { whole: whole || undefined,
       patient: localizedValue(clause.patientInstructionI18n, locale) ?? clause.patientInstruction };
   }
-  const source = clause.instructionGraph.sourceText.toLocaleLowerCase("en");
+  const source = clause.instructionGraph.sourceText.toLowerCase();
   const context: ClauseInstructionContext = {
     clause, source, amountOwner: options.amountOwner,
     bindings: collectGraphInstructionOwnership(clause.instructionGraph, instructions, alreadyRendered, source, locale),
@@ -4509,15 +4513,30 @@ export function realizeInstructionGraph(
 }
 
 /** The single action/condition/opaque node selection and emission owner. */
+interface InstructionDisplayNode {
+  start: number;
+  end: number;
+  text: string;
+  understood: boolean;
+  actionIndex?: number;
+  conditionTargetActionIndex?: number;
+  conditionRelation?: CanonicalInstructionRelation;
+  emittedGuard?: CanonicalInstructionRelation;
+  sharedGuardContinuation?: true;
+  postposedCondition?: true;
+  warning?: boolean;
+  sourceReplayed?: boolean;
+  completeAction?: boolean;
+  rowIndex?: number;
+}
+
 function realizeInstructionGraphInternal(
   graph: CanonicalInstructionGraph,
   locale: string,
   options: Parameters<typeof realizeInstructionGraph>[2],
   preview?: ClauseInstructionContext
 ): string | undefined {
-  const omittedSources = (options?.omitSourceTexts ?? [])
-    .map(normalizedInstructionSurface)
-    .filter(Boolean);
+  const omittedSources = options?.omitSourceTexts?.map(normalizedInstructionSurface).filter(Boolean);
   const position = options?.position ?? "all";
   const primary = graph.primaryAdministrationSpan;
   let patientRanges: TextRange[] | undefined;
@@ -4572,7 +4591,7 @@ function realizeInstructionGraphInternal(
   const sourceLocale = graph.sourceLocale ?? "en";
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
   let sourceScopedActions: Set<number> | undefined;
-  const temporalOrder = instructionGraphTemporalOrder(graph);
+  const temporalOrder = graph.relations?.length ? instructionGraphTemporalOrder(graph) : undefined;
   let temporalBeforePrimary: Set<number> | undefined;
   if (sourceLanguage !== targetLanguage) for (const relation of graph.relations ?? []) {
     if (temporalOrder?.primaryRelations?.has(relation)) continue;
@@ -4656,10 +4675,10 @@ function realizeInstructionGraphInternal(
       }
       continue;
     }
-    const frameSource = omittedSources.length ? normalizedInstructionSurface(sourceFrame.sourceText) : undefined;
+    const frameSource = omittedSources?.length ? normalizedInstructionSurface(sourceFrame.sourceText) : undefined;
     // A partial text overlap is not evidence that an independent action was
     // rendered. In particular, it cannot erase one half of a prohibition.
-    if (frameSource && omittedSources.indexOf(frameSource) >= 0) continue;
+    if (frameSource && omittedSources && omittedSources.indexOf(frameSource) >= 0) continue;
     const hasAmount = options?.omitCanonicalAdministration &&
       frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
     if (options?.omitCanonicalAdministration &&
@@ -4712,22 +4731,7 @@ function realizeInstructionGraphInternal(
     Boolean(relation.span && binding.range && renderedRows?.[binding.rowIndex] &&
       directRanges && directRanges.indexOf(binding.range) >= 0 &&
       binding.range.start <= relation.span.start && relation.span.end <= binding.range.end) : undefined;
-  const nodes: Array<{
-    start: number;
-    end: number;
-    text: string;
-    understood: boolean;
-    actionIndex?: number;
-    conditionTargetActionIndex?: number;
-    conditionRelation?: CanonicalInstructionRelation;
-    emittedGuard?: CanonicalInstructionRelation;
-    sharedGuardContinuation?: true;
-    postposedCondition?: true;
-    warning?: boolean;
-    sourceReplayed?: boolean;
-    completeAction?: boolean;
-    rowIndex?: number;
-  }> = [];
+  const nodes: InstructionDisplayNode[] = [];
   for (const actionIndex of frames) {
     const sourceFrame = conditionTargets[actionIndex]!;
     const localizedOwner = localizedOwnerByAction?.get(actionIndex);
@@ -5163,6 +5167,32 @@ function realizeInstructionGraphInternal(
     }
   }
   if (!nodes.length) return undefined;
+  // A standalone node has already been realized by its selected owner.
+  // Ordering, coordination and pre/post placement require neighbours or a primary.
+  if (!primary && nodes.length === 1) {
+    const output = firstInstructionNodeText(nodes[0], preview);
+    if (preview) preview.result.whole = output || undefined;
+    return output || undefined;
+  }
+  return composeInstructionNodes(nodes, graph, locale, options, preview, conditionTargets, amountOwner,
+    primaryAction, localeAdapter, temporalOrder, temporalBeforePrimary, sourceScopedActions);
+}
+
+function firstInstructionNodeText(node: InstructionDisplayNode, preview?: ClauseInstructionContext): string {
+  const present = node.actionIndex !== undefined && node.rowIndex === undefined ? preview?.presentGraphAction : undefined;
+  return present ? (present(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "") : node.text;
+}
+
+function composeInstructionNodes(
+  nodes: InstructionDisplayNode[], graph: CanonicalInstructionGraph, locale: string,
+  options: Parameters<typeof realizeInstructionGraph>[2], preview: ClauseInstructionContext | undefined,
+  conditionTargets: Array<AdviceFrame | undefined>, amountOwner: AdviceFrame | undefined,
+  primaryAction: number, localeAdapter: ReturnType<typeof getInstructionActionLocaleAdapter>,
+  temporalOrder: ReturnType<typeof instructionGraphTemporalOrder>, temporalBeforePrimary: Set<number> | undefined,
+  sourceScopedActions: Set<number> | undefined
+): string | undefined {
+  const primary = graph.primaryAdministrationSpan, position = options?.position ?? "all";
+  const sourceLocale = graph.sourceLocale ?? "en";
   // A shared antecedent has one source span but a separate owned relation
   // to each consequent. Keep each emitted condition beside its target.
   nodes.sort((left, right) => {
@@ -5299,8 +5329,7 @@ function realizeInstructionGraphInternal(
     }
     const presentSentence = node.actionIndex !== undefined && node.rowIndex === undefined
       ? preview?.presentGraphAction : undefined;
-    if (!previous) output = presentSentence
-      ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "") : node.text;
+    if (!previous) output = firstInstructionNodeText(node, preview);
     else {
       const conditional = !previous.understood && node.understood && node.actionIndex !== undefined &&
         previous.conditionTargetActionIndex === node.actionIndex;
