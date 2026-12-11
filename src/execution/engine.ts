@@ -11556,7 +11556,16 @@ function expandRecurrenceClocks(
     entry.origins?.unshift({ kind: "anchor", code: when[0] });
     return [entry];
   }
-  const entries = selectDailyMealClockEntries(repeat, expandWhenCodes(when, config, repeat, allowFallback, capture));
+  // A named meal coordinated with a fixed time retains its own position.
+  // Apply its usual default only after qualification and only if the
+  // stated daily count accommodates both sets of positions. Configured
+  // meal times and coincident clocks keep their ordinary resolution.
+  const independentMeals = !derived && !repeat.clockQualifier && clocks.length > 0 &&
+    when.length > 0 && when.every(isSpecificMealTimingEvent) &&
+    (repeat.frequency === undefined || repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
+      repeat.frequency >= when.length + clocks.length);
+  const entries = selectDailyMealClockEntries(repeat,
+    expandWhenCodes(when, config, repeat, allowFallback || independentMeals, capture));
   for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
   return entries;
 }
