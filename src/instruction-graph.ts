@@ -3683,10 +3683,12 @@ export function generateInstructionAdviceTranslations(
 }
 
 function selectedCoordinationBetween(
-  graph: CanonicalInstructionGraph, start: number, end: number
+  graph: CanonicalInstructionGraph, start: number, end: number, leftAction?: number, rightAction?: number
 ): CanonicalSourceSpan["coordination"] {
   for (const connector of graph.connectorSpans ?? []) {
     if (!connector.coordination || connector.start < start || connector.end > end ||
+        leftAction !== undefined && (connector.actionEndpoints?.leftActionIndex !== leftAction ||
+          connector.actionEndpoints.rightActionIndex !== rightAction) ||
         graph.sourceText.slice(start, connector.start).trim() ||
         graph.sourceText.slice(connector.end, end).trim()) continue;
     return connector.coordination;
@@ -4774,14 +4776,28 @@ function realizeInstructionGraphInternal(
             explicitAlternatives?.has(previous.actionIndex + ":" + ownerIndex);
           const gap = !independentAlternative && left.span.end <= right.span.start
             ? graph.sourceText.slice(left.span.end, right.span.start) : "";
-          if (independentAlternative) {
+          // A translated instruction can realize the whole guarded
+          // conjunct in one row. Its left boundary is the predicate,
+          // not the verb inside it. Keep the selected disjunction there.
+          if (node.completeAction && node.rowIndex !== undefined && node.start < right.span.start &&
+              previous.end <= node.start &&
+              selectedCoordinationBetween(graph, previous.end, node.start, previous.actionIndex, ownerIndex) === "disjunction") {
+            actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
+          } else if (independentAlternative) {
             actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
             if (!right.modality) affirmativePrefix = localeAdapter.affirmativeAlternativePrefix ?? "";
           } else if (!/[.;!?]/u.test(gap)) {
             const selectedKind = selectedCoordinationBetween(graph, left.span.end, right.span.start);
+            // An intrinsic warning is affirmative in form. It can be
+            // an alternative to a different positive instruction, even
+            // when both share a guard. Require the actual projected pair.
+            const alternative = previous.warning !== node.warning && selectedKind === "disjunction" &&
+              !left.polarity && !right.polarity && previous.completeAction && node.completeAction &&
+              selectedCoordinationBetween(graph, left.span.end, right.span.start,
+                previous.actionIndex, ownerIndex) === "disjunction";
             const kind = !previous.warning && !node.warning
               ? selectedKind ?? coordinationConnectorKind(normalizedInstructionSurface(gap))
-              : previous.warning && node.warning && selectedKind === "disjunction" ? selectedKind : undefined;
+              : (previous.warning && node.warning || alternative) && selectedKind === "disjunction" ? selectedKind : undefined;
             const connector = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
             if (connector) actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
             // The selected shared prefix prohibits both adjacent actions.
