@@ -158,3 +158,35 @@ describe("explicit need predicate before a timed repeat", () => {
     }
   });
 });
+
+describe("implicit boundary before a guarded Repeat reference", () => {
+  it.each([
+    ["Take 1 tablet now. PRN repeat every 6 hours", true],
+    ["Take 1 tablet now; as needed repeat after 6 hours", true],
+    ["Take 1 tablet now. If pain persists repeat after 6 hours", true],
+    ["Take 1 tablet now; if needed repeat twice daily", true],
+    ["Take 1 tablet now; PRN repeat 2 tablets after 6 hours", true],
+    ["1 tab PO STAT; PRN repeat every 6 hours", true],
+    ["Take 1 tablet now. PRN repeat blood test after 6 hours", false],
+    ["Take 1 tablet now; if needed repeat blood test after 6 hours", false]
+  ] as const)("retains only the definite administration in %s", (source, medication) => {
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.asNeeded).not.toBe(true);
+      expect(!!member.unresolvedFollowUpDose).toBe(medication);
+      expect(member.syntax?.instructionGraph?.relations).toContainEqual(
+        expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+      expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00"]);
+      if (medication) {
+        expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrowError(
+          expect.objectContaining({ code: "timing-required" }));
+      } else {
+        expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
