@@ -123,6 +123,7 @@ import {
 } from "./hpsg/timing-lexicon";
 import {
   argumentFromConceptDefinition,
+  isClinicalContact,
   medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept,
   isElapsedRepeatReference,
@@ -2076,6 +2077,20 @@ function selectDeterminedAdviceObject(
     }
   }
   if (!qualifier) return object;
+  if (qualifier.productReference && qualifier.incorporatedHeadLength) {
+    // Some registered administration verbs already contain the medication
+    // noun. Only that noun and its selected demonstrative form a reference.
+    if (c.polarity !== AdvicePolarity.Negate || c.definition.semanticClass !== "administration" ||
+        !unresolvedObjectArgument(object) || object.components || start !== argumentStart) return object;
+    const from = parts[start - 1].sourceEnd - qualifier.incorporatedHeadLength;
+    const to = parts[semanticArgumentBounds(parts, start, end).endExclusive - 1].sourceEnd;
+    const text = input.slice(from, to);
+    const labels = medicationConditionLexicalFeatures(language.locale).medicationTargetReferences?.get(text);
+    if (!labels || options?.instructionConceptMap && (resolveMedicationInstructionConcept(text, options) ||
+        resolveMedicationInstructionConcept(qualifier.head, options) !== resolveMedicationInstructionConcept(qualifier.head)))
+      return object;
+    return { ...object, text, normalized: text, i18n: labels, span: { start: offset + from, end: offset + to } };
+  }
   if (qualifier.productReference) {
     if (!c.definition.applicationVerb || hasAdviceArgumentFacts(object)) return object;
   } else if (productOnly) return object;
@@ -2630,6 +2645,12 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options,
     c.definition.argumentParserConfig?.directObjectRole);
+  // A negative administration can select a medication reference whose
+  // noun is part of the registered head. Leave the dose and Site slots alone.
+  if (c.polarity === AdvicePolarity.Negate && c.definition.semanticClass === "administration" &&
+      c.definition.administrationMethod && !c.definition.procedural && !c.amount?.quantity &&
+      object && unresolvedObjectArgument(object) && objectEnd === argumentStart + 1)
+    object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd, true);
   if (object && (
       selectedDoseSlot?.timing ||
       c.definition.semanticClass === "medical_advice" ||
@@ -2758,6 +2779,22 @@ const THEME_DESTINATION_AMOUNT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   pushArgument(args, amount);
   return { args };
 };
+/** A complete selected nominal has priority. A registered Immediate
+ * can also occupy the Time slot next to a shorter complete nominal. */
+function nominalWithImmediate(c: ActionArgumentParseContext, object: AdviceArgument | undefined, end: number) {
+  if (object?.conceptId || object?.coding || object?.components) return undefined;
+  const { parts, argumentStart, input, offset, options } = c;
+  const bounds = semanticArgumentBounds(parts, argumentStart, end);
+  const start = bounds.endExclusive - 1;
+  if (start <= bounds.start || EVENT_TIMING_TOKENS[key(parts[start])] !== EventTiming.Immediate) return undefined;
+  let nominal = argumentFromParts(parts, bounds.start, start, input, AdviceArgumentRole.Object, options);
+  if (nominal?.role === AdviceArgumentRole.Object && !nominal.conceptId)
+    nominal = selectDeterminedAdviceObject(c, nominal, bounds.start, start);
+  if (!nominal || !nominal.conceptId && !nominal.coding) return undefined;
+  const time = timeArgumentFromParts(parts, start, bounds.endExclusive, input, true, options, true);
+  if (time) return { nominal, start, time: { ...time, span: rangeFor(parts, start, bounds.endExclusive, offset) } };
+}
+
 const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, relation, amount } = c;
   const args = parsedArgs(amount);
@@ -2769,21 +2806,10 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       let object = argumentFromParts(parts, argumentStart, objectEnd, input, AdviceArgumentRole.Object, options);
       if (object?.role === AdviceArgumentRole.Object && !object.conceptId)
         object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
-      const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
-      const immediateStart = bounds.endExclusive - 1;
-      // Complete selected nominals retain priority over a possible modifier.
-      // Otherwise the same lexical Time can follow a complete known object.
-      if (!object?.conceptId && !object?.coding && !object?.components &&
-          immediateStart > bounds.start && EVENT_TIMING_TOKENS[key(parts[immediateStart])] === EventTiming.Immediate) {
-        let nominal = argumentFromParts(parts, bounds.start, immediateStart, input, AdviceArgumentRole.Object, options);
-        if (nominal?.role === AdviceArgumentRole.Object && !nominal.conceptId)
-          nominal = selectDeterminedAdviceObject(c, nominal, bounds.start, immediateStart);
-        const time = nominal && (nominal.conceptId || nominal.coding)
-          ? timeArgumentFromParts(parts, immediateStart, bounds.endExclusive, input, true, options, true) : undefined;
-        if (time) {
-          object = nominal;
-          pushArgument(args, { ...time, span: rangeFor(parts, immediateStart, bounds.endExclusive, offset) });
-        }
+      const immediate = nominalWithImmediate(c, object, objectEnd);
+      if (immediate) {
+        object = immediate.nominal;
+        pushArgument(args, immediate.time);
       }
       pushArgument(args, object);
     }
@@ -3104,6 +3130,24 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   if (object?.role === AdviceArgumentRole.Object)
     object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
+  if (object && !duration && !localTime && !localTimes && objectEnd === segmentEnd &&
+      c.definition.argumentParserConfig?.directObjectCategory === "recipient" && unresolvedObjectArgument(object) &&
+      !(objectEnd < parts.length && relationHasSemanticClass(actionArgumentRelation(key(parts[objectEnd])), "temporal"))) {
+    const immediate = nominalWithImmediate(c, object, objectEnd);
+    if (immediate && isClinicalContact(immediate.nominal)) {
+      // The authored lexeme can differ from the normalized timing token.
+      // Either spelling may have its own caller-declared meaning.
+      const token = parts[immediate.start], canonical = key(token);
+      const supplied = options?.instructionConceptMap &&
+        (resolveMedicationInstructionConcept(token.original, options) !== resolveMedicationInstructionConcept(token.original) ||
+         resolveMedicationInstructionConcept(canonical, options) !== resolveMedicationInstructionConcept(canonical));
+      if (!supplied) {
+        object = immediate.nominal;
+        objectEnd = immediate.start;
+        localTime = immediate.time;
+      }
+    }
+  }
   // A declared compound head may have consumed its own nominal. Recover it
   // only from an already registered same-action prefix and registered nominal
   // suffix; a bare head or an explicit complement never gains another target.

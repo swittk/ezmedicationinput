@@ -2035,6 +2035,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     if (source === "ตามคำแนะนำ") return "bare";
   },
   qualifiedObjectNominal(source, actionHead) {
+    if (source === "นี้" && actionHead.endsWith("ยา"))
+      return { head: "ยา", determiner: "proximal", productReference: true, incorporatedHeadLength: "ยา".length };
     const selected = /^(.+?)\s*(อีกตัว|ชนิดอื่น|นี้)$/u.exec(source);
     if (selected) return { head: selected[1].trim(), productReference: true, determiner:
       selected[2] === "นี้" ? "proximal" : selected[2] === "ชนิดอื่น" ? "different" : "another" };

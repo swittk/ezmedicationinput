@@ -445,7 +445,11 @@ const TH_MODALITY: Partial<Record<AdviceModality, string>> = {
 
 const TH_ADAPTER: AdviceLocaleAdapter = {
   locale: "th",
-  medicationConditions: { ...STOCK_MEDICATION_CONDITIONS, activityConcernTail: /(?:ลำบาก|ไม่ได้)$/u },
+  medicationConditions: {
+    ...STOCK_MEDICATION_CONDITIONS,
+    medicationTargetReferences: new Map([["ยานี้", { en: "this medication", th: "ยานี้" }]]),
+    activityConcernTail: /(?:ลำบาก|ไม่ได้)$/u
+  },
   realizeModality(modality) { return modality ? TH_MODALITY[modality] ?? modality : undefined; },
   siteArgument(text) { return /^บริเวณ/u.test(text) ? text : `บริเวณ${text}`; },
   joinArguments(texts) {

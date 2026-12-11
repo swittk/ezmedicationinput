@@ -2,7 +2,8 @@ import { isCadenceArgument } from "./cadence-argument";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, registeredMedicationMaterialReference, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
 import { isClinicalContact, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
+import { argumentEventTiming } from "../instruction-graph-ownership";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { originPosition, selectedActionPredecessor, selectedEventBindingClosed, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
@@ -691,8 +692,16 @@ function isIndependentWithoutTarget(to: AdviceFrame, directive: HpsgInstructionD
 
 function medicationFollowUp(from: AdviceFrame, to: AdviceFrame, directive: HpsgInstructionDirective): boolean {
   if (directive.explicit || directive.dependent || from.polarity !== AdvicePolarity.Negate ||
-      from.predicate.semanticClass !== "administration" || from.args.length !== 1 ||
+      from.predicate.semanticClass !== "administration" || !from.args.length || from.args.length > 2 ||
       !registeredMedicationMaterialReference(from.args[0])) return false;
+  // A local Time can qualify the selected reference. A separate
+  // measurement or shared temporal complement needs its own scope.
+  if (from.args.length === 2) {
+    const time = from.args[1], span = time.span;
+    if (time.role !== AdviceArgumentRole.Time || !span || !from.args[0].span ||
+        span.start < from.args[0].span.end || span.end > selectedActionOrigin(from).span.end ||
+        span.end > directive.head.start || !argumentEventTiming(time)) return false;
+  }
   if (to.predicate.semanticClass === "medical_advice") return !to.args.length || to.args.some(isClinicalContact);
   return to.predicate.semanticClass === "communicate" && directive.directObjectCategory === "recipient" &&
     to.args.some(isClinicalContact);
@@ -1844,6 +1853,11 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
     for (let j = 0; j < to.args.length; j++) {
       const argument = to.args[j];
       if (!isConsumedSpan(argument.span, tokens, consumed) || directive.head.end > argument.span!.start || !temporalArgument(argument, to)) continue;
+      // A recipient's own urgency stays local even when the
+      // coordinated commands share a prohibition.
+      if (directive.directObjectCategory === "recipient" &&
+          argument.role === AdviceArgumentRole.Time && !argument.relation && to.args.some(isClinicalContact) &&
+          (argument.conceptId === "immediacy" || argumentEventTiming(argument) === EventTiming.Immediate)) continue;
       const needsRel = !argument.relation && argument.role !== AdviceArgumentRole.Duration &&
         (relationHasSemanticClass(to.relation, "temporal") || argument.role === AdviceArgumentRole.Time && relationHasGrammarFeature(to.relation, "timeComplement"));
       qualification.push(needsRel ? Object.assign({}, argument, { relation: to.relation }) : argument);
