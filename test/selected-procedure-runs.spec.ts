@@ -344,3 +344,117 @@ it("keeps the two scheduled treatment sites on separate branches after a prepara
     expect(rows[2].additionalInstruction?.length ?? 0).toBe(0);
   }
 }, 30000);
+
+it.each([
+  { phrase: "take 1 tablet once daily or take 2 tablets twice daily", first: 1, second: 2, choice: true },
+  { phrase: "take 1 tablet twice daily and take 2 tablets three times daily", first: 2, second: 3, choice: false }
+])("binds each count to its own selected dose in $phrase", ({ phrase, first, second, choice }) => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse the eye; use twice daily; " + phrase + ".";
+  const parsed = parseSig(source, { locale: "en" });
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members).toHaveLength(3);
+    expect(members[0].choice).toBeUndefined();
+    expect(members[0].schedule?.recurrence?.frequency).toBe(2);
+    expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(members[2].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(members[1].schedule?.recurrence).toMatchObject({ frequency: first, period: 1, periodUnit: "d" });
+    expect(members[2].schedule?.recurrence).toMatchObject({ frequency: second, period: 1, periodUnit: "d" });
+    if (choice) {
+      expect(members[1].choice?.groupId).toBeTruthy();
+      expect(members[2].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[2].choice?.branchId).not.toBe(members[1].choice?.branchId);
+    } else {
+      expect(members[1].choice).toBeUndefined();
+      expect(members[2].choice).toBeUndefined();
+    }
+  }
+}, 30000);
+
+it("binds both coordinated procedures without promoting the transfer destination to a treatment site", () => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse with clean water after use and wash the face; " +
+    "use in the morning in the evening. Do not douche the vagina";
+  const parsed = parseSig(source, { locale: "en" });
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].site).toBeUndefined();
+    expect(rows[0].timing?.repeat?.when).toEqual(["MORN", "EVE"]);
+    const graph = parseInstructionGraphExtension(rows[0].extension)!;
+    const actions = graph.actions;
+    expect(graph.primaryOwnership?.dose).toMatchObject({ actionIndex: 1, preparation: "amount" });
+    expect(actions[1].args.find(a => a.role === AdviceArgumentRole.Destination)?.text).toBe("the palm");
+    expect(actions[5].predicate.lemma).toBe("rinse");
+    expect(actions[5].args.find(a => a.role === AdviceArgumentRole.Activity)).toMatchObject({
+      text: "use", relation: "after"
+    });
+    expect(actions[6].predicate.lemma).toBe("wash");
+    expect(actions[6].args.find(a => a.role === AdviceArgumentRole.Site)?.text).toBe("the face");
+    expect(actions[7].polarity).toBe("negate");
+    for (const action of actions) expect(source.slice(action.span.start, action.span.end)).toBe(action.sourceText);
+  }
+}, 30000);
+
+it.each(["the face after use", "the face or hands"])("keeps the second procedure's own complement in wash %s", noun => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse with clean water after use and wash " + noun +
+    "; use in the morning in the evening. Do not douche the vagina";
+  const parsed = parseSig(source, { locale: "en" });
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].site).toBeUndefined();
+    expect(rows[0].timing?.repeat?.when).toEqual(["MORN", "EVE"]);
+    const actions = parseInstructionGraphExtension(rows[0].extension)!.actions;
+    const wash = actions.find(a => a.predicate.lemma === "wash")!;
+    expect(wash.args.find(a => a.role === AdviceArgumentRole.Site)?.text)
+      .toBe(noun === "the face after use" ? "the face" : noun);
+    const activity = wash.args.find(a => a.role === AdviceArgumentRole.Activity);
+    if (noun === "the face after use") expect(activity).toMatchObject({ relation: "after", text: "use" });
+    else expect(activity).toBeUndefined();
+    expect(actions[actions.length - 1].polarity).toBe("negate");
+  }
+}, 30000);
+
+it("keeps the two local Activities and the alternative wash Site distinct from the measured preparation", () => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse with clean water after use and wash the face or " +
+    "hands after use; use in the morning in the evening. Do not douche the vagina";
+  const result = parseSig(source, { locale: "en" });
+  const start = "2027-01-04T00:00:00Z";
+  const query = { orderedAt: start, from: start, timeZone: "UTC", limit: 3,
+    eventClock: { MORN: "08:00", EVE: "18:00" } };
+  for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+    JSON.parse(JSON.stringify(result.fhirNext))]) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const stage = course.stages[0];
+    expect(stage.administrations).toHaveLength(1);
+    const dose = stage.administrations[0];
+    expect(dose.target).toBeUndefined();
+    expect(dose.amounts).toMatchObject([{ range: { low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } } }]);
+    const graph = dose.syntax!.instructionGraph!;
+    const actions = graph.actions;
+    const pour = actions.find(action => action.predicate.lemma === "pour")!;
+    expect(pour.args.find(arg => arg.role === "destination")?.text).toBe("the palm");
+    const rinse = actions.find(action => action.predicate.lemma === "rinse")!;
+    const wash = actions.find(action => action.predicate.lemma === "wash")!;
+    expect(rinse.args.find(arg => arg.role === "substance")?.text).toBe("clean water");
+    expect(wash.args.find(arg => arg.role === "site")?.text).toBe("the face or hands");
+    for (const action of [rinse, wash])
+      expect(action.args.find(arg => arg.role === "activity")).toMatchObject({ text: "use", relation: "after" });
+    expect(actions.filter(action => action.force === "warning")).toMatchObject([
+      { predicate: { lemma: "douche" }, polarity: "negate" }
+    ]);
+    expect(nextDueDoses(input, query)).toEqual([
+      "2027-01-04T08:00:00+00:00", "2027-01-04T18:00:00+00:00", "2027-01-05T08:00:00+00:00"
+    ]);
+  }
+}, 60000);
