@@ -1,3 +1,4 @@
+import { guardedDirectiveDomains } from "./guarded-directive-domains";
 import { directiveDomains } from "./directive-domains";
 import type { PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
@@ -2426,7 +2427,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
         !nativeDependencyOptions(context)) return;
-    return directiveDomains(context, starts);
+    return directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts);
   },
   ...lexicalSubstanceClosure,
   exclusiveDaughters(context, signs) {
@@ -2456,6 +2457,14 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
     if (context.clinicalCache.preparationDestinations && coverage.indexOf(0) >= 0)
       coordinatedObjectCoverage(context, starts, coverage);
+    const cutGraph = lexicalCoordinationCuts(starts, context.limit);
+    if (cutGraph && closedSignedLexicalCoordination(context, starts, cutGraph)) {
+      // Each viable native guard can observe the complete selected
+      // target, irrespective of its position. Keep the target entrance
+      // for every obligation instead of selecting the shortest guard.
+      const targets = conditionalCutTargets(context, starts, cutGraph.prefix, cutGraph.suffix);
+      experimentalCoordinationCuts.set(context, {cuts: cutGraph.cuts, targets});
+    }
     for (let start = 0; start < context.limit; start++) {
       if (coverage[start]) continue;
       for (const { sign: modifier } of starts[start] ?? []) {
@@ -2886,11 +2895,11 @@ function independentHeadBeyond(sign: HpsgSign, required: number): boolean {
 /** A leading condition is obligatory only where no other lexical
  * cover reaches the first constituent boundary. A longer guard does
  * not end there and is unaffected by this obligation. */
-function frontedGuardEnd(starts: LexicalBoundaries): number {
+function frontedGuardEnd(starts: LexicalBoundaries, suffix?: Uint8Array): number {
   const first = starts[0];
   if (!first?.some(({ sign }) => sign?.synsem.valence.instructionCondition)) return 0;
   let end = Infinity;
-  for (const { sign } of first) if (sign && sign.span.end < end) end = sign.span.end;
+  for (const { sign } of first) if (sign && (!suffix || suffix[sign.span.end]) && sign.span.end < end) end = sign.span.end;
   if (!Number.isFinite(end)) return 0;
   for (const { sign } of first) {
     if (!sign || sign.span.end !== end) continue;
@@ -4917,6 +4926,179 @@ function possibleMealNominal(starts: LexicalBoundaries, start: number): boolean 
   return false;
 }
 
+/** Prototype: discover unavoidable typed coordination joins in the
+ * live lexical DAG. Do not infer a boundary from words or punctuation. */
+function lexicalCoordinationCuts(starts: LexicalBoundaries, limit: number): { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array } | undefined {
+  const pre = new Uint8Array(limit + 1), post = new Uint8Array(limit + 1);
+  pre[0] = post[limit] = 1;
+  for (let i = 0; i < limit; i++) if (pre[i]) for (const { sign } of starts[i] ?? [])
+    if (sign && sign.span.end > i && sign.span.end <= limit) pre[sign.span.end] = 1;
+  if (!pre[limit]) return undefined;
+  for (let i = limit - 1; i >= 0; i--) for (const { sign } of starts[i] ?? [])
+    if (sign && sign.span.end > i && sign.span.end <= limit && post[sign.span.end]) post[i] = 1;
+  const crossing = new Int32Array(limit + 1), markerEnd = new Int32Array(limit);
+  for (let i = 0; i < limit; i++) if (pre[i]) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign.span.end <= i || sign.span.end > limit || !post[sign.span.end]) continue;
+    const mark = sign.synsem.cont.coordinationMarker;
+    if (sign.span.end > i + 1) { crossing[i + 1]++; crossing[sign.span.end]--; }
+    if (sign.type === "connector-sign" && mark && mark.sourceRange && !mark.implicit)
+      markerEnd[i] = sign.span.end;
+  }
+  let live = 0;
+  for (let i = 0; i <= limit; i++) { live += crossing[i]; crossing[i] = live; }
+  const cuts = new Int32Array(limit + 1);
+  let count = 0;
+  for (let i = 0; i < limit; i++) {
+    if (markerEnd[i] && crossing[i] === 0 && crossing[markerEnd[i]] === 0) count++;
+    cuts[i + 1] = count;
+  }
+  return count === 0 ? undefined : { cuts, prefix: pre, suffix: post };
+}
+
+/** The frontier is a proof about complete Action members, not every
+ * occurrence of an AND/OR lexical sign. Calendar, dosage and other
+ * nominal lists may share those signs and have different daughter demands. */
+function closedSignedLexicalCoordination(context: HpsgClauseContext, starts: LexicalBoundaries,
+  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }): boolean {
+  const { limit, tokens } = context;
+  let memberStart = 0, members = 0;
+  let uniform: "conjunction" | "disjunction" | undefined;
+  function certifiedMember(start: number, end: number, first: boolean) {
+    let owner: AdviceFrame | undefined;
+    for (const { sign } of starts[start] ?? []) {
+      if (!sign || sign.span.end > end) continue;
+      const frames = sign.synsem.valence.instructionActions, heads = sign.synsem.valence.instructionDirectives;
+      if (frames?.length !== 1 || heads?.length !== 1) continue;
+      const frame = frames[0], head = heads[0];
+      if (head.dependent || head.complementRelation || head.frame !== frame || frame.modality ||
+          frame.span.start !== tokens[start].sourceStart || frame.span.end !== tokens[end - 1].sourceEnd ||
+          !frame.args.some(arg => !!arg.span && arg.span.end === frame.span.end) ||
+          (first ? !head.explicit || frame.polarity !== AdvicePolarity.Negate :
+            head.explicit || frame.polarity)) continue;
+      const next = selectedActionOrigin(frame);
+      if (owner && owner !== next) return false;
+      owner = next;
+    }
+    return !!owner;
+  }
+  for (let i = 0; i < limit; i++) {
+    if (!graph.prefix[i]) continue;
+    let separator: HpsgSign | undefined;
+    for (const { sign } of starts[i] ?? []) {
+      if (!sign || !graph.suffix[sign.span.end]) continue;
+      const { valence: v, head: h, cont: c, nonlocal } = sign.synsem;
+      if (h.dose || h.schedule || v.instructionCondition || v.prn ||
+          v.instructionReferences?.length || v.temporal?.independentCadence ||
+          c.guard || c.clinicalAdjunct || nonlocal?.scopeRequirements?.length ||
+          sign.selectedScheduleDaughters?.length) return false;
+      if (graph.cuts[i] !== graph.cuts[i+1] && sign.type === "connector-sign" &&
+          c.coordinationMarker?.sourceRange && !c.coordinationMarker.implicit) {
+        const op = c.coordinationMarker.coordination;
+        if (op !== "conjunction" && op !== "disjunction" || uniform && uniform !== op ||
+            separator && separator.span.end !== sign.span.end) return false;
+        uniform = op;
+        separator = sign;
+      }
+    }
+    if (separator) {
+      if (!certifiedMember(memberStart, i, members === 0)) return false;
+      members++;
+      memberStart = separator.span.end;
+    }
+  }
+  if (members < 2 || members !== graph.cuts[limit]) return false;
+  if (certifiedMember(memberStart, limit, false)) return true;
+  // A complete final Action may precede exactly one native terminal Then
+  // with no explicit semantic recurrence; it is not an interior separator.
+  const close = limit - 1;
+  return close > memberStart && certifiedMember(memberStart, close, false) &&
+    !!starts[close]?.some(({ sign }) => {
+      const links = sign?.synsem.cont.instructionRelationMarkers;
+      return sign?.type === "connector-sign" && sign.span.end === limit &&
+        links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit;
+    });
+}
+
+function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBoundaries,
+  prefix: Uint8Array, suffix: Uint8Array): Int32Array {
+  const targets = new Int32Array(suffix.length);
+  const requests = PHRASE_RULES.filter(rule => rule.selectedDaughters);
+  for (let start = 0; start + 1 < prefix.length; start++) {
+    if (!prefix[start]) continue;
+    for (const { sign } of starts[start] ?? []) {
+      if (!sign || !suffix[sign.span.end]) continue;
+      // A grammar rule names the exact daughter it can observe. The
+      // permitted prefix extends only to the authored endpoint and does
+      // not promote a co-ordinate attachment or other interpretation.
+      for (const rule of requests) for (const range of rule.selectedDaughters!(context, sign)) {
+        if (range.start >= 0 && range.end > range.start && range.end < suffix.length &&
+            prefix[range.start] && suffix[range.end] && range.end > targets[range.start])
+          targets[range.start] = range.end;
+      }
+      // A grounded explicit directive can itself be the nonlocal adjunct
+      // selected by an earlier administration or an administration choice.
+      // The observable operand begins at its actual head, not at root.
+      for (const d of sign.synsem.valence.instructionDirectives ?? []) {
+        if (d.explicit && !d.dependent && d.frame.polarity === AdvicePolarity.Negate &&
+            (d.head.start === sign.tokens[0]?.sourceStart ||
+             d.frame.span.start === sign.tokens[0]?.sourceStart && d.head.end <= sign.tokens[sign.tokens.length - 1]?.sourceEnd)) {
+          targets[start] = suffix.length - 1;
+          break;
+        }
+      }
+      const condition = sign.synsem.valence.instructionCondition;
+      if (!condition?.predicate || condition.alternative) continue;
+      const end = sign.span.end;
+      targets[end] = suffix.length - 1;
+      for (const { sign: daughter } of starts[end] ?? []) {
+        if (!daughter || !suffix[daughter.span.end] ||
+            daughter.type !== "connector-sign" || !daughter.synsem.cont.coordinationMarker?.implicit) continue;
+        // Both alternatives are legal: the guard may absorb the implicit
+        // delimiter or the actual target may receive that same daughter.
+        targets[daughter.span.end] = suffix.length - 1;
+      }
+    }
+  }
+  return targets;
+}
+
+const experimentalCoordinationCuts = new WeakMap<HpsgClauseContext, {cuts: Int32Array; targets: Int32Array}>();
+
+function closedUniformCoordinationTail(left: HpsgSign, right: HpsgSign): boolean {
+  const l = left.synsem, r = right.synsem, marker = l.cont.coordinationMarker ?? r.cont.coordinationMarker;
+  if (!marker || marker.implicit || !marker.sourceRange || l.cont.coordinationMarker && r.cont.coordinationMarker ||
+      marker.coordination !== "conjunction" && marker.coordination !== "disjunction" ||
+      left.span.end !== right.span.start || !l.valence.instructionActions?.length || !r.valence.instructionActions?.length ||
+      l.head.dose || r.head.dose || l.head.schedule || r.head.schedule ||
+      l.valence.instructionCondition || r.valence.instructionCondition ||
+      l.valence.instructionConditionAntecedents?.length || r.valence.instructionConditionAntecedents?.length ||
+      l.valence.instructionReferences?.length || r.valence.instructionReferences?.length ||
+      l.cont.guard || r.cont.guard || l.cont.clinicalAdjunct || r.cont.clinicalAdjunct ||
+      l.nonlocal?.scopeRequirements?.length || r.nonlocal?.scopeRequirements?.length) return false;
+  const inheritedOwner = l.valence.instructionActions[0];
+  if (inheritedOwner.polarity !== AdvicePolarity.Negate ||
+      !l.valence.instructionDirectives?.some(d => !d.dependent && d.explicit &&
+        selectedActionOrigin(d.frame) === selectedActionOrigin(inheritedOwner)) ||
+      l.valence.instructionActions.some(frame => frame.polarity !== AdvicePolarity.Negate) ||
+      r.valence.instructionActions.some(frame => frame.polarity || frame.modality) ||
+      r.valence.instructionDirectives?.some(d => d.explicit || d.dependent)) return false;
+  const actions = r.valence.instructionActions, edges = r.valence.instructionCoordinations;
+  if (actions.length < 2 || edges?.length !== actions.length - 1 ||
+      !selectedDirectiveClosure(left).closed || !selectedDirectiveClosure(right).closed) return false;
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i];
+    if (edge.implicit || edge.coordination !== marker.coordination ||
+        selectedActionOrigin(edge.left) !== selectedActionOrigin(actions[i]) ||
+        selectedActionOrigin(edge.right) !== selectedActionOrigin(actions[i+1]) ||
+        actions[i].span.end > edge.sourceRange.start || edge.sourceRange.end > actions[i+1].span.start) return false;
+  }
+  for (const event of r.cont.eventSelections ?? []) {
+    if (!event.owner || event.timing || !actions.some(action => selectedActionOrigin(action) === selectedActionOrigin(event.owner!)) ||
+        event.daughters.some(daughter => daughter.nominal.action || daughter.nominal.actionSynsem)) return false;
+  }
+  return true;
+}
+
 const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.unify-adjacent",
   outside(context, byStart) {
@@ -5028,6 +5210,16 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   },
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
   combine(context, left, right, acceptMother) {
+    const cutPlan = experimentalCoordinationCuts.get(context);
+    if (cutPlan && left.span.start && cutPlan.targets[left.span.start] < right.span.end &&
+        cutPlan.cuts[right.span.end] > cutPlan.cuts[left.span.start] + 1)
+      return undefined;
+    // Experimental associativity witness: the actual native coordinators
+    // of a closed unmeasured action list all have the incoming relation.
+    // Keep nonlocal scope, schedule, references and selected Event binding
+    // on the unrestricted path. No text-based connector shortcut.
+    if (cutPlan && left.span.start === 0 && closedUniformCoordinationTail(left, right))
+      return undefined;
     const indication = context.clinicalCache.indicationSuccessor;
     if (indication && crossesProcedureIndication(left, right, indication)) return undefined;
     if (context.clinicalCache.measuredOpening?.(left, right)) return undefined;
@@ -5145,7 +5337,9 @@ const DURATION_GRAMMAR = durationGrammar(unifyAdjacentDaughter);
 
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {
   const result = parseHpsgChart(context, buildGrammar(context), {
-    limit: context.limit, bestOnly: true
+    limit: context.limit, bestOnly: true,
+    preferWholeActionProgram: !context.options?.siteCodeMap &&
+      nativeDependencyOptions(context) && canPlanNativeUnification(context.deps)
   }, lexicalClosure, true);
   // The admission callback closes over this chart. Its witnesses have no
   // lifetime in projection or a later chart on the same lexical context.

@@ -4036,8 +4036,12 @@ function composeSharedAdjunct(
   // Memoize the selected schedule's closed scope operation. A target,
   // guard or new authored instruction forms a dependency of its own,
   // not the shared Schedule projection.
-  if (requiredHead || !adjunct.synsem.head.schedule || eventTargets || adjunct.synsem.cont.clinicalAdjunct ||
-      !canPlanNativeUnification(context.deps)) {
+  // A positive scope result is a local shared subderivation when its
+  // selected two exact source daughters and flags agree. Keep the
+  // outer registration, continuation and evidence in the caller.
+  if (requiredHead || eventTargets || adjunct.synsem.cont.clinicalAdjunct ||
+      !canPlanNativeUnification(context.deps) ||
+      !adjunct.synsem.head.schedule && !nativeDependencyOptions(context)) {
     return composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
       linkedCalendar, inherited, requiredHead);
   }

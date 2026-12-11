@@ -35,7 +35,9 @@ export interface HpsgLexicalClosure<TContext> {
   lexicalRoot?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): HpsgSign | undefined;
   /** Complete local readings of independently governed source members. */
   directiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
-    { admits(start: number, end: number): boolean; owns(root: HpsgSign): boolean } | undefined;
+    { admits(start: number, end: number): boolean; owns(root: HpsgSign): boolean;
+      compareRoots?(candidate: HpsgSign, incumbent: HpsgSign): number;
+      admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean } | undefined;
   /** Certify concatenation in the absence of gaps and lexical requests. */
   adjacentSpans?(context: TContext, grammar: HpsgGrammar<TContext>): boolean;
   /** A single-valued feature whose distinct local values cannot combine. */
@@ -64,6 +66,7 @@ export interface HpsgLexicalClosure<TContext> {
 }
 
 export interface HpsgChartOptions {
+  preferWholeActionProgram?: boolean;
   limit?: number;
 }
 
@@ -388,8 +391,85 @@ function guardedEventExtent(sign: HpsgSign): number {
   return extent;
 }
 
+/** Do not fragment one authored coordinate program into several
+ * administrations just because different local parses selected a Method.
+ * This witness is exact on actual selected actions and connector ranges;
+ * scheduled recipients, guards and independent phases cannot use it. */
+function preservesWholeActionProgram(direct: HpsgSign, fragmented: HpsgSign): boolean {
+  if (direct.type !== "coordination-phrase" || direct.span.start !== fragmented.span.start ||
+      direct.span.end !== fragmented.span.end ||
+      direct.consumedTokenIndices.length !== fragmented.consumedTokenIndices.length) return false;
+  const s = direct.synsem, u = fragmented.synsem.cont.utterance;
+  if (!u || u.pending || u.adjuncts?.length || u.mealPattern || u.members.length < 2 || !u.links.length ||
+      u.kind !== "coordination" && u.kind !== "alternative") return false;
+  const actions = s.valence.instructionActions, links = s.valence.instructionCoordinations;
+  if (!actions?.length || links?.length !== actions.length - 1) return false;
+  const kind = u.kind === "coordination" ? "conjunction" : "disjunction";
+  const pure = (value: HpsgSynsem) => {
+    const { head, valence, cont, nonlocal } = value;
+    return !head.dose && !head.schedule && !valence.prn && !valence.instructionCondition &&
+      !valence.instructionConditionAntecedents?.length && !valence.instructionAmounts?.length &&
+      !cont.clinicalAdjunct && !cont.guard && !cont.scopedAdministrations?.length &&
+      !cont.eventSelections?.length && !nonlocal?.scopeRequirements?.length;
+  };
+  if (!pure(s)) return false;
+  const sameProjection = (member: HpsgSynsem): boolean => {
+    const r = s.head.route, q = member.head.route, m = s.head.method, n = member.head.method;
+    const site = s.valence.site, other = member.valence.site;
+    return Boolean(
+      (r === q || r && q && r.code === q.code && r.attachmentClass === q.attachmentClass && r.productFormKey === q.productFormKey) &&
+      (m === n || m && n && m.verb === n.verb && m.headClass === n.headClass &&
+        m.productFormKey === n.productFormKey && equalStructuredValues(m.coding, n.coding)) &&
+      (site === other || site && other && site.text === other.text &&
+        site.routeHint === other.routeHint && site.attachmentClass === other.attachmentClass &&
+        site.distributive === other.distributive && site.treatmentLocus === other.treatmentLocus &&
+        site.administrationTargetCount === other.administrationTargetCount &&
+        !site.coordination && !other.coordination && !site.restrictions?.length && !other.restrictions?.length &&
+        !site.spatialRelation && !other.spatialRelation &&
+        Boolean(site.lookupRequest) === Boolean(other.lookupRequest) &&
+        (!site.lookupRequest || site.coding?.code &&
+          site.lookupRequest.normalized === other.lookupRequest!.normalized &&
+          site.lookupRequest.canonical === other.lookupRequest!.canonical) &&
+        equalStructuredValues(site.coding, other.coding) && equalStructuredValues(site.i18n, other.i18n)));
+  };
+  let at = 0, edge = 0;
+  for (let i = 0; i < u.members.length; i++) {
+    const member = u.members[i], local = member.synsem.valence.instructionActions;
+    if (!pure(member.synsem) || !sameProjection(member.synsem) || !local?.length ||
+        member.phase !== u.members[0].phase ||
+        member.daughters?.length || member.allowance || member.administrationGroup || member.authored === false)
+      return false;
+    if (i) {
+      const outside = u.links.find(link => link.from === i - 1 && link.to === i);
+      const joined = links[edge++];
+      if (!outside || outside.implicit || outside.condition || outside.phaseBoundary || outside.kind !== u.kind ||
+          !joined || joined.implicit || joined.coordination !== kind ||
+          joined.sourceRange.start !== outside.sourceRange.start || joined.sourceRange.end !== outside.sourceRange.end)
+        return false;
+    }
+    for (let j = 0; j < local.length; j++) {
+      const next = actions[at++], selected = local[j];
+      if (!next || next.polarity || next.modality || selectedActionOrigin(next) !== selectedActionOrigin(selected) ||
+          !equalStructuredValues(next, selected)) return false;
+      if (j) {
+        const inMember = member.synsem.valence.instructionCoordinations?.[j - 1], joined = links[edge++];
+        if (!inMember || !joined || joined.implicit || inMember.implicit ||
+            joined.coordination !== kind || inMember.coordination !== kind ||
+            joined.sourceRange.start !== inMember.sourceRange.start || joined.sourceRange.end !== inMember.sourceRange.end)
+          return false;
+      }
+    }
+  }
+  if (at !== actions.length || edge !== links.length || u.links.length !== u.members.length - 1) return false;
+  for (let i = 0; i < links.length; i++) if (links[i].implicit || links[i].coordination !== kind ||
+      selectedActionOrigin(links[i].left) !== selectedActionOrigin(actions[i]) ||
+      selectedActionOrigin(links[i].right) !== selectedActionOrigin(actions[i + 1])) return false;
+  return true;
+}
+
 function isBetterSign(
-  candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number
+  candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number,
+  preferWholeActionProgram = false
 ): boolean {
   if (!best) {
     return true;
@@ -418,6 +498,10 @@ function isBetterSign(
   const bestOwnedSource = ownedSource(best);
   if (candidateOwnedSource !== bestOwnedSource) {
     return candidateOwnedSource > bestOwnedSource;
+  }
+  if (preferWholeActionProgram) {
+    if (preservesWholeActionProgram(candidate, best)) return true;
+    if (preservesWholeActionProgram(best, candidate)) return false;
   }
   // Nominal/event specificity distinguishes competing event readings. An
   // unrelated complete clinical daughter, such as a relative interval, has no
@@ -881,13 +965,14 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   limit: number,
   orders: WeakMap<HpsgSign, SignAgendaOrder>,
   ownedSource: (sign: HpsgSign) => number,
-  projectRootRanks: boolean
+  projectRootRanks: boolean,
+  prefer: (candidate: HpsgSign, incumbent: HpsgSign | undefined) => boolean
 ): HpsgChartParseResult {
   let best: HpsgSign | undefined;
   const visited: HpsgSign[] = [];
   const visit = (sign: HpsgSign) => {
     visited.push(sign);
-    if (isBetterSign(sign, best, ownedSource) || best && !isBetterSign(best, sign, ownedSource) &&
+    if (prefer(sign, best) || best && !prefer(best, sign) &&
         compareAgendaOrder(orders.get(sign)!.first, orders.get(best)!.first) < 0) best = sign;
   };
   for (const sign of signs) visit(sign);
@@ -945,7 +1030,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   // the requested domains have settled.
   visited.sort((a, b) => compareAgendaOrder(orders.get(a)!.first, orders.get(b)!.first));
   best = undefined;
-  for (const sign of visited) if (isBetterSign(sign, best, ownedSource)) best = sign;
+  for (const sign of visited) if (prefer(sign, best)) best = sign;
   const result: HpsgChartParseResult = {
     get signs() { forest.all(); return signs.concat(forest.output)
       .sort((a, b) => compareAgendaOrder(orders.get(a)!.first, orders.get(b)!.first)); }, best
@@ -1015,6 +1100,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
 
   let paths: ReturnType<typeof completeSpanPaths> | undefined;
   let domains: ReturnType<NonNullable<HpsgLexicalClosure<TContext>["directiveDomains"]>>;
+  let verifiedDomains: typeof domains;
   let outside: Map<HpsgPhraseRule<TContext>, (left: HpsgSign, right: HpsgSign) => boolean> | undefined;
   let replaced: Map<number, { entry: ChartEntry; sign: HpsgSign }> | undefined;
   let turnStart = 0, resume: { turn: number; length: number } | undefined;
@@ -1182,7 +1268,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   let acceptMother = makeAcceptance();
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
     if (!canCombine(rule, left, right)) return;
-    if (domains && left.span.end === right.span.start && !domains.admits(left.span.start, right.span.end) ||
+    if (domains && left.span.end === right.span.start && (!domains.admits(left.span.start, right.span.end) ||
+          domains.admitsDaughters?.(left, right) === false) ||
         paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end]) ||
         rule.outside && outside?.get(rule)?.(left, right) === false) {
       resume ??= { turn: agendaCursor - 1, length: turnStart };
@@ -1298,7 +1385,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         const result = selectBest();
         if (result.best && closedRoot(result.best, limit)) return result;
       }
-      const winner = sections && undo && !requestedDaughters.size ? selectBest().best : undefined;
+      const winner = sections && undo && !requestedDaughters.size ? selectBest(sections).best : undefined;
       if (undo && (staged || requestedDaughters.size || (sections
           ? !winner || !closedRoot(winner, limit) || !sections.owns(winner)
           : !hasClosedRoot(byStart[0], limit)))) {
@@ -1316,6 +1403,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         acceptMother = makeAcceptance();
         continue;
       }
+      if (sections && winner && sections.owns(winner)) verifiedDomains = sections;
       const complete = resolving!(context, byStart, byEnd, combineRule);
       resolving = undefined;
       if (complete) break;
@@ -1371,9 +1459,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
   }
 
-  return selectBest();
+  return selectBest(verifiedDomains);
 
-  function selectBest(): HpsgChartParseResult {
+  function selectBest(sections?: typeof domains): HpsgChartParseResult {
     let best: HpsgSign | undefined;
     // Rank evidence is immutable during this one selection pass. In particular,
     // an incumbent's source union is not allocated and sorted for each rival.
@@ -1385,10 +1473,18 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       sourceCoverage.set(sign, length);
       return length;
     };
+    const compare = sections?.compareRoots;
+    const prefer = (candidate: HpsgSign, incumbent: HpsgSign | undefined): boolean => {
+      if (compare && incumbent && closedRoot(candidate, limit) && closedRoot(incumbent, limit)) {
+        const witnessed = compare(candidate, incumbent);
+        if (witnessed) return witnessed > 0;
+      }
+      return isBetterSign(candidate, incumbent, ownedSource, options.preferWholeActionProgram === true);
+    };
     if (!stagedRules.size) {
-      for (const sign of signs) if (isBetterSign(sign, best, ownedSource)) best = sign;
+      for (const sign of signs) if (prefer(sign, best)) best = sign;
       return { signs, best };
     }
-    return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks);
+    return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks, prefer);
   }
 }
