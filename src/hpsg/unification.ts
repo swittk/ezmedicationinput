@@ -7363,6 +7363,35 @@ interface PreparedCombineDaughters {
   actionAdjunctTokens: readonly number[] | undefined;
 }
 
+/** Two schedule operands can be unified directly when none of the
+ * preparation constructors has a head to select a daughter. A clock needs
+ * an opposing Event to refine, an Event pair can qualify a daypart, and
+ * inferred cadence can yield to an explicit one. Preserve those cases. */
+function independentScheduleDaughters(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  const a = left.head.schedule, b = right.head.schedule;
+  if (!a || !b || left.head.dose || right.head.dose || left.head.method || right.head.method ||
+      a.timeOfDay?.length && b.when?.length || b.timeOfDay?.length && a.when?.length ||
+      a.when?.length === 1 && b.when?.length === 1) return false;
+  const x = left.valence.temporal, y = right.valence.temporal;
+  if (!a.timeOfDay?.length && !b.timeOfDay?.length && !x?.constraints?.length && !y?.constraints?.length)
+    return false;
+  for (const side of [left, right]) {
+    const v = side.valence, t = v.temporal;
+    if (v.opaqueInstruction || v.instructionActions?.length || v.instructionDirectives?.length ||
+        v.instructionCoordinations?.length || v.instructions?.length || v.instructionReferences?.length ||
+        v.instructionWithholding?.length || v.site || v.prn || v.relativeInterval ||
+        t?.dailyFrequencyDefault || t?.weeklySelectorFrequency || t?.independentCadence ||
+        t?.recurrenceRanges?.length || t?.durations?.length) return false;
+    // Only unowned calendar arguments can be selected by an adjunct.
+    for (const day of t?.constraints ?? []) if (day.argument || day.owner) return false;
+    for (const event of side.cont.eventSelections ?? []) {
+      if (event.owner || event.representation !== "schedule") return false;
+      for (const daughter of event.daughters) if (daughter.nominal.action) return false;
+    }
+  }
+  return true;
+}
+
 /** Required typed operand classes of the existing schedule refinement constructors. */
 function hasScheduleRefinementOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const leftSchedule = left.head.schedule, rightSchedule = right.head.schedule;
@@ -8471,7 +8500,8 @@ export function combineSigns(
     ls.valence.temporal?.constraints?.length || rs.valence.temporal?.constraints?.length ||
     ls.valence.prn || rs.valence.prn
   );
-  const prepared: PreparedCombineDaughters | undefined = needsPrepare
+  const prepared: PreparedCombineDaughters | undefined = needsPrepare &&
+      !(ordinary && !requiresPreparationUse && independentScheduleDaughters(ls, rs) && canPlanNativeUnification(context))
     ? prepareCombineDaughters(left, right, selectedConstruction, leftHeads, requiresPreparationUse, context)
     : {
       selectedLeft: ls, selectedRight: rs, hasOpaque: false, refined: false,
