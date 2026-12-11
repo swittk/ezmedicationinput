@@ -242,3 +242,60 @@ describe("guarded explicit repeat arguments", () => {
     }
   });
 });
+
+describe("need before a timed action", () => {
+  it.each([
+    "Take 1 tablet now, PRN repeat after breakfast",
+    "Take 1 tablet now, PRN repeat at 08:00",
+    "Take 1 tablet now, if needed repeat at bedtime",
+    "Take 1 tablet now, PRN repeat after exercise",
+    "กิน 1 เม็ดทันที, ถ้าจำเป็นกินซ้ำหลังอาหารเช้า"
+  ])("keeps the event on its dependent action in %s", source => {
+    for (const input of views(source)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.unresolvedFollowUpDose).toBe(true);
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.actions).toMatchObject([{ predicate: { semanticClass: "repeat" },
+        args: [{ role: expect.stringMatching(/^(?:time|activity)$/), relation: expect.any(String) }] }]);
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+      expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrowError(
+        expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+  it.each(["PRN repeat every 6 hours", "if needed repeat after 2 hours", "if pain persists repeat in 6 hours",
+    "PRN repeat rinse after 6 hours", "if needed repeat rinse after 6 hours"])(
+    "keeps the guard on the repeat after a separate procedure in %s", action => {
+      for (const input of views("Take 1 tablet now then rinse mouth, " + action)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        const graph = member.syntax?.instructionGraph;
+        expect(graph?.actions).toMatchObject([{ predicate: { semanticClass: "cleanse" } },
+          { predicate: { semanticClass: "repeat" } }]);
+        const args = graph!.actions[1].args;
+        expect(args[args.length - 1].text).toContain("hours");
+        if (action.includes("repeat rinse"))
+          expect(args).toMatchObject([{ role: "object", text: "rinse" }, { role: "duration", relation: "after" }]);
+        expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 1 }));
+        expect(member.unresolvedFollowUpDose).toBeUndefined();
+        expect(member.asNeeded).not.toBe(true);
+        expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
+      }
+    });
+
+  it("retains the named activity together with its separate elapsed interval", () => {
+    for (const input of views("Take 1 tablet now, PRN repeat wash after 6 hours")) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+        { role: "activity", conceptId: "washing" }, { role: "duration", relation: "after", quantity: { value: 6 } }
+      ]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("repeat washing after 6 hours");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("ทำซ้ำการล้างหลัง 6 ชั่วโมง");
+      expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
+    }
+  });
+});
