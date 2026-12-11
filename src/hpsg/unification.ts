@@ -6623,6 +6623,45 @@ interface PreselectedCombineDaughters {
   requiresPreparationUse: boolean;
 }
 
+/** A clause-initial predicate and a fronted Event can share a single
+ * delimited consequent when they constitute the whole utterance.
+ * A postfix guard on an earlier instruction keeps its recipient. A
+ * further predicate or alternative requires its own scope construction. */
+function frontedEventConsequent(
+  left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext
+): HpsgSign | undefined {
+  const predicate = left.synsem.valence.instructionCondition;
+  const { head, valence, cont } = right.synsem;
+  const marker = cont.coordinationMarker, range = marker?.sourceRange;
+  const tokens = context.sourceTokens;
+  if (!predicate || predicate.alternative || !predicate.prnReading && !predicate.clinicalGuard ||
+      !tokens || predicate.sourceStart !== tokens[0]?.sourceStart ||
+      !range || !marker?.implicit || marker.coordination !== "conjunction" ||
+      valence.prn || cont.guard || cont.condition || valence.instructionConditionAntecedents?.length ||
+      head.method?.headClass !== "administration" || !head.method.sourceRange ||
+      head.dose?.clinicalQuantity?.representation !== "rate-quantity" ||
+      head.dose.clinicalQuantity.status !== "resolved" || valence.instructionActions?.length !== 1 ||
+      valence.temporal?.eventAnchors?.length !== 1 || head.schedule?.when?.length !== 1) return undefined;
+  // Sentence punctuation does not introduce a second argument.
+  for (let index = right.span.end; index < tokens.length; index++) {
+    if (tokens[index].kind !== LexKind.Separator || !/^[.!?]$/u.test(tokens[index].original)) return undefined;
+  }
+  const action = valence.instructionActions[0], event = valence.temporal.eventAnchors[0];
+  if (predicate.sourceEnd > event.sourceRange.start || event.sourceRange.end > range.start ||
+      range.end > head.method.sourceRange.start || !selectedActionOwnsMethod(action, head.method) ||
+      action.polarity === AdvicePolarity.Negate || action.modality || event.selectedScope === "procedure" ||
+      event.event !== head.schedule.when[0] ||
+      event.owner && selectedActionOrigin(event.owner) !== selectedActionOrigin(action)) return undefined;
+  const delimiter = cont.instructionRelationMarkers?.length === 1 && cont.instructionRelationMarkers[0];
+  if (!delimiter || !delimiter.implicit || delimiter.kind !== AdviceRelation.Then ||
+      delimiter.sourceRange.start !== range.start || delimiter.sourceRange.end !== range.end) return undefined;
+  if (!right.tokens.some(token => token.kind === LexKind.Separator && token.original === "," &&
+      token.sourceStart === range.start && token.sourceEnd === range.end &&
+      right.consumedTokenIndices.indexOf(token.index) >= 0)) return undefined;
+  return { ...right, synsem: { ...right.synsem, cont: { ...cont, coordinationMarker: undefined,
+    instructionRelationMarkers: undefined } } };
+}
+
 function preselectCombineDaughters(
   left: HpsgSign,
   right: HpsgSign,
@@ -6662,7 +6701,11 @@ function preselectCombineDaughters(
   const requiresPreparationUse = closureStatus === 2;
   if (left.synsem.valence.prn?.conditional && prnConditionalBlockedBySentenceBoundary(left, right) ||
       right.synsem.valence.prn?.conditional && prnConditionalBlockedBySentenceBoundary(right, left)) return undefined;
-  const leftCondition = selectedInstructionCondition(left, right, context.sourceText, context.sourceTokens) ??
+  const consequent = left.synsem.valence.instructionCondition && right.synsem.cont.coordinationMarker
+    ? frontedEventConsequent(left, right, context) : undefined;
+  const fronted = consequent && selectedInstructionCondition(left, consequent, context.sourceText, context.sourceTokens);
+  if (fronted && consequent) right = consequent;
+  const leftCondition = fronted ?? selectedInstructionCondition(left, right, context.sourceText, context.sourceTokens) ??
     selectedActivityCondition(left, right, context.sourceText);
   const rightCondition = leftCondition ? undefined : selectedInstructionCondition(right, left, context.sourceText, context.sourceTokens) ??
     selectedActivityCondition(right, left, context.sourceText);

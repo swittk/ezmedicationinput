@@ -1110,7 +1110,17 @@ function absorbsGuardedRate(context: HpsgClauseContext, state: HpsgSign, reading
           // its licensed predicate, only at that very same right edge.
           if (guard.clinicalGuard || isMedicationGuardMarker(context, state.span.start, reading.span.end)) return true;
           for (const prn of prnAt(context, state.span.start)) {
-            if (prn.span.end === reading.span.end && prn.synsem.valence.prn?.conditional) return true;
+            if (!prn.synsem.valence.prn?.conditional || prn.span.end > reading.span.end) continue;
+            if (prn.span.end === reading.span.end) return true;
+            // The indication may precede a selected scheduling phrase.
+            // Require its complete lexical complement up to the actual
+            // finite head. Only the chart can attach that Event or Dose.
+            for (const rule of FOLLOWING_CADENCE_RULES) {
+              for (const event of rule.match(context, prn.span.end)) {
+                if (event.span.end === reading.span.end && event.synsem.head.schedule?.when?.length &&
+                    event.synsem.head.schedule.attachmentClass !== "procedure") return true;
+              }
+            }
           }
         }
       }
