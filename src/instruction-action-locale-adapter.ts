@@ -1005,9 +1005,13 @@ function mixArgumentContent(c: InstructionActionRealizationInput) {
     (relationHasGrammarFeature(vehicleRelation, "accompanimentComplement") ||
       relationHasSemanticClass(vehicleRelation, "accompaniment") ||
       relationHasSemanticClass(vehicleRelation, "locative"));
-  const primaryAmount = !vehicleAmount && (themeArg || hasSeparateVehicle) && !amountAlreadyInTheme ? c.amount : undefined;
+  // A dose-defining action can take its Amount directly. Without a
+  // vehicle or a governing relation, that amount is not an instrument.
+  const doseAmount = themeArg || hasSeparateVehicle ||
+    (!substanceArg && !vehicleRelation && amountArg?.quantity && !amountArg.relation && c.definition?.definesDose);
+  const primaryAmount = !vehicleAmount && doseAmount && !amountAlreadyInTheme ? c.amount : undefined;
   const substanceAmount = substanceArg?.quantity ? substanceQuantity
-    : vehicleAmount ? c.amount : themeArg || hasSeparateVehicle || amountAlreadyInTheme ? undefined : c.amount;
+    : vehicleAmount ? c.amount : doseAmount || amountAlreadyInTheme ? undefined : c.amount;
   return { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
     coextensiveAmount, primaryAmount, substanceAmount };
 }
@@ -1401,7 +1405,8 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
             ? localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation : "กับ";
         if (amount || text) companionsText += `${relation}${text ?? ""}${text && amount ? " " : ""}${amount ?? ""}`;
       }
-      return `${c.label}${themeText}${substanceText}${companionsText}${time ?? ""}`;
+      const direct = primaryAmount && !theme && !substanceText ? thaiAsciiSeparated(themeText) : themeText;
+      return `${c.label}${direct}${substanceText}${companionsText}${time ?? ""}`;
     }
     case "site-relation": {
       const object = siteRelationObject(c);

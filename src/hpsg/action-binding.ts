@@ -1187,26 +1187,33 @@ export function completeSelectedAdministrationNominal(
       }
     }
   }
-  if (!sourceText || !binding || binding.preparation || dose?.attachmentClass === "procedure" ||
-      amount?.role !== AdviceArgumentRole.Amount || !amount.quantity || !source ||
-      method?.headClass !== "administration" || !route || !prn?.enabled || prn.conditional ||
-      !prn.sourceRange || !actions?.length) return synsem;
+  if (!sourceText || !binding || amount?.role !== AdviceArgumentRole.Amount || !amount.quantity || !source ||
+      !prn?.enabled || prn.conditional || !prn.sourceRange || !actions?.length) return synsem;
+  // The selected dose can come directly from a preparation. Its spatial
+  // complement remains a Site, never an inferred Route or a second Method.
+  const spatial = binding.preparation === "amount" && !binding.administration && !method && !route &&
+    site?.spatialRelation?.targetCoding && site.spatialRelation.relationCoding &&
+    (!site.actionOwner || site.actionOwner === binding.frame) ? site.range : undefined;
+  if (!spatial && (binding.preparation || dose?.attachmentClass === "procedure" ||
+      method?.headClass !== "administration" || !route)) return synsem;
   const prnArgument = prn.instructionArguments?.find(argument =>
     argument.role === AdviceArgumentRole.Manner && argument.authoredPhrase &&
     argument.span?.start === prn.sourceRange!.start && argument.span.end === prn.sourceRange!.end);
   const prnSource = prnArgument?.span;
   if (!prnSource) return synsem;
   const origin = selectedActionOrigin(binding.frame);
-  const ownerIndex = actions.findIndex(frame => selectedActionOrigin(frame) === origin &&
-    selectedActionOwnsMethod(frame, method) && frame.args.indexOf(amount) >= 0);
+  const ownerIndex = actions.findIndex(frame => (spatial ? frame === binding.frame :
+    selectedActionOrigin(frame) === origin && selectedActionOwnsMethod(frame, method!)) &&
+    frame.args.indexOf(amount) >= 0);
   if (ownerIndex < 0) return synsem;
   const owner = actions[ownerIndex];
-  const ranges = [source, ...(route.sourceRanges ?? (route.sourceRange ? [route.sourceRange] : [])), prnSource]
+  const complements = spatial ? [spatial] : route!.sourceRanges ?? (route!.sourceRange ? [route!.sourceRange] : []);
+  const ranges = [source, ...complements, prnSource]
     .sort((left, right) => left.start - right.start);
   // The complete selected PRN nominal also owns its exact registered FOR
   // reason. Its lookup occurrence and constituent coding must both agree;
   // another condition with the same code is not this occurrence.
-  const reasons = owner.args.filter(argument => {
+  const reasons = spatial ? [] : owner.args.filter(argument => {
     const span = argument.span, coding = argument.coding;
     if (argument.role !== AdviceArgumentRole.Object || argument.relation !== AdviceRelation.For ||
         !span || !coding?.code || argument.conceptId !== coding.code ||
@@ -1227,6 +1234,8 @@ export function completeSelectedAdministrationNominal(
     const span = argument.span;
     if (argument.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(argument) || !span ||
         span.start !== source.start || span.end < source.end || prnSource.start >= span.end) return false;
+    if (spatial && (span.end !== prnSource.end || spatial.start < source.end || spatial.end > prnSource.start ||
+        argument.authoredPhrase || argument.sourceId || argument.sourceExtensions?.length)) return false;
     let covered = span.start;
     for (const range of ranges) {
       const start = Math.max(span.start, range.start), end = Math.min(span.end, range.end);

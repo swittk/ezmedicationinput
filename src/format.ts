@@ -570,7 +570,10 @@ export function richGraphAdministrationTail(
   const result: string[] = [];
   if (parts.route) result.push(parts.route);
   appendLongAdministrationTiming(result, timing, parts);
-  if (parts.asNeeded) result.push(parts.asNeeded);
+  // A spatial administration complement qualifies the action, not the
+  // finding inside the PRN reason. Keep the two scopes separate.
+  const spatial = clause.site?.spatialRelation;
+  if (parts.asNeeded && !spatial) result.push(parts.asNeeded);
   const actionHasSite = !canonicalSiteOwnsPrimaryPhrase(clause) &&
     action.args.some((arg) => arg.role === AdviceArgumentRole.Site ||
       // A Destination can already render this same current anatomical label.
@@ -578,6 +581,7 @@ export function richGraphAdministrationTail(
       arg.role === AdviceArgumentRole.Destination && clause.site?.text &&
       normalizeActionSurface(arg.normalized ?? arg.text) === normalizeActionSurface(clause.site.text));
   if (parts.site && !actionHasSite) result.push(parts.site);
+  if (parts.asNeeded && spatial) result.push(parts.asNeeded);
   // Finish this administration's regimen/site before an event's own wording,
   // so the cadence cannot be read as modifying the preparatory activity.
   for (const activity of timing.activities) result.push(activity);

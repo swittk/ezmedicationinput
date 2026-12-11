@@ -1675,8 +1675,11 @@ function formatSiteThai(
   const count = clause.site?.administrationTargetCount;
   // The spatial renderer already proves when the complete visible site is
   // the spatial relation itself, rather than an independent primary nominal.
+  const ownership = clause.instructionGraph?.primaryOwnership;
+  const directPreparation = ownership?.dose?.preparation === "amount" &&
+    ownership.administrationActionIndex === undefined;
   const renderedMeaning: ThaiRenderedSiteMeaning | undefined = wording ??
-    (count !== undefined && count > 1 && clause.site?.spatialRelation ? {} : undefined);
+    ((directPreparation || count !== undefined && count > 1) && clause.site?.spatialRelation ? {} : undefined);
   const authoredTranslation = localizedValue(clause.site?.i18n, wordingLocale) ??
     localizedValue(clause.site?.coding?.i18n, wordingLocale);
   const selectedLaterality = text ? splitBodySiteLaterality(resolvedSite?.canonical ?? normalizeBodySiteKey(text)) : undefined;
@@ -1772,7 +1775,11 @@ function formatSiteThai(
     : undefined;
   if (
     spatialRealization &&
-    (spatialRealization.omitOuterSitePreposition || spatialTargetThai?.startsWith("บริเวณ"))
+    (spatialRealization.omitOuterSitePreposition || spatialTargetThai?.startsWith("บริเวณ") ||
+      // A complete prefixed spatial phrase can directly follow a measured
+      // preparation. A nominal with a spatial qualifier still needs its link.
+      directPreparation && spatialRealization.strategy === "prefix" &&
+        renderedMeaning?.spatialRelation === spatialRelation)
   ) {
     return translatedSite;
   }
