@@ -4030,7 +4030,8 @@ interface UnifiedScheduleState {
  * Its own Method spans the Dose and stays eligible for the interval. */
 function laterActionOwnsInterval(
   actions: readonly AdviceFrame[] | undefined, interval: NonNullable<HpsgSynsem["valence"]["relativeInterval"]>,
-  dose: HpsgDoseFeature, temporal: HpsgSynsem["valence"]["temporal"]
+  dose: HpsgDoseFeature, temporal: HpsgSynsem["valence"]["temporal"],
+  measure: NonNullable<HpsgScheduleFeature["relativeAdministrationInterval"]>, method: HpsgSynsem["head"]["method"]
 ): boolean {
   if (!actions?.length || dose.attachmentClass === "procedure") return false;
   const amount = dose.actionBinding?.argument.span ??
@@ -4040,8 +4041,13 @@ function laterActionOwnsInterval(
     if (amount.end > action.span.start ||
         action.span.start >= interval.sourceRange.start || action.span.end < interval.sourceRange.end) continue;
     for (const arg of action.args) {
-      if (isElapsedRepeatReference(arg) && arg.relation === interval.relation &&
-          arg.span?.end === interval.sourceRange.end && arg.span.start >= interval.sourceRange.start) return true;
+      if (arg.span?.end !== interval.sourceRange.end || arg.span.start < interval.sourceRange.start) continue;
+      if (isElapsedRepeatReference(arg) && arg.relation === interval.relation) return true;
+      // The local Duration can own just the measured daughter. The competing
+      // interval includes its governor, but selects the same quantity.
+      if (interval.relation === AdviceRelation.In && arg.role === AdviceArgumentRole.Duration && !arg.relation &&
+          arg.quantity?.value === measure.value &&
+          arg.quantity.unit === measure.unit && selectedActionAttachment(action, dose, method, arg) === "procedure") return true;
     }
   }
   return false;
@@ -4325,7 +4331,7 @@ function unifySelectedScheduleAndRelative(
     : left.valence.relativeInterval ?? right.valence.relativeInterval;
   if (!interval && left.valence.relativeInterval && right.valence.relativeInterval) return undefined;
   const localActionInterval = interval && dose && schedule?.relativeAdministrationInterval &&
-    laterActionOwnsInterval(instructionActions, interval, dose, temporalContext);
+    laterActionOwnsInterval(instructionActions, interval, dose, temporalContext, schedule.relativeAdministrationInterval, method);
   if (localActionInterval && schedule) {
     schedule = { ...schedule };
     delete schedule.relativeAdministrationInterval;
