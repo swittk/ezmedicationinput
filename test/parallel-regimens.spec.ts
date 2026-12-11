@@ -181,8 +181,26 @@ describe("concurrent independent treatment sequences", () => {
       "1 drop OS QID x1mo then BID, do not touch dropper tip";
     const parsed = parseSig(input);
     expect(parsed.fhirNext.step).toHaveLength(3);
-    const absolute = parsed.items[3].meta.canonical.clauses[0]?.instructionGraph;
+    const member = parsed.items[3].meta.canonical.clauses[0]!;
+    const absolute = member.instructionGraph;
     expect(absolute?.actions[0]?.span.start).toBe(input.indexOf("do not touch"));
+    const local = "BID, do not touch dropper tip";
+    const start = input.lastIndexOf(local);
+    const primary = { start: input.indexOf("1 drop OS"), end: input.indexOf(" OS") };
+    const warning = { start: input.indexOf("do not touch"), end: input.length };
+    expect(member.raw).toMatchObject({ text: local, start, end: input.length });
+    expect(absolute?.sourceText).toBe(input);
+    expect(absolute?.primaryAdministrationSpan).toEqual(primary);
+    expect(absolute?.actions).toHaveLength(1);
+    expect(absolute?.actions[0]).toMatchObject({
+      polarity: "negate", predicate: { lemma: "touch" }, span: warning
+    });
+    expect(parsed.fhirNext.step!.map(step => step.component.map(row =>
+      [row.site?.concept?.coding?.[0]?.code, row.timing?.repeat?.frequency]))).toEqual([
+      [["1290032005", 4], ["1290031003", 4]],
+      [["1290032005", 2], ["1290031003", 4]],
+      [["1290032005", 2], ["1290031003", 2]]
+    ]);
     const projected = [
       parsed.fhir[parsed.fhir.length - 1],
       parsed.fhirNext.step[2].component[1],
@@ -190,10 +208,21 @@ describe("concurrent independent treatment sequences", () => {
     ];
     for (const dosage of projected) {
       const graph = fromFhirDosage(dosage).meta.normalized.instructionGraph;
-      expect(graph?.sourceText).toBe("BID, do not touch dropper tip");
+      // The same graph retains the inherited Amount before the local cadence.
+      expect(graph?.sourceText).toBe(input);
+      expect(graph?.primaryAdministrationSpan).toEqual(primary);
+      expect(graph?.sourceText.slice(primary.start, primary.end)).toBe("1 drop");
+      expect(graph?.sourceText.slice(start)).toBe(local);
+      expect(graph?.actions).toHaveLength(1);
       const action = graph?.actions.find(candidate => candidate.predicate.lemma === "touch");
       expect(action?.sourceText).toBe("do not touch dropper tip");
-      expect(action?.span).toEqual({ start: 5, end: 29 });
+      expect(action?.polarity).toBe("negate");
+      expect(action?.span).toEqual(warning);
+      expect(action?.args).toMatchObject([{
+        role: "object", text: "dropper tip", span: { start: input.indexOf("dropper tip"), end: input.length }
+      }]);
+      expect({ start: action!.span.start - start, end: action!.span.end - start })
+        .toEqual({ start: 5, end: 29 });
       expect(graph?.sourceText.slice(action!.span.start, action!.span.end))
         .toBe(action?.sourceText);
     }
