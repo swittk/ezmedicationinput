@@ -13,13 +13,12 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventT
 import { selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
-/** A refinement keeps the conjunction selected by its lexical heads. */
-export function selectedActionConjunction(synsem: HpsgSynsem, left: AdviceFrame, right: AdviceFrame): boolean {
+/** A refinement keeps the coordination selected by its lexical heads. */
+export function selectedActionLink(synsem: HpsgSynsem, left: AdviceFrame, right: AdviceFrame) {
   for (const edge of synsem.valence.instructionCoordinations ?? []) {
-    if (edge.coordination === "conjunction" && selectedActionOrigin(edge.left) === selectedActionOrigin(left) &&
-        selectedActionOrigin(edge.right) === selectedActionOrigin(right)) return true;
+    if (selectedActionOrigin(edge.left) === selectedActionOrigin(left) &&
+        selectedActionOrigin(edge.right) === selectedActionOrigin(right)) return edge;
   }
-  return false;
 }
 
 /** A Time or elapsed Duration alone does not turn Repeat into a selecting Dose head. */

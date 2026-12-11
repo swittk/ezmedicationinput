@@ -82,7 +82,7 @@ import {
   MEAL_TIMING_BY_RELATION
 } from "./hpsg/lexical-classes";
 import { isAuthoredMeasuredTime, isFirstAdministrationReference, resolveMedicationInstructionConcept,
-  getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
+  getMedicationInstructionConcept, instructionConceptDefinitionForWording, modalRepeat } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -5353,16 +5353,17 @@ function realizeInstructionGraphInternal(
               affirmativePrefix = localeAdapter.affirmativeAlternativePrefix ?? "";
           } else if (!/[.;!?]/u.test(gap)) {
             const selectedKind = selectedCoordinationBetween(graph, left.span.end, right.span.start);
-            // An intrinsic warning is affirmative in form. It can be
-            // an alternative to a different positive instruction, even
-            // when both share a guard. Require the actual projected pair.
-            const alternative = previous.warning !== node.warning && selectedKind === "disjunction" &&
+            // The modal force of a Repeat stays on that action. Keep
+            // its explicit connective to the next affirmative instruction
+            // even when the renderer assigns different warning styles.
+            const explicitPair = previous.warning !== node.warning &&
+              (selectedKind === "disjunction" || selectedKind === "conjunction" && modalRepeat(left)) &&
               !left.polarity && !right.polarity && previous.completeAction && node.completeAction &&
               selectedCoordinationBetween(graph, left.span.end, right.span.start,
-                previous.actionIndex, ownerIndex) === "disjunction";
+                previous.actionIndex, ownerIndex) === selectedKind;
             const kind = !previous.warning && !node.warning
               ? selectedKind ?? coordinationConnectorKind(normalizedInstructionSurface(gap))
-              : (previous.warning && node.warning || alternative) && selectedKind === "disjunction" ? selectedKind : undefined;
+              : explicitPair || previous.warning && node.warning && selectedKind === "disjunction" ? selectedKind : undefined;
             const connector = kind === "conjunction" ? "and" : kind === "disjunction" ? "or" : undefined;
             if (connector) actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[connector], locale) ?? connector;
             // The selected shared prefix prohibits both adjacent actions.

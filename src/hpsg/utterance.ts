@@ -24,10 +24,10 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
+import { applySelectedRuntimeQuantity, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { selectedActionConjunction, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { selectedActionLink, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -6832,6 +6832,17 @@ function composeUtteranceDaughters(
       // predecessor and one unqualified interval, even for a stated dose.
       const successor = value.members[link.to], repeat = selectedRepeatPoint(successor);
       const prior = value.members[link.from];
+      // A procedure with its own direct object but no administration
+      // cannot turn the antecedent of a local Repeat into an alternative.
+      if (link.kind === "alternative" && !link.condition && prior.synsem.head.dose?.unit &&
+          closedDirectProcedure(successor.synsem, true)) {
+        const steps = prior.synsem.valence.instructionActions;
+        const last = steps?.[steps.length - 1];
+        if (last && elapsedDoseOperand(last, memberSigns.get(prior)!, context.deps) &&
+            (repeatOwnsPoint(prior, last) || prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+              prior.synsem.cont.instructionRelations?.some(edge => edge.to.action &&
+                selectedActionOrigin(edge.to.action) === selectedActionOrigin(last)))) return undefined;
+      }
       // A local procedure sequence can also straddle the selected link.
       if (link.kind === "sequence" && link.phaseBoundary && !link.condition &&
           !prior.synsem.head.schedule && !prior.synsem.valence.prn &&
@@ -6879,17 +6890,23 @@ function composeUtteranceDaughters(
         // its selected temporal daughter still identifies the source.
         const time = first.args[1];
         if (bound && target.head.schedule?.relativeAdministrationInterval && time && isElapsedRepeatReference(time) &&
-            selectedActionConjunction(target, first, bound.administration ?? bound.frame) &&
+            selectedActionLink(target, first, bound.administration ?? bound.frame)?.coordination === "conjunction" &&
             target.valence.temporal?.durations?.some(duration => duration.kind === "relative-interval" &&
               duration.sourceRange.end === time.span?.end && duration.relation === time.relation)) return undefined;
         if ((link.kind === "sequence" || link.implicit) && !hasScheduleKeys(target.head.schedule, COURSE) &&
             !hasScheduleKeys(target.head.schedule, CADENCE)) {
           // A following procedure can coordinate with a dependent
-          // Repeat. An explicit sequence with a definite antecedent
-          // retains the independent point licensed by its own Amount.
+          // Repeat. A definite sequence can license a separate point
+          // for an additive action but not for one arm of a choice.
           if (actions.length > 1) {
-            if (link.kind === "sequence" && !link.implicit && immediateRepeatSource(prior, value.members) ||
-                !selectedActionConjunction(target, first, actions[1])) continue;
+            const local = selectedActionLink(target, first, actions[1]);
+            if (!local || (local.coordination === "conjunction"
+                ? link.kind === "sequence" && !link.implicit && immediateRepeatSource(prior, value.members)
+                : context.options?.instructionActionMap && frameActionDefinition(first, context.options)?.acceptsAmount === false))
+              continue;
+            if (local.coordination === "disjunction" && !target.head.dose && target.head.method &&
+                selectedActionOwnsMethod(actions[1], target.head.method) && directProcedureSite(target, true) &&
+                elapsedDoseOperand(first, memberSigns.get(successor)!, context.deps)) return undefined;
             if (repeatOwnsPoint(successor, first)) return undefined;
           }
           const scopes = target.cont.scopedAdministrations;
