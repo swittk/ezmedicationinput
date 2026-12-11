@@ -1393,6 +1393,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const target = c.activity ?? c.substance ?? c.result ?? c.theme;
+      if (!target && c.time && c.timeRelation) return undefined;
       if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       const targetRelation = durationActivityTargetRelation(c);
       if (targetRelation) {
@@ -1402,7 +1403,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
     }
     case "activity": {
-      if (hasRelativeActivityRealization(realizer, c)) return undefined;
+      if (hasRelativeActivityRealization(realizer, c) || !c.activity && c.time && c.timeRelation) return undefined;
       const base = `${c.label}${c.activity ? ` ${c.activity}` : ""}`;
       return c.duration ? `${base} ${realizeDurationArgument(c, "for ")}` : base;
     }
@@ -1594,6 +1595,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const target = c.activity ?? c.substance ?? c.result ?? c.theme;
+      if (!target && c.time && c.timeRelation) return undefined;
       if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       const targetRelation = durationActivityTargetRelation(c);
       if (targetRelation) {
@@ -1605,7 +1607,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
     }
     case "activity": {
-      if (hasRelativeActivityRealization(realizer, c)) return undefined;
+      if (hasRelativeActivityRealization(realizer, c) || !c.activity && c.time && c.timeRelation) return undefined;
       const base = suppressActivity(c) || !c.activity ? c.label : `${c.label}${c.activity}`;
       return c.duration ? `${base}${realizeDurationArgument(c, "เป็นเวลา ")}` : base;
     }

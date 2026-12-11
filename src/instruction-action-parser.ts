@@ -4066,16 +4066,18 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // A complete Duration owns its lead; a following interval owns this
     // selected nominal and does not replace the Duration's own governor.
     if (intervalTail) activity.relation = tailRelation;
-    // The selected temporal governor belongs to the Activity; local Time
-    // remains independently governed, including an unmarked immediacy modifier.
-    if (activity.role === AdviceArgumentRole.Activity &&
-        (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After ||
-          c.relation === AdviceRelation.Until && activity.conceptId)) {
-      activity.relation = c.relation;
-      // Only Stop licenses a bare adjacent measure as an event offset.
-      // Other precautions keep their elapsed Duration and Activity separate.
-      if (c.definition.semanticClass === "stop" && duration &&
-          !duration.relation && durationTailStart === c.relIndex)
+    // The governed Activity and a local Time can coexist. Only Stop
+    // licenses a bare adjacent measure as an event offset.
+    const relative = c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After;
+    const selectedActivity = activity.role === AdviceArgumentRole.Activity &&
+      (relative || c.relation === AdviceRelation.Until && activity.conceptId);
+    if (selectedActivity) activity.relation = c.relation;
+    if (c.definition.semanticClass === "stop" && duration &&
+        !duration.relation && durationTailStart === c.relIndex) {
+      // A named event can also have a non-temporal lexical reading.
+      // Require the whole governed nominal, never a matching prefix.
+      const named = !selectedActivity && relative ? eventTimingExpressionAt(c.parts, activityStart) : undefined;
+      if (selectedActivity || named && activityStart + named.length === activityEnd)
         duration.relation = c.relation;
     }
   }

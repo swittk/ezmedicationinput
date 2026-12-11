@@ -1705,7 +1705,12 @@ const DEFAULT_ACTION_REALIZER = (
   }
 
   if (!selectedActivityRelation) text = appendLocale(text, activityPhrase);
-  if (!activityOffset) text = appendDuration(text, c.duration);
+  // A named Event can refine the lexical Activity into a Time. Its
+  // governor still owns the same measured offset, exactly once.
+  const timeOffset = !c.activity && c.time && c.selectedTime && !c.selectedTime.quantity &&
+    durationIsActivityOffset(durationArgument, c.selectedTime.relation);
+  if (timeOffset) text = appendQuantity(text, c.duration);
+  else if (!activityOffset) text = appendDuration(text, c.duration);
   const realizedTime = realizeTimeArgument(c);
   text = c.selectedTime?.quantity && isAuthoredMeasuredTime(c.selectedTime)
     ? appendQuantity(text, realizedTime) : appendLocale(text, realizedTime);
