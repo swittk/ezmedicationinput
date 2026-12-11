@@ -2239,7 +2239,7 @@ function adjacentSiteHead(
 export function eventHeadDaughters(
   left: HpsgSign, right: HpsgSign, headSide: "left" | "right",
   leftSynsem = left.synsem, rightSynsem = right.synsem,
-  sourceText?: (start: number, end: number) => string
+  sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"]
 ): { left: HpsgSynsem; right: HpsgSynsem; dischargedDelimiter?: true } | undefined {
   if (left.span.end !== right.span.start || leftSynsem.valence.opaqueInstruction ||
       rightSynsem.valence.opaqueInstruction) return undefined;
@@ -2289,8 +2289,18 @@ export function eventHeadDaughters(
   // An initial Activity or Event time with its own delimiter may modify a
   // complete advice head. A cleansing procedure selects it via its Site.
   const args = event?.timing?.arguments ?? event?.arguments;
-  const advice = marked && event.initialActivity && actions.length === 1 &&
-    actions[0].predicate.semanticClass === "medical_advice" &&
+  // A procedure may begin with its own Activity, with the delimiter
+  // before the Activity instead of between the Activity and its head.
+  // An earlier undelimited dose can still select a trailing Activity.
+  const fronted = headSide === "right" && event && !event.owner && !adjunct.head.dose && !adjunct.head.method &&
+    !adjunct.cont.coordinationMarker && !links?.length &&
+    event.source.start === adjunctSign.tokens[0]?.sourceStart &&
+    event.source.end === adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceEnd &&
+    args?.[0]?.role === AdviceArgumentRole.Activity && !event.administration &&
+    (adjunctSign.span.start === 0 || /^[,;.!?]$/u.test(sourceTokens?.[adjunctSign.span.start - 1]?.original ?? ""));
+  const advice = event && (marked && event.initialActivity || fronted) && actions.length === 1 &&
+    (actions[0].predicate.semanticClass === "medical_advice" || actions[0].predicate.semanticClass === "communicate") &&
+    (!fronted || !actions[0].polarity && !actions[0].modality && event.representation === "instruction") &&
     actions[0].span.start === headSign.tokens[0]?.sourceStart &&
     actions[0].span.end === headSign.tokens[headSign.tokens.length - 1]?.sourceEnd &&
     !head.head.dose && !head.head.method && !head.head.schedule && !event.inheritedAdministration &&
@@ -2382,7 +2392,7 @@ export function eventHeadDaughters(
   const selectedHead = localActivity && method?.procedureHead && !method.doseReference &&
       selectedActionOwnsMethod(owner, method) && method.headClass !== "procedure"
     ? { ...head, head: { ...head.head, method: { ...method, headClass: "procedure" as const } } } : head;
-  if (advice) return { left: bound, right: selectedHead, dischargedDelimiter: true };
+  if (advice && marked) return { left: bound, right: selectedHead, dischargedDelimiter: true };
   return headSide === "left" ? { left: selectedHead, right: bound } : { left: bound, right: selectedHead };
 }
 

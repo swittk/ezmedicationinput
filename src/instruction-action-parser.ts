@@ -1,4 +1,4 @@
-import { parseInstructionActions as selectedInstructionActions } from "./parser";
+import { parseClauseSign, projectInstructionActions } from "./parser";
 import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import type { HpsgInstructionDirective } from "./hpsg/signature";
@@ -6949,7 +6949,19 @@ export function instructionActionLexicalCandidates(
 export function parseInstructionActionProgram(
   sourceText: string, baseOffset = 0, options?: ParseOptions
 ): InstructionActionProgram {
-  return { frames: selectedInstructionActions(sourceText, baseOffset, options) };
+  const sign = parseClauseSign(sourceText, options);
+  if (!sign) return { frames: [] };
+  const frames = projectInstructionActions(sign, sourceText, baseOffset);
+  // A wholly opaque workflow is already an authored lexical daughter.
+  // No action or partial coverage can be inferred from the empty list.
+  const instruction = sign.synsem.valence.patientInstruction;
+  if (!frames.length && instruction?.text && sign.evidence.length === 1 &&
+      sign.evidence[0].lexicalCategory === "workflow" && sign.tokens.length) {
+    const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+    if (sourceText.slice(start, end) === instruction.text)
+      return { frames, opaqueSpans: [{ start: start + baseOffset, end: end + baseOffset, text: instruction.text }] };
+  }
+  return { frames };
 }
 
 export { parseInstructionActions } from "./parser";

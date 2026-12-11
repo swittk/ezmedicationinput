@@ -431,6 +431,7 @@ function clauseProjectionDependencies(
     isCompatibleRouteRefinement,
     markToken,
     normalizeSiteText: normalizeBodySiteKey,
+    sourceTokens: state.tokens,
     sourceText: (start, end) => state.input.slice(start, end),
     sourceLocale: options?.locale,
     options,
@@ -473,7 +474,11 @@ export function parseClauseSign(input: string, options?: ParseOptions) {
 /** Public action extraction is a lowering of the same selected native grammar. */
 export function parseInstructionActions(input: string, baseOffset = 0, options?: ParseOptions): AdviceFrame[] {
   const sign = parseClauseSign(input, options);
-  if (!sign) return [];
+  return sign ? projectInstructionActions(sign, input, baseOffset) : [];
+}
+
+/** Both the frame and program views project the same selected daughter. */
+export function projectInstructionActions(sign: HpsgSign, input: string, baseOffset: number): AdviceFrame[] {
   const actions = selectedInstructionActions(sign.synsem), valence = sign.synsem.valence;
   // The frame-only view has no separate channel for the opaque operand.
   // Copy its explicit scope here, without widening the native Action used by

@@ -55,6 +55,7 @@ import { AdviceForce, AdviceArgumentRole, AdviceModality, AdvicePolarity, Advice
 export interface HpsgUnificationContext {
   normalizeSiteText(text: string): string;
   isCompatibleRouteRefinement(current: RouteCode | undefined, next: RouteCode): boolean;
+  sourceTokens?: HpsgSign["tokens"];
   sourceText?(start: number, end: number): string;
   sourceLocale?: string;
   options?: ParseOptions;
@@ -6226,9 +6227,9 @@ function prepareComplexCombineDaughters(
   const hasEvents = Boolean(eventLeft.cont.eventSelections?.length || eventRight.cont.eventSelections?.length);
   const eventHead = operation === "unify" && hasEvents
     ? selectedConstruction.construction.headSide
-      ? eventHeadDaughters(left, right, selectedConstruction.construction.headSide, eventLeft, eventRight, context.sourceText)
-      : eventHeadDaughters(left, right, "left", eventLeft, eventRight, context.sourceText) ??
-        eventHeadDaughters(left, right, "right", eventLeft, eventRight, context.sourceText)
+      ? eventHeadDaughters(left, right, selectedConstruction.construction.headSide, eventLeft, eventRight, context.sourceText, context.sourceTokens)
+      : eventHeadDaughters(left, right, "left", eventLeft, eventRight, context.sourceText, context.sourceTokens) ??
+        eventHeadDaughters(left, right, "right", eventLeft, eventRight, context.sourceText, context.sourceTokens)
     : undefined;
   if (operation === "unify" && !eventHead && hasEvents &&
       selectedConstruction.construction.kind === "head-adjunct" &&
@@ -6322,9 +6323,9 @@ function prepareCombineDaughters(
   const hasEvents = Boolean(eventLeft.cont.eventSelections?.length || eventRight.cont.eventSelections?.length);
   const eventHead = hasEvents
     ? selectedConstruction.construction.headSide
-      ? eventHeadDaughters(left, right, selectedConstruction.construction.headSide, eventLeft, eventRight, context.sourceText)
-      : eventHeadDaughters(left, right, "left", eventLeft, eventRight, context.sourceText) ??
-        eventHeadDaughters(left, right, "right", eventLeft, eventRight, context.sourceText)
+      ? eventHeadDaughters(left, right, selectedConstruction.construction.headSide, eventLeft, eventRight, context.sourceText, context.sourceTokens)
+      : eventHeadDaughters(left, right, "left", eventLeft, eventRight, context.sourceText, context.sourceTokens) ??
+        eventHeadDaughters(left, right, "right", eventLeft, eventRight, context.sourceText, context.sourceTokens)
     : undefined;
   if (!eventHead && hasEvents && selectedConstruction.construction.kind === "head-adjunct" &&
       (hasUnownedNestedActionEvent(eventLeft.cont.eventSelections) ||
