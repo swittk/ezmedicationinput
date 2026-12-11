@@ -1,3 +1,4 @@
+import { isCadenceArgument } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isElapsedRepeatReference, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
@@ -319,6 +320,14 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, nat
   return result;
 }
 
+/** A non-command modal Repeat owns its own timing, independently
+ * of a standing schedule on the preceding measured dose. */
+export function modalRepeat(frame: AdviceFrame): boolean {
+  return Boolean(frame.modality && frame.predicate.semanticClass === "repeat" &&
+    (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction) &&
+    frame.polarity !== AdvicePolarity.Negate);
+}
+
 /** Repeat can select an earlier measured administration without restating
  * its Amount. A direct reference on a single member remains open.
  * Never copy the Dose into the action's argument list or schedule. */
@@ -336,7 +345,14 @@ export function selectedReviewOnlyFollowUp(
     // An explicit PRN head with its own total count already bounds the
     // shared Amount. A per-period rate on a scheduled dose does not.
     if (dose.defaulted || synsem.valence.prn?.enabled && synsem.head.schedule?.countMax !== undefined ||
-        action.args.length !== 1 || !isElapsedRepeatReference(action.args[0]) || !unmeasuredRepeat(action)) continue;
+        action.predicate.semanticClass !== "repeat" || action.polarity === AdvicePolarity.Negate) continue;
+    const modal = modalRepeat(action);
+    if (!modal && action.force !== AdviceForce.Sequence) continue;
+    const scope = synsem.cont.scopedAdministrations?.find(scope => scope.condition.frames.length === 1 &&
+      occurrences.current(scope.condition.frames[0]) === action);
+    const argument = action.args[action.args.length - 1];
+    if (!argument || action.args.length !== 1 && !scope?.head.dose ||
+        !(isElapsedRepeatReference(argument) || (modal || scope) && isCadenceArgument(argument))) continue;
     // An independent sequence already has a second measured member.
     // A local repeat on this same administration has no separate point,
     // whether a guard is present or the Amount reference stayed open.
@@ -1619,6 +1635,16 @@ export function selectedInstructionCondition(
         boundary.kind === AdviceRelation.Then && !boundary.implicit &&
         first.sourceStart < boundary.sourceRange.end &&
         actions.every(frame => boundary.sourceRange.end <= frame.span.start))) return undefined;
+  // A THEN at the right boundary leaves the following predicate
+  // outside this target. It selects the consequent before sequencing.
+  if (last.sourceEnd <= daughter.sourceStart) {
+    for (const boundary of targetSign.synsem.cont.instructionRelationMarkers ?? [])
+      if (boundary.kind === AdviceRelation.Then && !boundary.implicit &&
+          boundary.sourceRange.end === last.sourceEnd && first.sourceStart < boundary.sourceRange.start) return undefined;
+    for (const boundary of conditionSign.synsem.cont.instructionRelationMarkers ?? [])
+      if (boundary.kind === AdviceRelation.Then && !boundary.implicit &&
+          last.sourceEnd <= boundary.sourceRange.start && boundary.sourceRange.end <= daughter.sourceStart) return undefined;
+  }
   // A later postfix predicate cannot widen over a closed earlier
   // coordinate. Close it on its own target before coordinating the two.
   if (last.sourceEnd <= daughter.sourceStart && actions.length > 1 &&

@@ -1,12 +1,12 @@
 import { localAsNeededLabels } from "../locale-realization";
 import { defaultSymptomTextTranslations } from "../symptom-terminology";
-import { selectedCadenceTimeArgument } from "./cadence-argument";
+import { isCadenceArgument, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { realizeSelectedInstructionAction } from "../instruction-graph";
 import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
-import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
+import { isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
@@ -228,6 +228,11 @@ export function selectedActionAdjunctDaughters(
     }
     if (!owner || selectedActionAttachment(owner, target.head.dose, target.head.method) !== "procedure")
       return undefined;
+    // A medication occurrence ceiling after a completed Repeat limits
+    // the administered dose. It cannot be a second Time on the procedure.
+    if (owner.predicate.semanticClass === "repeat" && owner.polarity !== AdvicePolarity.Negate &&
+        owner.args.length === 1 && (isElapsedRepeatReference(owner.args[0]) || isCadenceArgument(owner.args[0])) &&
+        constraints?.some(value => !value.owner && value.value.countMax !== undefined)) return undefined;
     // A reference makes this measured Action dependent on another actual
     // administration. Ordinary procedures can accompany a separately scheduled
     // medication; proximity alone never moves their neighboring cadence.

@@ -110,9 +110,12 @@ function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boole
     // A condition scopes a coordinated program; punctuation does not add order.
     if (relation.implicit && from && to) return false;
     // A separate conditional consequent is not sequenced by punctuation or
-    // by its own THEN marker. Its selected antecedent lies between the events.
+    // by its own THEN marker. An explicit sequence preceding the entire
+    // conditional still connects the two selected actions.
     if (!from && to && relation.from.sourceRange.end <= condition.sourceStart &&
-        condition.sourceEnd <= relation.to.sourceRange.start) return false;
+        condition.sourceEnd <= relation.to.sourceRange.start &&
+        (relation.implicit || relation.kind !== AdviceRelation.Then ||
+          relation.sourceRange.end > condition.sourceStart)) return false;
   }
   return true;
 }

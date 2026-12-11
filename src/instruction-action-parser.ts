@@ -6723,6 +6723,22 @@ export function instructionActionLexicalCandidates(
           break;
         }
       }
+      // The selected elapsed complement closes this Repeat. A medication
+      // occurrence limit is independent of that Duration and of the guard.
+      if (definition.semanticClass === "repeat" && prefix?.polarity !== AdvicePolarity.Negate &&
+          MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index])) && index > argumentStart) {
+        const limit = maximumConstituentAt({ tokens: parts, options, limit: end }, index);
+        if (limit?.kind === "occurrence" && limit.occurrenceScope === "medication") {
+          const stop = semanticArgumentBounds(parts, argumentStart, index).endExclusive;
+          const selected = buildActionFrame(parts, start, stop, argumentStart, sourceText, 0, 0,
+            options, prefix, undefined, undefined, elapsed, match)?.frame;
+          if (selected?.args.length === 1 && isElapsedRepeatReference(selected.args[0]) &&
+              selected.args[0].span?.end === parts[stop - 1].sourceEnd) {
+            end = stop;
+            break;
+          }
+        }
+      }
       // A complete Time closes before a separate typed maximum adjunct.
       // Whole registered nominals and negative directives retain their scope.
       if (prefix?.polarity !== AdvicePolarity.Negate &&
