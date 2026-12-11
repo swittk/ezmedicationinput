@@ -414,6 +414,14 @@ function stockObjectHead(input: InstructionActionRealizationInput, language: "en
 const EN_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "Consult", "eat-food": "Eat" };
 const TH_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "ปรึกษา", "eat-food": "รับประทาน" };
 
+/** The duration renderer can take a direct Container in the same nominal
+ * position as a Theme. An oblique Container is never the action's target. */
+function durationContainer(input: InstructionActionRealizationInput): string | undefined {
+  if (!input.container || input.theme || input.site) return undefined;
+  const target = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Container);
+  return target && !target.relation ? input.container : undefined;
+}
+
 function suppressSite(input: InstructionActionRealizationInput): boolean {
   const arg = input.frame.args.find((candidate) => candidate.role === AdviceArgumentRole.Site);
   if (!arg?.conceptId ||
@@ -1579,7 +1587,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return `${c.label} on${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}`;
     }
     case "duration": {
-      const object = c.theme ?? (suppressSite(c) ? undefined : c.site);
+      const object = c.theme ?? (suppressSite(c) ? undefined : c.site) ?? durationContainer(c);
       const time = realizeTimeArgument(c);
       return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }
@@ -1780,10 +1788,10 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
     }
     case "duration": {
-      const object = c.theme ?? (suppressSite(c) ? undefined : c.site);
+      const object = c.theme ?? (suppressSite(c) ? undefined : c.site) ?? durationContainer(c);
       // A verb that entails a generic site still keeps a more specific site
       // as a qualifier; retain its full translated label, including laterality.
-      const qualifier = !c.theme && object &&
+      const qualifier = !c.theme && c.site && object &&
         medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.suppressSiteConcepts?.length;
       const time = realizeTimeArgument(c);
       return `${c.label}${qualifier ? ` (${object})` : thaiAsciiSeparated(object)}${thaiAsciiSeparated(c.manner)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
@@ -1966,7 +1974,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     }
     // Keep an authored article only when it selects the same direct noun.
     const realizer = input.frame.predicate.realizer ?? input.definition?.realizer ?? "default";
-    if (input.container && (realizer === "object-duration" || realizer === "default")) {
+    if (input.container && (realizer === "object-duration" || realizer === "default" || realizer === "duration")) {
       const target = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Container);
       if (target && !target.relation &&
           articleSelectsInstructionObject("en", target.text, input.frame.predicate.lemma, input.container))
@@ -2240,6 +2248,11 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
           : nominal === "medication-capsule" ? "cap" : undefined;
       classifier = solidUnit && INSTRUCTION_QUANTITY_UNIT_LABELS.get(solidUnit)?.locales?.th?.one;
     }
+    // The stock Thai Close label incorporates eyes. A direct Container
+    // takes the bare verb, while configured action labels remain intact.
+    if (input.definition?.code === "close" && durationContainer(input) &&
+        input.label === localizedValue(getMedicationInstructionAction("close")?.i18n, input.locale))
+      return { ...input, label: "ปิด" };
     // The selected physical grasp sense has its own contextual coding.
     // Breath retention, medication holds and custom labels stay distinct.
     if (input.frame.predicate.semanticClass === "retain" && input.definition?.code === "hold" &&

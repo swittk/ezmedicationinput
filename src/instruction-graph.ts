@@ -1949,6 +1949,20 @@ function realizeAction(
     const text = translatedArgument(arg, locale, relation);
     return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
   };
+  // An administration row can project just an Activity of a fuller selected
+  // action. Translate that adjunct, not a second imperative missing its target.
+  const adjunct = presentation === "adjunct" && frame.args.length === 1 ? frame.args[0] : undefined;
+  if (adjunct?.role === AdviceArgumentRole.Activity && adjunct.span && !adjunct.quantity &&
+      !adjunct.relationAlternatives?.length &&
+      (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After) &&
+      frame.authoredOccurrenceId !== undefined && !frame.modality && frame.polarity !== AdvicePolarity.Negate &&
+      !registeredWording && !hasRegisteredInstructionActionWording(locale, false) &&
+      graph?.actions.some(action => action.authoredOccurrenceId === frame.authoredOccurrenceId &&
+        action.args.length > 1 && selectedAdviceFrameMatchesGraph(frame, action))) {
+    return joinLocalizedTokens(locale, [
+      localizeAdviceRelation(adjunct.relation, locale) ?? adjunct.relation, argumentText(adjunct)
+    ]);
+  }
   const definition = instructionActionDefinitionForRealization(frame);
   const realizerKey = frame.predicate.realizer ?? definition?.realizer ?? "default";
   const relationChoices = frame.args.filter(argument => argument.relationAlternatives?.length);
@@ -1990,7 +2004,8 @@ function realizeAction(
     // temporal Activity remains an adjunct even when its relation also
     // supplies the frame summary. A custom renderer keeps its own selection.
     const activityAdjunct = arg.role === AdviceArgumentRole.Activity &&
-      (realizerKey === "object-duration" || realizerKey === "mix-substance" &&
+      (realizerKey === "object-duration" ||
+       (realizerKey === "mix-substance" || realizerKey === "duration") &&
         !hasRegisteredInstructionActionWording(locale, frame.polarity === AdvicePolarity.Negate));
     if (additionalPointTime || (independentTemporal || additionalTime || additionalActivity || activityAdjunct || temporalResult || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
         arg.role === AdviceArgumentRole.Activity) && arg.relation !== frame.relation) &&
@@ -2156,7 +2171,7 @@ function realizeAction(
   const realized = negated ? adapter.renderNegated(input, genericText ??
       (realizerKey === "mix-substance" || realizerKey === "amount-duration" || realizerKey === "site-relation" ||
         realizerKey === "object-amount-material" ||
-        realizerKey === "container-activity" && negateContainer ||
+        (realizerKey === "container-activity" || realizerKey === "duration" && !registeredWording) && negateContainer ||
         // Negate the complete selected container phrase together with its
         // local duration. A registered renderer retains its own context.
         (realizerKey === "object-duration" && input.container ||
