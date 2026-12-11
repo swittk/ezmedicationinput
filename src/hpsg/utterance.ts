@@ -23,7 +23,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
+import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -6423,6 +6423,112 @@ function absorbsSharedPredecessor(
     Boolean(dose && recurringAmount(standing.synsem, dose, standing.sourceRange.end)) &&
     datedReplacementHead(first, standing.synsem, context) && datedReplacementHead(second, standing.synsem, context);
 }
+/** Distribute a single authored daily frequency over the disjoint meal
+ * positions of one Amount. The selected Events can require different
+ * offsets, hence separate schedules. Discharge only the complete set. */
+function closeSharedEventFrequency(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (value.pending || value.members.length < 2) return value;
+  let result: HpsgUtteranceMember[] | undefined;
+  for (let first = 0; first < value.members.length; first++) {
+    const donor = value.members[first], group = donor.administrationGroup;
+    if (!group || value.members[first + 1]?.administrationGroup !== group) continue;
+    let end = first + 2;
+    while (end < value.members.length && value.members[end].administrationGroup === group) end++;
+    const positions = selectedMealPositions(value.members, first, end, context);
+    if (positions) {
+      result ??= value.members.slice();
+      for (let i = first; i < end; i++) result[i] = positions[i - first];
+    }
+    first = end - 1;
+  }
+  return result ? { ...value, members: result } : value;
+}
+
+function selectedMealPositions(
+  members: readonly HpsgUtteranceMember[], first: number, end: number, context: HpsgClauseContext
+): HpsgUtteranceMember[] | undefined {
+  const donor = members[first], { dose, schedule } = donor.synsem.head;
+  const ranges = donor.synsem.valence.temporal?.recurrenceRanges, amount = dose?.actionBinding?.argument;
+  if (!amount || !schedule) return undefined;
+  const explicit = schedule.frequency !== undefined;
+  if (explicit && (schedule.frequency! < 2 || ranges?.length !== 1 || schedule.period !== 1 ||
+      schedule.periodUnit !== FhirPeriodUnit.Day)) return undefined;
+  const cadence = ranges?.[0], meals = new Set<EventTiming>(), positions: HpsgUtteranceMember[] = [];
+  let weekdays: HpsgUtteranceMember | undefined, selectors = 0;
+  for (let i = first; i < end; i++) {
+    let item = members[i];
+    const { head, valence, cont } = item.synsem, temporal = valence.temporal;
+    if (item.phase !== donor.phase || item.choice || head.dose?.actionBinding?.argument !== amount ||
+        i !== first && temporal?.recurrenceRanges?.length) return undefined;
+    const events = cont.eventSelections;
+    if (events?.length !== 1 || events[0].representation !== "schedule" || !events[0].administration)
+      return undefined;
+    const event = events[0], anchors = event.timing?.anchors;
+    // The same default weekday cadence yields here as in local unification.
+    if (explicit && i !== first && temporal?.weeklySelectorFrequency) {
+      const refined = refinedDefaultCadenceSynsem(memberSigns.get(item)!, memberSigns.get(donor)!);
+      if (!refined) return undefined;
+      item = shareSchedule(changedMember(item, refined), donor, CADENCE, context);
+    }
+    const local = item.synsem.head.schedule;
+    if (!local?.when?.length || local.frequency !== schedule.frequency ||
+        local.period !== schedule.period || local.periodUnit !== schedule.periodUnit || local.periodMax !== undefined ||
+        local.frequencyMax !== undefined || local.frequencyWithinDay || local.timeOfDay?.length ||
+        local.activityTiming?.length || local.eventAlternatives?.length || local.clockWindow || local.eventWindow ||
+        explicit && !local.sourceRanges?.some(r => r.start === cadence!.start && r.end === cadence!.end) ||
+        valence.instructions?.some(row => !row.frames?.length && !row.coding) ||
+        anchors?.length !== local.when.length) return undefined;
+    for (const point of local.when) {
+      const meal = closedMealEvent(point);
+      if (!meal || meals.has(meal.nominal) || !anchors.some(a => a.event === point)) return undefined;
+      meals.add(meal.nominal);
+    }
+    // A sole edge selector can restrict the joint cadence. Keep independently
+    // authored calendars local and never cross an unselected intervening word.
+    if (local.dayOfWeek?.length) {
+      selectors++;
+      const days = temporal?.constraints?.filter(c => c.value.dayOfWeek?.length);
+      const selected = temporal?.constraints;
+      const initial = selected?.[0];
+      const afterEvent = initial && context.tokens[event.end]?.sourceStart === initial.sourceRange.start &&
+        (initial === days?.[0] || item.allowance?.count !== undefined &&
+          initial.value.count === item.allowance.count && selected?.[1] === days?.[0]);
+      if (days?.length && local.weekdayOrdinal === undefined && !local.dayOfMonth?.length &&
+          !local.boundsStart && !local.timingReference && !temporal?.singleDayOnset &&
+          (i === first && days[days.length - 1].sourceRange.end === context.tokens[event.start - 1]?.sourceEnd ||
+           i === end - 1 && afterEvent))
+        weekdays = item;
+    }
+    positions.push(item);
+  }
+  if (explicit ? meals.size !== schedule.frequency : schedule.periodUnit || schedule.period ||
+      ranges?.length || !weekdays) return undefined;
+  if (selectors && selectors !== positions.length && !(selectors === 1 && weekdays)) return undefined;
+
+  // A trailing count on the joint calendar limits the administration
+  // once. A separately counted position keeps its own allowance.
+  const last = positions[positions.length - 1], tail = last.synsem.head.schedule!;
+  let allowance: HpsgUtteranceMember["allowance"];
+  if (selectors === 1 && weekdays === last && (tail.count !== undefined || tail.countMax !== undefined)) {
+    const constraints = last.synsem.valence.temporal?.constraints;
+    const count = constraints?.[constraints.length - 1];
+    if (!count || count.owner || count.selectedScope || count.value.count !== tail.count ||
+        count.value.countMax !== tail.countMax || positions.some(item => item.allowance ||
+          item !== last && (item.synsem.head.schedule?.count !== undefined ||
+            item.synsem.head.schedule?.countMax !== undefined))) return undefined;
+    allowance = sharedAllowance(last, donor.administrationGroup!, true);
+  }
+  if (!explicit && !allowance) return undefined;
+  return positions.map(position => {
+    let member = selectors === 1 && weekdays ? shareSchedule(position, weekdays, ["dayOfWeek"], context) : position;
+    if (allowance) member = selectAllowance(member, last, allowance);
+    if (!explicit) return member;
+    const { head } = member.synsem, local = head.schedule!;
+    return changedMember(member, { ...member.synsem, head: { ...head,
+      schedule: { ...local, timingCode: undefined, frequency: local.when!.length } } });
+  });
+}
+
 function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
@@ -6438,6 +6544,7 @@ function composeUtteranceDaughters(
       if (selectedRepeatPoint(value.members[link.to]) && !immediateRepeatSource(value.members[link.from], value.members)) return undefined;
     }
     value = closeCalendarRecipient(value, context);
+    value = closeSharedEventFrequency(value, context);
   }
   if (value.pending || value.members.length < 2) return value;
   const sourceMembers = value.members, sourceLinks = value.links;

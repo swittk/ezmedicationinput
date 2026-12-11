@@ -2480,7 +2480,10 @@ export function markedCountNominalAt(context: QuantityLexicalContext, start: num
   if (!quantityTokenAvailable(context, start)) return undefined;
   const lower = normalizeTokenLower(context.tokens[start]);
   const headed = DURATION_LEAD_TOKENS.has(lower);
-  if (!headed && !COUNT_MARKER_TOKENS.has(lower)) return undefined;
+  // A total that requires an occurrence noun cannot govern a bare
+  // numeral, a medication amount or a recurring frequency.
+  const total = lexicalClasses.occurrenceTotalHeads.indexOf(lower) >= 0;
+  if (!headed && !total && !COUNT_MARKER_TOKENS.has(lower)) return undefined;
   const article = headed && context.tokens[start + 1] &&
     EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start + 1]));
   const valueIndex = start + (article ? 2 : 1);
@@ -2497,6 +2500,7 @@ export function markedCountNominalAt(context: QuantityLexicalContext, start: num
   const occurrence = noun && quantityTokenAvailable(context, nounIndex) &&
     (OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(noun)) ||
      (noun.annotations?.wordClasses?.indexOf(TokenWordClass.CountKeyword) ?? -1) >= 0);
+  if (total && (range || !occurrence || occurrenceCapPeriodAt(context, nounIndex + 1))) return undefined;
   if (range) return occurrence
     ? { end: numericEnd + (hasModifier ? 3 : 2), headed, unresolvedRange: true } : undefined;
   if (!valueToken || value === undefined || value <= 0 || !Number.isInteger(value) ||

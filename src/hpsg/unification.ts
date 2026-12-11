@@ -5183,7 +5183,7 @@ function schedulePeriodMatches(left: HpsgScheduleFeature, right: HpsgScheduleFea
     left.periodUnit === right.periodUnit;
 }
 
-function refinedDefaultCadenceSynsem(
+export function refinedDefaultCadenceSynsem(
   cadenceSign: HpsgSign,
   explicitSign: HpsgSign
 ): HpsgSynsem | undefined {

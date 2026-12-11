@@ -995,6 +995,7 @@
     "every",
     "each"
   ],
+  "occurrenceTotalHeads": ["รวม"],
   "countMarkerTokens": [
     "x",
     "*",
