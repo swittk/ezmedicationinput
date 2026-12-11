@@ -26,6 +26,7 @@ import {
   DOSE_FRACTION_DENOMINATOR_WORDS,
   DOSE_UNIT_CONNECTORS,
   DAYPART_INTERVAL_TOKENS,
+  INSTRUCTION_LEADING_SEPARATORS, coordinationConnectorKind, sequenceConnectorEnd,
   INFUSION_DURATION_LEADS,
   MEDICATION_OBJECT_FILLERS,
   CLINICAL_RATE_ADMINISTRATION_HEADS,
@@ -727,6 +728,35 @@ export function clinicalRateHeadAt(
     rateSpecific: Boolean(markedRate || selectedAdministration?.administrationDurationIntroducers?.length) };
 }
 
+/** The same completed dimensional quantity owns its lexical extent
+ * and any adjacent rate continuation. */
+function publishQuantity(context: HpsgClauseContext, start: number, sign: HpsgSign): HpsgSign[] {
+  const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+  for (const token of sign.tokens) owned.add(token.index);
+  const signs = [sign];
+  (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
+  offerRateContinuation(context, sign);
+  return signs;
+}
+
+/** A rate licenses a following bare rate through a complete sequence
+ * connector. Its own marker, route and runtime are already accounted for
+ * in the selected constituent, regardless of their token count. The actual
+ * sequence mother determines method and route inheritance. */
+function offerRateContinuation(context: HpsgClauseContext, sign: HpsgSign): void {
+  const quantity = sign.synsem.head.dose?.clinicalQuantity;
+  if (!quantity || quantity.representation === "dose" || quantity.status !== "resolved" || quantity.dailyTotal) return;
+  let start = sign.span.end;
+  if (start >= context.limit) return;
+  if (INSTRUCTION_LEADING_SEPARATORS.has(context.tokens[start].original)) start++;
+  if (start < context.limit && coordinationConnectorKind(normalizeTokenLower(context.tokens[start])) === "conjunction")
+    start++;
+  const next = start < context.limit ? sequenceConnectorEnd(context.tokens, start) : undefined;
+  if (next === undefined || next >= context.limit) return;
+  for (let i = sign.span.end; i < next; i++) if (!available(context, i)) return;
+  (context.clinicalCache.continuedRateHeads ??= new Set()).add(next);
+}
+
 function fixedTimeQuantity(
   context: HpsgClauseContext,
   start: number,
@@ -754,7 +784,10 @@ function fixedTimeQuantity(
   // with or without a comma. A qualified limit still needs its own marker
   // or local head; the earlier volume cannot lend the administration cue.
   const completesVolume = comparator === undefined || comparator === "~";
-  const head = clinicalRateHeadAt(context, phraseStart, expression.end, completesVolume, denominator.value);
+  const continued = !maximum && completesVolume && clinicalRatePeriodUnit(denominator.unit) &&
+    context.clinicalCache.continuedRateHeads?.has(phraseStart);
+  const head = continued ? { marker: undefined, licensed: true, rateSpecific: true } :
+    clinicalRateHeadAt(context, phraseStart, expression.end, completesVolume, denominator.value);
   // A declared daypart anchors an administration, not an elapsed infusion rate.
   const indices = [
     ...(head.marker !== undefined ? [head.marker] : []),
@@ -994,11 +1027,7 @@ function matchClinicalQuantity(context: HpsgClauseContext, start: number): HpsgS
       tokens: [token, ...volume.tokens], synsem: volume.synsem,
       warnings: volume.warnings, score: volume.score + 1
     }) : volume;
-    const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
-    for (const token of sign.tokens) owned.add(token.index);
-    const signs = [sign];
-    (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
-    return signs;
+    return publishQuantity(context, start, sign);
   }
   const accepts = (candidate: string) => {
     const terms = candidate.split("/");
@@ -1026,20 +1055,12 @@ function matchClinicalQuantity(context: HpsgClauseContext, start: number): HpsgS
   if (weight) {
     // Weight rates own the same external AT/@ marker as fixed rates.
     // Publish ownership before the site fallback examines that marker.
-    const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
-    for (const token of weight.tokens) owned.add(token.index);
-    const signs = [weight];
-    (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
-    return signs;
+    return publishQuantity(context, start, weight);
   }
   const fixed = qualifyClinicalSign(context, phraseStart, quantityEnd,
     fixedTimeQuantity(context, quantityEnd, value, expression, phraseStart, comparator, maximum, rangedNumber?.range), comparator);
   if (fixed) {
-    const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
-    for (const token of fixed.tokens) owned.add(token.index);
-    const signs = [fixed];
-    (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
-    return signs;
+    return publishQuantity(context, start, fixed);
   } else if (!rangedNumber || clinicalTimeDenominator(expression.compact.split("/")[1])) {
     // An unsupported rate range still owns both numeric endpoints.
     // Unit morphology already established a per-time quantity. Without a

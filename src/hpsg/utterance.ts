@@ -18,7 +18,7 @@ import { bilateralBodySiteTargets, bodySiteSelectionIncludes, disjointBodySiteSe
 import { normalizeBodySiteKey } from "../maps";
 import { memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
-import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit } from "../types";
+import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
@@ -2633,11 +2633,12 @@ function administrationHeadCompatible(
   method = selectedMethodScopePair(source.head.method, source.head.dose, target.head.dose, source.valence.instructionActions)
 ): boolean {
   const sourceRate = selectedAdministrationRate(source), targetRate = selectedAdministrationRate(target);
-  // An authored recipient Route must agree with the antecedent. A continued
-  // rate can supply the antecedent's omitted Route, but an ordinary dose
-  // cannot supply the Method of a new rate.
+  // An explicit route must agree with the donor. When its route is
+  // omitted, only a selected method default or the independent IV rate
+  // head licenses that method on a new, explicitly routed rate.
   const routeCompatible = !target.head.route || (source.head.route
-    ? source.head.route.code === target.head.route.code : sourceRate && targetRate);
+    ? source.head.route.code === target.head.route.code : sourceRate && targetRate &&
+      target.head.route.code === (method?.defaultRoute ?? RouteCode["Intravenous route"]));
   // Sequence licenses ordering, not argument sharing. The same selected
   // Method/Amount constraint used by the native mother owns head ellipsis.
   return routeCompatible && (!targetRate || sourceRate) &&

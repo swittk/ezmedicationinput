@@ -107,6 +107,8 @@ export interface HpsgClauseContext {
     boundedEventLexemes?: boolean;
     /** Existing lexical matches requested early by instruction body lookahead. */
     quantityLookahead?: Map<number, HpsgSign[]>;
+    /** An actual rate daughter immediately followed by a lexical sequence. */
+    continuedRateHeads?: Set<number>;
     /** PRN daughters after final conditional-owner admission. */
     prnLookahead?: Map<number, HpsgSign[]>;
     /** Nominal PRN daughters retained independently of final admission. */
