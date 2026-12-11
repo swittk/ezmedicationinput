@@ -27,7 +27,8 @@ import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNomin
 import { bodySiteTextWithInheritedLaterality, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
-import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
+import { matchesCadenceArgument } from "../../locale-realization";
+import { signedTimingEventOffset, timingEventHasDirectionalRelation, TIMING_CODE_HOURLY_PERIODS, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
@@ -1184,7 +1185,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
       (schedule.frequencyMax === undefined || schedule.frequencyMax === schedule.frequency) &&
       (schedule.periodMax === undefined || schedule.periodMax === schedule.period) &&
       timingCodeMatchesRecurrence(schedule)) {
-    parts.push(previewCode);
+    if (timingText === previewCode || frequencyBesideTimingLabel(schedule, previewCode, timingText))
+      parts.push(previewCode);
     // A composed descriptor still owns its independently selected event anchor.
     codeEmitted = previewCode === schedule.timingCode;
   } else if (
@@ -1227,7 +1229,10 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
           : `${stripTrailingZero(frequency)}-${stripTrailingZero(maximum)}`
         : stripTrailingZero(frequency!);
       parts.push(`${count}x/${qualifier}${schedule.periodUnit}`);
-    } else parts.push(`Q${qualifier}${schedule.periodUnit.toUpperCase()}`);
+    } else {
+      const interval = `Q${qualifier}${schedule.periodUnit.toUpperCase()}`;
+      if (interval !== timingText) parts.push(interval);
+    }
   } else if (schedule.frequency !== undefined || schedule.frequencyMax !== undefined) {
     const frequency = schedule.frequency, maximum = schedule.frequencyMax;
     const count = maximum !== undefined && maximum !== frequency
@@ -1456,7 +1461,16 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (temporalQualifiers) for (const phrase of temporalQualifiers.values()) if (phrase) eventParts.push(phrase);
     timingText = schedule.timingTextIsLiteral ? schedule.timingText
       : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
-    const frequencyPart = frequencyBesideTimingLabel(schedule, cadence, timingText);
+    let frequencyPart = frequencyBesideTimingLabel(schedule, cadence, timingText);
+    // Use the short standard code beside its independent whole label only
+    // when that code names the exact cadence already rendered from the repeat.
+    if (frequencyPart && timingText && schedule.timingTextIsLiteral && schedule.timingCode) {
+      const code = schedule.timingCode.toUpperCase();
+      if (TIMING_CODE_HOURLY_PERIODS[code] && matchesCadenceArgument(code, frequencyPart.toLowerCase())) {
+        frequencyPart = frequencyBesideTimingLabel(schedule, code, timingText);
+        if (frequencyPart) timingText = "(" + timingText + ")";
+      }
+    }
     if (timingText) eventParts.push(timingText);
     const eventWindowPart = describeEventWindowEnglish(schedule, words);
     let clockPart: string | undefined;

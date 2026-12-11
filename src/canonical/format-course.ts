@@ -20,6 +20,7 @@ import { independentTrackCourses, measureOperator as getQuantityComparator, comp
 export { courseNeedsAuthoredHeader } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingPreviewDescriptor } from "../timing-summary";
+import { matchesCadenceArgument } from "../locale-realization";
 import { canonicalClauseHasAdministrationSemantics } from "../ir";
 import { equalStructuredValues } from "../stable-structure";
 import { authoredWarningOccurrence } from "../instruction-occurrence";
@@ -1140,22 +1141,39 @@ export function stockTimingConcept(coding: FhirCoding, text?: string): boolean {
   const label = text?.trim();
   if (!label) return true;
   const code = coding.code?.toUpperCase();
-  return !!code && (label.toUpperCase() === code || stockTimingLabel(code, label) === true);
+  return !!code && (label.toUpperCase() === code || stockTimingLabel(code, label) === true ||
+    matchesCadenceArgument(code, label.toLowerCase()));
 }
 
-/** Wording beside a daily code is independent of the executable cadence.
+/** Wording beside a timing code is independent of the executable cadence.
  * Retain an otherwise untranslated qualification even on a stock scalar. */
 export function independentTimingDisplay(
   coding: FhirCoding | undefined, locale: string, concept: { text?: string; _text?: FhirR6PrimitiveElement }
-): { text: string; retained?: boolean; scalarDisplay?: boolean } | undefined {
-  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text) ||
-      !isPreviewTimingCoding(coding)) return undefined;
+): { text: string; retained?: boolean; scalarDisplay?: boolean; scalarConcept?: boolean; note?: string } | undefined {
+  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text)) return undefined;
+  if (!isPreviewTimingCoding(coding)) {
+    // A local identifier is opaque even when it spells a standard cadence.
+    // Its complete display translation belongs to this Coding alone.
+    const whole = getPrimitiveTranslation(concept._text, locale);
+    const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
+    const display = selected ?? firstTranslationContent(coding._display);
+    const wording = whole ?? firstTranslationContent(concept._text);
+    if (!display && !wording) return undefined;
+    const literal = concept.text?.trim();
+    if (display && literal && literal !== coding.display?.trim() && literal !== coding.code) {
+      const text = wording ?? literal;
+      const note = display === text ? undefined : display;
+      return { text, note, scalarConcept: !wording,
+        retained: Boolean(wording && !whole || note && !selected) };
+    }
+    if (whole || selected) return { text: whole || selected! };
+    return { text: wording || display!, retained: true };
+  }
   const code = coding.code.toUpperCase();
   // Distinct authored wording has priority. Identical concept and display
   // wording share one label, including any qualification on that label.
   if (!stockTimingConcept(coding, concept.text) && concept.text?.trim() !== coding.display?.trim()) return undefined;
-  // Unclassified interval and compound descriptors retain their ordinary expansion.
-  const independent = (label: string) => stockTimingLabel(code, label) === false;
+  const independent = (label: string) => !stockTimingConcept(coding, label);
   if (concept._text?.extension?.length) {
     const translated = getPrimitiveTranslation(concept._text, locale);
     if (translated) {
@@ -1168,7 +1186,8 @@ export function independentTimingDisplay(
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
   if (selected && independent(selected)) return { text: selected };
   const label = coding.display?.trim();
-  if (label && independent(label)) return { text: label, scalarDisplay: true };
+  // Keep the existing scalar expansion for unclassified interval and compound codes.
+  if (label && stockTimingLabel(code, label) === false) return { text: label, scalarDisplay: true };
   const source = firstTranslationContent(coding._display, independent);
   return source ? { text: source, retained: true } : undefined;
 }
@@ -1285,10 +1304,12 @@ function formatCanonicalBaseNative(
     const label = independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", source.schedule.code);
     // The event label qualifies this administration. It must not add an
     // occasion alongside an explicit clock, shifted event or recurrence.
-    if (label && coding?.code && timingPreviewDescriptor(coding.code)?.when?.length)
+    if (label && coding?.code && isPreviewTimingCoding(coding) && timingPreviewDescriptor(coding.code)?.when?.length)
       eventQualification = label.text;
-    else if (label)
+    else if (label) {
+      eventQualification = label.note;
       displayClause = { ...displayClause, schedule: { ...displayClause.schedule, timingText: label.text, timingTextIsLiteral: true } };
+    }
   }
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? selectedText : undefined;
@@ -1514,12 +1535,12 @@ function formatStageScope(
         } else {
           // Current structured bounds own the window. Descriptive source is
           // a fallback, and each side is a point rather than an open window.
-          const start = startRange ?? boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
-            courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart) ??
-            boundaryDescriptionText(step.start, environment.locale ?? environment.localization?.locale);
-          const end = endRange ?? boundaryEventText(displayEnd, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
-            courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart) ??
-            boundaryDescriptionText(displayEnd, environment.locale ?? environment.localization?.locale);
+          openingPoint = startRange ?? boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
+            courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart);
+          closingPoint = endRange ?? boundaryEventText(displayEnd, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
+            courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart);
+          const start = openingPoint ?? boundaryDescriptionText(step.start, environment.locale ?? environment.localization?.locale);
+          const end = closingPoint ?? boundaryDescriptionText(displayEnd, environment.locale ?? environment.localization?.locale);
           const contextualStart = index > 0 && isPreviousPhaseAnchor(step.start?.anchor);
           const contextualEnd = index > 0 && isPreviousPhaseAnchor(displayEnd?.anchor);
           const unresolvedEnd = Boolean(displayEnd && !end);

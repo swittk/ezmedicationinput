@@ -526,7 +526,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     if (selected?.scalarDisplay && coding &&
         untranslatedWording({ coding: [coding] }, locale, "concept", undefined, sourceLocale)) return true;
     const stock = coding && isPreviewTimingCoding(coding) && stockTimingConcept(coding, timing.text);
-    if (!selected && !stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
+    if ((!selected || selected.scalarConcept) && !stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
         locale, "concept", undefined, sourceLocale)) return true;
   }
   const repeat = a.schedule?.recurrence;

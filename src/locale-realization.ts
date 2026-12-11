@@ -58,19 +58,23 @@ export function medicationDoseSlotNominalLabels(event: string): Readonly<Record<
   return MEDICATION_DOSE_SLOT_NOMINALS[event];
 }
 
+/** Compare the complete normalized label of an already selected standard cadence. */
+export function matchesCadenceArgument(code: string, text: string): boolean {
+  const labels = CADENCE_ARGUMENTS[code];
+  for (const locale in labels) {
+    if (labels[locale].toLowerCase() === text) return true;
+  }
+  return false;
+}
+
 /** Wording for a complete cadence whose standard coding the caller has selected. */
 export function localizedCadenceArgument(
   value: string, locale: string | undefined, wording?: string
 ): string | undefined {
-  const labels = CADENCE_ARGUMENTS[value.toUpperCase()];
+  const code = value.toUpperCase();
   const text = wording?.trim().toLowerCase();
-  if (text) {
-    let matched = false;
-    for (const key in labels) {
-      if (labels[key].toLowerCase() === text) { matched = true; break; }
-    }
-    if (!matched) return wording;
-  }
+  if (text && !matchesCadenceArgument(code, text)) return wording;
+  const labels = CADENCE_ARGUMENTS[code];
   return localizedValue(labels, locale) ?? localizedValue(labels, "en");
 }
 
