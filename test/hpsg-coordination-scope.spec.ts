@@ -7778,9 +7778,9 @@ describe("unmatched nominal condition target retention", () => {
   const at = (clock: string) => "2027-01-01T" + clock + ":00+00:00";
 
   it.each([
-    { sourceDose: "10 mg", namedDose: "5 mg", value: 10, targetValue: 5, targetUnit: "mg" },
-    { sourceDose: "5 mg", namedDose: "5 mL", value: 5, targetValue: 5, targetUnit: "mL" }
-  ])("retains an unmatched $namedDose target without applying it to $sourceDose", ({ sourceDose, namedDose, value, targetValue, targetUnit }) => {
+    { sourceDose: "10 mg", namedDose: "5 mg", value: 10, targetValue: 5, targetUnit: "mg", unresolved: false },
+    { sourceDose: "5 mg", namedDose: "5 mL", value: 5, targetValue: 5, targetUnit: "mL", unresolved: true }
+  ])("retains an unmatched $namedDose target without applying it to $sourceDose", ({ sourceDose, namedDose, value, targetValue, targetUnit, unresolved }) => {
     const source = "Take " + sourceDose + " at 08:00 daily; hold the " + namedDose + " dose if INR > 3.";
     const parsed = parsePublicSig(source);
     expect(parsed.warnings.filter(value => value === warning)).toHaveLength(1);
@@ -7799,8 +7799,27 @@ describe("unmatched nominal condition target retention", () => {
       const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
         evaluateMedicationCondition(condition, { inr: 4 });
       expect(nextDueDoses(input, { ...query, evaluateCondition })[0]).toBe(at("08:00"));
-      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d", evaluateCondition }))
-        .toMatchObject({ totalUnits: value, unit: "mg" });
+      const supply = (inr: number) => calculateTotalUnits({
+        ...query, dosage: input, durationValue: 1, durationUnit: "d",
+        evaluateCondition: condition => evaluateMedicationCondition(condition, { inr })
+      });
+      // Different masses can be disjoint. Without a concentration, the
+      // stated volume might be the prescribed mass. Retain the scheduled
+      // time but require review before calculating a withheld amount.
+      if (unresolved) {
+        expect(members[0].conditionAllocationUnresolved).toBe(true);
+        expect(members[0].conditionTarget).toMatchObject({
+          dose: { value: targetValue, unit: targetUnit },
+          condition: { kind: "not", condition: { kind: "measurement", name: "inr", operation: "gt", value: 3 } }
+        });
+        expect(() => supply(4)).toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+        expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
+          .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      } else {
+        expect(members[0].conditionAllocationUnresolved).not.toBe(true);
+        expect(supply(4)).toMatchObject({ totalUnits: value, unit: "mg" });
+      }
+      expect(supply(3)).toMatchObject({ totalUnits: value, unit: "mg" });
       const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(preview).toContain(namedDose);
       expect(preview.toLowerCase()).toContain("inr > 3");
