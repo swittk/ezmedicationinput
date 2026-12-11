@@ -448,6 +448,14 @@ export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem
       ? directive.frame : actions?.length ? selectedActionOccurrences(actions).current(directive.frame) : undefined;
     if (action) { after = directive; to = action; }
   }
+  // An implicit conjunction cannot join two amounts across the
+  // explicit sequence from a warning to its replacement dose. Keep
+  // that Then available for the two administration phases.
+  if (left.head.dose && right.head.dose && right.cont.regimenAdjustment === "replace" &&
+      after?.explicit && !after.dependent && to?.polarity === AdvicePolarity.Negate &&
+      right.cont.instructionRelations?.some(edge => !edge.implicit && edge.kind === AdviceRelation.Then &&
+        edge.to.administration && edge.from.action && to!.span.end <= edge.sourceRange.start &&
+        selectedActionOccurrences(right.valence.instructionActions!).current(edge.from.action) === to)) return true;
   if (!before || !after || !from || !to) return false;
   const owner = warningOwner(from, left.valence.instructionActions ?? [],
     left.valence.instructionDirectives ?? [], left.valence.instructionCoordinations ?? []);

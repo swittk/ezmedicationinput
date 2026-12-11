@@ -8108,16 +8108,22 @@ function finalizeCombinedSynsem(
         synsem.cont.scopedAdministrations?.some(scope => scope.condition.frames.length === 1 &&
           scope.condition.targetEnd === owner.span.end &&
           selectedActionOrigin(scope.condition.frames[0]) === selectedActionOrigin(owner)));
-    // An independent application cannot donate the rest of a selected
-    // cadence to an earlier dose or to a free-standing duration.
+    // A recurrence immediately following a closed directive must
+    // fill its Time first, even with a different dose on either side.
+    // A duration next to that Time belongs to the same constituent.
     const prior = synsem.head.dose?.actionBinding?.argument.span ?? temporal?.doseRanges?.[0];
-    if (prior && temporal?.recurrenceRanges?.length) {
+    if (prior && (temporal?.recurrenceRanges?.length || temporal?.durations?.length)) {
       for (const frame of retained) {
-        if (frame.args.length !== 1 || prior.end > frame.span.start ||
-            !opaqueApplication(frame, context.options)) continue;
-        for (const range of temporal.recurrenceRanges)
-          if (frame.span.end <= range.start && context.sourceText?.(frame.span.end, range.start).trim() === "")
-            return undefined;
+        const prohibited = frame.polarity === AdvicePolarity.Negate &&
+          synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
+            selectedActionOccurrences(retained).current(d.frame) === frame);
+        if (!prohibited && !(frame.args.length === 1 && prior.end <= frame.span.start &&
+            opaqueApplication(frame, context.options))) continue;
+        const adjacent = (range: TextRange) => frame.span.end <= range.start &&
+          context.sourceText?.(frame.span.end, range.start).trim() === "";
+        if (temporal.recurrenceRanges?.some(adjacent) ||
+            prohibited && frame.args.some(isCadenceArgument) && temporal.durations?.some(duration =>
+              !duration.selectedScope && adjacent(duration.sourceRange))) return undefined;
       }
     }
     const localApplication = owner.args.length === 2 && isCadenceArgument(owner.args[1]) &&
