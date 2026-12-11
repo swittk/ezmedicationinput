@@ -32,8 +32,8 @@ export function isFirstAdministrationReference(argument: AdviceArgument): boolea
 
 /** A measured elapsed interval, distinct from a named event or course. */
 export function isElapsedRepeatReference(argument: AdviceArgument): boolean {
-  return argument.role === AdviceArgumentRole.Duration && argument.relation === AdviceRelation.After &&
-    argument.quantity !== undefined;
+  return argument.role === AdviceArgumentRole.Duration && argument.quantity !== undefined &&
+    (argument.relation === AdviceRelation.After || argument.relation === AdviceRelation.In);
 }
 
 /** Both quantities must be arguments of this exact selected administration.

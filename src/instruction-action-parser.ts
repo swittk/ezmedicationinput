@@ -2409,9 +2409,17 @@ function appendDefaultRelationArguments(
       pushArgument(args, duration);
     return { args, semanticEnd };
   }
-  const relationDuration = relationHasGrammarFeature(relation, "durationComplement")
+  // Repeat can govern an elapsed IN interval. Only a complete measure
+  // fills this slot. A registered locative or a longer object keeps IN.
+  const elapsed = relation === AdviceRelation.In && c.definition.semanticClass === "repeat" &&
+    duration?.span && duration.quantity && relIndex + 1 < relationTargetEnd &&
+    duration.span.start === offset + parts[relIndex + 1].sourceStart &&
+    duration.span.end === offset + parts[relationTargetEnd - 1].sourceEnd &&
+    !resolveMedicationInstructionConcept(canonicalTokenRange(parts, relIndex + 1, relationTargetEnd), options)
+    ? { ...duration, relation } : undefined;
+  const relationDuration = elapsed ?? (relationHasGrammarFeature(relation, "durationComplement")
     ? parseAnyDurationArgument(parts, relIndex + 1, relationTargetEnd, input, offset)
-    : undefined;
+    : undefined);
   const workflowActivity = quantifiedWorkflowActivityAt(parts, relIndex, relationTargetEnd, options);
   const fallbackRole = relation === AdviceRelation.Until ? AdviceArgumentRole.Result
     : relationHasGrammarFeature(relation, "activityFallback") || workflowActivity?.end === relationTargetEnd

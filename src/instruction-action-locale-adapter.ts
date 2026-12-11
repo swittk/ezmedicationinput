@@ -854,10 +854,12 @@ export function realizeDurationArgument(
 function relationDurationContent(c: InstructionActionRealizationInput) {
   const object = c.theme ? joinLocalizedTokens(c.locale, [c.amount, c.theme]) : c.amount ?? c.site;
   const target = c.duration ?? c.activity;
-  const targetRelation = c.frame.args.find(argument => argument.role ===
-    (c.duration ? AdviceArgumentRole.Duration : AdviceArgumentRole.Activity))?.relation ?? c.frame.relation;
+  const complement = c.frame.args.find(argument => argument.role ===
+    (c.duration ? AdviceArgumentRole.Duration : AdviceArgumentRole.Activity));
+  const targetRelation = complement?.relation ?? c.frame.relation;
   const relation = target && (c.duration
-    ? relationHasGrammarFeature(targetRelation, "durationComplement") || relationHasGrammarFeature(targetRelation, "durationLead")
+    ? relationHasGrammarFeature(targetRelation, "durationComplement") || relationHasGrammarFeature(targetRelation, "durationLead") ||
+      complement?.relation === AdviceRelation.In && complement.quantity
     : relationHasGrammarFeature(targetRelation, "activityFallback"))
     ? localizeAdviceRelation(targetRelation, c.locale, c.duration ? "duration" : undefined) ?? targetRelation : undefined;
   const objectRelation = !c.amount && !target && !c.time && object &&

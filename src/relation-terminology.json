@@ -394,6 +394,9 @@
         "en": "in",
         "th": "ใน"
       },
+      "realizationProfiles": {
+        "duration": { "en": "in", "th": "ในอีก" }
+      },
       "semanticClass": "locative",
       "grammar": {
         "timeComplement": true,

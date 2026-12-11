@@ -1,6 +1,6 @@
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
+import { isElapsedRepeatReference, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -12,10 +12,11 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type A
 import { selectsCompleteSite, isMaterialQuantity, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
-/** A Time complement alone does not turn Repeat into a selecting Dose head. */
+/** A Time or elapsed Duration alone does not turn Repeat into a selecting Dose head. */
 export function unmeasuredRepeat(frame: AdviceFrame): boolean {
   return frame.predicate.semanticClass === "repeat" && frame.force === AdviceForce.Sequence &&
-    frame.polarity !== AdvicePolarity.Negate && frame.args.every(arg => arg.role === AdviceArgumentRole.Time);
+    frame.polarity !== AdvicePolarity.Negate && frame.args.every(arg =>
+      arg.role === AdviceArgumentRole.Time || isElapsedRepeatReference(arg));
 }
 
 /** A completed procedure after a separately selected recurring administration
@@ -318,19 +319,38 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, nat
   return result;
 }
 
-/** The first Dose and its later, independently measured Action can share
- * a clause. A scoped condition can discharge the open reference carrier
- * while the actual Time and Amount remain on that selected Action. */
+/** Repeat can select an earlier measured administration without restating
+ * its Amount. Only the condition on that actual elapsed Repeat leaves an
+ * open follow-up. Never copy the Dose into its argument list or schedule. */
 export function selectedReviewOnlyFollowUp(
   synsem: HpsgSynsem, actions: readonly AdviceFrame[]
 ): true | undefined {
   const dose = synsem.head.dose, binding = dose?.actionBinding;
-  if (!binding || dose?.attachmentClass === "procedure" || actions.length < 2) return undefined;
-  const primary = selectedActionOccurrences(actions).current(binding.administration ?? binding.frame);
-  if (!primary) return undefined;
+  if (!dose || dose.attachmentClass === "procedure" || actions.length < (binding ? 2 : 1)) return undefined;
+  const occurrences = selectedActionOccurrences(actions);
+  const primary = binding && occurrences.current(binding.administration ?? binding.frame);
+  if (binding && !primary) return undefined;
   for (const action of actions) {
-    if (action === primary || action.args.indexOf(binding.argument) >= 0) continue;
-    if (isMeasuredFollowUpAdministration(action)) return true;
+    if (action === primary || binding && action.args.indexOf(binding.argument) >= 0) continue;
+    if (primary && isMeasuredFollowUpAdministration(action)) return true;
+    // An explicit PRN head with its own total count already bounds the
+    // shared Amount. A per-period rate on a scheduled dose does not.
+    if (dose.defaulted || synsem.valence.prn?.enabled && synsem.head.schedule?.countMax !== undefined ||
+        action.args.length !== 1 || !isElapsedRepeatReference(action.args[0]) || !unmeasuredRepeat(action)) continue;
+    for (const scope of synsem.cont.scopedAdministrations ?? []) {
+      const frames = scope.condition.frames;
+      if (frames.length !== 1 || occurrences.current(frames[0]) !== action) continue;
+      if (primary) for (const edge of synsem.valence.instructionCoordinations ?? []) {
+        if (edge.coordination === "conjunction" && occurrences.current(edge.left) === primary &&
+            occurrences.current(edge.right) === action) return true;
+      }
+      for (const edge of synsem.cont.instructionRelations ?? []) {
+        if (edge.kind !== AdviceRelation.Then || !edge.to.action ||
+            occurrences.current(edge.to.action) !== action) continue;
+        if (primary ? edge.from.action && occurrences.current(edge.from.action) === primary
+            : edge.from.administration) return true;
+      }
+    }
   }
   return undefined;
 }
