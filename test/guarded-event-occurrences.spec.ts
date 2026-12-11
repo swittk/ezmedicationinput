@@ -110,3 +110,16 @@ it("keeps each conditional indication on its own measured dose and route", () =>
     probe.mockRestore();
   }
 });
+
+it.each([
+  ["Take 1 tablet daily, then if pain, give 2 tablets", [[1], [2, "pain"]]],
+  ["Take 1 tablet daily and if pain, give 2 tablets and if fever give 3 tablets",
+    [[1], [2, "pain"], [3, "fever"]]],
+  ["If pain, give 1 tablet and give 2 tablets", [[1, "pain"], [2, "pain"]]]
+] as const)("keeps fronted indication scope on its authored recipients in %s", (source, expected) => {
+  const p = parseSig(source, { locale: "en" });
+  for (const rows of [p.fhir, (p.fhirNext.step ?? []).flatMap(step => step.component ?? [])]) {
+    expect(rows.map(row => [row.doseAndRate?.[0].doseQuantity?.value,
+      ...(row.asNeededFor ?? []).map(reason => reason.text)])).toEqual(expected);
+  }
+});
