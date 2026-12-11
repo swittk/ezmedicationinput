@@ -1177,6 +1177,17 @@ for (const entry of lexicalClasses.calendarWeekdayLexemes) {
   }
 }
 
+/** The calendar grammar has selected a complete, conjunctive weekday
+ * nominal. Retain the authored order and the locale's own list grammar. */
+export function weekdayListLabels(days: readonly string[]): Record<string, string> {
+  const en: string[] = [], th: string[] = [];
+  for (const day of days) {
+    en.push(ENGLISH_COURSE.weekdayName(day));
+    th.push(THAI_COURSE.weekdayName(day));
+  }
+  return { en: ENGLISH_COURSE.joinList(en), th: THAI_COURSE.joinList(th) };
+}
+
 /** Realize an already selected weekday Time through the existing locale labels. */
 export function localizedWeekdayArgument(
   value: string, locale: string | undefined, weekdayName?: (day: string) => string

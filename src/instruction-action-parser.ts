@@ -49,7 +49,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
-import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument, weekdayListLabels } from "./instruction-action-locale-adapter";
 import { joinLocalizedTokens, medicationDoseSlotNominalLabels, recurringEventLabels } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
@@ -694,12 +694,21 @@ function timeArgumentFromParts(
   }
 
   const weekday = weekdayNominalAt({ tokens: parts, options, limit: endExclusive }, start + first);
-  if (weekday?.end === endExclusive) return {
-    role: AdviceArgumentRole.Time,
-    relation: AdviceRelation.On,
-    text: trimSemanticText(sourceFor(parts, start, endExclusive, input)),
-    ...(weekday.dayOfWeek.length === 1 && !weekday.alternative ? { normalized: weekday.dayOfWeek[0] } : {})
-  };
+  if (weekday?.end === endExclusive) {
+    const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
+    const time: AdviceArgument = { role: AdviceArgumentRole.Time, relation: AdviceRelation.On, text };
+    if (!weekday.alternative) {
+      if (weekday.dayOfWeek.length === 1) time.normalized = weekday.dayOfWeek[0];
+      else if (!declared && weekday.dayOfWeek.length > 1) {
+        // Translate the selected set only across languages. In particular
+        // retain authored recurrence and range wording in its own language.
+        const labels = weekdayListLabels(weekday.dayOfWeek);
+        labels[inferMedicationLocale(text, "en")] = text;
+        time.i18n = labels;
+      }
+    }
+    return time;
+  }
   let event: EventTiming | undefined;
   for (let index = first; index < canonicalParts.length; index += 1) {
     const candidate = resolveEventTimingExpression(canonicalParts, index);
@@ -3115,6 +3124,14 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ? argumentFromParts(parts, argumentStart, objectEnd, input,
       c.definition.argumentParser === "bare-duration" ? undefined : AdviceArgumentRole.Object, options)
     : undefined;
+  // Once a Time daughter has taken its own span, check just the selected
+  // object. The dose slot must cover that whole daughter, including any
+  // restrictor. A calendar elsewhere in the action cannot supply its event.
+  if ((localTime?.role === AdviceArgumentRole.Time || localTimes?.length) &&
+      c.definition.argumentParserConfig?.medicationConditionEffect && object && unresolvedObjectArgument(object)) {
+    selectedDoseSlot = {};
+    medicationDoseSlotNominalEnd(parts.slice(argumentStart, objectEnd).map(key), options, true, selectedDoseSlot);
+  }
   if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
     // The existing nominal walk proved the whole single slot. Preserve its
     // registered labels here; exact configured objects and opaque qualifiers
