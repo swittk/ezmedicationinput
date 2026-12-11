@@ -3,6 +3,9 @@ import { formatSig, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../
 
 describe("separately authored directives with identical conditions", () => {
   it.each([
+    ["Take 1 tablet daily. ", "Call clinic if dizzy", "call clinic", "if dizzy", "โทรติดต่อคลินิกถ้าเวียนศีรษะ"],
+    ["Take 1 tablet daily. ", "Contact your doctor if fever persists", "contact your doctor", "if fever persists", "ติดต่อแพทย์ของคุณถ้ายังมีไข้"],
+    ["Take 1 tablet daily. ", "Repeat if pain persists", "repeat", "if pain persists", "ทำซ้ำถ้ายังปวด"],
     ["Take 1 tablet daily. ", "Stop if dizzy", "stop", "if dizzy", "หยุดใช้ถ้าเวียนศีรษะ"],
     ["Take 1 tablet daily. ", "If dizzy, stop", "stop", "if dizzy", "ถ้าเวียนศีรษะให้หยุดใช้"],
     ["Take 1 tablet daily. ", "Stop if pulse < 60", "stop", "if pulse < 60", "หยุดใช้ถ้าชีพจร < 60"],
@@ -37,6 +40,15 @@ describe("separately authored directives with identical conditions", () => {
     for (const view of [p.meta.canonical.course!, structuredClone(p.fhir), structuredClone(p.fhirNext)]) {
       expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
         .toMatch(/Stop if dizzy; stop if fever\.$/);
+    }
+  });
+
+  it("keeps an independent instruction after two identical patient directives", () => {
+    const p = parseSig("Take 1 tablet daily. Call clinic if dizzy. Call clinic if dizzy. Follow Zorbix protocol.");
+    for (const view of [p.meta.canonical.course!, structuredClone(p.fhir), structuredClone(p.fhirNext)]) {
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase().split("call clinic if dizzy")).toHaveLength(3);
+      expect(en.split("Zorbix")).toHaveLength(2);
     }
   });
 });
