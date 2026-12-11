@@ -1206,13 +1206,23 @@ function dividedFrequency(schedule: HpsgScheduleFeature, count: number): HpsgSch
 }
 
 /** With no Action, event, treatment or conditional owner, schedule
- * refinement can only change cadence. Both unbound amounts must still
- * fill the same slot in mergeDose. Keep all owner-changing paths live. */
-function fixedDoseOperand({ head, valence, cont }: HpsgSynsem): boolean {
-  return !head.method && !head.dose!.actionBinding && !valence.instructionActions?.length &&
+ * refinement can only change cadence. Two amounts or two anatomical
+ * recipients must fill the same respective slot in ordinary unification. */
+function fixedAdministrationOperand({ head, valence, cont }: HpsgSynsem): boolean {
+  return !head.method && !head.dose?.actionBinding && !valence.instructionActions?.length &&
     !valence.instructionDirectives?.length && !valence.site?.treatmentLocus &&
     !valence.temporal?.constraints?.length && !valence.instructionCoordinations?.length &&
     !cont.eventSelections?.length && !cont.clinicalAdjunct && !cont.regimenAdjustment;
+}
+
+/** An unowned anatomical Site can still be reclassified by its Route.
+ * An already selected procedure, destination or Action has its own owner
+ * and needs the complete scope selection before comparing Site codes. */
+function fixedSiteOperand(s: HpsgSynsem): boolean {
+  const site = s.valence.site!;
+  return !site.actionOwner && !site.administrationOwner && !site.destination &&
+    site.attachmentClass !== "procedure" && s.head.route?.attachmentClass !== "procedure" &&
+    !site.preparationHeads && !site.coordination && fixedAdministrationOperand(s);
 }
 
 function requiresConditionSelection(left: HpsgSynsem, right: HpsgSynsem): boolean {
@@ -7258,10 +7268,14 @@ export function combineSigns(
   const nonHead = leftHeads ? selectedRightSign : selectedLeftSign;
   const ls = left.synsem, rs = right.synsem;
   const ordinary = operation === "unify" && selectedConstruction.motherType !== "site-coordination-phrase";
+  if (ordinary && ls.valence.site?.coding && rs.valence.site?.coding && !requiresPreparationUse &&
+      !sameCoding(ls.valence.site.coding, rs.valence.site.coding) &&
+      fixedSiteOperand(ls) && fixedSiteOperand(rs) &&
+      !requiresConditionSelection(ls, rs) && canPlanNativeUnification(context)) return undefined;
   if (ordinary && ls.head.dose && rs.head.dose && !requiresPreparationUse &&
       !sameOptionalScalar(ls.head.dose.value, rs.head.dose.value) &&
       !preferredAttachment(ls.head.dose, rs.head.dose) &&
-      fixedDoseOperand(ls) && fixedDoseOperand(rs) &&
+      fixedAdministrationOperand(ls) && fixedAdministrationOperand(rs) &&
       !requiresConditionSelection(ls, rs) && canPlanNativeUnification(context)) return undefined;
   if (ordinary && !requiresPreparationUse &&
       (ls.head.dose && rs.head.method || rs.head.dose && ls.head.method) &&

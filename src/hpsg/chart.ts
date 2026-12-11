@@ -37,6 +37,10 @@ export interface HpsgLexicalClosure<TContext> {
   bindArguments?(context: TContext, candidates: readonly LiveDaughter[],
     starts: readonly (readonly LiveDaughter[] | undefined)[],
     ends: readonly (readonly LiveDaughter[] | undefined)[]): void;
+  /** Mark source proven by the grammar's closed local lexical constituents.
+   * A typed compound may own a word without a standalone lexical analysis. */
+  closedCoverage?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
+    coverage: Uint8Array): void;
   /** Resolve deferred joins after the local agenda is saturated. Resume
    * this same agenda for every new mother if its domain remains open. */
   resolve?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
@@ -1095,7 +1099,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // An open directive or opaque nominal/modifier has no selected governor yet
   // and does not close its source. The partial construction may retain that
   // source as unconsumed evidence; a closed lexical daughter prevents a gap.
-  if (lexicalCoverage) populateUnparsedGaps(lexicalCoverage, limit, nextAfterUnparsed, beforeUnparsed);
+  if (lexicalCoverage) {
+    lexicalClosure?.closedCoverage?.(context, byStart, lexicalCoverage);
+    populateUnparsedGaps(lexicalCoverage, limit, nextAfterUnparsed, beforeUnparsed);
+  }
 
   // One synchronous pending insertion reuses the exact packing decision. It
   // holds no second meaning index and is discarded if materialization fails.

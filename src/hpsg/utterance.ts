@@ -1374,9 +1374,29 @@ function simpleMember(member: HpsgUtteranceMember): HpsgSign | undefined {
   return sign;
 }
 
+/** A final warning already bound to one member can cross an implicit
+ * join only with the same independent adjunct daughter and source. */
+function recipientWarning(value: HpsgUtterance, index: number): HpsgSign | undefined {
+  const entry = value.adjuncts?.[0];
+  if (!entry || value.adjuncts!.length !== 1 || entry.from !== index || entry.to !== index ||
+      entry.boundaryPending || entry.alternativeGroup !== undefined) return;
+  const sign = utteranceAdjunctSigns.get(entry);
+  const member = value.members[index];
+  if (!sign || sign.synsem !== entry.synsem || sign.type !== "utterance-adjunct-phrase" ||
+      entry.sourceRange.start !== sign.tokens[0].sourceStart ||
+      entry.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      entry.sourceRange.end !== member.sourceRange.end ||
+      !entry.synsem.cont.clinicalAdjunct?.programBoundary ||
+      !equalStructuredValues(entry.synsem.cont.clinicalAdjunct, member.synsem.cont.clinicalAdjunct)) return;
+  const actions = member.synsem.valence.instructionActions;
+  const warnings = sign.synsem.valence.instructionActions;
+  if (warnings?.length === 1 && actions?.length && actions[actions.length - 1] === warnings[0]) return sign;
+}
+
 function singleRecipient(value: HpsgUtterance): HpsgSign | undefined {
-  if (value.members.length !== 1 || value.links.length || value.adjuncts || value.mealPattern ||
-      value.members[0].phase !== 0 || !value.members[0].synsem.head.dose?.actionBinding) return;
+  if (value.members.length !== 1 || value.links.length || value.mealPattern ||
+      value.members[0].phase !== 0 || !value.members[0].synsem.head.dose?.actionBinding ||
+      value.adjuncts && !recipientWarning(value, 0)) return;
   return simpleMember(value.members[0]);
 }
 
@@ -1388,11 +1408,16 @@ function admittedRecipient(context: HpsgClauseContext, phrase: HpsgSign, adjunct
   if (!cell) return false;
   const value = joined ?? phrase.synsem.cont.utterance!;
   let head: HpsgSign | undefined, tail: HpsgSign | undefined, connector: HpsgSign | undefined;
+  let warning: HpsgSign | undefined;
   if (joined) {
     // Inspect the licensed join, including any refinement of its two
     // actual members. No competing scope or shared cadence may intervene.
     if (joined.kind !== "independent" || joined.members.length !== 2 || joined.links.length !== 1 ||
-        joined.adjuncts || joined.mealPattern || joined.pending || joined.members[0].phase !== 0) return false;
+        joined.mealPattern || joined.pending || joined.members[0].phase !== 0) return false;
+    if (joined.adjuncts) {
+      warning = recipientWarning(joined, 1);
+      if (!warning || joined.members[1].phase !== 1) return false;
+    }
     const link = joined.links[0];
     if (link.kind !== joined.kind || link.from !== 0 || link.to !== 1 || !link.implicit ||
         link.condition || link.recipientDomain || link.prnAmountEllipsis || link.cadenceDonor !== undefined) return false;
@@ -1405,7 +1430,7 @@ function admittedRecipient(context: HpsgClauseContext, phrase: HpsgSign, adjunct
     if (!tail || tail.span.start !== connector.span.end || tail.span.end !== adjunct.span.end ||
         connector.span.start !== adjunct.span.start) return false;
   } else {
-    if (value.kind) return false;
+    if (value.kind || value.adjuncts) return false;
     head = singleRecipient(value);
     tail = adjunct;
   }
@@ -1414,11 +1439,12 @@ function admittedRecipient(context: HpsgClauseContext, phrase: HpsgSign, adjunct
   if (!a?.measured || a.lastMarker || a.scheduled || a.warning) return false;
   const b = procedureRun(table, tail);
   if (!b || b.lastMarker || b.measured) return false;
-  if (joined ? b.firstMarker || !b.scheduled || b.warning || a.firstMarker || head.span.start !== phrase.span.start
-      : !b.firstMarker || b.scheduled || b.sign.synsem.head.schedule || b.sign.synsem.head.method) return false;
+  if (joined ? b.firstMarker || !b.scheduled || !!b.warning !== !!warning || a.firstMarker || head.span.start !== phrase.span.start
+      : !b.firstMarker || !b.scheduled && (b.sign.synsem.head.schedule || b.sign.synsem.head.method)) return false;
   for (const existing of cell) {
     const prior = existing.synsem.cont.utterance!;
     if (prior.kind !== value.kind || prior.pending !== value.pending ||
+        !!prior.adjuncts !== !!warning || warning && recipientWarning(prior, 0) !== warning ||
         existing.score !== phrase.score + adjunct.score + UTTERANCE_SCORE_INCREMENT ||
         existing.evidence.length !== phrase.evidence.length + adjunct.evidence.length + UTTERANCE_EVIDENCE_INCREMENT ||
         existing.consumedTokenIndices.length !== phrase.consumedTokenIndices.length + adjunct.consumedTokenIndices.length)

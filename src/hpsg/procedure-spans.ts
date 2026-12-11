@@ -76,8 +76,15 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
   const terminal = (!measured || !!binding.administration) && !!cont.eventSelections?.length;
   // A selected administration may close the sequence on the right.
   // Every scheduled Event must select this actual head and source.
+  // An already attached final warning can follow a selected administration.
+  // Only its own empty scope with an explicit source boundary is inert.
+  const scope = cont.clinicalAdjunct, boundary = scope?.programBoundary;
+  if (scope && (!boundary?.implicit || boundary.kind !== AdviceRelation.Then ||
+      scope.localRanges?.length || scope.evidence?.length || !onlyFields(scope, "programBoundary", "localRanges", "evidence") ||
+      !actions || actions.length < 2)) return;
   const scheduled = table.shareQualifiedEdges && terminal && head.method?.headClass === "administration" &&
-    head.schedule?.attachmentClass === "administration" && actions?.length ? actions[actions.length - 1] : undefined;
+    head.schedule?.attachmentClass === "administration" && actions?.length ? actions[actions.length - (scope ? 2 : 1)] : undefined;
+  if (scope && !scheduled) return;
   // A completed Amount is a witness only when the selected administration
   // owns every schedule daughter and the measured preparation is retained.
   if (measured && binding.administration) {
@@ -97,7 +104,7 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
         : !onlyFields(head, "method", "schedule") ||
           !onlyFields(valence, "instructions", "temporal", "instructionActions", "instructionDirectives", "instructionWithholding") ||
           !scheduled && valence.instructionWithholding) ||
-      !onlyFields(cont, "clauseKind", "instructionRelations", "instructionRelationMarkers", "eventSelections")) return;
+      !onlyFields(cont, "clauseKind", "instructionRelations", "instructionRelationMarkers", "eventSelections", "clinicalAdjunct")) return;
   const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
   for (let i = 0; i < sign.tokens.length; i++)
     if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.span.start + i) return;
@@ -151,6 +158,8 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
       }
       if (!warning) return;
     }
+    if (boundary && (!warning || !scheduled || boundary.sourceRange.start < scheduled.span.end ||
+        boundary.sourceRange.end > warning.span.start)) return;
     for (let i = 0; i < actions.length; i++) {
       const action = actions[i], directive = directives[i];
       if (action === warning && i === actions.length - 1) break;
@@ -234,6 +243,9 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
       (!a.tail && !a.measured && !b.scheduled && b.tail !== run.tail) ||
       b.warning !== run.warning) return false;
   const s = existing.synsem, l = left.synsem, r = right.synsem;
+  if (l.cont.clinicalAdjunct || (s.cont.clinicalAdjunct || r.cont.clinicalAdjunct) &&
+      (!connector || !a.measured || !b.warning || !b.scheduled ||
+       !equalStructuredValues(s.cont.clinicalAdjunct, r.cont.clinicalAdjunct))) return false;
   // A scheduled terminal is indivisible. A measured projection must
   // retain its original preparation, select that very terminal and
   // keep the timing arguments of both heads on their own sides.
@@ -267,7 +279,15 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
         !sameMembers(s.valence.instructions, l.valence.instructions) ||
         !sameMembers(s.cont.eventSelections, l.cont.eventSelections))) return false;
   }
-  if (a.tail || a.measured && b.tail) {
+  if (a.tail && !r.valence.instructionActions?.length) {
+    // Adding the external marker cannot select another Time. Require
+    // the very same terminal projection, including every existing row.
+    if (a.warning || !run.tail || !b.firstMarker || b.firstMarker !== run.lastMarker ||
+        l.head.schedule !== s.head.schedule || l.head.method !== s.head.method ||
+        !equalStructuredValues(l.valence.temporal, s.valence.temporal) ||
+        !samePartition(s.valence.instructions, l.valence.instructions, undefined) ||
+        !samePartition(s.cont.eventSelections, l.cont.eventSelections, undefined)) return false;
+  } else if (a.tail || a.measured && b.tail) {
     if (!b.tail || a.warning || !a.measured && (!run.tail || l.head.schedule || r.head.schedule || s.head.schedule) ||
         l.head.method && r.head.method || s.head.method !== (l.head.method ?? r.head.method)) return false;
     // Disjoint temporal projections may each arrive only on their own
