@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
+  toFhirR5Dosages, type ParseOptions } from "../src";
+
+describe("guarded alternative to withholding", () => {
+  const query = { orderedAt: "2026-11-01T00:00:00Z", from: "2026-11-01T00:00:00Z", timeZone: "UTC",
+    durationValue: 2, durationUnit: "d" as const, limit: 2 };
+  it.each([
+    ["งดยา หรือ โทรติดต่อคลินิก", "withhold-administration", "call"],
+    ["skip this dose or call the clinic", "withhold-administration", "call"],
+    ["call the clinic or skip this dose", "call", "withhold-administration"],
+    ["hold or call the clinic", "hold", "call"],
+    ["call the clinic or hold", "call", "hold"],
+    ["skip this dose or lie down", "withhold-administration", "lie-down"],
+    ["hold or notify nursing", "hold", "clinic-notify"]
+  ])("keeps both actions available in %s", (tail, first, last) => {
+    const options: ParseOptions = { instructionActionMap: { "notify nursing": { code: "clinic-notify",
+      display: "Notify nursing", semanticClass: "procedure", procedural: false, safetyScopeTarget: true } } };
+    const thai = tail.startsWith("งดยา");
+    const p = parseSig(thai ? "กิน 1 เม็ด ทุกวัน ถ้าเวียนหัว" + tail : "Take 1 tablet daily. If dizzy, " + tail + ".", options);
+    for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(view)), before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const m = members[0], graph = m.syntax!.instructionGraph!;
+      expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(m.predicate).toBeUndefined();
+      expect(m.conditionAllocationUnresolved).toBe(true);
+      expect(m.conditionTarget?.condition).toMatchObject({ kind: "not", condition: { name: thai ? "เวียนหัว" : "dizzy" } });
+      expect(graph.actions.map(a => a.predicate.lemma)).toEqual([first, last]);
+      expect(graph.relations?.filter(r => r.kind === "if").map(r => r.toActionIndex)).toEqual([0, 1]);
+      expect(graph.connectorSpans?.map(c => c.coordination)).toEqual(["disjunction"]);
+      expect(formatSig(input, "long", { ...options, locale: "en", realizationMode: "normalized" })).toContain(" or ");
+      expect(formatSig(input, "long", { ...options, locale: "th", realizationMode: "normalized" })).toContain("หรือ");
+      expect(() => calculateTotalUnits({ dosage: input, ...query, evaluateCondition: () => false }))
+        .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition: () => true }).totalUnits).toBe(2);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["hold and call the clinic", "call the clinic and hold", "do not take this dose or lie down"])(
+    "keeps a required hold in %s", tail => {
+      const p = parseSig("Take 1 tablet daily. If dizzy, " + tail + ".");
+      for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+        const input = JSON.parse(JSON.stringify(view)), m = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(m.predicate).toMatchObject({ kind: "not", condition: { name: "dizzy" } });
+        expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual([]);
+        expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition: () => false }).totalUnits).toBe(0);
+      }
+    });
+});
