@@ -510,27 +510,30 @@ function rangeFor(parts: Lexeme[], start: number, endExclusive: number, offset: 
 }
 
 export function codingFromSite(text: string, options?: ParseOptions): AdviceArgument | undefined {
+  return argumentFromResolvedSite(resolveInstructionSite(text, options), text);
+}
+
+function resolveInstructionSite(text: string, options?: ParseOptions) {
   // A complete registered Site can contain the same word as a locative
   // prefix. Remove the prefix only from a compositional daughter.
   const stripped = stripBodySiteSourceLead(text);
   const key = stripped !== text ? normalizeBodySiteKey(text) : undefined;
   const lookupText = key && (lookupBodySiteDefinition(options?.siteCodeMap, key) ||
     DEFAULT_BODY_SITE_SNOMED[key]) ? text : stripped || text;
-  const resolved = resolveBodySitePhrase(lookupText, options?.siteCodeMap, {
+  return resolveBodySitePhrase(lookupText, options?.siteCodeMap, {
     bodySiteContext: options?.context?.bodySiteContext,
     allowTerminalModifierInheritance: true
   });
-  return argumentFromResolvedSite(resolved, text);
 }
 
 function argumentFromResolvedSite(
-  resolved: ReturnType<typeof resolveBodySitePhrase>, text: string
+  resolved: ReturnType<typeof resolveBodySitePhrase>, text: string, incorporatedSite?: string
 ): AdviceArgument | undefined {
   if (!resolved || (!resolved.coding && !resolved.definition && !resolved.siteI18n)) return undefined;
   // Stock entries without an explicit display text let the site grammar
   // inflect the localized noun. Retain whole display forms, clinic overrides
   // and already composed nominal modifiers as supplied.
-  const labels = { en: resolved.englishObjectText, ...resolved.definition?.i18n, ...resolved.siteI18n };
+  const labels: Record<string, string> = { en: resolved.englishObjectText, ...resolved.definition?.i18n, ...resolved.siteI18n };
   const definition = resolved.definition;
   if (definition?.i18n?.en && !definition.text && !resolved.siteI18n?.en &&
       resolved.features.kind === "nominal" && !resolved.nominalModifiers?.length &&
@@ -538,6 +541,17 @@ function argumentFromResolvedSite(
     labels.en = resolved.englishObjectText;
   const simple = resolved.features.kind === "nominal" && !resolved.features.qualifier &&
     !resolved.spatialRelation && !resolved.nominalModifiers?.length && !resolved.restrictions?.length;
+  // A compound Action has already selected its registered Site. Inflect
+  // only that simple stock nominal, leaving supplied Site labels intact.
+  if (simple && incorporatedSite === resolved.canonical && definition &&
+      definition === DEFAULT_BODY_SITE_SNOMED[resolved.resolutionCanonical]) {
+    for (const locale of Object.keys(labels)) {
+      const adapter = getInstructionActionLocaleAdapter(locale);
+      const label = labels[locale];
+      if (adapter.locale === locale && label && adapter.matchedSiteObject)
+        labels[locale] = adapter.matchedSiteObject(text, label);
+    }
+  }
   return siteArgument(text, resolved.canonical, definition, resolved.coding,
     withMedicationSourceI18n(text, labels), simple);
 }
@@ -3201,7 +3215,8 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           matched.slice(0, alias.length).toLowerCase() !== alias.toLowerCase() ||
           resolveMedicationInstructionAction(alias, options)?.code !== c.definition.code) continue;
       const text = matched.slice(alias.length).trim();
-      const nominal = internalArgument(text, text, options) ?? codingFromSite(text, options);
+      const nominal: AdviceArgument | undefined = internalArgument(text, text, options) ??
+        argumentFromResolvedSite(resolveInstructionSite(text, options), text, implicitConcept);
       if (nominal?.conceptId !== implicitConcept) continue;
       const end = rangeFor(parts, c.actionIndex, argumentStart, offset).end;
       object = { ...nominal, span: { start: end - text.length, end } };

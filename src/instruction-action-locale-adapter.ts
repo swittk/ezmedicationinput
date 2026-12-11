@@ -155,6 +155,8 @@ export interface InstructionActionLocaleAdapter {
   bodySiteTranslation?(text: string, code?: string): string | undefined;
   bodySiteRestriction?(input: BodySiteRestrictionRealizationInput): string | undefined;
   bodySiteObject?(features: BodySiteFeatureStructure): string;
+  /** Realize the number of an already selected incorporated anatomical nominal. */
+  matchedSiteObject?(text: string, object: string): string;
   bodySiteDisplay?(features: BodySiteFeatureStructure): string;
   bodySiteLaterality?(text: string, laterality: "left" | "right" | "both"): string;
   bodySiteSpatialText?(relation: string, target: string, kind: "locative" | "modifier"): string;
@@ -1577,7 +1579,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "duration": {
       const object = c.theme ?? (suppressSite(c) ? undefined : c.site);
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ? ` ${object}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
+      return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
@@ -1782,7 +1784,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const qualifier = !c.theme && object &&
         medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.suppressSiteConcepts?.length;
       const time = realizeTimeArgument(c);
-      return `${c.label}${qualifier ? ` (${object})` : thaiAsciiSeparated(object)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
+      return `${c.label}${qualifier ? ` (${object})` : thaiAsciiSeparated(object)}${thaiAsciiSeparated(c.manner)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
     }
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
@@ -1894,6 +1896,11 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   materialQualifier: { position: "before", compose: (head, modifier) => lowerInitial(modifier) + " " + head },
   composeAttributiveSite: (_head, _qualifiers, source) => source,
   bodySiteObject: renderBodySiteObject,
+  matchedSiteObject(text, object) {
+    const article = /^the\s+/iu.exec(object)?.[0] ?? "";
+    const plural = pluralizeBodySiteText(object.slice(article.length));
+    return plural.toLowerCase() === text.toLowerCase() ? article + plural : object;
+  },
   bodySiteDisplay: featureDisplayText,
   bodySiteNominalModifiers: applyBodySiteNominalModifiersEnglish,
   bodySiteLaterality: (text, laterality) => laterality === "both"
