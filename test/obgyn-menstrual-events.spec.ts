@@ -82,9 +82,19 @@ describe("scoped menstrual events", () => {
       expect(graph?.actions[1]).toMatchObject({
         args: [expect.objectContaining({ ...ending, relation: AdviceRelation.After })]
       });
+      if (source === holdSources[0]) {
+        expect(graph?.relations?.filter(relation => relation.kind === AdviceRelation.If).map(relation => relation.toActionIndex)).toEqual([0]);
+        expect(graph?.relations?.filter(relation => relation.kind === AdviceRelation.Then)).toEqual([
+          expect.objectContaining({ fromActionIndex: 0, toActionIndex: 1, implicit: true, span: { start: 73, end: 74 } })
+        ]);
+        expect(clause.schedule?.activityTiming).toBeUndefined();
+      }
     }
-    expect(formatSig(fresh(parsed.fhirNext), "long", { locale: "en", realizationMode: "normalized" }))
-      .toContain("If menstrual bleeding is present, stop; then resume insertion after menstruation ends.");
+    const english = formatSig(fresh(parsed.fhirNext), "long", { locale: "en", realizationMode: "normalized" });
+    if (source === holdSources[0]) {
+      // Adjacent procedures retain their implicit sequence without inserting an explicit connector.
+      expect(english).toBe("Insert 1 tablet vaginally once daily at bedtime. If menstrual bleeding is present, stop; resume insertion after menstruation ends.");
+    } else expect(english).toContain("If menstrual bleeding is present, stop; then resume insertion after menstruation ends.");
     expect(formatSig(fresh(parsed.fhirNext), "long", { locale: "th", realizationMode: "normalized" }))
       .toContain("เหน็บยาต่อหลังประจำเดือนหมด");
   });

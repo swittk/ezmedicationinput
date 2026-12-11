@@ -1311,7 +1311,15 @@ describe("Thai selected action directive ownership", () => {
               expect.objectContaining({ toActionIndex: 1, span: { start: 77, end: 95 } })
             ]);
           } else expect(actions[1].args).toContainEqual(expect.objectContaining({ role: "activity", conceptId: "menstruation-end", relation: "after" }));
-          expect(en).toBe(`Insert 1 tablet vaginally once daily at bedtime. If menstrual bleeding is present, stop${id === "A03-B-short" ? "," : ";"} then resume insertion ${id === "A03-B-short" ? "when" : "after"} menstruation ends.`);
+          if (id === "A03-A-control") {
+            expect(graph?.relations?.filter(relation => relation.kind === "if").map(relation => relation.toActionIndex)).toEqual([0]);
+            expect(graph?.relations?.filter(relation => relation.kind === "then")).toEqual([
+              expect.objectContaining({ fromActionIndex: 0, toActionIndex: 1, implicit: true, span: { start: 70, end: 71 } })
+            ]);
+            expect(member.phaseEnd).toBeUndefined();
+            expect(en).toBe("Insert 1 tablet vaginally once daily at bedtime. If menstrual bleeding is present, stop; resume insertion after menstruation ends.");
+            expect(th.match(/หลังประจำเดือนหมด/g)).toHaveLength(1);
+          } else expect(en).toBe("Insert 1 tablet vaginally once daily at bedtime. If menstrual bleeding is present, stop, then resume insertion when menstruation ends.");
           expect(th.match(/เหน็บยาต่อ/g)).toHaveLength(1);
         }
       } else if (id.startsWith("missed-")) {
