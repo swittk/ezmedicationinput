@@ -1229,27 +1229,40 @@ export function formatSigBatch(
   const separator=options?.separator??", ";
   const sequence=dosages[0]?.sequence??1;
   let hasCourse=false,hasChoice=false;
+  let groupedText=false,calendar=false;
   // One classification walk. Do not format through an R6 intermediary or
   // repeat a whole-array scan for each independent classification flag.
   for(const dosage of dosages){
     if((dosage.sequence??1)!==sequence || getTimingSharedCount(dosage.timing?.repeat))hasCourse=true;
-    for(const e of dosage.modifierExtension??[])
+    for(const e of dosage.modifierExtension??[]) {
       if(e.url===DOSAGE_DETAILS_R5_URL||e.url===PARALLEL_COMPONENT_PHASE_ORIGIN_URL)hasCourse=true;
+      if(e.url===DOSAGE_EXCLUDED_DATES_R5_URL)calendar=true;
+    }
+    const member: EzDosage = dosage;
+    if(member.excludedDates?.length)calendar=true;
     // Structured instruction occurrences can be shared even by same-sequence
     // members. The native course owns that display, not independent row joins.
     if(!hasCourse && (options?.realizationMode==="roundtrip" || style==="long" && dosages.length>1))
       for(const e of dosage.extension??[]) {
+        // A calendar projection may carry a single proof for several
+        // original rows. Keep the group intact for the native importer
+        // to check the actual rows, including the later fragments.
+        if(e.url===DOSAGE_EXCLUDED_WEEKDAYS_R5_URL)calendar=true;
+        const marker=isRenderedInstructionMarker(e);
+        if(marker)groupedText=true;
         // Whole-instruction agreement selects the native group. Agreement
         // inside a row alone does not authorize course-wide source replay;
         // the importer still verifies every persisted projection below.
         if(style==="long" && dosages.length>1 && e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL ||
-            options?.realizationMode==="roundtrip" && isRenderedInstructionMarker(e) &&
+            options?.realizationMode==="roundtrip" && marker &&
             e.extension?.some(field => field.url==="sourceAgreement" && field.valueBoolean===true)){
           hasCourse=true;break;
         }
       }
     if(!hasChoice&&getDosageAlternativeChoice(dosage))hasChoice=true;
   }
+  if(groupedText && calendar && dosages.length>1 && style==="long" &&
+      options?.realizationMode!=="roundtrip")hasCourse=true;
   if(hasCourse||hasChoice) {
     // The complete native group owns choice wording; individual row previews
     // may already need that formatter for their independent clinical facts.
