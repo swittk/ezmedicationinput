@@ -6483,6 +6483,7 @@ export function instructionActionLexicalCandidates(
       ? argumentStart + medicationInstructionConceptSpanLimit(key(parts[argumentStart]), options) : argumentStart;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let governedNominal: ReturnType<typeof buildActionFrame>;
+    let terminalMethodManner: AdviceArgument | undefined;
     let completedValence: ReturnType<typeof buildActionFrame>;
     let measuredReference: AdviceArgument | undefined;
     let referenceCadence: AdviceArgument | undefined;
@@ -6839,6 +6840,23 @@ export function instructionActionLexicalCandidates(
         const sequencer = primaryAmount?.unit && activityRelationStart !== undefined &&
           primaryAmount.end <= activityRelationStart && sequenceConnectorEnd(parts, activityRelationStart) === index &&
           !activity && !resolveMedicationInstructionConcept(canonicalTokenRange(parts, activityRelationStart + 1, index), options);
+        // A preposed modifier on a later Action can also be the preceding
+        // Method's declared terminal Manner. Retain that actual valence
+        // alongside the shorter Action and both competing head readings.
+        const modifier = nextHead.prefix?.preposedModifier;
+        if (!governedNominal && !separated && modifier?.index === index &&
+            nextHead.actionStart === index + 1 && modifier.argument.role === AdviceArgumentRole.Manner &&
+            modifier.argument.conceptId && (definition.methodBoundMannerConcepts?.indexOf(modifier.argument.conceptId) ?? -1) >= 0) {
+          const complete = buildActionFrame(parts, start, index + 1, argumentStart, sourceText, 0, 0,
+            options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+          const manner = complete?.frame.args.find(argument => argument.role === AdviceArgumentRole.Manner &&
+            argument.conceptId === modifier.argument.conceptId && !argument.relation &&
+            argument.span?.start === parts[index].sourceStart && argument.span.end === parts[index].sourceEnd);
+          if (manner) {
+            governedNominal = complete;
+            terminalMethodManner = manner;
+          }
+        }
         end = activity?.end === end || sequencer ? activityRelationStart! : index;
         break;
       }
@@ -7290,8 +7308,15 @@ export function instructionActionLexicalCandidates(
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
     const directObjectRole = definition.argumentParserConfig?.directObjectRole;
     for (const { frame, accompanimentAmounts, unresolvedCoordinationTail: nominalTail, directObjectCoordinations: nominalOperands } of candidates) {
+      const modifier = prefix?.preposedModifier;
+      const prefixMethodManner = modifier?.argument.role === AdviceArgumentRole.Manner &&
+        modifier.argument.conceptId && (definition.methodBoundMannerConcepts?.indexOf(modifier.argument.conceptId) ?? -1) >= 0 &&
+        frame.args.find(argument => argument.role === AdviceArgumentRole.Manner && !argument.relation &&
+          argument.conceptId === modifier.argument.conceptId &&
+          argument.span?.start === parts[modifier.index].sourceStart && argument.span.end === parts[modifier.index].sourceEnd);
       registerIntrinsicActionDirective(frame, {
         head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },
+        ...(prefixMethodManner ? { prefixMethodManner } : {}),
         ...(prefix?.explicitDirective || definition.semanticClass === "avoidance" ? { explicit: true as const } : {}),
         ...(prefix?.requiresCoordination ? { dependent: true as const } : {}),
         ...(definition.safetyScopeTarget ? { safetyScopeTarget: true as const } : {}),
@@ -7300,6 +7325,8 @@ export function instructionActionLexicalCandidates(
         ...(requiredPolarity ? { requiredPolarity } : {}),
         ...(directObjectRole ? { directObjectRole } : {}),
         ...(directObjectCategory ? { directObjectCategory } : {}),
+        ...(terminalMethodManner && governedNominal && governedNominal.frame.span.end > built.frame.span.end &&
+          (frame === built.frame || frame === governedNominal.frame) ? { terminalMethodManner } : {}),
         ...(nominalOperands ? { directObjectCoordinations: nominalOperands }
           : frame === built.frame && directObjectCoordinations ? { directObjectCoordinations } : {}),
         ...(nominalTail ? { unresolvedCoordinationTail: nominalTail }

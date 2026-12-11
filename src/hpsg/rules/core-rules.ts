@@ -465,12 +465,16 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     // same intrinsic head whose actual Amount daughter has its own binding.
     // Keep the original first slot and exact frames; composition still rejects
     // an Amount from a competing reading instead of equating their origins.
-    if (!directive && initialValence &&
-        intrinsicActionDirective(initialValence.frame)?.unresolvedCoordinationTail) {
+    // A competing terminal Method Manner likewise requires its own
+    // Method reading. Only its exact completed argument is licensed.
+    const initial = !directive && initialValence ? intrinsicActionDirective(initialValence.frame) : undefined;
+    if (initial?.unresolvedCoordinationTail || initial?.terminalMethodManner) {
       for (const candidate of prepareInstructionCandidates(context).actions) {
         if (candidate === initialValence) continue;
         const facts = intrinsicActionDirective(candidate.frame);
         if (!facts || facts.unresolvedCoordinationTail ||
+            !initial.unresolvedCoordinationTail && (!initial.terminalMethodManner ||
+              candidate.frame.args.indexOf(initial.terminalMethodManner) < 0) ||
             facts.head.start !== first.sourceStart || facts.head.end !== token.sourceEnd ||
             // A shared source head does not establish the same registered sense.
             candidate.definition?.code !== (actionHead?.definition.code ?? methodDefinition.code)) continue;

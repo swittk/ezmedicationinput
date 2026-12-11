@@ -91,7 +91,7 @@ type CompleteDirectiveFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionDirective,
     "frame" | "head" | "explicit" | "dependent" | "safetyScopeTarget" | "activityForm" | "implicitComplement" |
     "directObjectRole" | "directObjectCategory" | "directObjectCoordinations" |
-    "unresolvedCoordinationTail" | "accompanimentAmounts" | "complementRelation" | "complementSource" | "requiredPolarity">
+    "unresolvedCoordinationTail" | "terminalMethodManner" | "prefixMethodManner" | "accompanimentAmounts" | "complementRelation" | "complementSource" | "requiredPolarity">
 >;
 type CompleteCoordinationFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionCoordination, "left" | "right" | "coordination" | "sourceRange" | "implicit">
@@ -330,6 +330,8 @@ const K_DEPENDENT = hashKey("dependent"), K_ACTIVITY_FORM = hashKey("activityFor
 const K_DIR_SAFETY = hashKey("safetyScopeTarget");
 const K_DIR_OBJ_ROLE = hashKey("directObjectRole"), K_DIR_OBJ_CAT = hashKey("directObjectCategory");
 const K_DIR_OBJ_COORDS = hashKey("directObjectCoordinations"), K_UNRES_TAIL = hashKey("unresolvedCoordinationTail");
+const K_METHOD_MANNER = hashKey("terminalMethodManner");
+const K_PREFIX_METHOD_MANNER = hashKey("prefixMethodManner");
 const K_ACCOMP_AMOUNTS = hashKey("accompanimentAmounts"), K_COMP_REL = hashKey("complementRelation"), K_COMP_SOURCE = hashKey("complementSource"), K_REQ_POL = hashKey("requiredPolarity");
 const K_LEFT = hashKey("left"), K_RIGHT = hashKey("right"), K_COORDINATION = hashKey("coordination");
 const K_AUTHORED_OCC = hashKey("authoredOccurrenceId"), K_FORCE = hashKey("force"), K_POLARITY = hashKey("polarity");
@@ -989,6 +991,10 @@ function equalDirective(
       !equalStructuredValues(a.directObjectCoordinations, b.directObjectCoordinations)) return false;
   if (a.unresolvedCoordinationTail !== b.unresolvedCoordinationTail &&
       !equalStructuredValues(a.unresolvedCoordinationTail, b.unresolvedCoordinationTail)) return false;
+  if (a.terminalMethodManner !== b.terminalMethodManner &&
+      !equalStructuredValues(a.terminalMethodManner, b.terminalMethodManner)) return false;
+  if (a.prefixMethodManner !== b.prefixMethodManner &&
+      !equalStructuredValues(a.prefixMethodManner, b.prefixMethodManner)) return false;
   return a.accompanimentAmounts === b.accompanimentAmounts ||
     equalStructuredValues(a.accompanimentAmounts, b.accompanimentAmounts);
 }
@@ -2093,6 +2099,8 @@ export class NativeRelationAdmissionHash {
     if (d.directObjectCategory !== undefined) { hash = (hash + Math.imul(K_DIR_OBJ_CAT ^ hashStr(d.directObjectCategory), 0x01000193)) >>> 0; count++; }
     if (d.directObjectCoordinations !== undefined) { hash = (hash + Math.imul(K_DIR_OBJ_COORDS ^ hashStructuredValue(d.directObjectCoordinations, this.values), 0x01000193)) >>> 0; count++; }
     if (d.unresolvedCoordinationTail !== undefined) { hash = (hash + Math.imul(K_UNRES_TAIL ^ hashStructuredValue(d.unresolvedCoordinationTail, this.values), 0x01000193)) >>> 0; count++; }
+    if (d.terminalMethodManner !== undefined) { hash = (hash + Math.imul(K_METHOD_MANNER ^ hashStructuredValue(d.terminalMethodManner, this.values), 0x01000193)) >>> 0; count++; }
+    if (d.prefixMethodManner !== undefined) { hash = (hash + Math.imul(K_PREFIX_METHOD_MANNER ^ hashStructuredValue(d.prefixMethodManner, this.values), 0x01000193)) >>> 0; count++; }
     if (d.accompanimentAmounts !== undefined) { hash = (hash + Math.imul(K_ACCOMP_AMOUNTS ^ hashStructuredValue(d.accompanimentAmounts, this.values), 0x01000193)) >>> 0; count++; }
     if (d.complementRelation !== undefined) { hash = (hash + Math.imul(K_COMP_REL ^ hashStr(d.complementRelation), 0x01000193)) >>> 0; count++; }
     if (d.complementSource !== undefined) { hash = (hash + Math.imul(K_COMP_SOURCE ^ hashRange(d.complementSource), 0x01000193)) >>> 0; count++; }

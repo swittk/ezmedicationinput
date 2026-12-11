@@ -1023,8 +1023,20 @@ export function selectPreparedDoseAdministration(
   return dose;
 }
 
-/** An Amount may wait for its intrinsic head. Once that actual head occurrence
- * is selected, a competing lexical reading cannot supply its Action. */
+/** A lexical argument may wait for its governor. Once a lexical
+ * reading of that head has been selected, a competing reading closing
+ * at the same head boundary cannot lend it a different argument. */
+function selectedArgumentHeadCompatible(frame: AdviceFrame, actions: readonly AdviceFrame[]): boolean {
+  const origin = selectedActionOrigin(frame);
+  const head = intrinsicActionDirective(origin)?.head;
+  if (!head) return true;
+  for (const action of actions) {
+    if (selectedActionOrigin(action) === origin) continue;
+    if (intrinsicActionDirective(action)?.head.end === head.end) return false;
+  }
+  return true;
+}
+
 export function selectedAmountActionsCompatible(
   amounts: readonly HpsgInstructionAmount[] | undefined,
   actions: readonly AdviceFrame[] | undefined
@@ -1032,17 +1044,22 @@ export function selectedAmountActionsCompatible(
   if (!amounts?.length || !actions?.length) return true;
   for (const amount of amounts) {
     const binding = amount.dose.actionBinding;
-    if (!binding) continue;
-    const origin = selectedActionOrigin(binding.frame);
-    const head = intrinsicActionDirective(origin)?.head;
-    if (!head) continue;
+    if (binding && !selectedArgumentHeadCompatible(binding.frame, actions)) return false;
+  }
+  return true;
+}
+
+export function selectedMannerActionsCompatible(
+  manners: readonly HpsgInstructionManner[] | undefined, actions: readonly AdviceFrame[] | undefined
+): boolean {
+  if (!manners?.length || !actions?.length) return true;
+  // A free adjunct has no lexical argument obligation. Check only a
+  // Manner for which a selected Method has the competing terminal slot.
+  for (const member of manners) {
+    if (member.frame.args.indexOf(member.argument) < 0 || selectedArgumentHeadCompatible(member.frame, actions)) continue;
     for (const action of actions) {
-      if (selectedActionOrigin(action) === origin) continue;
-      const selectedHead = intrinsicActionDirective(action)?.head;
-      // Distinct lexical readings closing at the same head boundary
-      // cannot borrow each other's selected Amount, even if one head
-      // begins inside the other.
-      if (selectedHead?.end === head.end) return false;
+      const declared = intrinsicActionDirective(action)?.terminalMethodManner;
+      if (declared && equalStructuredValues(declared, member.argument)) return false;
     }
   }
   return true;

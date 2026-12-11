@@ -1,3 +1,4 @@
+import { equalStructuredValues } from "../stable-structure";
 import { isCadenceArgument } from "./cadence-argument";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, registeredMedicationMaterialReference, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
@@ -5,7 +6,7 @@ import { isClinicalContact, isMedicationDosageFormConcept } from "../instruction
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
-import { originPosition, selectedActionPredecessor, selectedEventBindingClosed, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
+import { intrinsicActionDirective, originPosition, selectedActionPredecessor, selectedEventBindingClosed, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
 import { localizedValue } from "../localization";
@@ -135,6 +136,13 @@ export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instr
 export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
   const directives = synsem.valence.instructionDirectives;
   const actions = synsem.valence.instructionActions;
+  // A local projection of a competing terminal Manner is not a full
+  // directive. Its own selected Method must discharge this argument.
+  for (const member of synsem.valence.instructionManners ?? []) {
+    if (intrinsicActionDirective(member.frame)?.terminalMethodManner !== member.argument) continue;
+    const owner = actions && selectedActionOccurrences(actions).current(member.frame);
+    if (!owner || owner.args.indexOf(member.argument) < 0) return true;
+  }
   if (!directives?.length || !actions?.length) return false;
   for (let i = 0; i < directives.length; i++) {
     const directive = directives[i];
@@ -180,6 +188,24 @@ export function selectedInstructionDirectivesCompatible(
 ): boolean {
   const directives = synsem.valence.instructionDirectives;
   if (!directives?.length) return true;
+  // A generic prefix cannot borrow the preceding Method's declared
+  // terminal daughter. This obligation is local to the two selected
+  // Actions. A separate explicit directive retains its own modifier.
+  const actions = synsem.valence.instructionActions;
+  if (actions && actions.length > 1) for (const owner of directives) {
+    const manner = owner.terminalMethodManner;
+    if (!manner?.span || owner.frame.args.indexOf(manner) >= 0) continue;
+    const occurrences = selectedActionOccurrences(actions);
+    const current = occurrences.current(owner.frame);
+    const next = current && actions[actions.indexOf(current) + 1];
+    if (!next || next.span.start !== manner.span.start || next.modality || next.polarity === AdvicePolarity.Negate) continue;
+    const following = directives.find(value => occurrences.current(value.frame) === next);
+    if (!following || following.explicit || following.dependent || following.head.start < manner.span.end) continue;
+    // The actual following Method may itself license the same modifier.
+    if (following.prefixMethodManner && equalStructuredValues(following.prefixMethodManner, manner)) continue;
+    if (next.args.some(argument => argument.role === AdviceArgumentRole.Manner &&
+        equalStructuredValues(argument, manner))) return false;
+  }
   const relationSlots = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
   if (!relationSlots) return true;
   for (let d = 0; d < directives.length; d++) {

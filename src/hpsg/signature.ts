@@ -379,6 +379,11 @@ export interface HpsgInstructionDirective {
     /** The exact opaque row produced by this completed constituent. */
     instruction?: CanonicalAdditionalInstructionExpr;
   };
+  /** Actual terminal complement of the longer Method reading when a
+   * preposed modifier competes for the same Manner daughter. */
+  terminalMethodManner?: AdviceArgument;
+  /** Own preposed Manner explicitly licensed by this Method. */
+  prefixMethodManner?: AdviceArgument;
   /** Intrinsic Amount alternatives of a measured accompaniment. The selected
    * administration mother closes one; the procedural nominal remains intact. */
   accompanimentAmounts?: readonly {

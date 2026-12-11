@@ -145,6 +145,18 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
       SOURCE_START: featureAtom(nominal.sourceRange.start, "number"),
       SOURCE_END: featureAtom(nominal.sourceRange.end, "number")
     }));
+    const manner = directive.terminalMethodManner;
+    if (manner?.span) members.push(featureNode("instruction-complement-feature", {
+      KIND: featureAtom("terminal-method-manner", "string"), OWNER: selectedActionFeature(directive.frame),
+      ARGUMENT: selectedActionArgumentFeature(manner),
+      SOURCE_START: featureAtom(manner.span.start, "number"), SOURCE_END: featureAtom(manner.span.end, "number")
+    }));
+    const prefix = directive.prefixMethodManner;
+    if (prefix?.span) members.push(featureNode("instruction-complement-feature", {
+      KIND: featureAtom("prefix-method-manner", "string"), OWNER: selectedActionFeature(directive.frame),
+      ARGUMENT: selectedActionArgumentFeature(prefix),
+      SOURCE_START: featureAtom(prefix.span.start, "number"), SOURCE_END: featureAtom(prefix.span.end, "number")
+    }));
     const tail = directive.unresolvedCoordinationTail;
     if (tail) members.push(featureNode("instruction-complement-feature", {
       KIND: featureAtom("unresolved-coordination-tail", "string"), OWNER: selectedActionFeature(directive.frame),
