@@ -2,6 +2,7 @@ import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-s
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
 import { hasAdviceArgumentFacts } from "../advice";
 import { canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks } from "./native-unification-context";
+import { dottedDoseUnitAt } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
@@ -3105,6 +3106,29 @@ function independentlyTimed(sign: HpsgSign): boolean {
 }
 function doseSource(sign: HpsgSign): TextRange | undefined {
   return sign.synsem.head.dose?.actionBinding?.argument.span ?? sign.synsem.valence.temporal?.doseRanges?.[0];
+}
+/** The same measured recipient can consume its registered unit period.
+ * Its selected Method still owns the Amount ending just before that period. */
+function selectedCalendarAmount(member: HpsgUtteranceMember): boolean {
+  const { head, valence } = member.synsem;
+  const { dose, method } = head;
+  if (!dose || dose.attachmentClass === "procedure") return false;
+  if (dose.actionBinding) return true;
+  const sources = valence.temporal?.doseRanges;
+  if (!dose.unit || dose.value === undefined || !method?.sourceRange ||
+      method.headClass !== "administration" || sources?.length !== 1 || !valence.instructionActions) return false;
+  const owner = selectedMethodAction(valence.instructionActions, method);
+  if (!owner || owner.polarity === AdvicePolarity.Negate) return false;
+  const source = sources[0], tokens = memberSigns.get(member)!.tokens;
+  for (const argument of owner.args) {
+    if (argument.role !== AdviceArgumentRole.Amount || argument.span?.start !== source.start ||
+        argument.quantity?.value !== dose.value || argument.quantity.unit !== dose.unit) continue;
+    for (let i = 1; i < tokens.length; i++) {
+      if (tokens[i].sourceEnd === source.end && tokens[i - 1].sourceEnd === argument.span.end &&
+          dottedDoseUnitAt(tokens, i - 1) === dose.unit) return true;
+    }
+  }
+  return false;
 }
 /** An abbreviation that can fill a compatible Site is local evidence
  * for that slot. A competing cadence reading of that same constituent
@@ -9395,9 +9419,9 @@ function extend(
   // or a decrement to each unrelated administration.
   if (!conditionalTargets && eventTargets?.length === 1 && eventTargets[0].dose &&
       selectedMedicationCalendarTarget(eventTargets[0], adjunct.synsem)) {
-    const item = value.members[0], dose = item.synsem.head.dose;
+    const item = value.members[0];
     if (value.members.length !== 1 || item.choice || item.allowance || item.daughters?.length ||
-        !dose?.actionBinding || dose.attachmentClass === "procedure") targets = [];
+        !selectedCalendarAmount(item)) targets = [];
   }
   // A complete selected conditional Site distinguishes recipients through the
   // same per-target anatomy as a calendar restriction, before target matching.

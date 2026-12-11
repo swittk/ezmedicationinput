@@ -3765,7 +3765,8 @@ function unifyPreChecksAndConditions(
           selectedActionOrigin(action) === selectedActionOrigin(member.frame) &&
           action.args.some(argument => argument.span &&
             (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
-            sources.every(source => argument.span!.start <= source.start && source.end <= argument.span!.end))))))
+            (dose.actionBinding?.argument === argument ||
+              sources.every(source => argument.span!.start <= source.start && source.end <= argument.span!.end)))))))
       return undefined;
   }
   return { left, right, instructionCondition, instructionConditionAntecedents, instructionWithholding, instructionReferences };

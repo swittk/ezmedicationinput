@@ -1576,6 +1576,14 @@ export function selectedDoseArgumentBinding(
   if (!dose || dose.actionBinding || dose.attachmentClass === "procedure" ||
       dose.clinicalQuantity || dose.divisionCount !== undefined) return dose;
   let action = selectedHead ?? selectedActionValenceAt(context, sourceStart, sourceEnd);
+  // A measured withholding Object ends at its unit. The numeric
+  // daughter may also consume that unit's registered abbreviation period.
+  if (action?.definition?.argumentParserConfig?.medicationConditionEffect && dose.unit &&
+      sourceTokenStart !== undefined && context.state.input[sourceEnd - 1] === ".") {
+    const end = medicationAmountAt(context, sourceTokenStart)?.end;
+    if (end && context.tokens[end]?.sourceEnd === sourceEnd && dottedDoseUnitAt(context.tokens, end - 1) === dose.unit)
+      sourceEnd = context.tokens[end - 1].sourceEnd;
+  }
   let unfilledHead = false;
   // The numeric grammar can supply a unitless Amount even when the lexical
   // action reader ended at the following cadence. Its adjacent lexical head

@@ -3116,10 +3116,12 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (nominalEnd === undefined && !physicalMeal && c.polarity !== AdvicePolarity.Negate) {
       const context = { tokens: parts, limit: objectEnd, options };
       const dose = medicationAmountAt(context, argumentStart);
-      if (dose?.unit && !dose.range && dose.end < objectEnd &&
-          weekdayNominalAt(context, dose.end)?.end === objectEnd &&
-          !resolveMedicationInstructionConcept(sourceFor(parts, argumentStart, objectEnd, input), options) &&
-          !resolveMedicationInstructionConcept(words.join(" "), options)) timeStart = dose.end;
+      if (dose?.unit && !dose.range && dose.end < objectEnd) {
+        const next = dose.end + (dottedDoseUnitAt(parts, dose.end - 1) ? 1 : 0);
+        if (next < objectEnd && weekdayNominalAt(context, next)?.end === objectEnd &&
+            !resolveMedicationInstructionConcept(sourceFor(parts, argumentStart, objectEnd, input), options) &&
+            !resolveMedicationInstructionConcept(words.join(" "), options)) timeStart = next;
+      }
     }
     const whole = !physicalMeal && timeArgumentFromParts(parts, timeStart, objectEnd, input, true, options, true);
     const times = physicalMeal ? undefined : whole ? [{ ...whole, span: rangeFor(parts, timeStart, objectEnd, offset) }]
@@ -6442,12 +6444,16 @@ export function instructionActionLexicalCandidates(
     let end = argumentStart;
     while (end < parts.length && !ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) {
       if (/^[;.!?]$/u.test(parts[end].lower)) {
-        // The selected measured nominal owns its declared abbreviation period.
-        // Continue only when the same procedural head licenses the complete
-        // following cadence and Duration through the existing construction.
-        if (definition.argumentParser !== "amount-duration" || parts[end].lower !== "." ||
-            end !== explicitDoseLexicalEnd(parts, argumentStart, options, end) ||
-            !dottedDoseUnitAt(parts, end - 1) ||
+        // A registered abbreviation can continue into the same Action's
+        // calendar complement or the existing cadence and Duration.
+        if (parts[end].lower !== "." || !dottedDoseUnitAt(parts, end - 1) ||
+            end !== explicitDoseLexicalEnd(parts, argumentStart, options, end)) break;
+        if (definition.argumentParserConfig?.medicationConditionEffect) {
+          const relation = parts[end + 1] && actionArgumentRelation(key(parts[end + 1]));
+          const calendar = weekdayNominalAt({ tokens: parts, options },
+            end + (relation === AdviceRelation.On || relation === AdviceRelation.In ? 2 : 1));
+          if (!calendar || heads[calendar.end]) break;
+        } else if (definition.argumentParser !== "amount-duration" ||
             !elapsedAfterCadence(parts, actionStart, argumentStart, end + 1, sourceText, 0, options)) break;
       }
       end++;
