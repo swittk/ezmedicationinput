@@ -6661,6 +6661,20 @@ export function instructionActionLexicalCandidates(
         // independent head candidate remains available to the same chart.
         const activity = activityRelationStart === undefined ? undefined
           : activityEventNominalAt({ tokens: parts, options, limit: end }, activityRelationStart + 1);
+        // A Stop displacement selects its whole Activity, even when the
+        // registered nominal also spells a medication head. Keep its
+        // governor inside the duration-activity construction. A separately
+        // governed elapsed duration remains independent.
+        if (definition.semanticClass === "stop" && definition.argumentParser === "duration-activity" &&
+            activity?.activity && activity.end === end && !activity.hasEventPhase &&
+            activityRelationStart !== undefined && activityRelationStart > argumentStart &&
+            !ACTION_DURATION_LEAD_TOKENS.has(key(parts[argumentStart]))) {
+          const relation = actionArgumentRelation(key(parts[activityRelationStart]));
+          if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
+            const measure = durationArgumentAt(parts, argumentStart, activityRelationStart, sourceText, 0);
+            if (measure?.span?.end === parts[activityRelationStart - 1].sourceEnd) break;
+          }
+        }
         // The competing head discharges the lexical sequencer. The
         // preceding measured Action cannot also take its final word as
         // an unknown Activity (for instance the pronoun in “after that”).
