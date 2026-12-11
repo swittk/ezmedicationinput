@@ -2233,7 +2233,13 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
 }
 
 export function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
-  return localizedValue(arg.i18n, locale) ?? argumentTextFallback(arg);
+  const supplied = localizedValue(arg.i18n, locale);
+  if (supplied !== undefined) return supplied;
+  if (arg.quantity && arg.normalized && arg.role === AdviceArgumentRole.Material) {
+    const concept = instructionConceptDefinitionForWording(arg.normalized, arg.coding);
+    return localizedValue(concept?.i18n, locale) ?? argumentTextFallback(arg);
+  }
+  return argumentTextFallback(arg);
 }
 
 /** Ask the selected provider whether this nominal complement is completely
@@ -3460,6 +3466,11 @@ function localizeConditionRelationText(
     const extra = separate ? realizeConditionTiming(separate, targetLocale) : undefined;
     const retained = extra ? joinLocalizedTokens(targetLocale, [text, extra]) : text;
     const condition = relation.condition;
+    if (selectedInlineBody === undefined && condition && !("operator" in condition) &&
+        condition.aspect && !condition.measurement && !conditionBodyHasAspect(text, condition.aspect, sourceLocale)) {
+      const predicate = realizeCodedCondition(condition, targetLocale);
+      if (predicate) return joinLocalizedTokens(targetLocale, [retained, "(" + predicate + ")"]);
+    }
     if (selectedInlineBody === undefined && condition && "operator" in condition &&
         instructionConditionHasMeasurement(condition)) {
       const sourceBody = conditionRelationBody(text, relation.kind);
@@ -3902,7 +3913,8 @@ function instructionGraphCondition(
           // Either label can qualify the same finding. An inline label that
           // already contains the selected edge wording can carry more detail.
           const edge = localizedValue(condition.i18n, targetLocale)?.trim();
-          const body = edge && !selected.includes(edge) ? edge : selected;
+          const body = !edge || selected.includes(edge) ? selected : edge.includes(selected) ? edge :
+            joinLocalizedTokens(targetLocale, [selected, "(" + edge + ")"]);
           selectedInlineBody = condition.aspect && !conditionBodyHasAspect(body, condition.aspect, targetLocale)
             ? realizeCodedCondition({ ...condition, i18n: { ...condition.i18n, [targetLocale]: body } }, targetLocale)
             : body;
@@ -4725,7 +4737,7 @@ function realizeInstructionGraphInternal(
               localizedOwner.actionIndices.indexOf(relation.toActionIndex) >= 0) {
             // The template proved the guarded action, not a separate Time.
             // Attach it to its own clause even when other warnings follow.
-            if (relation.conditionTiming) {
+            if (relation.conditionTiming || relation.condition && instructionConditionHasAspect(relation.condition)) {
               const slot = localizedStockGuardClause(localizedOwner.instruction.coding!, locale, text, relation.kind);
               if (!slot) continue;
               const clause = slot.clauses[slot.index];
@@ -5002,7 +5014,14 @@ function realizeInstructionGraphInternal(
           const text = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
             terminal, body, coded ? directNode.text : undefined);
           if (text === null) continue;
-          if (text) nodes.push({
+          const stop = text && relation.conditionTiming && !terminal
+            ? medicationGuardClauseBoundary(directNode.text) : directNode.text.length;
+          if (text && stop < directNode.text.length && /[.!?;]/u.test(directNode.text[stop])) {
+            // A supplied translation may introduce a second, independent
+            // direction. Keep the extra guard inside the first action.
+            directNode.text = joinLocalizedTokens(locale, [directNode.text.slice(0, stop), text]) +
+              directNode.text.slice(stop);
+          } else if (text) nodes.push({
             start: directNode.end, end: directNode.end,
             text, understood: false,
             conditionTargetActionIndex: relation.toActionIndex, conditionRelation: relation

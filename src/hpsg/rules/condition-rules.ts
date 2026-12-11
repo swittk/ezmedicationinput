@@ -23,7 +23,7 @@ import {
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
+import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreAlternatives, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
@@ -868,7 +868,7 @@ function withholdingAdjunct(
   for (let i = 1; i < scope.frames.length; i++) {
     const left = scope.frames[i - 1], right = scope.frames[i];
     if ((selectedFrames.indexOf(left) >= 0 || selectedFrames.indexOf(right) >= 0) &&
-        coordinationConnectorKind(context.state.input.slice(left.span.end, right.span.start)) === "disjunction")
+        instructionActionsAreAlternatives(context, left.span.end, right.span.start))
       return undefined;
   }
   // All selected targets share this already closed conditional daughter.

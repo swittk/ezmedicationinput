@@ -293,6 +293,14 @@ export function hasConditionalAdviceBoundary(
   return false;
 }
 
+/** The connector belongs to the selected lexer, including registered aliases. */
+export function instructionActionsAreAlternatives(context: HpsgClauseContext, start: number, end: number): boolean {
+  return context.tokens.some(token => token.sourceStart >= start && token.sourceEnd <= end &&
+    coordinationConnectorKind(normalizeTokenLower(token)) === "disjunction" &&
+    !context.state.input.slice(start, token.sourceStart).trim() &&
+    !context.state.input.slice(token.sourceEnd, end).trim());
+}
+
 /** Compose the consecutive action daughters selected by one fronted condition. */
 export function proceduralInstructionProgram(
   context: HpsgClauseContext, firstTargetIndex: number, frames: AdviceFrame[], end = context.state.input.length, countedProgram = false
@@ -312,10 +320,7 @@ export function proceduralInstructionProgram(
       !frameActionDefinition(next, context.options)?.adviceClauseHead;
     if (/[.!?;]/u.test(gap) || hasConditionalAdviceBoundary(context, previous.span.end, next.span.start) ||
         !sharesProhibition && !localSibling && !instructionActionsAreSequenced(context, previous.span.end, next.span.start) &&
-        !context.tokens.some(token => token.sourceStart >= previous.span.end && token.sourceEnd <= next.span.start &&
-          coordinationConnectorKind(normalizeTokenLower(token)) === "disjunction" &&
-          !context.state.input.slice(previous.span.end, token.sourceStart).trim() &&
-          !context.state.input.slice(token.sourceEnd, next.span.start).trim())) break;
+        !instructionActionsAreAlternatives(context, previous.span.end, next.span.start)) break;
     result.push(next);
     previous = next;
   }

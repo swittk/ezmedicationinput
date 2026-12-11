@@ -1191,6 +1191,19 @@ describe("FULL621116 selected wording and authored translation obligations", () 
     });
 
   describe("FULL621167 PRN locale and separate administration target", () => {
+    it("keeps a reason supplied only by a qualified display translation", () => {
+      const source = "Pain at the drain site", target = "ปวดบริเวณสายระบาย";
+      for (const complete of [false, true]) {
+        const base = withPrimitiveTranslation(undefined, "en", source);
+        const coding = { system: SNOMED, code: "22253000",
+          _display: complete ? withPrimitiveTranslation(base, "th", target) : base };
+        for (const input of views(course({ ...tablet(), asNeeded: true, asNeededFor: [{ coding: [coding] }] }))) {
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(complete ? target : source);
+          expect(hasUntranslatedText(input, "th")).toBe(!complete);
+        }
+      }
+    });
+
     it.each(["whole-display", "concept-first", "qualified"] as const)(
       "uses only complete PRN Coding translations: %s", kind => {
         const label = kind === "qualified" ? "Pain at the drain site while standing" : "Pain at the drain site";
@@ -1874,8 +1887,11 @@ describe("FULL6288888445 supplied clinical language", () => {
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] });
       expect(formatSig(native, "long", en)).toContain(english);
-      if (translated) expect(formatSig(native, "long", th)).toContain(thai);
+      expect(formatSig(native, "long", th)).toContain(translated ? thai : english);
     }
+    const retained = { step: [{ component: [{ ...daily(), text: "One tablet daily at 08:00; use the blue bottle" }] }] };
+    expect(formatSig(retained, "long", th)).toContain("use the blue bottle");
+    expect(hasUntranslatedText(retained, "th")).toBe(true);
     expect(hasUntranslatedText({ step: [{ component: [{ ...daily(), text: "One tablet daily at 08:00" }] }] }, "th")).toBe(false);
   });
 
@@ -3221,10 +3237,11 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
   ]) {
     it(id + " preserves the measured dialysis-day call when the translation gives only " + partial, () => {
       const before = code("relation", "before");
-      for (const inherited of [true, false]) for (const complete of [false, true]) {
+      for (const inherited of [true, false]) for (const label of ["อาหารเช้า", "15 นาทีก่อนอาหารเช้า", thai]) {
+        const complete = label === thai;
         const time = group("argument", code("role", "time"), ...(inherited ? [] : [before]),
           str("text", source), str("normalized", "CM"), group("quantity", { url: "value", valueDecimal: 15 },
-            str("unit", "min")), translated("en", partial), translated("th", complete ? thai : "อาหารเช้า"));
+            str("unit", "min")), translated("en", partial), translated("th", label));
         for (const input of call(time, undefined, inherited ? before : undefined)) {
           const saved = structuredClone(input);
           const member = importCanonicalCourse(input).stages[0].administrations[0];

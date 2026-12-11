@@ -353,5 +353,10 @@ export function localizedInstructionConceptText(
     if (codingTranslation !== undefined) return codingTranslation;
   }
   const definition = instructionConceptDefinitionForWording(text, value.coding);
+  // The external Coding may be broader than a lexical activity that
+  // maps to it. Only the lexical form licenses its narrower translation.
+  const stock = definition?.coding;
+  if (stock?.display && stock.i18n && (!text || normalizeConceptSurface(stock.display) === normalizeConceptSurface(text)))
+    return localizedValue(stock.i18n, locale) ?? stock.display;
   return localizedValue(definition?.i18n, locale) ?? definition?.display ?? text;
 }

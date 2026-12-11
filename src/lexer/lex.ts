@@ -637,7 +637,7 @@ function clockWithFollowingSuffix(
     // Only the bounded operand is local. The suffix surfaces already
     // refer to the complete source supplied to the registered provider.
     const head = slashOperandSourceOffset(token, operandStart);
-    const localized = applyLocaleLexicon([head, ...following], input, locale);
+    const localized = applyLocaleLexicon([head, ...following], input, locale, true);
     clock = parseClockAt(localized, 0);
   }
   return clock && clock.tokens.length > 1 ? clock : undefined;

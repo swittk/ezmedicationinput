@@ -449,6 +449,11 @@ export function courseFromPartialParallel(
         // Keep the authored clause in syntax; only this owned execution window
         // receives the calendar end inferred within its independent track.
         applyParallelCalendarEnd(a, item.effectiveBoundsEnd);
+        // An external event locates a phase without replacing its selected
+        // predecessor. The event alone supplies no completion for that track.
+        if (a.phaseStart?.anchor === "coded-event" && index > 0 && priorEnd > priorStart &&
+            (isPreviousPhaseAnchor(item.phaseStart?.anchor) || isPreviousPhaseAnchor(a.onsetReference) ||
+             phase.kind === "relative" && !item.phaseStart && a.onsetDays === undefined)) dependsOnPrevious = true;
         if (!a.phaseStart) {
           if (a.onsetReference === "treatment-day-start") a.phaseStart = boundaryForOnset(a);
           else if (isPreviousPhaseAnchor(a.onsetReference) && index > 0) {

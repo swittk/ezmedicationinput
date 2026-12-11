@@ -31,6 +31,7 @@ import {
 import { buildBodySiteTopographicalModifierCoding } from "./body-site-lookup";
 import {
   buildTranslationPrimitiveElement,
+  firstTranslationContent,
   cloneExtensions,
   clonePrimitiveElement,
   getPrimitiveTranslation,
@@ -1313,12 +1314,17 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const coding = selectFirstCodingWithCode(concept);
   const system = codingSystemWithSnomedDefault(coding);
   const authoredText = concept.text?.trim() || coding?.display?.trim();
-  const fallback = defaultSymptomTextTranslations(system, coding?.code, authoredText);
+  // A translation-only primitive can be the sole authored name. A stock
+  // finding cannot translate a qualification carried only on that primitive.
+  const independent = (text: string) => !defaultSymptomTextTranslations(system, coding?.code, text);
+  const companion = !authoredText && (firstTranslationContent(concept._text, independent) ??
+    firstTranslationContent(coding?._display, independent));
+  const fallback = companion ? undefined : defaultSymptomTextTranslations(system, coding?.code, authoredText);
   const i18n = codeableConceptTranslationI18n(concept, coding, fallback);
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   return {
-    text: concept.text,
-    i18n: i18n.text,
+    text: concept.text ?? (companion || undefined),
+    i18n: i18n.text ?? (companion ? i18n.display : undefined),
     spatialRelation,
     triggerPhase: parsePrnTriggerPhase(concept),
     coding: coding?.code

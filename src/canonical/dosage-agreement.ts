@@ -411,6 +411,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         // A bare cutoff can legitimately change with the unit. Preserve any
         // independent wording, including the posture of the observation.
         const qualified = (condition: typeof a) => {
+          if (condition.text?.trim().toLowerCase() === condition.name.toLowerCase()) return false;
           const label = realizeMedicationMeasurement(condition);
           const text = retainedMedicationMeasurementWording(condition.text, label, label);
           // Only a complete registered comparison can cover alternate operator

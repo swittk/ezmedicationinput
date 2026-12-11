@@ -6149,31 +6149,33 @@ function selectedAlternativeMembers<T extends CanonicalAdministration>(
   options: NextDueDoseOptions
 ): T[] {
   if (!members.some(hasAlternativeChoice)) return [...members];
-  let active = members.map(member => ({ member, choice: executionChoice(member) }));
-  for (;;) {
-    const groups = new Map<string, Set<string>>();
-    for (const { choice } of active) {
-      if (!choice) continue;
-      const branches = groups.get(choice.groupId) ?? new Set<string>();
+  // A group can appear both on its own and under another selected plan.
+  // Index each reachable membership, stopping at the first inactive parent.
+  const groups = new Map<string, Set<string>>();
+  const active: T[] = [];
+  for (const member of members) {
+    let choice = executionChoice(member);
+    while (choice) {
+      let branches = groups.get(choice.groupId);
+      if (!branches) groups.set(choice.groupId, branches = new Set());
       branches.add(choice.branchId);
-      groups.set(choice.groupId, branches);
+      if (options.alternativeChoices?.[choice.groupId] !== choice.branchId) break;
+      choice = choice.nested;
     }
-    if (!groups.size) return active.map(entry => entry.member);
-    for (const [group, branches] of groups) {
-      const selected = options.alternativeChoices?.[group];
-      if (!selected || !branches.has(selected)) {
-        const code = selected ? "unknown-alternative-branch" : "alternative-choice-required";
-        throw new MedicationQuantityCalculationError(
-          code,
-          "Choose one branch for '" + group + "' using alternativeChoices['" + group + "']: " +
-            [...branches].join(", ") + ". The alternatives remain editable; both are never administered or summed together."
-        );
-      }
-    }
-    active = active.filter(({ choice }) =>
-      !choice || options.alternativeChoices?.[choice.groupId] === choice.branchId);
-    for (const entry of active) entry.choice = entry.choice?.nested;
+    if (!choice) active.push(member);
   }
+  for (const [group, branches] of groups) {
+    const selected = options.alternativeChoices?.[group];
+    if (!selected || !branches.has(selected)) {
+      const code = selected ? "unknown-alternative-branch" : "alternative-choice-required";
+      throw new MedicationQuantityCalculationError(
+        code,
+        "Choose one branch for '" + group + "' using alternativeChoices['" + group + "']: " +
+          [...branches].join(", ") + ". The alternatives remain editable; both are never administered or summed together."
+      );
+    }
+  }
+  return active;
 }
 /** A scalar member can know its own path, but not its sibling branch IDs. */
 function selectedAlternativeMembership(

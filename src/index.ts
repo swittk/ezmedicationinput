@@ -901,6 +901,13 @@ function composeParsedStates(
   options?: ParseOptions
 ) {
   const coordinationScopes = scopeCoordinatedSegmentStates(states, boundaryPlan, segments, input);
+  // Inherited preparations retain donor-local syntax for the wire views.
+  // Only the detached diagnostic copy is rebased to its original segment.
+  let graphOrigins: Map<ParserState, number> | undefined;
+  if (coordinationScopes) for (const scope of coordinationScopes) {
+    if (scope.fields.indexOf("instructionGraph") >= 0)
+      (graphOrigins ??= new Map()).set(states[scope.to], graphOrigins?.get(states[scope.from]) ?? segments[scope.from].start);
+  }
   scopeTrailingSharedDuration(states, segments);
   scopeTrailingSharedNegativeInstructions(states, boundaryPlan, segments, input);
   let regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
@@ -928,7 +935,7 @@ function composeParsedStates(
   const expanded = expandRegimenAdjustmentPhases(outputStates, outputSegments, outputRegimenGraph);
   const phaseSequences = regimenMemberSequences(expanded.graph);
   return { regimenGraph, outputStates: expanded.states, outputSegments: expanded.segments,
-    outputRegimenGraph: expanded.graph, phaseSequences, coordinationScopes };
+    outputRegimenGraph: expanded.graph, phaseSequences, coordinationScopes, graphOrigins };
 }
 
 /** Resolve typed alternative edges once, before administration projection.
@@ -1022,7 +1029,7 @@ function finishParsedBatch(
   input: string, options: ParseOptions | undefined, boundaryPlan: BoundaryPlan,
   segments: HpsgSigSegment[], states: ParserState[]
 ): ParseBatchResult {
-  const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences, coordinationScopes } =
+  const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences, coordinationScopes, graphOrigins } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
   const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
   const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
@@ -1061,7 +1068,7 @@ function finishParsedBatch(
   for (let index = 0; index < projectedBatches.length; index += 1) {
     const shiftedSpans = new WeakSet<object>();
     for (const result of projectedBatches[index]) {
-      rebaseParseResult(result, input, outputSegments[index].start, shiftedSpans);
+      rebaseParseResult(result, input, outputSegments[index].start, shiftedSpans, graphOrigins?.get(outputStates[index]));
     }
   }
 
@@ -1093,7 +1100,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
     applySiteCoding(state, options);
     states.push(state);
   }
-  const { outputStates, outputSegments, phaseSequences, coordinationScopes } =
+  const { outputStates, outputSegments, phaseSequences, coordinationScopes, graphOrigins } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
   const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
   const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
@@ -1120,7 +1127,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
       memberProjections[index]);
     const shiftedSpans = new WeakSet<object>();
     for (const result of projected) {
-      rebaseParseResult(result, input, segment.start, shiftedSpans);
+      rebaseParseResult(result, input, segment.start, shiftedSpans, graphOrigins?.get(state));
       const issues = [...recognizedIssues];
       issues.push(
         ...buildSemanticLintIssues(result, input, {
@@ -2210,7 +2217,7 @@ function updateCarryForward(carry: SegmentCarry, internal: ParserState): void {
 
 function rebaseParseResult(
   result: ParseResult, fullInput: string, offset: number,
-  shiftedSpans: WeakSet<object>
+  shiftedSpans: WeakSet<object>, graphOrigin?: number
 ): void {
   const rebaseRequest = <T extends { inputText: string; sourceText?: string; range?: TextRange }>(
     request: T
@@ -2244,7 +2251,7 @@ function rebaseParseResult(
     if (result.meta.normalized.instructionGraph)
       result.meta.normalized.instructionGraph = result.meta.canonical.clauses[0]?.instructionGraph;
   }
-  shiftCanonicalSigClauses(result.meta.canonical.clauses, offset, shiftedSpans);
+  shiftCanonicalSigClauses(result.meta.canonical.clauses, offset, shiftedSpans, graphOrigin);
 }
 
 function shiftRange(range: TextRange | undefined, offset: number): TextRange | undefined {

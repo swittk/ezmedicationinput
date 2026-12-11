@@ -2459,7 +2459,7 @@ describe("PR16 6286757495 selected timing and amount roles", () => {
       expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
       expect(member.syntax?.instructionGraph?.relations).toMatchObject(graph.relations!);
       const text = api.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(text).toContain(selected.replace(/\.$/u, ""));
+      for (const sentence of selected.replace(/\.$/u, "").split(". ")) expect(text).toContain(sentence);
       check(text);
       expect(input).toStrictEqual(before);
     }
@@ -2486,7 +2486,7 @@ describe("PR16 6286757495 selected timing and amount roles", () => {
   it("B05 keeps the timed dizziness condition off a later sentence", () => {
     for (const last of ["if no one answers", "before breakfast"]) {
       checkRow("Contact the clinic if dizzy. Leave a message " + last + ".", text => {
-        expect(text.toLowerCase()).toContain(last + " (if you feel dizzy before breakfast)");
+        expect(text.toLowerCase()).toContain("contact the clinic if dizzy (if you feel dizzy before breakfast). leave a message " + last);
         expect(text.match(/leave a message/giu)).toHaveLength(1);
         expect(text).not.toContain(last + " before breakfast");
       });

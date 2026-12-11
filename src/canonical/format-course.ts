@@ -27,6 +27,7 @@ import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
+import { isSentenceBoundaryChar } from "../lexer/surface";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
 import { getQuantityDurationUnit, isDiscreteUnit } from "../unit-lexicon";
@@ -1029,6 +1030,20 @@ function memberDirectionTranslation(member: CanonicalAdministration, locale?: st
   return getPrimitiveTranslation(member.provenance?.data._text as FhirR6PrimitiveElement | undefined, locale);
 }
 
+/** Only an independently delimited direction can qualify an otherwise
+ * structured member summary. Agreed source and complete graph text already
+ * have semantic owners. The prose is retained verbatim, never re-parsed. */
+export function hasSeparateMemberDirections(a: CanonicalAdministration, graph: CanonicalSigClause["instructionGraph"]): boolean {
+  if (!a.text || a.provenance?.sourceTextVerified !== false || a.provenance.sourceTextAgreed === true ||
+      graph?.coverage?.complete && graph.sourceText === a.text) return false;
+  const text = a.text.trim();
+  for (let i = 1; i + 1 < text.length; i++) {
+    if ((text[i] === ";" || text[i] === "\n" || isSentenceBoundaryChar(text, i)) &&
+        /[^\s.;!?]/u.test(text.slice(i + 1))) return true;
+  }
+  return false;
+}
+
 /** Additional preview coverage is deliberately independent of source
  * agreement used when exporting a course. */
 export function previewNeedsAuthoredHeader(
@@ -1236,17 +1251,14 @@ export function independentTimingDisplay(
       !isPreviewTimingCoding(coding)) return undefined;
   // A spelled-out stock cadence, like an abbreviation, cannot cover
   // an independent restriction. An authored concept still takes priority.
-  if (!stockTimingConcept(coding, concept.text)) return undefined;
   const independent = (label: string) => !stockTimingConcept(coding, label);
   if (concept._text?.extension?.length) {
     const translated = getPrimitiveTranslation(concept._text, locale);
-    if (translated) {
-      if (independent(translated)) return { text: translated };
-    } else {
-      const source = firstTranslationContent(concept._text, independent);
-      if (source) return { text: source, retained: true };
-    }
-  }
+    if (translated && independent(translated)) return { text: translated };
+    if (concept.text && independent(concept.text)) return undefined;
+    const source = firstTranslationContent(concept._text, independent);
+    if (source) return { text: source, retained: true };
+  } else if (!stockTimingConcept(coding, concept.text)) return undefined;
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
   if (selected && independent(selected)) return { text: selected };
   const label = coding.display?.trim();
@@ -1293,7 +1305,8 @@ function formatCanonicalBaseNative(
   const env = environment ?? courseEnvironment(options),
     words = env.words;
   const memberTranslation = memberDirectionTranslation(a, env.locale);
-  const selectedText = memberTranslation ?? a.text;
+  const selectedText = memberTranslation ?? (a.text?.trim() ? a.text :
+    firstTranslationContent(a.provenance?.data._text as FhirR6PrimitiveElement | undefined));
   // A translated header covers a repeated base only when the member
   // has no selected translation of its own.
   const headerOwnsDirections = authored?.headerRendered && (

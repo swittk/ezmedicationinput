@@ -875,6 +875,8 @@ function uncoveredNamedCycleSource(
         repeated = true;
       }
     }
+    if (consumed && ordinal && /^[,;，]/u.test(rest.slice(consumed)))
+      return rest.slice(consumed + 1).trim() || undefined;
     if (!consumed || consumed < rest.length && !/\s/u.test(rest[consumed])) return source;
     if (dayOne && !ordinal && !cap) source = source.slice(consumed).trim();
     rest = rest.slice(consumed).trim();

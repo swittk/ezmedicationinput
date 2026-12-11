@@ -3292,10 +3292,8 @@ describe("FULL6282200340 selected clinical wording and eligible phase coverage",
         expect(thai).toContain("วันที่ 2-4 ของรอบเดือน");
         for (const text of [english, thai])
           expect(text.split("only while bleeding")).toHaveLength(restricted ? 2 : 1);
-        if (!restricted) {
-          expect(english.match(/menstrual cycle/giu)).toHaveLength(1);
-          expect(thai).not.toContain("menstrual cycle");
-        }
+        expect(english.match(/menstrual cycle/giu)).toHaveLength(1);
+        expect(thai).not.toContain("menstrual cycle");
         expect(q628220.hasUntranslatedText(input, "th")).toBe(restricted);
         expect(input).toStrictEqual(saved);
       }

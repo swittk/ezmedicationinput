@@ -2,7 +2,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
+import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { registeredMethodManner, methodDisplayWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
@@ -59,7 +59,11 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   i18n?: Record<string, string>, sourceLocale?: string, selectedCoding?: FhirCoding): boolean {
   if (!value) return false;
   const text = value.text?.trim();
-  if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) return false;
+  if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) {
+    if (kind !== "route" || !value._text) return false;
+    const label = routeDisplayForFormat(value, routeCodeFromCodings(value.coding), locale, hasNativeRouteWording);
+    if (!label || typeof label === "string") return false;
+  }
   const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value)
     : kind === "method" ? selectMedicationInstructionMethodCoding(value.coding)
     : kind === "route" ? routeCodingForDisplay(value.coding, locale) : undefined) ?? value.coding?.[0]) as FhirCoding | undefined;
@@ -375,6 +379,8 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
   const coding = boundaryContextCoding(boundary, locale);
+  const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
+  if (whole && boundary.displacement?.value === undefined && !boundary.displacementRange) return false;
   const display = !boundary.contextCode?.text && coding?.display?.trim();
   const context = display && !instructionConceptDefinitionForWording(display, coding) &&
       !suppliedTranslation(locale, coding?._display, coding?.i18n)
@@ -385,7 +391,6 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
       untranslatedWording(context, locale, "concept", undefined, undefined, coding)) return true;
   const reference = boundary.contextReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
   if (reference) {
-    const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
     // Without an offset, whole wording can stand alone. A selected
     // reference translation already supplies its own coverage.
     if (!event && (!whole || boundary.displacement?.value !== undefined || boundary.displacementRange) &&
@@ -516,7 +521,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
 
   const memberText = a.provenance?.data._text as FhirR6PrimitiveElement | undefined;
   const sourceOnly = sourceOnlyAdministrationText(a);
-  if (sourceOnly && !soleAdviceWording(a) && !suppliedTranslation(locale, memberText, undefined, sourceLocale)) return true;
+  if ((sourceOnly || hasSeparateMemberDirections(a, graph)) &&
+      !soleAdviceWording(a) && !suppliedTranslation(locale, memberText, undefined, sourceLocale)) return true;
   // With no scalar summary, the primitive may be the only source of a
   // separate direction even beside a fully structured administration.
   if (!a.text?.trim() && missingCompanionWording(memberText, locale)) return true;

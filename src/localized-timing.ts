@@ -222,15 +222,17 @@ export function appendLocalizedClockAndQualifiers(
   // An unshifted meal or bedtime on a single daily clock describes that
   // dose. Only join the bare anchor, never an independent instruction.
   if (clock && schedule.timeOfDay?.length === 1 && schedule.when?.length === 1 &&
-      events.length === 1 && !timingText && !qualifiers?.size && !independent?.size &&
+      events.length === 1 && !timingText && !qualifiers?.size &&
       isUnshiftedSingleDailyPosition(schedule) && isSingleDailyClockAnchor(schedule.when[0], schedule.timeOfDay[0])) {
     events[0] += " " + clock;
     return;
   }
   const candidate = separate ? independent : !events.length ? qualifiers : undefined;
   if (clock && schedule.timeOfDay?.length === 1 && (!timingText || bareBedtime) && candidate?.size === 1 &&
-      schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
-      schedule.frequencyMax === undefined && inferExplicitDailyFrequency(schedule) === 1) {
+      (isUnshiftedSingleDailyPosition(schedule) ||
+        schedule.frequency === undefined && schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
+        schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
+        inferExplicitDailyFrequency(schedule) === 1)) {
     const [instruction, phrase] = candidate.entries().next().value!;
     const position = temporalInstructionPosition(instruction);
     const when = schedule.when?.length ? schedule.when : schedule.timingCode && !bareBedtime

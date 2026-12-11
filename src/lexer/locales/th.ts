@@ -1128,11 +1128,11 @@ function completeThaiDurationRange(tokens: LexToken[], start: number): void {
   connector.canonical = "and";
 }
 
-export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string): LexToken[] {
+export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string, clockSuffixProbe = false): LexToken[] {
   // Only numeric dates with adjoining digits and / or - can need the
   // structural numeric-date token split. Ordinary Thai SIGs skip the date
   // list scanner; English textual dates contain no numeric token cuts here.
-  const dateBounded = /[0-9๐-๙][/-][0-9๐-๙]/u.test(input)
+  const dateBounded = !clockSuffixProbe && /[0-9๐-๙][/-][0-9๐-๙]/u.test(input)
     ? splitTokensAtRecognizedThaiDateBoundaries(tokens, input, { locale: "th" })
     : tokens;
   const prepared = splitThaiGrammarPrefixTokens(splitThaiQuantityTokens(dateBounded, input));

@@ -219,7 +219,7 @@
     },
     {
       "code": "medication-administration",
-      "coding": {"system": "http://snomed.info/sct", "code": "18629005", "display": "Administration of medication"},
+      "coding": {"system": "http://snomed.info/sct", "code": "18629005", "display": "Administration of medication", "i18n": {"th": "การให้ยา"}},
       "role": "activity",
       "display": "taking medication",
       "i18n": { "th": "การรับประทานยา" },

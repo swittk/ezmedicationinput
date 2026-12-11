@@ -902,6 +902,8 @@ function formatSite(
         const remaining = sourceSite.nominalModifiers.filter(modifier => (translatedSite.nominalModifiers?.indexOf(modifier) ?? -1) < 0);
         // An optional modifier fragment cannot erase the complete authored site.
         if (remaining.length) text = getInstructionActionLocaleAdapter(locale).bodySiteNominalModifiers?.(text, remaining) || authored;
+      } else if (!text.toLowerCase().includes(authored.toLowerCase())) {
+        text += " (" + authored + ")";
       }
     }
   }

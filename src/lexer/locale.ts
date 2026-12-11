@@ -108,12 +108,14 @@ function cloneAndReindex(tokens: readonly LexToken[]): LexToken[] {
 export function applyLocaleLexicon(
   tokens: readonly LexToken[],
   input: string,
-  locale?: string
+  locale?: string,
+  clockSuffixProbe = false
 ): LexToken[] {
   const resolvedLocale = baseLanguageTag(locale) ?? inferMedicationLocale(input, "en");
   const pack = getMedicationLexerLocalePack(resolvedLocale) ?? getMedicationLexerLocalePack("en");
   if (!pack) return cloneAndReindex(tokens);
-  const applied = pack.apply(tokens, input);
+  const applied = clockSuffixProbe && pack.apply === applyThaiLocaleLexicon
+    ? applyThaiLocaleLexicon(tokens, input, true) : pack.apply(tokens, input);
   return pack.completeTokens && pack.completeTokens !== pack.apply
     ? pack.completeTokens(applied, input) : applied;
 }

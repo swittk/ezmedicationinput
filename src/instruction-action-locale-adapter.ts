@@ -774,7 +774,8 @@ function completeAuthoredTime(
         if (label.limit > 1 && resolveActionRelationSurface(normalizeTokenLower(label.tokens[0])) === selected.relation) {
           for (let index = 1; index < label.limit; index++) {
             const measure = clinicalDurationAt(label, index, true);
-            if (measure && suppliedTimeDurationMatches(measure, selected.quantity)) return requested;
+            if (measure && suppliedTimeDurationMatches(measure, selected.quantity))
+              return index === 1 && measure.end === label.limit ? selected.text : requested;
           }
           return selected.text;
         }
@@ -896,7 +897,15 @@ function qualifiedMeasuredSource(
     const start = suppliedEventAnchorStart(point.tokens, relation);
     partialAnchor = start < point.limit && selectedTimeAnchorEnd(point, supplied, start, selected, locale, false) === point.limit;
   }
-  if (!partialAnchor && !suppliedDurationOnly(selected, supplied, locale)) return undefined;
+  if (!partialAnchor) {
+    const label = suppliedTimeContext(supplied, locale);
+    const measure = clinicalDurationAt(label, 0, true);
+    if (!measure || !suppliedTimeDurationMatches(measure, selected.quantity)) return undefined;
+    if (measure.end !== label.limit && (measure.end + 1 >= label.limit ||
+        resolveActionRelationSurface(normalizeTokenLower(label.tokens[measure.end])) !== relation ||
+        selectedTimeAnchorEnd(label, supplied, measure.end + 1, selected, locale, false) !== label.limit))
+      return undefined;
+  }
   const source = selected.text.trim();
   const sourceLocale = inferMedicationLocale(source) ?? locale;
   const context = suppliedTimeContext(source, sourceLocale);

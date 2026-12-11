@@ -95,6 +95,13 @@ export function routeCodingForDisplay(
   return codings?.find(item => item.display) ?? codings?.find(item => item._display);
 }
 
+function stockRouteLabel(route: RouteCode, text: string): boolean {
+  const key = normalizeLoosePhraseKey(text), stock = DEFAULT_ROUTE_SYNONYMS[key];
+  const localized = lexicalVocabulary.routeLexicon.labels as Record<string, readonly string[]>;
+  return (localized[route]?.indexOf(key) ?? -1) >= 0 || stock?.code === route && stock.text === ROUTE_TEXT[route] ||
+    key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase();
+}
+
 /** Resolve the specific technique before choosing a language. A generic
  * route name is not a translation of a specific administration method. */
 export function retainedRouteQualification(
@@ -105,16 +112,9 @@ export function retainedRouteQualification(
   const independent = (content: string) => {
     if (!route) return true;
     const candidate = normalizeLoosePhraseKey(content), alias = DEFAULT_ROUTE_SYNONYMS[candidate];
-    return !(alias && (alias.code !== route || alias.text === ROUTE_TEXT[route]) ||
-      candidate === ROUTE_TEXT[route]?.toLowerCase() || candidate === ROUTE_SNOMED[route].display.toLowerCase());
+    return !(alias && alias.code !== route || stockRouteLabel(route, candidate));
   };
-  if (text !== undefined) {
-    if (!route) return undefined;
-    const key = normalizeLoosePhraseKey(text);
-    const stock = DEFAULT_ROUTE_SYNONYMS[key];
-    if (!(stock?.code === route && stock.text === ROUTE_TEXT[route]) &&
-        key !== ROUTE_TEXT[route]?.toLowerCase() && key !== ROUTE_SNOMED[route].display.toLowerCase()) return undefined;
-  }
+  if (text !== undefined && (!route || !stockRouteLabel(route, text))) return undefined;
   let fallback: { text: string; scalar?: FhirR6PrimitiveElement } | undefined;
   let companion: { text: string; translated?: boolean } | undefined;
   for (const coding of codings) {
@@ -142,8 +142,8 @@ export function retainedRouteQualification(
       // retains priority unless the source also establishes a qualification.
       if (text !== undefined) {
         const source = routeCodingTranslation(coding, "en");
-        if (source ? !independent(source) : !translated || coded !== route ||
-            !hasNativeRouteWording(locale, route, text)) continue;
+        if ((!source || !independent(source)) && (!translated || coded !== route ||
+            !hasNativeRouteWording(locale, route, text))) continue;
       }
       const label = translated ? { text: selected, translated: true } : { text: phrase };
       if (!companion || translated && !companion.translated) companion = label;
@@ -162,11 +162,12 @@ export function routeDisplayForFormat(
 ): string | { codingDisplay: string } | undefined {
   if (!route) return undefined;
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
-  if (translated !== undefined) return translated;
+  if (translated !== undefined && (!code || !stockRouteLabel(code, translated))) return translated;
   const coding = routeCodingForDisplay(route.coding, locale);
   if (code) {
     const retained = retainedRouteQualification(route.coding, code, locale, route.text, hasNativeRouteWording);
     if (retained) return { codingDisplay: retained.text };
+    if (translated !== undefined) return translated;
     if (route.text !== undefined) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);
     if (codingDisplay !== undefined) {

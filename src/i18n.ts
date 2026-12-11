@@ -315,7 +315,7 @@ export function selectedDoseUnitLabels(locale: string, primaryClause = false): S
       ? short?.doseUnitLabels ?? parent?.doseUnitLabels
       : registeredNativeClauseRendering(exact ?? parent)?.doseUnitLabels;
   }
-  const owner = exact?.formatDose || exact?.formatShort ? exact : parent;
+  const owner = exact?.formatDose ? exact : parent?.formatDose ? parent : exact?.formatShort ? exact : parent;
   // An independent amount renderer does not inherit another renderer’s vocabulary.
   if (owner?.formatDose) return owner.doseUnitLabels;
   if (owner?.formatShort) return owner.doseUnitLabels ?? parent?.doseUnitLabels;
