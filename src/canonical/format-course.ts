@@ -1177,8 +1177,12 @@ export function independentTimingDisplay(coding: FhirCoding | undefined): string
   const label = coding?.display?.trim();
   if (!label || !coding?.code || !isPreviewTimingCoding(coding)) return undefined;
   const code = coding.code.toUpperCase();
-  return label.toUpperCase() === code || label.toLowerCase() === stockActionFrequencyText(code, "en") ||
-    label === stockActionFrequencyText(code, "th") ? undefined : label;
+  // The interval and event formatters own their own lexical expansions.
+  // Only compare an authored label against a registered frequency nominal.
+  const frequency = stockActionFrequencyText(code, "en");
+  if (!frequency || label.toUpperCase() === code || label.toLowerCase() === frequency ||
+      label === stockActionFrequencyText(code, "th")) return undefined;
+  return label;
 }
 
 /** Common clause preview; whole-course composition adds rich rates/expressions
