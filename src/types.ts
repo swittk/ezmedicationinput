@@ -1594,6 +1594,8 @@ export interface MedicationInstructionActionDefinition {
   roundtripI18n?: Record<string, string>;
   /** Surface forms that should resolve to this action. */
   aliases?: string[];
+  /** Localized form of the action when selected as a bare temporal Activity. */
+  activityI18n?: Record<string, string>;
   /** Already registered action forms licensed as a subordinate Activity after coordination. */
   activityAliases?: string[];
   /** Activity forms that also license finite directives when a local complement completes them. */

@@ -1585,8 +1585,9 @@ function combineEventLeftWithClinicalRight(
         const actionSynsem = clockCoordination
           ? { ...published, cont: { ...published.cont, coordinationMarker: undefined } } : published;
         const directive = intrinsicActionDirective(completed), lexicalHead = directive?.head;
-        const declared = directive?.activityForm
-          ? frameActionDefinition(completed, context.options)?.argumentParserConfig?.implicitMatchedConcept : undefined;
+        const activityDefinition = directive?.activityForm
+          ? frameActionDefinition(completed, context.options) : undefined;
+        const declared = activityDefinition?.argumentParserConfig?.implicitMatchedConcept;
         // The complete selected Action can also be an exact registered Activity
         // nominal. Retain that declared concept alongside its actual inner valence.
         const registered = resolveMedicationInstructionConcept(text, context.options);
@@ -1614,7 +1615,8 @@ function combineEventLeftWithClinicalRight(
               context.state.input.slice(conceptRange.start, conceptRange.end)), span: duration ? range : conceptRange,
               ...(duration ? { quantity: duration.quantity } : {}) }
           : bare ? { role: AdviceArgumentRole.Activity, text, span: range, normalized: completed.predicate.lemma,
-            i18n: { ...completed.predicate.i18n, [inferMedicationLocale(text, "en")]: text } }
+            i18n: { ...completed.predicate.i18n, ...activityDefinition?.activityI18n,
+              [inferMedicationLocale(text, "en")]: text } }
           : { role: AdviceArgumentRole.Activity, text, span: range };
         // A registered head retains its identity with complete selected Time
         // daughters. Those arguments remain advice, not a bare Activity schedule.

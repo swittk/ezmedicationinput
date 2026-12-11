@@ -1604,19 +1604,27 @@ export function publishSelectedActionOccurrences(
     if (previous) return previous;
     const frames = mapSelectedCarriers(value.frames, current);
     let next = frames === value.frames ? value : { ...value, frames };
-    // A generated, uncoded directive may precede its measured Activity.
-    // The selected occurrence now includes both arguments. Do not publish
-    // the shorter generated label as authoritative wording for that frame.
+    // Rebinding can complete a generated row with either a measured trailing
+    // Activity or a preceding verbal Activity. A local or supplied row keeps
+    // its own wording. The retained argument must belong to this occurrence.
     if (frames !== value.frames && frames?.length === 1 && value.attachment === "independent" &&
-        !value.coding && !value.i18n && value.text && frames[0].span.end > value.frames![0].span.end &&
-        bindings.get(frames[0])?.events.some(event => event.owner === frames[0] &&
+        !value.coding && !value.i18n && value.text) {
+      const frame = frames[0], prior = value.frames![0];
+      const measured = frame.span.end > prior.span.end &&
+        bindings.get(frame)?.events.some(event => event.owner === frame &&
           event.representation === "instruction" && event.arguments?.length === 2 &&
           event.arguments[0].role === AdviceArgumentRole.Duration && event.arguments[1].role === AdviceArgumentRole.Activity &&
-          frames[0].args.indexOf(event.arguments[0]) >= 0 && frames[0].args.indexOf(event.arguments[1]) >= 0) &&
-        value.evidence?.some(proof => proof.lexicalCategory === "instruction" && proof.spans.length === 1 &&
-          proof.spans[0].start === value.frames![0].span.start && proof.spans[0].end === value.frames![0].span.end &&
-          proof.spans[0].text === value.frames![0].sourceText))
-      next = { ...next, text: realizeSelectedInstructionAction(frames[0], "en") || frames[0].sourceText };
+          frame.args.indexOf(event.arguments[0]) >= 0 && frame.args.indexOf(event.arguments[1]) >= 0);
+      const fronted = frame.span.start < prior.span.start && frame.span.end === prior.span.end &&
+        bindings.get(frame)?.events.some(event => event.owner === frame && event.source.end <= prior.span.start &&
+          selectedVerbalActivity(event) && event.arguments?.length === 1 && frame.args.indexOf(event.arguments[0]) >= 0) &&
+        !hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate) &&
+        !hasRegisteredAdviceWording("en");
+      if ((measured || fronted) && value.evidence?.some(proof => proof.lexicalCategory === "instruction" &&
+          proof.spans.length === 1 && proof.spans[0].start === prior.span.start &&
+          proof.spans[0].end === prior.span.end && proof.spans[0].text === prior.sourceText))
+        next = { ...next, text: realizeSelectedInstructionAction(frame, "en") || frame.sourceText };
+    }
     // The lexical warning was complete before the Action selected its Event.
     // Recheck just its composition-only code when the new Activity changes
     // the relation. Keep independently authored labels and Event-local views.

@@ -1569,6 +1569,7 @@
         "พ่น",
         "พ่นยา"
       ],
+      "activityI18n": { "en": "spraying" },
       "activityAliases": ["spraying", "พ่น", "พ่นยา"],
       "dualUseActivityAliases": ["พ่น", "พ่นยา"],
       "procedural": false,
@@ -1645,6 +1646,7 @@
         "ฉีด",
         "ฉีดยา"
       ],
+      "activityI18n": { "en": "injecting" },
       "activityAliases": ["injecting", "ฉีด", "ฉีดยา"],
       "dualUseActivityAliases": ["ฉีด", "ฉีดยา"],
       "procedural": false,
