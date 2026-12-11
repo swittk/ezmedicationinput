@@ -12594,6 +12594,22 @@ function scalarCadenceAt(starts: ScalarLexicon, start: number): HpsgSign | undef
       scalarFields(rest[0].sign) === ScalarField.Cadence) return cadence;
 }
 
+/** A Site abbreviation can also denote a recurrence. Only the ordinary
+ * cadence construction decides whether that reading survives the adjacent
+ * recurrence. The measured Amount must still admit the Site in its turn. */
+function scalarSiteBeforeCadence(context: HpsgClauseContext, starts: ScalarLexicon, start: number,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  const entries = starts[start]!;
+  if (entries.length !== 2) return;
+  const a = entries[0].sign, b = entries[1].sign;
+  const site = a?.type === "site-sign" ? a : b, competing = site === a ? b : a;
+  if (site?.type !== "site-sign" || site.synsem.valence.site?.source !== "abbreviation" ||
+      !competing || site.span.end !== competing.span.end || scalarFields(competing) !== ScalarField.Cadence) return;
+  const next = starts[site.span.end];
+  const cadence = next?.length === 1 ? next[0].sign : undefined;
+  if (cadence && scalarFields(cadence) === ScalarField.Cadence && !adjacent.combine(context, competing, cadence)) return site;
+}
+
 /** With a single contiguous lexical path and a single writer per field,
  * scalar attachments within one administration commute. Each explicit
  * linker selects complete, independently timed members. Use the registered
@@ -12606,25 +12622,50 @@ export function scalarCourseRoot(
   let fields = 0;
   let clockHead: AdviceFrame | undefined, hasMethod = false;
   let resolved: (HpsgSign | undefined)[] | undefined;
+  let inheritsAmount = false, resolvedTiming = false;
+  let siteCode: string | null | undefined;
+  let completedSites: Set<string> | undefined;
+  const cadencePhase = ScalarField.Cadence | ScalarField.Duration;
   const timed = ScalarField.Cadence | ScalarField.Clock | ScalarField.Event;
   let series: "sequence" | "coordination" | "alternative" | undefined;
   for (let start = 0; start < context.limit;) {
     const entries = starts[start];
     let sign = entries?.length === 1 ? entries[0].sign : undefined;
+    if (!sign && entries && fields === ScalarField.Amount && !hasMethod) {
+      sign = scalarSiteBeforeCadence(context, starts, start, adjacent);
+      if (sign) (resolved ??= [])[start] = sign;
+    }
     if (!sign && entries && !hasMethod && !clockHead && (fields & ScalarField.Amount) && !(fields & timed)) {
       sign = scalarCadenceAt(starts, start) ?? scalarEventAt(starts, start);
-      if (sign) (resolved ??= [])[start] = sign;
+      if (sign) { (resolved ??= [])[start] = sign; resolvedTiming = true; }
     }
     if (!sign || sign.consumedTokenIndices.length !== sign.span.end - start) return;
     start = sign.span.end;
     if (sign.type === "connector-sign") {
       const link = marker(sign);
+      // An independent marker ends a bounded taper on its own coded Site.
+      // Require a distinct measured Site course on the other side as well.
+      if (link?.kind === "independent" && link.implicit && series === "sequence" &&
+          inheritsAmount && fields === ScalarField.Cadence && siteCode && !resolvedTiming && !hasMethod) {
+        if (completedSites?.has(siteCode)) return;
+        (completedSites ??= new Set()).add(siteCode);
+        siteCode = undefined;
+        series = undefined;
+        inheritsAmount = false;
+        fields = 0;
+        continue;
+      }
       if (!link || link.implicit || link.condition || clockHead && !(fields & ScalarField.Clock) ||
           link.kind !== "sequence" && link.kind !== "coordination" && link.kind !== "alternative" ||
-          series && series !== link.kind || !(fields & ScalarField.Amount) ||
+          series && series !== link.kind || !(fields & ScalarField.Amount) &&
+          !(inheritsAmount && (fields & ScalarField.Cadence) && !(fields & ~cadencePhase)) ||
           !(fields & (link.kind === "sequence" ? timed : ScalarField.Clock))) return;
-      if (resolved && link.kind !== "sequence") return;
+      if (resolvedTiming && link.kind !== "sequence") return;
       series = link.kind;
+      // A bounded administration supplies its measured Amount to a following
+      // cadence fragment through the ordinary sequence construction.
+      inheritsAmount = series === "sequence" && !resolvedTiming && !hasMethod &&
+        (fields & cadencePhase) === cadencePhase && !(fields & ~(cadencePhase | ScalarField.Amount | ScalarField.Site | ScalarField.Route));
       fields = 0;
     } else if (sign.type === "method-sign") {
       const following = starts[start];
@@ -12642,11 +12683,15 @@ export function scalarCourseRoot(
       if ((fields & ScalarField.Event) && (introduced & timed)) return;
       if (!introduced || (introduced & fields) || clockHead &&
           introduced !== ScalarField.Clock && introduced !== ScalarField.Amount) return;
+      if (introduced & ScalarField.Site) siteCode = siteCode === undefined ? sign.synsem.valence.site?.coding?.code ?? null : null;
       fields |= introduced;
     }
   }
-  if (!(fields & ScalarField.Amount) || series && !(fields &
+  if (!(fields & ScalarField.Amount) && !(inheritsAmount && (fields & ScalarField.Cadence) &&
+      !(fields & ~cadencePhase)) || series && !(fields &
       (series === "sequence" ? timed : ScalarField.Clock))) return;
+  if (completedSites && (!siteCode || completedSites.has(siteCode) || series !== "sequence" ||
+      !inheritsAmount || fields !== ScalarField.Cadence)) return;
   let course: HpsgSign | undefined, local: HpsgSign | undefined, connector: HpsgSign | undefined;
   for (let start = 0; start < context.limit;) {
     const sign = resolved?.[start] ?? starts[start]![0].sign!;
