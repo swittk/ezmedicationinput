@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, fromFhir, fromFhirDosage, FhirPeriodUnit, getTimingOccurrenceCap, importCanonicalCourse, nextDueDoses, parseSig as parseCompleteSig, toFhirR5Dosages, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src";
+import { calculateTotalUnits, formatSig, hasUntranslatedText, fromFhir, fromFhirDosage, FhirPeriodUnit, getTimingOccurrenceCap, importCanonicalCourse, nextDueDoses, parseSig as parseCompleteSig, toFhirR5Dosages, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src";
 import type { FhirDosage, FhirR6DosageInstruction } from "../src";
 import { parseSig } from "./helpers/r5-parser";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
@@ -2664,7 +2664,26 @@ describe("round44 existing temporal ownership", () => {
     expect(parsed.meta.canonical.clauses).toHaveLength(1);
     const clause = parsed.meta.canonical.clauses[0];
     expect(clause.dose).toMatchObject({ value: 1, unit: "tab" });
-    expect(clause.additionalInstructions).toContainEqual({ text: "max 2 tablets / 1 night" });
+    const tail = "max 2 tablets / 1 night";
+    expect(clause.additionalInstructions).toEqual([{ text: tail, attachment: "administration" }]);
+    // The authored night is an uncoded restriction on this PRN order. It
+    // cannot supply an elapsed maximum, a scheduled time or a quantity.
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+      timeZone: "UTC", durationValue: 1, durationUnit: "d" as const, limit: 3 };
+    for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(view)), before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].asNeeded).toBe(true);
+      expect(members[0].additionalInstructions).toEqual([{ text: tail }]);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase().split(tail)).toHaveLength(2);
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
     expect(clause.schedule?.maxDosePerPeriod).toBeUndefined();
     expect(clause.schedule?.when).toBeUndefined();
     expect(clause.schedule?.duration).toBeUndefined();
