@@ -804,11 +804,10 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   if (connective.implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
   const negative = negativeAdjunct(right);
-  // An overtly coordinated prohibition has already selected both
-  // endpoints and shared their polarity. Its final punctuation supplies
-  // no second medication head to the preceding implicit conjunction.
+  // An independent Warning or a closed coordinated prohibition owns
+  // its implicit delimiter. Neither introduces a second medication head.
   const localSafety = connective.implicit && (scopedSafetyInstruction(right) ||
-    negative && sharedProhibition(right));
+    negative && (sharedProhibition(right) || independentInstructionHead(right, true)));
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an
   // executable calendar target. Its selected Action owns the whole daughter.
@@ -8473,14 +8472,20 @@ function frontedAdministrationInstruction(sign: HpsgSign): boolean {
 function frontedInstructionHead(sign: HpsgSign): boolean {
   // This daughter supplies the left boundary itself. Inside an existing
   // clause, a preceding connective may still govern that same Action.
-  if (sign.span.start !== 0) return false;
+  return sign.span.start === 0 && independentInstructionHead(sign, false);
+}
+/** An independent clause needs its actual local head, full complement
+ * closure and the row belonging to that same occurrence. */
+function independentInstructionHead(sign: HpsgSign, warning: boolean): boolean {
   const { head, valence, cont } = sign.synsem;
   const actions = valence.instructionActions, rows = valence.instructions;
   if (actions?.length !== 1 || !rows?.length || head.dose || head.method?.headClass === "administration" ||
       head.schedule && head.schedule.attachmentClass !== "procedure" ||
       valence.prn || cont.condition || cont.guard || cont.clinicalAdjunct || cont.utterance) return false;
   const owner = actions[0];
-  if (owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
+  if (warning ? owner.force !== AdviceForce.Warning || owner.polarity !== AdvicePolarity.Negate ||
+      owner.polaritySource === "shared" : owner.force !== AdviceForce.Sequence || owner.polarity) return false;
+  if (owner.modality ||
       owner.span.start !== sign.tokens[0].sourceStart || owner.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
       !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
   for (const event of cont.eventSelections ?? [])
