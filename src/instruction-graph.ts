@@ -4783,6 +4783,18 @@ function realizeInstructionGraphInternal(
           actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[opaque.connector], locale) ?? opaque.connector;
         let affirmativePrefix = "";
         let completeSharedNegativeRow = false;
+        // The previous action may already have emitted its postposed
+        // condition. A second occurrence of that same guard belongs to
+        // the next operand. Keep the selected choice between the verbs.
+        if (previous.postposedCondition && previous.conditionTargetActionIndex !== undefined &&
+            node.actionIndex !== undefined && nextNode?.conditionTargetActionIndex === node.actionIndex &&
+            sameAuthoredInstructionConditionScope(previous.conditionRelation, nextNode.conditionRelation)) {
+          const left = graph.actions[previous.conditionTargetActionIndex], right = graph.actions[node.actionIndex];
+          if (right.polaritySource !== "shared" &&
+              selectedCoordinationBetween(graph, left.span.end, right.span.start,
+                previous.conditionTargetActionIndex, node.actionIndex) === "disjunction")
+            actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
+        }
         // A preposed guard is the first emitted part of its action.
         // An authored alternative ends at that guard, not at the later verb.
         // Require the selected connector and the guard's actual target.
@@ -4797,11 +4809,10 @@ function realizeInstructionGraphInternal(
         if (!explicitRelation && previous.understood && node.understood &&
             previous.actionIndex !== undefined && ownerIndex !== undefined) {
           const left = graph.actions[previous.actionIndex], right = graph.actions[ownerIndex];
-          // An overt positive alternative ends the preceding negative scope.
-          // Only an actual selected edge can supply that reading. A modal
-          // affirmative already supplies its own surface marker.
-          const independentAlternative = left.polarity === AdvicePolarity.Negate &&
-            right.polarity !== AdvicePolarity.Negate && node.actionIndex === ownerIndex &&
+          // A fresh polarity on the selected right endpoint belongs to
+          // that operand. A shared prohibition still scopes the whole list.
+          const independentAlternative = (left.polarity === AdvicePolarity.Negate) !==
+            (right.polarity === AdvicePolarity.Negate) && node.actionIndex === ownerIndex &&
             explicitAlternatives?.has(previous.actionIndex + ":" + ownerIndex);
           const gap = !independentAlternative && left.span.end <= right.span.start
             ? graph.sourceText.slice(left.span.end, right.span.start) : "";
@@ -4814,7 +4825,8 @@ function realizeInstructionGraphInternal(
             actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
           } else if (independentAlternative) {
             actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
-            if (!right.modality) affirmativePrefix = localeAdapter.affirmativeAlternativePrefix ?? "";
+            if (right.polarity !== AdvicePolarity.Negate && !right.modality)
+              affirmativePrefix = localeAdapter.affirmativeAlternativePrefix ?? "";
           } else if (!/[.;!?]/u.test(gap)) {
             const selectedKind = selectedCoordinationBetween(graph, left.span.end, right.span.start);
             // An intrinsic warning is affirmative in form. It can be
