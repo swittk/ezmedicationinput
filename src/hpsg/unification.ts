@@ -3904,6 +3904,13 @@ interface UnifiedPreChecks {
  * target spanning both actual Amounts remain compatible. */
 function selectedGuardDoseTargetsCompatible(left: HpsgSynsem, right: HpsgSynsem): boolean {
   if (!left.head.dose || !right.head.dose) return true;
+  // A single PRN slot belongs to one measured administration. Combining
+  // indications with different selected recipients would license the first
+  // dose for either indication and discard the second administration.
+  if (left.valence.prn?.enabled && right.valence.prn?.enabled) {
+    const a = measuredIndication(left), b = measuredIndication(right);
+    if (a && b && selectedActionOrigin(a.frames[0]) !== selectedActionOrigin(b.frames[0])) return false;
+  }
   const leftRanges = left.valence.temporal?.doseRanges;
   const rightRanges = right.valence.temporal?.doseRanges;
   if (!leftRanges?.length || !rightRanges?.length) return true;
@@ -3921,6 +3928,22 @@ function selectedGuardDoseTargetsCompatible(left: HpsgSynsem, right: HpsgSynsem)
     return true;
   };
   return compatible(left, leftRanges, rightRanges) && compatible(right, rightRanges, leftRanges);
+}
+
+export function measuredIndication(s: HpsgSynsem): HpsgClosedInstructionCondition | undefined {
+  const binding = s.head.dose?.actionBinding, source = s.valence.prn?.sourceRange;
+  if (!s.valence.prn?.enabled || !source || !binding || binding.preparation || !binding.argument.span ||
+      s.head.method?.headClass !== "administration") return;
+  const action = selectedActionOrigin(binding.administration ?? binding.frame);
+  for (const guard of s.valence.instructionConditionAntecedents ?? []) {
+    const prn = guard.prnReading;
+    if (prn?.conditional && prn.enabled && prn.sourceRange?.start === source.start &&
+        prn.sourceRange.end === source.end && guard.predicate && !guard.alternative &&
+        guard.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === action &&
+        guard.targetStart <= binding.argument.span.start && binding.argument.span.end <= guard.targetEnd)
+      return guard;
+  }
+  return;
 }
 
 function unifyPreChecksAndConditions(
@@ -7860,7 +7883,12 @@ function completeGuardedAdministrationTarget(left: HpsgSign, right: HpsgSign, sy
   const guard = guards?.length === 1 ? guards[0] : undefined;
   const method = synsem.head.method, binding = synsem.head.dose?.actionBinding;
   const frame = guard?.frames.length === 1 ? guard.frames[0] : undefined;
-  if (!guard?.clinicalGuard || guard.alternative || !frame || !binding || binding.preparation ||
+  const indication = guard?.prnReading, selectedIndication = synsem.valence.prn;
+  const localIndication = indication?.conditional && indication.enabled && selectedIndication?.enabled &&
+    indication.sourceRange && selectedIndication.sourceRange &&
+    indication.sourceRange.start === selectedIndication.sourceRange.start &&
+    indication.sourceRange.end === selectedIndication.sourceRange.end && selectedConditionPredicateSign(guard!);
+  if (!guard || !(guard.clinicalGuard || localIndication) || guard.alternative || !frame || !binding || binding.preparation ||
       !left.synsem.cont.scopeClosed || left.synsem.cont.utterance || left.synsem.cont.scopedAdministrations?.length ||
       method?.headClass !== "administration" || method.sourceRange?.start !== guard.targetStart ||
       guard.sourceEnd > guard.targetStart || frame.span.start !== guard.targetStart || frame.span.end > guard.targetEnd ||

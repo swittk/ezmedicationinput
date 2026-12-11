@@ -25,7 +25,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { applySelectedRuntimeQuantity, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
+import { applySelectedRuntimeQuantity, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { detachedVerbalTreatmentSite, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -10929,7 +10929,9 @@ function extend(
       utteranceAdjunctSigns.set(scope, adjunct);
       adjuncts = adjuncts ? adjuncts.concat(scope) : [scope];
     }
-  } else if (entirePhrase && !localProgram) {
+  } else if (entirePhrase && !localProgram &&
+      !(headSide === "right" && domainStart === domainEnd && domainStart === edge &&
+        locallyOwnedIndication(adjunct, members, value.links, edge))) {
     // A continuation already belongs to its program. Only a shared daughter
     // can extend its domain when another conjunct subsequently joins.
     const scope: HpsgUtteranceAdjunct = { synsem: adjunct.synsem, sourceRange: adjRange,
@@ -10941,6 +10943,27 @@ function extend(
   if (mealRelation) next.mealPattern = Object.assign({}, value.mealPattern!, { relation: mealRelation });
   if (adjuncts) next.adjuncts = adjuncts;
   return next;
+}
+
+/** The fronted PRN daughter already belongs to its measured recipient.
+ * A separately predicated administration on the other side of an independent
+ * link closes its rightward scope. Its actual sign and source remain on the
+ * member, even when it was the last daughter to compose. */
+function locallyOwnedIndication(adjunct: HpsgSign, members: readonly HpsgUtteranceMember[],
+  links: readonly HpsgUtteranceLink[], edge: number): boolean {
+  const predicate = adjunct.synsem.valence.instructionCondition;
+  if (!predicate?.prnReading?.conditional || !predicate.predicate || predicate.clinicalGuard ||
+      edge + 1 >= members.length || !links.some(link => link.kind === "independent" &&
+        link.from === edge && link.to === edge + 1)) return false;
+  const member = members[edge], guard = measuredIndication(member.synsem);
+  if (!guard || guard.predicate !== predicate.predicate || !selectedConditionPredicateSign(guard) ||
+      guard.sourceStart !== member.sourceRange.start || guard.sourceStart !== predicate.sourceStart ||
+      guard.sourceEnd > guard.targetStart || guard.targetEnd !== member.sourceRange.end ||
+      member.choice || member.daughters) return false;
+  const next = members[edge + 1], other = measuredIndication(next.synsem);
+  return !!other && !next.choice && !next.daughters && other.sourceStart === next.sourceRange.start &&
+    guard.targetEnd <= other.sourceStart && other.sourceEnd <= other.targetStart &&
+    other.targetEnd === next.sourceRange.end && selectedActionOrigin(guard.frames[0]) !== selectedActionOrigin(other.frames[0]);
 }
 
 /** A closed independent warning owns its terminal delimiter without becoming
@@ -12410,6 +12433,39 @@ function routeBeforeIndependentLink(starts: GuardLexicon, start: number): HpsgSi
   return short;
 }
 
+/** A registered state can introduce either a procedure condition or the
+ * indication of a measured administration. Keep both signed predicates
+ * until the actual consequent discharges its valence. */
+function guardReadings(starts: GuardLexicon, at: number): HpsgSign[] | undefined {
+  const entries = starts[at];
+  if (!entries || !entries.length || entries[0].sign?.type !== "medication-guard-phrase") return;
+  const readings: HpsgSign[] = [];
+  for (const { sign } of entries) {
+    const g = sign?.synsem.valence.instructionCondition;
+    if (!sign || sign.type !== "medication-guard-phrase" || !g?.clinicalCondition || !g.predicate ||
+        !g.clinicalGuard && (g.clinicalCondition.kind !== "state" || !g.clinicalCondition.finding) ||
+        g.alternative || g.antecedent || sign.warnings?.length || sign.selectedScheduleDaughters ||
+        sign.span.start !== at || sign.span.end !== entries[0].sign!.span.end ||
+        sign.consumedTokenIndices.length !== sign.span.end - at ||
+        !onlyDefinedFields(sign.synsem.head, []) || !onlyDefinedFields(sign.synsem.valence, ["instructionCondition"]) ||
+        !onlyDefinedFields(sign.synsem.cont, []) || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+    readings.push(sign);
+  }
+  const first = readings[0].synsem.valence.instructionCondition!;
+  if (first.clinicalGuard) return readings.length === 1 ? readings : undefined;
+  // Every alternative is a fronted state on this exact predicate source.
+  // The command constructor below must reject the procedure reading for
+  // the actual measured target, leaving one eligible indication.
+  if (!readings.some(sign => sign.synsem.valence.instructionCondition!.prnReading?.conditional) ||
+      readings.some(sign => {
+        const guard = sign.synsem.valence.instructionCondition!;
+        return guard.clinicalGuard || guard.relation !== AdviceRelation.If ||
+          guard.sourceStart !== first.sourceStart || guard.sourceEnd !== first.sourceEnd ||
+          guard.clinicalCondition?.kind !== "state" || !guard.clinicalCondition.finding;
+      })) return;
+  return readings;
+}
+
 /** An independently linked series of obligatory fronted predicates has one
  * local consequent for each predicate. Resolve its actual measured head and
  * scalar complements before introducing the independent link. */
@@ -12417,17 +12473,13 @@ export function guardedCourseRoot(
   context: HpsgClauseContext, starts: GuardLexicon,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utteranceRule: HpsgPhraseRule<HpsgClauseContext>
 ): HpsgSign | undefined {
-  const first = soleGuardLeaf(starts, 0);
-  if (first?.type !== "medication-guard-phrase") return;
-  const members: { guard: HpsgSign; delimiter?: HpsgSign; head: HpsgSign; amount: HpsgSign; modifiers: HpsgSign[]; link?: HpsgSign }[] = [];
+  if (starts[0]?.[0].sign?.type !== "medication-guard-phrase") return;
+  const members: { guards: HpsgSign[]; delimiter?: HpsgSign; head: HpsgSign; amount: HpsgSign; modifiers: HpsgSign[]; link?: HpsgSign }[] = [];
   let start = 0, link: HpsgSign | undefined;
   while (start < context.limit) {
-    const guard = soleGuardLeaf(starts, start), predicate = guard?.synsem.valence.instructionCondition;
-    if (guard?.type !== "medication-guard-phrase" || !predicate?.clinicalGuard || !predicate.clinicalCondition ||
-        !predicate.predicate || predicate.alternative || predicate.antecedent || guard.warnings?.length ||
-        !onlyDefinedFields(guard.synsem.head, []) || !onlyDefinedFields(guard.synsem.valence, ["instructionCondition"]) ||
-        !onlyDefinedFields(guard.synsem.cont, []) || guard.synsem.nonlocal?.scopeRequirements?.length) return;
-    let head = soleGuardLeaf(starts, guard.span.end), delimiter: HpsgSign | undefined;
+    const guards = guardReadings(starts, start);
+    if (!guards) return;
+    let head = soleGuardLeaf(starts, guards[0].span.end), delimiter: HpsgSign | undefined;
     if (head?.type === "connector-sign" && head.synsem.cont.coordinationMarker?.implicit &&
         head.synsem.cont.instructionRelationMarkers?.length === 1 && head.synsem.cont.instructionRelationMarkers[0].implicit &&
         head.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then) {
@@ -12452,12 +12504,14 @@ export function guardedCourseRoot(
       modifiers.push(sign);
       start = sign.span.end;
     }
-    members.push({ guard, delimiter, head, amount, modifiers, link });
+    members.push({ guards, delimiter, head, amount, modifiers, link });
     if (start === context.limit) break;
     link = soleGuardLeaf(starts, start);
     if (!link || marker(link)?.kind !== "independent" || link.span.end === context.limit) return;
     start = link.span.end;
   }
+  if (members.some(m => !m.guards[0].synsem.valence.instructionCondition!.clinicalGuard) &&
+      (members.length < 2 || members.some(m => m.guards[0].synsem.valence.instructionCondition!.clinicalGuard))) return;
   let course: HpsgSign | undefined;
   for (const item of members) {
     let target = adjacent.combine(context, item.head, item.amount);
@@ -12465,13 +12519,21 @@ export function guardedCourseRoot(
       if (!target) return;
       target = adjacent.combine(context, target, modifier);
     }
-    const predicate = item.delimiter ? adjacent.combine(context, item.guard, item.delimiter) : item.guard;
-    const local = target && predicate && adjacent.combine(context, predicate, target);
-    const conditions = local?.synsem.valence.instructionConditionAntecedents;
-    if (!local || !local.synsem.cont.scopeClosed || conditions?.length !== 1 ||
-        !frontedPrimaryCondition(local.synsem, conditions[0]) ||
-        conditions[0].targetEnd !== target!.tokens[target!.tokens.length - 1].sourceEnd ||
-        selectedConditionPredicateSign(conditions[0]) !== predicate) return;
+    if (!target) return;
+    let local: HpsgSign | undefined;
+    for (const guard of item.guards) {
+      const predicate = item.delimiter ? adjacent.combine(context, guard, item.delimiter) : guard;
+      const candidate = predicate && adjacent.combine(context, predicate, target);
+      if (!candidate) continue;
+      const conditions = candidate.synsem.valence.instructionConditionAntecedents;
+      if (local || !candidate.synsem.cont.scopeClosed || conditions?.length !== 1 ||
+          !(frontedPrimaryCondition(candidate.synsem, conditions[0]) || measuredIndication(candidate.synsem) === conditions[0]) ||
+          conditions[0].sourceEnd > conditions[0].targetStart ||
+          conditions[0].targetEnd !== target.tokens[target.tokens.length - 1].sourceEnd ||
+          selectedConditionPredicateSign(conditions[0]) !== predicate) return;
+      local = candidate;
+    }
+    if (!local) return;
     if (course && item.link) {
       const marked = utteranceRule.combine(context, item.link, local);
       if (!marked) return;
