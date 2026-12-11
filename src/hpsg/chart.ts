@@ -31,6 +31,8 @@ interface LiveDaughter {
 }
 
 export interface HpsgLexicalClosure<TContext> {
+  /** Best-only normal form over the admitted lexical daughters. */
+  lexicalRoot?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): HpsgSign | undefined;
   /** Certify concatenation in the absence of gaps and lexical requests. */
   adjacentSpans?(context: TContext, grammar: HpsgGrammar<TContext>): boolean;
   /** A single-valued feature whose distinct local values cannot combine. */
@@ -949,14 +951,22 @@ function selectStagedBest<TContext extends HpsgChartContext>(
 }
 
 export function parseHpsgChart<TContext extends HpsgChartContext>(
+  context: TContext, grammar: HpsgGrammar<TContext>, options: HpsgChartOptions & { bestOnly: true },
+  lexicalClosure?: HpsgLexicalClosure<TContext>, projectRootRanks?: boolean
+): Pick<HpsgChartParseResult, "best">;
+export function parseHpsgChart<TContext extends HpsgChartContext>(
+  context: TContext, grammar: HpsgGrammar<TContext>, options?: HpsgChartOptions,
+  lexicalClosure?: HpsgLexicalClosure<TContext>, projectRootRanks?: boolean
+): HpsgChartParseResult;
+export function parseHpsgChart<TContext extends HpsgChartContext>(
   context: TContext,
   grammar: HpsgGrammar<TContext>,
-  options: HpsgChartOptions = {},
+  options: HpsgChartOptions & { bestOnly?: boolean } = {},
   lexicalClosure?: HpsgLexicalClosure<TContext>,
   // Only for grammar-owned immutable leaf scores, proof lengths and
   // additive increments. Preserve eager reads on arbitrary callers.
   projectRootRanks = false
-): HpsgChartParseResult {
+): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
   const limit = options.limit ?? context.tokens.length;
   const signs: HpsgSign[] = [];
   const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
@@ -1130,6 +1140,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
   }
   if (argumentsToBind) lexicalClosure!.bindArguments!(context, argumentsToBind, byStart, byEnd);
+  if (options.bestOnly && lexicalClosure?.lexicalRoot) {
+    const best = lexicalClosure.lexicalRoot(context, byStart);
+    if (best) return { best };
+  }
   // Staging serves a consumer that can stop under a declared rank bound.
   // When the lexical family already excludes that bound, execute the original
   // production in this same agenda and avoid a second execution structure.

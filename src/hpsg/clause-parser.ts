@@ -89,7 +89,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  crossesProcedureIndication, markedAdjunctRule, sameProcedureSite, selectUtteranceDefaults, utterancePhraseRule
+  scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, sameProcedureSite, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -2308,6 +2308,10 @@ function measuredOpening(context: HpsgClauseContext, starts: LexicalBoundaries) 
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
+  lexicalRoot(context, starts) {
+    if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
+    return scalarCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
+  },
   ...lexicalSubstanceClosure,
   exclusiveDaughters(context, signs) {
     let first: number | undefined;
@@ -4999,7 +5003,8 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     return result;
   }
 };
-const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [markedAdjunctRule(), { ...utterancePhraseRule(), outside: outsideBindings }, UNIFY_ADJACENT,
+const UTTERANCE_RULE = { ...utterancePhraseRule(), outside: outsideBindings };
+const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [markedAdjunctRule(), UTTERANCE_RULE, UNIFY_ADJACENT,
   MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, MEASURED_PRODUCT_SITE_RULE,
   CONDITION_FRAGMENT_RULE, PARTIAL_CLAUSE_RULE];
@@ -5024,7 +5029,7 @@ const DURATION_GRAMMAR = durationGrammar(unifyAdjacentDaughter);
 
 export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefined {
   const result = parseHpsgChart(context, buildGrammar(context), {
-    limit: context.limit
+    limit: context.limit, bestOnly: true
   }, lexicalClosure, true);
   // The admission callback closes over this chart. Its witnesses have no
   // lifetime in projection or a later chart on the same lexical context.

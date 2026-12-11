@@ -11953,3 +11953,82 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     return selected && makeMother(left, right, selected, context, this.id, acceptMother);
   }
 }; }
+
+const enum ScalarField { Amount = 1, Cadence = 2, Duration = 4, Route = 8, Site = 16 }
+
+/** A closed lexical daughter which introduces only independent scalar slots.
+ * Other valences can distinguish bracketings and require chart competition. */
+function scalarFields(sign: HpsgSign): number {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  if (sign.selectedScheduleDaughters || nonlocal?.scopeRequirements?.length ||
+      !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(valence, ["site", "temporal"])) return 0;
+  const temporal = valence.temporal;
+  if (sign.type === "dose-sign" && head.dose?.unit && onlyDefinedFields(head, ["dose"]) &&
+      onlyDefinedFields(head.dose, ["unit", "value", "range", "comparator"]) &&
+      onlyDefinedFields(temporal, ["doseRanges"])) return ScalarField.Amount;
+  if (sign.type === "route-sign" && head.route && onlyDefinedFields(head, ["route"]) &&
+      !valence.site && !temporal) return ScalarField.Route;
+  if (sign.type === "site-sign" && valence.site && onlyDefinedFields(head, ["route"]) && !temporal &&
+      onlyDefinedFields(valence.site, ["text", "range", "source", "i18n", "coding", "routeHint",
+        "administrationTargetCount", "lookupRequest"])) return ScalarField.Site | (head.route ? ScalarField.Route : 0);
+  const time = head.schedule;
+  if (sign.type !== "schedule-sign" || !time || !onlyDefinedFields(head, ["schedule"]) || valence.site) return 0;
+  if (time.period && onlyDefinedFields(time, ["frequency", "frequencyMax", "period", "periodMax", "periodUnit",
+      "timingCode", "sourceRanges"]) && onlyDefinedFields(temporal, ["independentFrequency", "independentCadence",
+      "countCadences", "recurrenceRanges", "dailyFrequencyDefault"])) return ScalarField.Cadence;
+  if (time.duration && onlyDefinedFields(time, ["duration", "durationUnit", "sourceRanges"]) &&
+      temporal?.durations?.every(d => d.kind === "duration" && onlyDefinedFields(d, ["kind", "sourceRange", "introducer", "relation"])) &&
+      onlyDefinedFields(temporal, ["durations"])) return ScalarField.Duration;
+  return 0;
+}
+
+/** With a single contiguous lexical path and a single writer per field,
+ * scalar attachments within one administration commute. Explicit Then
+ * selects its own complete administration on each side. Use the registered
+ * binary productions for each deduction; abandon this normal form on any
+ * lexical ambiguity, outstanding operand, repeated slot, or failed join. */
+export function scalarCourseRoot(
+  context: HpsgClauseContext, starts: readonly (readonly { sign?: HpsgSign }[] | undefined)[],
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>
+): HpsgSign | undefined {
+  let fields = 0, phases = 0;
+  for (let start = 0; start < context.limit;) {
+    const entries = starts[start];
+    const sign = entries?.length === 1 ? entries[0].sign : undefined;
+    if (!sign || sign.consumedTokenIndices.length !== sign.span.end - start) return;
+    start = sign.span.end;
+    if (sign.type === "connector-sign") {
+      const link = marker(sign);
+      if (link?.kind !== "sequence" || link.implicit || link.condition ||
+          !(fields & ScalarField.Amount) || !(fields & ScalarField.Cadence)) return;
+      fields = 0;
+      phases++;
+    } else {
+      const introduced = scalarFields(sign);
+      if (!introduced || (introduced & fields)) return;
+      fields |= introduced;
+    }
+  }
+  if (!(fields & ScalarField.Amount) || phases && !(fields & ScalarField.Cadence)) return;
+  let course: HpsgSign | undefined, local: HpsgSign | undefined, connector: HpsgSign | undefined;
+  for (let start = 0; start < context.limit;) {
+    const sign = starts[start]![0].sign!;
+    start = sign.span.end;
+    if (sign.type === "connector-sign") {
+      connector = sign;
+      continue;
+    }
+    local = local ? adjacent.combine(context, local, sign) : sign;
+    if (!local) return;
+    if (start === context.limit || starts[start]![0].sign!.type === "connector-sign") {
+      if (course && connector) {
+        const marked = utterance.combine(context, connector, local);
+        if (!marked) return;
+        course = utterance.combine(context, course, marked);
+        if (!course) return;
+      } else course = local;
+      local = undefined;
+    }
+  }
+  return course;
+}
