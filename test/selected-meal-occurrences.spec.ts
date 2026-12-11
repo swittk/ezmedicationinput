@@ -1,0 +1,94 @@
+import { expect, it } from "vitest";
+import {
+  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig
+} from "../src";
+
+const query = {
+  orderedAt: "2026-12-05T00:00:00+07:00", from: "2026-12-05T00:00:00+07:00",
+  timeZone: "Asia/Bangkok", limit: 12, config: { eventClock: { CM: "08:00", CV: "18:30" } }
+};
+function views(source: string) {
+  const parsed = parseSig(source);
+  return [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)];
+}
+
+it("distributes a daily count over offset and unshifted meal positions in both languages", () => {
+  for (const source of [
+    "Take 1 tablet BID 30 minutes before breakfast and with dinner on Monday and Wednesday",
+    "Take 1 tablet BID on Monday and Wednesday 30 minutes before breakfast and with dinner",
+    "รับประทาน 1 เม็ด วันละ 2 ครั้ง ก่อนอาหารเช้า 30 นาที และพร้อมอาหารเย็น ทุกวันจันทร์และวันพุธ"
+  ]) for (const dosage of views(source)) {
+    const members = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(members.map(m => m.schedule?.recurrence)).toMatchObject([
+      { frequency: 1, period: 1, periodUnit: "d", anchors: ["ACM"], offset: 30, dayOfWeek: ["mon", "wed"] },
+      { frequency: 1, period: 1, periodUnit: "d", anchors: ["CV"], dayOfWeek: ["mon", "wed"] }
+    ]);
+    expect(nextDueDoses(dosage, { ...query, limit: 4 })).toEqual([
+      "2026-12-07T07:30:00+07:00", "2026-12-07T18:30:00+07:00",
+      "2026-12-09T07:30:00+07:00", "2026-12-09T18:30:00+07:00"
+    ]);
+    expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 4, unit: "tab" });
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).match(/once daily/g)).toHaveLength(2);
+    expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }).match(/วันละครั้ง/g)).toHaveLength(2);
+  }
+});
+
+it("shares one finite allowance across eligible Mondays regardless of count order", () => {
+  for (const source of [
+    "Take 1 tablet BID 30 minutes before breakfast and with dinner on Monday for 3 doses",
+    "Take 1 tablet BID 30 minutes before breakfast and with dinner for 3 doses on Monday",
+    "Take 1 tablet 30 minutes before breakfast and with dinner on Monday for 3 doses",
+    "รับประทาน 1 เม็ด วันละ 2 ครั้ง ก่อนอาหารเช้า 30 นาที และพร้อมอาหารเย็น ทุกวันจันทร์ รวม 3 ครั้ง"
+  ]) for (const dosage of views(source)) {
+    const members = importCanonicalCourse(dosage).stages[0].administrations;
+    const limits = members.map(m => m.schedule?.recurrence?.sharedCount);
+    expect(limits[0]).toMatchObject({ count: 3, sameAdministration: true });
+    expect(limits[1]).toEqual(limits[0]);
+    expect(nextDueDoses(dosage, query)).toEqual([
+      "2026-12-07T07:30:00+07:00", "2026-12-07T18:30:00+07:00", "2026-12-14T07:30:00+07:00"
+    ]);
+    expect(calculateTotalUnits({ dosage, ...query, durationValue: 28, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 3, unit: "tab" });
+  }
+});
+
+it("assigns two of three positions to a coordinated pair of meals", () => {
+  const source = "Take 1 tablet three times daily 30 minutes before breakfast and with lunch and after dinner for 2 days";
+  for (const dosage of views(source)) {
+    const members = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(members.map(m => m.schedule?.recurrence)).toMatchObject([
+      { frequency: 1, anchors: ["ACM"], offset: 30 }, { frequency: 2, anchors: ["CD", "PCV"] }
+    ]);
+    expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(6);
+  }
+});
+
+it("retains independent exclusions on the positions of a shared daily dose", () => {
+  const source = "Take 1 tablet BID 30 minutes before breakfast except Saturday and with dinner except Sunday for 2 days";
+  for (const dosage of views(source)) {
+    expect(nextDueDoses(dosage, query)).toEqual(["2026-12-05T18:30:00+07:00", "2026-12-06T07:30:00+07:00"]);
+    expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+  }
+});
+
+it("leaves the second position unresolved when only breakfast is specified", () => {
+  for (const dosage of views("Take 1 tablet twice daily with breakfast")) {
+    expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrow(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("distinguishes exact occurrence totals from preserved Thai quantity and range wording", () => {
+  for (const dosage of views("รับประทาน 1 เม็ด ก่อนอาหารเช้า รวม 3 ครั้ง")) {
+    expect(nextDueDoses(dosage, query)).toHaveLength(3);
+    expect(calculateTotalUnits({ dosage, ...query, durationValue: 14, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(3);
+  }
+  for (const tail of ["รวม 3 เม็ด", "รวม 3-5 ครั้ง"]) {
+    for (const dosage of views("รับประทาน 1 เม็ด ก่อนอาหารเช้า " + tail)) {
+      const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(member.schedule?.recurrence?.count).toBeUndefined();
+      expect(member.additionalInstructions).toContainEqual(expect.objectContaining({ text: tail }));
+    }
+  }
+});
