@@ -412,6 +412,8 @@ function appendGraphSourceSpans(
     ];
     for (const tokenIndex of span.tokenIndices ?? []) fields.push({ url: "tokenIndex", valueInteger: tokenIndex });
     if (span.coordination) add(fields, valueCode("coordination", span.coordination));
+    if (url === "connector" && span.coordination === "conjunction" && span.cadenceActivityArgumentIndex !== undefined)
+      add(fields, valueInteger("cadenceActivityArgumentIndex", span.cadenceActivityArgumentIndex));
     if (url === "connector" && span.coordination && span.opaqueEndpoints) {
       add(fields, valueInteger("opaqueLeftActionIndex", span.opaqueEndpoints.leftActionIndex));
       add(fields, valueInteger("rightInstructionIndex", span.opaqueEndpoints.rightInstructionIndex));
@@ -1259,7 +1261,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalInstructionCon
   let tokens: number[] | undefined;
   let coordination: CanonicalSourceSpan["coordination"];
   let left: FhirExtension | undefined, right: FhirExtension | undefined, explicit: FhirExtension | undefined;
-  let owner: FhirExtension | undefined, row: FhirExtension | undefined;
+  let owner: FhirExtension | undefined, row: FhirExtension | undefined, activity: FhirExtension | undefined;
   for (const field of extension.extension ?? []) {
     let valueKey: string | undefined;
     switch (field.url) {
@@ -1270,6 +1272,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalInstructionCon
         if (field.valueInteger !== undefined) (tokens ??= []).push(field.valueInteger);
         valueKey = "valueInteger";
         break;
+      case "cadenceActivityArgumentIndex": if (!activity) { activity = field; continue; } break;
       case "opaqueLeftActionIndex": if (!owner) { owner = field; continue; } break;
       case "rightInstructionIndex": if (!row) { row = field; continue; } break;
       case "leftActionIndex": if (!left) { left = field; continue; } break;
@@ -1310,6 +1313,13 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalInstructionCon
       span.opaqueEndpoints = { leftActionIndex: owner.valueInteger, rightInstructionIndex: row.valueInteger };
     if (owner && (!span.opaqueEndpoints || hasFieldMetadata(owner, "valueInteger"))) (sourceExtensions ??= []).push(owner);
     if (row && (!span.opaqueEndpoints || hasFieldMetadata(row, "valueInteger"))) (sourceExtensions ??= []).push(row);
+  }
+  if (activity) {
+    if (extension.url === "connector" && coordination === "conjunction" && !span.actionEndpoints && !span.opaqueEndpoints &&
+        activity.valueInteger !== undefined && Number.isInteger(activity.valueInteger) && activity.valueInteger >= 0)
+      span.cadenceActivityArgumentIndex = activity.valueInteger;
+    if (span.cadenceActivityArgumentIndex === undefined || hasFieldMetadata(activity, "valueInteger"))
+      (sourceExtensions ??= []).push(activity);
   }
   if (extension.id !== undefined) span.sourceId = extension.id;
   if (sourceExtensions) span.sourceExtensions = sourceExtensions;

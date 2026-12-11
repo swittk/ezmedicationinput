@@ -2315,6 +2315,9 @@ export interface CanonicalSourceSpan extends TextRange {
 
 /** Endpoints belong to the projected Action array, never to native evidence. */
 export interface CanonicalInstructionConnector extends CanonicalSourceSpan {
+  /** The primary administration's cadence is conjoined with this Activity
+   * argument of that same administration, not another scheduled dose. */
+  cadenceActivityArgumentIndex?: number;
   /** A selected Action and its unresolved coordinate in the owning clause's
    * additional instructions. An opaque endpoint never denotes an Action. */
   opaqueEndpoints?: { leftActionIndex: number; rightInstructionIndex: number };

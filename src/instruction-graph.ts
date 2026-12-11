@@ -863,6 +863,7 @@ export function buildInstructionGraph(
     dose?: HpsgDoseFeature["actionBinding"];
     relations?: readonly HpsgInstructionRelation[];
     coordinationValence?: HpsgSynsem["valence"];
+    coordinationEvents?: HpsgSynsem["cont"]["eventSelections"];
   }
 ): CanonicalInstructionGraph | undefined {
   // The grammar has already selected action valence and directive scope.
@@ -1331,7 +1332,24 @@ function finalizeInstructionGraph(
   for (let actionIndex = 0; actionIndex < graph.actions.length; actionIndex++) {
     const action = graph.actions[actionIndex];
     const origin = selectedActionOrigin(action);
-    if (origin === administrationOrigin) ownership.administrationActionIndex = actionIndex;
+    if (origin === administrationOrigin) {
+      ownership.administrationActionIndex = actionIndex;
+      // Only a closed temporal coordination names the conjunction. Resolve
+      // its operand on the selected Event and the projected primary itself.
+      const timing = selection.coordinationValence?.temporal;
+      if (timing?.independentCadence && timing.recurrenceRanges?.length === 1 &&
+          timing.coordinationRanges?.length === 1 && !timing.clocks?.length && !timing.eventAnchors?.length &&
+          selection.coordinationEvents?.length === 1) {
+        const event = selection.coordinationEvents[0], range = timing.coordinationRanges[0];
+        if (event.representation === "instruction" && event.owner && selectedActionOrigin(event.owner) === origin &&
+            event.arguments?.length === 1 && event.arguments[0].role === AdviceArgumentRole.Activity) {
+          const index = action.args.indexOf(event.arguments[0]);
+          const marker = graph.connectorSpans?.find(span => span.coordination === "conjunction" &&
+            span.start === range.start && span.end === range.end && !span.actionEndpoints && !span.opaqueEndpoints);
+          if (index >= 0 && marker) marker.cadenceActivityArgumentIndex = index;
+        }
+      }
+    }
     if (binding && origin === doseOrigin) {
       const argumentIndex = action.args.indexOf(binding.argument);
       if (argumentIndex >= 0) ownership.dose = { actionIndex, argumentIndex,
@@ -2116,9 +2134,15 @@ function realizeAction(
       // preparation, so its cadence cannot appear to modify that preparation.
       // This output partition leaves the typed graph and provider wording intact.
       if (trailingPreparations && !registeredWording && adjunct.role === AdviceArgumentRole.Activity &&
-          !adjunct.quantity && (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After))
-        trailingPreparations.push(temporalPhrase);
-      else temporalPhrases.push(temporalPhrase);
+          !adjunct.quantity && (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After)) {
+        const primary = selectedGraph?.primaryOwnership?.administrationActionIndex;
+        const coordinated = primary !== undefined && clause?.schedule?.period && selectedGraph?.connectorSpans?.some(span =>
+          span.coordination === "conjunction" && span.cadenceActivityArgumentIndex !== undefined &&
+          selectedGraph.actions[primary]?.args[span.cadenceActivityArgumentIndex] === adjunct);
+        trailingPreparations.push(coordinated
+          ? joinLocalizedTokens(locale, [localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.and, locale) ?? "and", temporalPhrase])
+          : temporalPhrase);
+      } else temporalPhrases.push(temporalPhrase);
       if (coverage && clause) {
         if (timeArgumentCoversSingleScheduledEvent(frame, adjunct, clause)) coverage.singleScheduledEvent = true;
         if (!registeredWording) recordRenderedClock(coverage, frame, adjunct, clause);

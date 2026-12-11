@@ -379,6 +379,7 @@ function finalizeClause(
       unresolvedFollowUpDose: state.unresolvedFollowUpDose,
       relations: state.selectedInstructionRelations,
       coordinationValence: state.selectedHpsgSign?.synsem.valence,
+      coordinationEvents: state.selectedHpsgSign?.synsem.cont.eventSelections,
       administrationSpans: state.selectedAdministrationHeadRanges,
       clocks: state.temporalValence?.clocks
     }

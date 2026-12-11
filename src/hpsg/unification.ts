@@ -985,29 +985,43 @@ function closesSelectedTemporalCoordination(
         (before ? clock.sourceRange.start >= range.end : clock.sourceRange.end <= range.start) &&
         (!clock.owner || selectedActionOrigin(clock.owner) === selectedActionOrigin(activity.owner!)))) return true;
   }
-  // A cadence and a measured Event offset can modify the same actual
-  // administration. A second Amount, independent Action, or Event
-  // with a procedural owner remains a separate conjunct.
+  // A cadence and an Event can modify the same administration. A
+  // second Amount, Action or independent recurrence stays separate.
   if (!marker.implicit && eventSelections?.length === 1 &&
-      eventSelections[0].daughters.length === 1 && eventSelections[0].daughters[0].quantity &&
       a?.independentCadence && a.recurrenceRanges?.length === 1 &&
       a.recurrenceRanges[0].end <= range.start && !a.clocks?.length && !a.eventAnchors?.length &&
       !right.head.dose && !right.head.method && !right.valence.instructionActions?.length &&
       !right.valence.site && !right.valence.prn && !right.cont.condition && !right.cont.guard &&
       !b?.independentCadence && !b?.clocks?.length &&
-      eventSelections[0].timing && eventSelections[0].owner &&
-      eventSelections[0].representation === "schedule" && left.head.method &&
+      eventSelections[0].owner && left.head.method &&
       selectedActionOwnsMethod(eventSelections[0].owner, left.head.method)) {
-    if (b?.eventAnchors?.length === 1 && range.end <= b.eventAnchors[0].sourceRange.start &&
-        events?.length === 1 && events[0].sourceRange === b.eventAnchors[0].sourceRange &&
-        events[0].administration && events[0].administration.head.end <= range.start &&
-        events[0].selectedScope !== "procedure") return true;
-    // A measured external Activity has its own timing, with no daypart
-    // anchor. Its cadence is not a separate clock or an extra dose.
-    const event = eventSelections[0];
-    if (!events?.length && !b?.eventAnchors?.length && left.head.dose &&
-        event.timing?.schedule.activityTiming?.length === 1 && event.source.start >= range.end &&
-        right.cont.eventSelections?.some(value => value.source === event.source)) return true;
+    const event = eventSelections[0], owner = event.owner!;
+    // An unmeasured Activity supplies an instruction, never another clock.
+    // All selected arguments must belong to this very Action, including
+    // an internally coordinated nominal with a shared temporal relation.
+    if (event.representation === "instruction" && !event.timing && !event.condition &&
+        event.instruction?.attachment === "administration" && !events?.length && !b?.eventAnchors?.length &&
+        !right.head.schedule && range.end <= event.source.start &&
+        right.cont.eventSelections?.some(value => value.source === event.source) &&
+        left.head.method.headClass === "administration" && actions?.length === 1 && actions[0] === owner &&
+        owner.polarity !== AdvicePolarity.Negate && !owner.modality &&
+        event.arguments?.length && event.arguments.every(arg =>
+          arg.role === AdviceArgumentRole.Activity && owner.args.indexOf(arg) >= 0) &&
+        event.daughters.length && event.daughters.every(daughter => !daughter.quantity && !daughter.unresolved &&
+          (daughter.relation === "before" || daughter.relation === "after") &&
+          daughter.nominal.kind === "activity" && daughter.nominal.temporalActivity)) return true;
+    if (event.timing && event.representation === "schedule" &&
+        event.daughters.length === 1 && event.daughters[0].quantity) {
+      if (b?.eventAnchors?.length === 1 && range.end <= b.eventAnchors[0].sourceRange.start &&
+          events?.length === 1 && events[0].sourceRange === b.eventAnchors[0].sourceRange &&
+          events[0].administration && events[0].administration.head.end <= range.start &&
+          events[0].selectedScope !== "procedure") return true;
+      // A measured external Activity has its own timing, with no daypart
+      // anchor. Its cadence is not a separate clock or an extra dose.
+      if (!events?.length && !b?.eventAnchors?.length && left.head.dose &&
+          event.timing?.schedule.activityTiming?.length === 1 && event.source.start >= range.end &&
+          right.cont.eventSelections?.some(value => value.source === event.source)) return true;
+    }
   }
   // A bare PreviousTime and its coordinated local Event are two Time
   // complements of the same open head. Keep the reference unresolved:
