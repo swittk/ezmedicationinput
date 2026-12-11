@@ -4449,9 +4449,28 @@ describe("round72 reviewed quantity and onset ownership", () => {
 
   it("keeps independent heads excluded from unit inheritance and preserves route-licensed quantities", () => {
     const changed = parsePublicSig("Take 1 tablet at 8 AM and 8 PM for 3 days, then give about 2 at the same times");
-    expect(changed.meta.canonical.clauses).toHaveLength(1);
+    // Give owns its own qualified Amount. PreviousTime identifies the
+    // earlier clocks, but the new head cannot borrow Take's medication unit.
+    expect(changed.meta.canonical.clauses).toHaveLength(2);
     expect(changed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
-    expect(changed.meta.canonical.clauses[0].additionalInstructions?.[0].text).toContain("Give about 2");
+    const second = changed.meta.canonical.clauses[1];
+    expect(second.method?.text).toBe("Give");
+    expect(second.dose).toMatchObject({ value: 2, comparator: "~" });
+    expect(second.dose?.unit).toBeUndefined();
+    expect(second.schedule).toBeUndefined();
+    expect(second.provisionalSchedule?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
+    expect(second.additionalInstructions?.map(row => row.text)).toEqual(["at the same times"]);
+    expect(changed.warnings.some(text => text.includes("Confirm its unit"))).toBe(true);
+    const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-04T00:00:00Z", timeZone: "UTC" };
+    for (const dosage of views(changed)) {
+      const value = importCanonicalCourse(dosage).stages[1].administrations[0].amounts[0].quantity;
+      expect(value?.unit).toBeUndefined();
+      expect(value?.value).toBe(2);
+      expect(getQuantityComparator(value)).toBe("~");
+      expect(nextDueDoses(dosage, { ...query, limit: 2 })).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
     const route = parsePublicSig("Take about 2 tablets by mouth").meta.canonical.clauses[0];
     expect(route.dose).toMatchObject({ value: 2, unit: "tab", comparator: "~" });
     expect(route.route?.code).toBe("26643006");
