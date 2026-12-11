@@ -352,9 +352,9 @@ export function selectedReviewOnlyFollowUp(
     if (!argument || !selectsRepeatDose(action, !!scope?.head.dose) ||
         !(isElapsedRepeatReference(argument) || (modal || scope) && isRepeatTime(argument))) continue;
     // A local modal Repeat selects its antecedent without requiring
-    // a sequencing relation. Its Amount and timing remain conditional.
+    // a sequencing relation. A later conjunct cannot sever this link.
     if (modal && synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
-        actions.length === (primary ? 2 : 1) && actions[actions.length - 1] === action &&
+        (!primary || actions[0] === primary) && actions[primary ? 1 : 0] === action &&
         !synsem.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction")) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (prior && prior.end <= action.span.start) return true;
