@@ -13,7 +13,7 @@ import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceAr
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
-import { normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, CONNECTORS, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
@@ -2562,6 +2562,60 @@ function adjacentSiteHead(
     arg.span?.start === range.start && arg.span.end === range.end) ? owner : undefined;
 }
 
+function selectedVerbalActivity(event: HpsgEventSelection): boolean {
+  const args = event.timing?.arguments ?? event.arguments;
+  return event.kind === "complement" && event.representation === "instruction" &&
+    !event.condition && event.daughters.length === 1 &&
+    event.daughters[0].nominal.actionSynsem?.valence.instructionDirectives?.length === 1 &&
+    args?.[0]?.role === AdviceArgumentRole.Activity && !args[0].quantity;
+}
+
+function activityAdviceHead(action: AdviceFrame, cleansing: boolean): boolean {
+  return cleansing || action.predicate.semanticClass === "medical_advice" ||
+    action.predicate.semanticClass === "communicate";
+}
+
+function frontedAdviceComplement(event: HpsgEventSelection): boolean {
+  const args = event.timing?.arguments ?? event.arguments;
+  return !event.inheritedAdministration && event.daughters.length === 1 &&
+    !event.daughters[0].quantity && !event.daughters[0].nominal.action && args?.length === 1 &&
+    (args[0].role === AdviceArgumentRole.Activity ||
+      args[0].role === AdviceArgumentRole.Time && !!event.daughters[0].nominal.event && !args[0].quantity) &&
+    (args[0].relation === AdviceRelation.Before || args[0].relation === AdviceRelation.After);
+}
+
+/** Only an adjacent, overtly selected recipient can require local scope.
+ * An undelimited Activity can still trail the earlier dose unless its
+ * own administration recurs as the verbal noun of an explicit procedure. */
+function locallyGovernedActivity(
+  event: HpsgEventSelection, actions: readonly AdviceFrame[],
+  tokens: HpsgSign["tokens"] | undefined, method: HpsgMethodFeature | undefined
+): boolean {
+  if (actions.length < 2 || !tokens || !event.owner || event.start <= 0 || event.end >= tokens.length ||
+      event.administration || !selectedVerbalActivity(event) || !frontedAdviceComplement(event)) return false;
+  const marked = /^[;.!?]$/u.test(tokens[event.start - 1].original);
+  const repeated = !marked && method && selectedActionOwnsMethod(event.owner, method) &&
+    event.daughters[0].nominal.actionSynsem?.valence.instructionActions?.[0]?.predicate.lemma === event.owner.predicate.lemma;
+  if (!marked && !repeated) return false;
+  const marker = tokens[event.end];
+  return actions.some(action => {
+    if (action.polarity || action.modality || action.args.some(arg =>
+        arg.role === AdviceArgumentRole.Amount && arg.quantity)) return false;
+    const cleansing = action.predicate.semanticClass === "cleanse";
+    if (action.span.start === marker.sourceStart)
+      return marked ? activityAdviceHead(action, cleansing) : cleansing && !!intrinsicActionDirective(action)?.explicit;
+    // The same affirmative prefix can also be the bare connector of
+    // a selected Action. Its head must be the very next lexical item.
+    const directive = intrinsicActionDirective(action);
+    if (!repeated || !cleansing || !directive || directive.dependent ||
+        directive.head.start !== action.span.start || tokens[event.end + 1]?.sourceStart !== action.span.start)
+      return false;
+    const lower = normalizeTokenLower(marker);
+    return CONNECTORS.has(lower) && ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts.length === 1 &&
+      prefix.parts[0] === lower && !prefix.polarity && !prefix.modality && !prefix.complement);
+  });
+}
+
 /** The actual headed constituent selects an adjacent closed event adjunct.
  * An opaque head must discharge its own obligation first. Ambiguous action
  * heads retain their separate event rather than choosing a source neighbour. */
@@ -2622,11 +2676,8 @@ export function eventHeadDaughters(
   // A procedure may begin with its own Activity, with the delimiter
   // before the Activity instead of between the Activity and its head.
   // An earlier undelimited dose can still select a trailing Activity.
-  const cleansing = headSide === "right" && event?.kind === "complement" &&
-    event.representation === "instruction" && !event.condition && event.daughters.length === 1 &&
-    event.daughters[0].nominal.actionSynsem?.valence.instructionDirectives?.length === 1 &&
-    args?.[0]?.role === AdviceArgumentRole.Activity && !args[0].quantity &&
-    actions.length === 1 && actions[0].predicate.semanticClass === "cleanse" &&
+  const cleansing = headSide === "right" && event && actions.length === 1 &&
+    actions[0].predicate.semanticClass === "cleanse" && selectedVerbalActivity(event) &&
     (!head.head.method || head.head.method.procedureHead && selectedActionOwnsMethod(actions[0], head.head.method));
   const fronted = headSide === "right" && event && !event.owner && !adjunct.head.dose && !adjunct.head.method &&
     !adjunct.cont.coordinationMarker && !links?.length &&
@@ -2636,15 +2687,11 @@ export function eventHeadDaughters(
     (adjunctSign.span.start === 0 || /^[,;.!?]$/u.test(sourceTokens?.[adjunctSign.span.start - 1]?.original ?? "") ||
       cleansing && intrinsicActionDirective(actions[0])?.explicit);
   const advice = event && (marked && event.initialActivity || fronted) && actions.length === 1 &&
-    (cleansing || actions[0].predicate.semanticClass === "medical_advice" || actions[0].predicate.semanticClass === "communicate") &&
+    activityAdviceHead(actions[0], !!cleansing) &&
     (!fronted || !actions[0].polarity && !actions[0].modality && event.representation === "instruction") &&
     actions[0].span.start === headSign.tokens[0]?.sourceStart &&
     actions[0].span.end === headSign.tokens[headSign.tokens.length - 1]?.sourceEnd &&
-    !head.head.dose && (!head.head.method || cleansing) && !head.head.schedule && !event.inheritedAdministration &&
-    event.daughters.length === 1 && !event.daughters[0].quantity && !event.daughters[0].nominal.action &&
-    args?.length === 1 && (args[0].role === AdviceArgumentRole.Activity ||
-      args[0].role === AdviceArgumentRole.Time && event.daughters[0].nominal.event && !args[0].quantity) &&
-    (args[0].relation === AdviceRelation.Before || args[0].relation === AdviceRelation.After);
+    !head.head.dose && (!head.head.method || cleansing) && !head.head.schedule && frontedAdviceComplement(event);
   // Binding this Event discharges only the fronted Activity. The Site
   // and its Method remain the head of the original administration.
   const initialSite = initial && (fronted || marked) && local && actions.length === 1 &&
@@ -3477,7 +3524,7 @@ export function selectedWarningSite(frame: AdviceFrame): AdviceArgument | undefi
 export function selectedActionEventsCompatible(
   actions: readonly AdviceFrame[] | undefined, events: readonly HpsgEventSelection[] | undefined,
   dose?: HpsgDoseFeature, method?: HpsgMethodFeature,
-  durations?: readonly HpsgDurationComplement[], ordered = false
+  durations?: readonly HpsgDurationComplement[], ordered = false, sourceTokens?: HpsgSign["tokens"]
 ): boolean {
   if (!actions?.length) return true;
   if (durations) for (const duration of durations) {
@@ -3510,8 +3557,8 @@ export function selectedActionEventsCompatible(
   let first = 0;
   for (const event of events) {
     // A fronted Activity cannot acquire a head from the previous sentence.
-    if (event.initialActivity && event.owner && selectedActionOrigin(event.owner).span.end <= event.source.start)
-      return false;
+    if (event.owner && selectedActionOrigin(event.owner).span.end <= event.source.start &&
+        (event.initialActivity || locallyGovernedActivity(event, actions, sourceTokens, method))) return false;
     // An actual preparation/use mother owns the consumer's local Immediate.
     // Its selected Time cannot simultaneously fill a meal's zero-offset slot.
     if (consumingHead) {

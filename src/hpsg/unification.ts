@@ -5042,7 +5042,7 @@ export function unifySynsem(
     ? left.valence.temporal.durations.concat(right.valence.temporal?.durations ?? [])
     : right.valence.temporal?.durations;
   if (!selectedActionEventsCompatible(instructionActions, eventSelections, dose, method, durationDaughters,
-      split !== undefined)) return undefined;
+      split !== undefined, context.sourceTokens)) return undefined;
   const mergedInstructions = mergeInstructions(left.valence.instructions, right.valence.instructions, manners?.consumed);
   const materialReferences = instructionActions?.length &&
       left.valence.instructionActions?.length && right.valence.instructionActions?.length

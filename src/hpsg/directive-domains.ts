@@ -1,4 +1,4 @@
-import { AdviceRelation, type AdviceFrame } from "../types";
+import { AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgSign } from "./signature";
@@ -30,6 +30,57 @@ interface Member {
   origin: AdviceFrame;
 }
 
+/** The same overt administration can recur as the nominal of a temporal
+ * head. An explicit following directive may select that Activity. Only a
+ * completed native binding at the root licenses the cut before the Event. */
+function frontedDirective(starts: Daughters, head: HpsgSign, first: AdviceFrame, marked: boolean) {
+  const syntax = head.synsem.cont.eventSyntax;
+  if (syntax?.kind !== "head" || syntax.heads.length !== 1) return;
+  const { relation, quantity, recurring } = syntax.heads[0];
+  if (quantity || recurring || relation !== "before" && relation !== "after") return;
+  let nominal: HpsgSign | undefined;
+  for (const { sign } of starts[head.span.end] ?? []) {
+    if (!sign || sign.type === "event-nominal-sign" || sign.type === "event-modifier-sign") continue;
+    if (nominal || sign.type !== "method-sign") return;
+    nominal = sign;
+  }
+  const directives = nominal?.synsem.valence.instructionDirectives;
+  if (!nominal?.synsem.head.method || directives?.length !== 1 || !directives[0].activityForm) return;
+  const activity = directives[0].frame, site = nominal.synsem.head.method.sourceRange;
+  if (activity.predicate.lemma !== first.predicate.lemma || activity.args.length || activity.modality ||
+      activity.polarity || activity.span.start !== site?.start || activity.span.end !== site.end) return;
+  let origin: AdviceFrame | undefined;
+  let after = nominal.span.end;
+  if (starts[after]?.every(({ sign }) => !sign || sign.span.end === after + 1 &&
+      (sign.type === "event-coordinator-sign" || sign.type === "connector-sign" &&
+        sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit))) after++;
+  for (const { sign } of starts[after] ?? []) {
+    if (!sign || sign.type === "connector-sign" || sign.type === "event-nominal-sign" ||
+        sign.type === "event-modifier-sign") continue;
+    const ds = sign.synsem.valence.instructionDirectives;
+    if (ds?.length !== 1 || !marked && !ds[0].explicit || ds[0].dependent || ds[0].frame.modality || ds[0].frame.polarity ||
+        ds[0].frame.span.start !== sign.tokens[0].sourceStart ||
+        sign.synsem.head.dose || sign.synsem.head.schedule) return;
+    const agreed = selectedActionOrigin(ds[0].frame);
+    if (origin && origin !== agreed) return;
+    origin = agreed;
+  }
+  if (origin?.predicate.semanticClass !== "cleanse") return;
+  const target = origin, start = head.span.start, sourceStart = head.tokens[0].sourceStart;
+  return { start, nominal, target, marked, owns(root: HpsgSign) {
+    const { head: selected, valence, cont } = root.synsem, actions = valence.instructionActions;
+    if (!actions || actions.length < 2 || selectedActionOrigin(actions[0]) !== first ||
+        actions[0].span.end > sourceStart || selectedActionOrigin(actions[1]) !== target ||
+        actions[1].span.start !== sourceStart || actions[1].span.end < target.span.end || !selected.method ||
+        selected.schedule?.sourceRanges?.some(range => range.end > sourceStart)) return false;
+    return cont.eventSelections?.some(event => event.start === start && event.end === nominal.span.end &&
+      event.owner === actions[1] && event.representation === "instruction" && event.daughters.length === 1 &&
+      event.daughters[0].nominal.actionSynsem === nominal.synsem && event.daughters[0].relation === relation &&
+      actions[1].args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === relation &&
+        arg.span?.start === activity.span.start && arg.span.end === activity.span.end)) ?? false;
+  } };
+}
+
 /** A lexical edge or selected argument across a head prevents an independent
  * boundary. Each actual linking token can still attach to either member.
  * A chain may have its own local directive tail after the last agreed head. */
@@ -41,6 +92,8 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
   let members: Member[] | undefined, unmarked = false, markedOnly = true, negative = false;
   let linkEnds: Uint8Array | undefined;
   let linkStart = -1, linkEnd = -1, temporalEnd = 0;
+  let front: ReturnType<typeof frontedDirective>, frontOpen = first.predicate.semanticClass === "administration";
+  let initialDelimiterEnd = -1;
   for (let i = 0; i < limit; i++) {
     const entries = starts[i];
     if (!entries) continue;
@@ -64,6 +117,19 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
     for (const { sign } of entries) {
       if (!sign) continue;
       const { head, cont, valence, nonlocal } = sign.synsem;
+      if (frontOpen && !crossed && sourceEnd <= tokens[i].sourceStart &&
+          sign.type === "connector-sign" && sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit &&
+          sign.span.end === i + 1) initialDelimiterEnd = i + 1;
+      if (frontOpen && sign.type === "event-head-sign" && i > 0 && (!crossed || initialDelimiterEnd === i) &&
+          sourceEnd <= tokens[i].sourceStart) {
+        const candidate = frontedDirective(starts, sign, first, initialDelimiterEnd === i);
+        if (candidate) {
+          if (front) frontOpen = false;
+          else front = candidate;
+        }
+      }
+      if (frontOpen && front && i >= front.start && (head.dose || head.schedule || head.method && sign !== front.nominal &&
+          valence.instructionActions?.[0]?.predicate.lemma !== front.target.predicate.lemma)) frontOpen = false;
       if (sign.span.end > through) through = sign.span.end;
       if ((head.schedule || valence.temporal) && sign.span.end > temporalEnd) temporalEnd = sign.span.end;
       // An interval before a second measured head may introduce its
@@ -74,6 +140,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
           valence.instructionSiteEllipsis || head.method?.doseReference || sign.type === "guard-marker-sign" ||
           sign.selectedScheduleDaughters?.length) return;
       for (const frame of valence.instructionActions ?? []) {
+        if (!front && selectedActionOrigin(frame) !== first) frontOpen = false;
         if (frame.modality || frame.polarity) {
           negative = true;
           markedOnly = false;
@@ -99,7 +166,18 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
       }
     }
   }
-  if (!members || !unmarked && !markedOnly) return;
+  if (!members || !unmarked && !markedOnly) {
+    if (!frontOpen || !front) return;
+    const cut = front.start, right = front.marked ? cut - 1 : cut;
+    // An implicit terminal delimiter may close an already complete utterance.
+    const trailing = starts[limit - 1]?.every(({ sign }) => !sign || sign.type === "connector-sign" &&
+      sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit);
+    const complete = trailing ? limit - 1 : limit;
+    return {
+      admits(start: number, end: number) { return end <= cut || start >= right || start === 0 && end >= complete; },
+      owns: front.owns
+    };
+  }
   const domains = new Int32Array(limit), boundary = new Uint8Array(limit + 1);
   boundary[limit] = 1;
   for (let n = 0; n < members.length; n++) {
