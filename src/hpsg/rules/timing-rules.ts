@@ -3031,6 +3031,16 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+/** The qualifier belongs to the complete measure before a relative Event
+ * head. The chart still chooses its nominal and administration. */
+export function startsQualifiedEventOffset(context: HpsgClauseContext, index: number, lower: string): boolean {
+  if (!isEventOffsetQualifiedLead(context, index, lower)) return false;
+  const quantity = eventOffsetQuantityAt(context, index);
+  const relationToken = quantity && context.tokens[quantity.next];
+  const relation = relationToken && mealRelationFromToken(normalizeTokenLower(relationToken));
+  return relation === "before" || relation === "after";
+}
+
 export function isScheduleLead(context: HpsgClauseContext, index: number): boolean {
   const token = context.tokens[index];
   if (!token || context.state.consumed.has(token.index)) {
@@ -3041,12 +3051,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (monthlyOrdinalWeekdaySign(context, index)) return true;
   // Keep a complete bounded event constituent with timing after punctuation;
   // its governor alone must not become an independent advice fragment.
-  if (isEventOffsetQualifiedLead(context, index, lower)) {
-    const quantity = eventOffsetQuantityAt(context, index);
-    const relationToken = quantity && context.tokens[quantity.next];
-    const relation = relationToken && mealRelationFromToken(normalizeTokenLower(relationToken));
-    if (quantity && (relation === "before" || relation === "after")) return true;
-  }
+  if (startsQualifiedEventOffset(context, index, lower)) return true;
   // A licensed leading relative interval locates the administration.
   // The existing timing sign still excludes procedure-owned durations.
   if ((lower === AdviceRelation.In || lower === AdviceRelation.After) &&

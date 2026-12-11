@@ -1,6 +1,6 @@
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { getBodySiteAdministrationTargetCount } from "../../body-site-target";
-import { compactCadenceAt, monthlyOrdinalWeekdayParts, eventOffsetQuantityAt } from "./timing-rules";
+import { compactCadenceAt, monthlyOrdinalWeekdayParts, eventOffsetQuantityAt, startsQualifiedEventOffset } from "./timing-rules";
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -771,6 +771,7 @@ function matchAnchoredSite(
       if (!temporalBoundary && displayTokens.length &&
           (relationCandidates.some(relation =>
             relationHasGrammarFeature(relation, "activityFallback")) ||
+           startsQualifiedEventOffset(context, cursor, candidateLower) ||
            candidateLower[0] >= "0" && candidateLower[0] <= "9" && compactCadenceAt(context, cursor))) {
         const prefix = resolveBodySiteLexeme(joinTokenText(displayTokens), context.options?.siteCodeMap, {
           bodySiteContext: context.options?.context?.bodySiteContext
