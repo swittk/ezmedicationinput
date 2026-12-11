@@ -9272,7 +9272,7 @@ function join(
           a.span.end > successor.sourceRange.end)) return undefined;
     }
     const completed = weekdayPair
-      ? completeWeekdayPositions(predecessor, successor, context)
+      ? completeWeekdayPositions(predecessor, rightMembers[0], context)
       : completeConjunctiveEventHeads(predecessor, rightMembers[0], connector, context);
     if (completed) { predecessor = completed.left; rightMembers[0] = completed.right; }
   }
