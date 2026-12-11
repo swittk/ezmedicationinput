@@ -1398,13 +1398,18 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const wordFrequency = WORD_FREQUENCIES[lower];
     if (wordFrequency) {
-      if (beginsCadenceFirstFrequency) {
+      // The complete counted cadence owns its count and timing code.
+      // A second, shorter reading could let the bare interval bind again.
+      if (beginsCadenceFirstFrequency ||
+          (wordFrequency.frequency > 1 && independentCountFrequencyAt(context, start)?.schedule.timingCode)) {
         return [];
       }
       return [
         lexicalSign({
           type: "schedule-sign",
           rule: "hpsg.lex.schedule.wordFrequency",
+          scheduleDefault: wordFrequency.frequency === 1 && wordFrequency.periodUnit === FhirPeriodUnit.Day
+            ? "daily-frequency" : undefined,
           tokens: [token],
           synsem: {
             head: {

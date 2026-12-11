@@ -3883,6 +3883,21 @@ describe("round63 local timing and quantity ownership", () => {
     ["Take 1 tablet at 8 AM in the morning and at bedtime every day", [EventTiming["Before Sleep"]], ["08:00", "22:00"]],
     ["Take 1 tablet at 8 AM and in the morning and at bedtime every day", [EventTiming.Morning, EventTiming["Before Sleep"]], ["08:00", "09:00", "22:00"]]
   ] as const)("keeps only independently authored positions: %s", (source, events, clocks) => {
+    const selected = parseClauseSign(source)?.synsem.head.schedule;
+    expect(selected).toMatchObject({ frequency: clocks.length, period: 1, periodUnit: FhirPeriodUnit.Day, when: events });
+    for (const [timing, frequency] of [
+      ["at bedtime and at 22:00 every day", 2], ["at bedtime and at 22:00 once daily", 1],
+      ["with dinner and at 22:00 daily", 2], ["with dinner and at 22:00 every day", 2],
+      ["with dinner and at 22:00 every 1 day", 1], ["with dinner at 22:00 once daily", 1],
+      ["with dinner or at 22:00 daily", 1]
+    ] as const) {
+      const text = "Take 1 tablet " + timing;
+      const typed = parseClauseSign(text)?.synsem.head.schedule;
+      expect(typed?.frequency).toBe(frequency);
+    }
+    expect(parseClauseSign("Before breakfast, take 1 tablet at 08:00 daily")?.synsem.head.schedule?.frequency).toBe(1);
+    expect(parseClauseSign("Take 1 tablet twice daily with dinner and at 22:00")?.synsem.head.schedule)
+      .toMatchObject({ frequency: 2, timingCode: "BID" });
     const parsed = parsePublicSig(source);
     expect(parsed.meta.canonical.clauses[0].schedule?.when).toEqual(events);
     const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",

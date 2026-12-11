@@ -328,9 +328,9 @@ function setContinuationBoundaries(
 
   const current = target.clinicalAdjuncts;
   if (current?.courseStart)
-    (clause.clinicalAdjuncts ??= {}).courseStart = cloneStructuredValue(current.courseStart);
+    (clause.clinicalAdjuncts ??= {}).courseStart = current.courseStart;
   if (current?.courseEnd)
-    (clause.clinicalAdjuncts ??= {}).courseEnd = cloneStructuredValue(current.courseEnd);
+    (clause.clinicalAdjuncts ??= {}).courseEnd = current.courseEnd;
   for (const item of current?.evidence ?? []) if (isCourseBoundaryEvidence(item)) {
     const adjuncts: NonNullable<CanonicalSigClause["clinicalAdjuncts"]> = clause.clinicalAdjuncts ??= {};
     appendEvidence(adjuncts.evidence ??= [], shiftEvidence(item, targetStart, clauseStart));

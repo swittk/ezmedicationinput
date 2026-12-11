@@ -1081,6 +1081,7 @@ function expandWhenCodes(
   const entries: ExpandedTime[] = [];
   const seen = new Set<string>();
   const representatives = capture ? new Map<string, ExpandedTime>() : undefined;
+  let missingPosition = false;
   for (const code of whenCodes) {
     if (code === TimingEvent.Immediate) {
       continue;
@@ -1091,14 +1092,8 @@ function expandWhenCodes(
     if (!expansions.length && (allowFallback === true ||
         allowFallback === "named-meals" && isSpecificMealTimingEvent(code)))
       expansions = inferWhenFallbackEntries(code, repeat, capture);
-    // Count resolved positions before merging coincident times. A missing
-    // independent event cannot be supplied by the remaining fixed clocks.
-    if (!expansions.length && requireComplete && repeat.clocks?.length &&
-        repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
-        (repeat.frequency ?? 0) > repeat.clocks.length) {
-      throw new MedicationQuantityCalculationError("timing-required",
-        "An independent daily event has no clock. Supply its event time before calculating the total quantity.");
-    }
+    // A coincident event has a known position even when its time merges.
+    if (!expansions.length && requireComplete) missingPosition = true;
     for (const expansion of expansions) {
       const key = expansion.eventTime === undefined ? `${expansion.dayShift}|${expansion.time}`
         : `${expansion.dayShift}|${expansion.time}|${expansion.eventTime}|${expansion.elapsedOffsetMinutes}`;
@@ -1113,6 +1108,8 @@ function expandWhenCodes(
       entries.push(expansion);
     }
   }
+  // Only a wholly unpositioned plan can still use frequency defaults.
+  if (missingPosition && (entries.length || repeat.clocks?.length)) incompleteDailyPositions();
   return entries.sort((a, b) => {
     if (a.dayShift !== b.dayShift) {
       return a.dayShift - b.dayShift;
@@ -9275,10 +9272,15 @@ function readOccurrenceDurationRange(repeat: CanonicalRecurrence | undefined): C
     high: { value: high, unit: repeat.occurrenceDurationUnit }
   };
 }
-/** An upper frequency can add clinic-clock opportunities to a partial clock
- * plan. Authored event anchors still define its eligible opportunity set. */
-function maximumSupplyOpportunities(repeat: CanonicalRecurrence, frequencyMaximum: boolean): CanonicalRecurrence {
-  return frequencyMaximum && repeat.clocks?.length ? { ...repeat, clocks: undefined } : repeat;
+// A generated ceiling can select more clinic clocks. It cannot turn a
+// single authored event into an obligation for another time. Only the
+// private upper plan carries this marker through the scheduler.
+const upperFrequencyPlan = Symbol("upperFrequencyPlan");
+type SupplyRecurrence = CanonicalRecurrence & { [upperFrequencyPlan]?: true };
+function maximumSupplyOpportunities(repeat: CanonicalRecurrence, frequencyMaximum: boolean): SupplyRecurrence {
+  if (!frequencyMaximum) return repeat;
+  if (repeat.anchors?.length) return { ...repeat, clocks: undefined, [upperFrequencyPlan]: true };
+  return repeat.clocks?.length ? { ...repeat, clocks: undefined } : repeat;
 }
 function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCadence = false): {
   dosage: CanonicalAdministration;
@@ -11678,10 +11680,14 @@ function singleQualifiedClock(
   if (capture) entry.origins!.unshift(timingAnchorOrigin(anchor));
   return entry;
 }
+function incompleteDailyPositions(): never {
+  throw new MedicationQuantityCalculationError("timing-required",
+    "The known times do not cover the prescribed daily frequency. Resolve the remaining times before calculating supply.");
+}
 /** Occurrence enumeration, historical caps and totals use exactly the same clock defaults. */
 function resolveExplicitClockEntries(
   dosage: CanonicalAdministration,
-  repeat: CanonicalRecurrence,
+  repeat: SupplyRecurrence,
   config: NextDueDoseConfig,
   dayFiltered: boolean,
   requireComplete = true,
@@ -11697,7 +11703,11 @@ function resolveExplicitClockEntries(
   // Coarse dayparts without an offset keep the ordinary frequency-round policy.
   const allowFallback = clocks.length ? "named-meals" : (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
-  const entries = expandWhenCodes(when, config, repeat, allowFallback, capture, requireComplete);
+  const positions = when.length + clocks.length;
+  const frequency = repeat.frequency ?? 0;
+  const independent = requireComplete && !derived && !repeat[upperFrequencyPlan] &&
+    repeat.period === 1 && repeat.periodUnit === DurationUnit.Day && frequency >= positions;
+  const entries = expandWhenCodes(when, config, repeat, allowFallback, capture, independent);
   for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
   if (clocks.length) entries.sort((a, b) => a.dayShift - b.dayShift || a.time.localeCompare(b.time));
   if (capture && clocks.length) {
@@ -11716,7 +11726,12 @@ function resolveExplicitClockEntries(
       (positiveInteger(repeat.frequency) ?? 0) > entries.length)
     throw new MedicationQuantityCalculationError("timing-required",
       "The daily administration count exceeds the available times at the named meal. Retain the authored count and meal, and resolve the remaining administration times before execution.");
-  return selectDailyMealClockEntries(repeat, entries);
+  const selected = selectDailyMealClockEntries(repeat, entries);
+  // Count authored positions before merging equal times. A generic meal
+  // can resolve to more than one time, and a one-dose cap ends the course.
+  if (independent && selected.length && frequency > positions && frequency > selected.length &&
+      repeatOccurrenceCap(repeat) !== 1 && !arrayIncludes(when, TimingEvent.Immediate)) incompleteDailyPositions();
+  return selected;
 }
 /** Whether a calendar-period frequency needs more days than its clock anchors.
  * @param repeat Typed frequency and calendar period.

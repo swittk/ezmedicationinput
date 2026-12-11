@@ -1337,7 +1337,10 @@ function siteCoordinationSynsem(
 }
 
 function hasDailyFrequencyDefaultEvidence(sign: HpsgSign): boolean {
-  return sign.evidence.some((item) => item.scheduleDefault === "daily-frequency");
+  // Only an inferred interval code can yield to a separate count.
+  // Keep complete counted phrases such as "twice daily" intact.
+  return sign.evidence.some(item => item.scheduleDefault === "daily-frequency" &&
+    item.scheduleFields && item.scheduleFields.indexOf("timingCode") >= 0);
 }
 
 function schedulePeriodMatches(left: HpsgScheduleFeature, right: HpsgScheduleFeature): boolean {
@@ -1665,6 +1668,44 @@ function scheduleRefinementSynsems(
   return { left: left.synsem, right: right.synsem, refined: false };
 }
 
+/** A bare daily interval repeats every independently coordinated position.
+ * The lexical daughters own both the cadence and the connective. Adjacent
+ * qualifiers contribute no link, and punctuation alone never adds a dose. */
+function bindDailyPositions(
+  left: HpsgSign, right: HpsgSign, mother: HpsgSynsem
+): HpsgSynsem {
+  const schedule = mother.head.schedule;
+  if (!schedule?.timeOfDay?.length || schedule.attachmentClass === "procedure" ||
+      schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
+      schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
+      schedule.eventAlternatives?.length || schedule.offset !== undefined ||
+      schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return mother;
+  const positions = schedule.timeOfDay.length + (schedule.when?.length ?? 0);
+  if (positions < 2 || schedule.frequency === positions ||
+      mother.cont.coordinationMarker?.coordination !== "conjunction") return mother;
+
+  let daily = false, selected = 0, joined = false;
+  for (const daughter of [left, right]) {
+    for (const item of daughter.evidence) {
+      const fields = item.scheduleFields;
+      if (fields && (fields.indexOf("frequency") >= 0 || fields.indexOf("timingCode") >= 0)) {
+        if (item.scheduleDefault !== "daily-frequency") return mother;
+        daily = true;
+      }
+      if (item.coordination === "conjunction" && !item.implicitCoordination) {
+        joined = selected > 0;
+      } else if (fields && (fields.indexOf("when") >= 0 || fields.indexOf("timeOfDay") >= 0)) {
+        if (!selected || joined) selected++;
+        joined = false;
+      } else if (item.lexicalCategory === "dose" || item.lexicalCategory === "method") {
+        joined = false;
+      }
+    }
+  }
+  if (!daily || selected !== positions) return mother;
+  return { ...mother, head: { ...mother.head, schedule: dividedFrequency(schedule, positions) } };
+}
+
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
@@ -1678,7 +1719,7 @@ export function combineSigns(
   const target = leftHeads ? left : right;
   const nonHead = leftHeads ? right : left;
   const refinement = scheduleRefinementSynsems(left, right, context);
-  const synsem = selectedConstruction.construction.operation === "scope"
+  const combined = selectedConstruction.construction.operation === "scope"
     ? scopeSynsem(nonHead, target)
     : selectedConstruction.construction.operation === "form-site-relative"
       ? siteRelativeSynsem(left, right, context)
@@ -1687,7 +1728,8 @@ export function combineSigns(
     : selectedConstruction.motherType === "site-coordination-phrase"
       ? siteCoordinationSynsem(refinement.left, refinement.right, context)
     : unifySynsem(refinement.left, refinement.right, context);
-  if (!synsem) return undefined;
+  if (!combined) return undefined;
+  const synsem = bindDailyPositions(left, right, combined);
   const score = left.score + right.score +
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
   // Some conditional daughters consume a later alternative marker outside
@@ -1708,7 +1750,7 @@ export function combineSigns(
       selectedConstruction.construction.operation === "form-site-relative" ||
       selectedConstruction.construction.operation === "restrict-site" ||
       selectedConstruction.motherType === "site-coordination-phrase" ||
-      refinement.refined
+      refinement.refined || synsem !== combined
       ? synsem
       : undefined
   );

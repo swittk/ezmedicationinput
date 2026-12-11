@@ -1,7 +1,6 @@
 import { equalStructuredValues } from "../stable-structure";
 import { sameInstructionSourceOccurrence } from "./unification";
-import { isSpecificMealTimingEvent } from "../timing-summary";
-import { CLOCK_LEAD_TOKENS, coordinationConnectorKind, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, NEXT_DAY_SCHEDULE_RULE, NEXT_DAY_ONSET_RULE } from "./lexical-classes";
+import { NEXT_DAY_SCHEDULE_RULE, NEXT_DAY_ONSET_RULE } from "./lexical-classes";
 import { ParserState, Token } from "../parser-state";
 import {
   EventTiming,
@@ -70,52 +69,6 @@ function instructionSourceStart(instruction: CanonicalAdditionalInstructionExpr)
     if (start === undefined || frame.span.start < start) start = frame.span.start;
   }
   return start;
-}
-
-/** A bare daily cadence repeats the independently joined positions.
- * A qualified daypart belongs to its clock. Explicit counts and fronted
- * timing qualifiers retain their own frequency. */
-function coordinatedDailyFrequency(sign: HpsgSign, schedule: HpsgScheduleFeature): number | undefined {
-  if (schedule.frequency !== 1 || schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
-      schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
-      schedule.timingCode && schedule.timingCode !== "QD" ||
-      !schedule.when?.length || schedule.timeOfDay?.length !== 1 || schedule.eventAlternatives?.length ||
-      schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined ||
-      !schedule.when.some(code => code === EventTiming["Before Sleep"] || isSpecificMealTimingEvent(code)) ||
-      hasGenericMealAnchor(schedule.when)) return undefined;
-
-  const positions = new Set<number>();
-  let first = Infinity, last = -Infinity;
-  let daily = false;
-  for (const item of sign.evidence) {
-    const fields = item.scheduleFields;
-    if (fields && (fields.indexOf("frequency") >= 0 || fields.indexOf("timingCode") >= 0)) {
-      if (item.scheduleDefault !== "daily-frequency" && item.rule !== "hpsg.lex.schedule.wordFrequency") return undefined;
-      daily = true;
-    }
-    if (item.rule === FIXED_CLOCK_DAYPART_QUALIFICATION_RULE ||
-        fields && (fields.indexOf("when") >= 0 || fields.indexOf("timeOfDay") >= 0)) {
-      for (const index of item.tokenIndices) {
-        positions.add(index);
-        first = Math.min(first, index);
-        last = Math.max(last, index);
-      }
-    }
-  }
-  if (!daily || !positions.size) return undefined;
-  let count = 0, joined = true;
-  for (const token of sign.tokens) {
-    if (token.index < first || token.index > last) continue;
-    if (positions.has(token.index)) {
-      if (joined) count++;
-      joined = false;
-      continue;
-    }
-    const word = token.canonical ?? token.lower;
-    if (coordinationConnectorKind(word) === "conjunction") joined = true;
-    else if (!CLOCK_LEAD_TOKENS.has(word) && token.original !== ",") return undefined;
-  }
-  return count === 1 + schedule.when.length ? count : undefined;
 }
 
 function applySchedule(
@@ -711,8 +664,7 @@ export function projectHpsgSignToState(
 
   const schedule = sign.synsem.head.schedule;
   if (schedule && schedule.attachmentClass !== "procedure") {
-    const frequency = coordinatedDailyFrequency(sign, schedule);
-    applySchedule(state, frequency === undefined ? schedule : { ...schedule, frequency, timingCode: undefined }, deps);
+    applySchedule(state, schedule, deps);
   }
 
   // HPSG composition already distinguishes clock qualifiers from independent events.
