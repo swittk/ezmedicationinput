@@ -1384,10 +1384,19 @@ function combineEventLeftWithClinicalRight(
         // nominal. Retain that declared concept alongside its actual inner valence.
         const registered = resolveMedicationInstructionConcept(text, context.options);
         const registeredActivity = registered?.role === AdviceArgumentRole.Activity ? registered : undefined;
-        const concept = registeredActivity ?? (lexicalHead && lexicalHead.start === range.start &&
-          args.every(argument => argument.role === AdviceArgumentRole.Time)
-          ? resolveMedicationInstructionConcept(declared ??
-            context.state.input.slice(lexicalHead.start, lexicalHead.end), context.options) : undefined);
+        // A measured Activity can own its single selected Duration. The
+        // complete Action above already accounts for every source token.
+        const duration = !registeredActivity && lexicalHead && args.length === 1 &&
+          args[0].role === AdviceArgumentRole.Duration && args[0].quantity && args[0].span &&
+          lexicalHead.end <= args[0].span.start && args[0].span.end === range.end &&
+          !completed.modality && completed.polarity !== AdvicePolarity.Negate ? args[0] : undefined;
+        const headConcept = !registeredActivity && lexicalHead && lexicalHead.start === range.start &&
+          (duration || args.every(argument => argument.role === AdviceArgumentRole.Time))
+          // A Duration needs the actual lexical noun's measured valence,
+          // never the implicit object of a homographic imperative.
+          ? resolveMedicationInstructionConcept(!duration && declared != null ? declared :
+            context.state.input.slice(lexicalHead.start, lexicalHead.end), context.options) : undefined;
+        const concept = registeredActivity ?? (!duration || headConcept?.measuredActivity ? headConcept : undefined);
         const conceptRange = registeredActivity ? range : lexicalHead;
         // A bare selected Activity alias still owns its lexical identity.
         // A qualified Action cannot be realized from the head alone.
@@ -1395,7 +1404,8 @@ function combineEventLeftWithClinicalRight(
           lexicalHead.end === range.end && !completed.modality && completed.polarity !== AdvicePolarity.Negate;
         const argument: AdviceArgument = concept?.role === AdviceArgumentRole.Activity && conceptRange
           ? { ...argumentFromConceptDefinition(concept,
-              context.state.input.slice(conceptRange.start, conceptRange.end)), span: conceptRange }
+              context.state.input.slice(conceptRange.start, conceptRange.end)), span: duration ? range : conceptRange,
+              ...(duration ? { quantity: duration.quantity } : {}) }
           : bare ? { role: AdviceArgumentRole.Activity, text, span: range, normalized: completed.predicate.lemma,
             i18n: { ...completed.predicate.i18n, [inferMedicationLocale(text, "en")]: text } }
           : { role: AdviceArgumentRole.Activity, text, span: range };
