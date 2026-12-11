@@ -50,13 +50,18 @@ export function hasNeedRecipient(frame: AdviceFrame): boolean {
   return !!recipient && !!(recipient.conceptId || recipient.coding?.code || frame.args.some(isElapsedRepeatReference));
 }
 
-/** The final argument is the repeat interval. Only an elided object,
+/** Before the selected interval, only an elided object,
  * a selected amount or an explicit medication-dose reference can refer
  * back to the dose. An unrelated object retains its own meaning. */
-export function selectsRepeatDose(action: AdviceFrame, measured: boolean): boolean {
-  return measured || action.args.length === 1 || action.args.length === 2 &&
-    (action.args[0].role === AdviceArgumentRole.Object && action.args[0].conceptId === "medication-dose" ||
-     action.args[0].role === AdviceArgumentRole.Amount && !!action.args[0].quantity);
+export function selectsRepeatDose(
+  action: AdviceFrame, measured: boolean, interval = action.args[action.args.length - 1]
+): boolean {
+  if (measured) return true;
+  if (!interval) return false;
+  const nominal = action.args[0];
+  return nominal === interval || action.args[1] === interval &&
+    (nominal.role === AdviceArgumentRole.Object && nominal.conceptId === "medication-dose" ||
+     nominal.role === AdviceArgumentRole.Amount && !!nominal.quantity);
 }
 
 /** Both quantities must be arguments of this exact selected administration.

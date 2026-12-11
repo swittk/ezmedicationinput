@@ -1,6 +1,7 @@
 import { relationHasSemanticClass } from "../relation-terminology";
 import { timingCodeForDailyFrequency } from "./timing-lexicon";
-import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange } from "../types";
+import { modalRepeat } from "../instruction-concept-terminology";
+import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { TIMING_ABBREVIATIONS } from "../maps";
 import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM } from "../timing-coding";
 import type { HpsgScheduleFeature, HpsgSynsem } from "./signature";
@@ -79,4 +80,14 @@ export function isRepeatTime(argument: AdviceArgument): boolean {
     argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On ||
     (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Activity) &&
     relationHasSemanticClass(argument.relation, "temporal");
+}
+
+/** The selected recurrence immediately follows the optional direct
+ * nominal. A later duration, limit or manner does not replace it. */
+export function modalRepeatCadence(frame: AdviceFrame): AdviceArgument | undefined {
+  if (!modalRepeat(frame)) return;
+  const first = frame.args[0];
+  const time = first?.role === AdviceArgumentRole.Amount || first?.role === AdviceArgumentRole.Object
+    ? frame.args[1] : first;
+  return time && isCadenceArgument(time) ? time : undefined;
 }

@@ -126,7 +126,7 @@ import {
   isClinicalContact,
   medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept,
-  isElapsedRepeatReference,
+  modalRepeat, isElapsedRepeatReference,
   isMedicationDosageFormConcept,
   getMedicationInstructionConcept
 } from "./instruction-concept-terminology";
@@ -1803,8 +1803,11 @@ function possibleMeasuredRepeatObject(
   frame: AdviceFrame, parts: Lexeme[], start: number, input: string, options?: ParseOptions
 ): AdviceArgument | undefined {
   const object = frame.args[0], span = object?.span;
-  if (frame.polarity === AdvicePolarity.Negate || frame.args.length !== 2 ||
-      !isElapsedRepeatReference(frame.args[1]) || !span || object.role !== AdviceArgumentRole.Object ||
+  // A modal noun can precede its separate calendar daughter. Only the
+  // completed local reference can use this evidence for dose review.
+  if (frame.polarity === AdvicePolarity.Negate || !span || object.role !== AdviceArgumentRole.Object ||
+      !(frame.args.length === 2 && isElapsedRepeatReference(frame.args[1]) ||
+        frame.args.length === 1 && modalRepeat(frame)) ||
       hasAdviceArgumentFacts(object) || parts[start]?.sourceStart !== span.start) return;
   const end = partIndexAfterAbsoluteSourceEnd(parts, span.end, 0, start);
   if (end === undefined || end <= start + 1) return;

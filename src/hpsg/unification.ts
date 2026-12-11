@@ -4,7 +4,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
-import { isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
+import { modalRepeatCadence, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
@@ -2360,7 +2360,8 @@ function localRepeatTime(target: HpsgSynsem, condition: HpsgConditionFeature): A
 function selectedRepeatAmount(
   frame: AdviceFrame, target: HpsgSign, context: HpsgUnificationContext
 ): AdviceFrame | undefined {
-  if (frame.predicate.semanticClass !== "repeat" || frame.args.length !== 2 ||
+  if (frame.predicate.semanticClass !== "repeat" ||
+      (frame.args.length !== 2 && !modalRepeatCadence(frame)) ||
       frame.polarity === AdvicePolarity.Negate ||
       (frame.modality || frame.force !== AdviceForce.Sequence) && !modalRepeat(frame)) return;
   const nominal = frame.args[0], span = nominal.span, time = frame.args[1];
@@ -2374,8 +2375,11 @@ function selectedRepeatAmount(
   while (end < tokens.length && tokens[end].sourceEnd <= span.end) end++;
   if (end === start || tokens[end - 1].sourceEnd !== span.end) return;
   const amount = parseQuantityArgument(tokens, start, end, context.sourceText(0, span.end), 0, context.options);
-  if (amount?.quantity?.unit && amount.span?.start === span.start && amount.span.end === span.end)
-    return preserveSelectedActionOrigin(frame, { ...frame, args: [amount, time] });
+  if (amount?.quantity?.unit && amount.span?.start === span.start && amount.span.end === span.end) {
+    const args = frame.args.slice();
+    args[0] = amount;
+    return preserveSelectedActionOrigin(frame, { ...frame, args });
+  }
 }
 
 /** When a single measured administration takes an elapsed Repeat as a
@@ -3171,8 +3175,13 @@ function selectedActionCalendarDaughters(
       const predecessor = selectedActionPredecessor(member.frame);
       action = actions.length === 1 ? actions[0]
         : occurrences.current(member.frame) ?? (predecessor && occurrences.current(predecessor));
-    } else if (cadence && modalRepeat(actions[actions.length - 1]) && !actions[actions.length - 1].args.length) {
+    } else if (cadence && modalRepeat(actions[actions.length - 1])) {
       action = actions[actions.length - 1];
+      // The direct nominal and a following recurrence fill different
+      // slots on Repeat. A second Time cannot fill this slot again.
+      if (action.args.length && (action.args.length !== 1 ||
+          action.args[0].role !== AdviceArgumentRole.Object &&
+          action.args[0].role !== AdviceArgumentRole.Amount)) return undefined;
     } else if (cadence && actions.length === 1 && actions[0].polarity === AdvicePolarity.Negate &&
         target.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
           occurrences.current(d.frame) === actions[0])) {
@@ -3339,9 +3348,11 @@ function selectedActionCalendarDaughters(
         text: context.sourceText?.(duration.start, duration.end) ??
           tokens.filter(t => duration.start <= t.sourceStart && t.sourceEnd <= duration.end).map(t => t.original).join(" ") }];
     }
-    const frame = preserveSelectedActionOrigin(action, { ...action, predicate: member?.frame.predicate ?? action.predicate,
+    let frame = preserveSelectedActionOrigin(action, { ...action, predicate: member?.frame.predicate ?? action.predicate,
       args, span: source,
       sourceText: selectedSourceText });
+    const modal = cadence && modalRepeat(frame);
+    if (modal && action.args.length) frame = selectedRepeatAmount(frame, targetSign, context) ?? frame;
     const replace = (value: AdviceFrame) => occurrences.current(value) === action ? frame : value;
     // The actual preposed calendar has filled this head's Time valence. Its
     // terminal comma is grammatical provenance, not a remaining Then/AND.
@@ -3356,6 +3367,11 @@ function selectedActionCalendarDaughters(
       instructionRelationMarkers: calendar.cont.instructionRelationMarkers!.filter(value => value !== marker),
       coordinationMarker: coordination?.implicit && coordination.sourceRange?.start === marker.sourceRange.start &&
         coordination.sourceRange.end === marker.sourceRange.end ? undefined : coordination } : calendar.cont;
+    const bound = modal && target.head.dose?.actionBinding;
+    // Publish the completed modal to its own dose binding. A provider
+    // can license an Amount without licensing a second scheduled dose.
+    if (bound && occurrences.current(bound.frame) === action)
+      target = publishSelectedActionOccurrences(target, target.head.method, actions.map(replace));
     return {
       target: { ...target,
         ...(choice ? { cont: { ...target.cont, clinicalAdjunct: undefined } } : {}),
@@ -4811,9 +4827,9 @@ export function unifySynsem(
   // A procedural Repeat may explicitly license its own measured Dose.
   // In a single administration that amount remains local to the Repeat.
   const followUp = right.head.dose?.actionBinding;
-  const dependent = left.head.dose?.unit && !left.head.dose.defaulted &&
-    left.head.schedule?.when?.[0] === EventTiming.Immediate && followUp &&
-    !followUp.administration && isDirectElapsedRepeat(followUp.frame) &&
+  const dependent = left.head.dose?.unit && !left.head.dose.defaulted && followUp &&
+    !followUp.administration && (left.head.schedule?.when?.[0] === EventTiming.Immediate &&
+      isDirectElapsedRepeat(followUp.frame) || modalRepeatCadence(followUp.frame)) &&
     right.valence.instructionActions?.length === 1 &&
     selectedActionOrigin(right.valence.instructionActions[0]) === selectedActionOrigin(followUp.frame);
   let dose = referenced?.dose ?? (dependent ? left.head.dose : mergeDose(left.head.dose, right.head.dose, primaryHead));
@@ -6727,7 +6743,8 @@ function completeSelectedProcedureCoordination(
   if (!boundary || marker!.coordination !== "conjunction" ||
       Boolean(left.synsem.head.dose) === Boolean(right.synsem.head.dose) &&
       !(left.synsem.head.dose && synsem.head.dose === left.synsem.head.dose &&
-        right.synsem.head.dose?.actionBinding && isDirectElapsedRepeat(right.synsem.head.dose.actionBinding.frame))) return synsem;
+        right.synsem.head.dose?.actionBinding && (isDirectElapsedRepeat(right.synsem.head.dose.actionBinding.frame) ||
+          modalRepeatCadence(right.synsem.head.dose.actionBinding.frame)))) return synsem;
   const administration = left.synsem.head.dose ? left : right;
   const procedure = administration === left ? right : left;
   const a = administration.synsem, b = procedure.synsem, dose = a.head.dose!;
@@ -6762,7 +6779,7 @@ function completeSelectedProcedureCoordination(
     // Only a completed time complement can discharge Repeat here.
     // A partial nominal may still be waiting for its own cadence.
     const licensed = frame.predicate.semanticClass === "repeat"
-      ? repeat || frame === current && frame.args.length === 1 && isCadenceArgument(frame.args[0])
+      ? repeat || frame === current && modalRepeatCadence(frame)
       : frame === current && (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction) &&
         !b.head.dose && !b.head.schedule && !b.valence.prn && !b.cont.guard && !b.cont.condition &&
         !b.cont.clinicalAdjunct && !b.cont.scopedAdministrations?.length &&
@@ -7730,6 +7747,19 @@ function finalizeCombinedSynsem(
   // Action first. A preceding prescription keeps its own source ranges.
   if (synsem.head.schedule && retained?.length && !synsem.cont.condition && !synsem.cont.guard) {
     const owner = retained[retained.length - 1], temporal = synsem.valence.temporal;
+    // A later conjunct can close a modal Repeat. Its own connector
+    // bounds the recurrence and duration selected before that edge.
+    // The earlier administered dose cannot inherit either modifier.
+    if (retained.length > 1 && (temporal?.recurrenceRanges?.length || temporal?.durations?.length) &&
+        synsem.valence.instructionCoordinations?.length) {
+      for (const edge of synsem.valence.instructionCoordinations) {
+        if (edge.implicit || !modalRepeat(edge.left)) continue;
+        const start = edge.left.span.end, end = edge.sourceRange.start;
+        if (temporal.recurrenceRanges?.some(range => start <= range.start && range.end <= end) ||
+            modalRepeatCadence(edge.left) && temporal.durations?.some(duration => !duration.selectedScope &&
+              start <= duration.sourceRange.start && duration.sourceRange.end <= end)) return undefined;
+      }
+    }
     const withholding = synsem.valence.instructionWithholding?.some(member =>
       !member.requiresNegation && !member.calendarAdviceOnly &&
       selectedActionOrigin(member.frame) === selectedActionOrigin(owner));
@@ -7761,8 +7791,8 @@ function finalizeCombinedSynsem(
         return true;
       };
       if (temporal?.recurrenceRanges?.some(local) ||
-          (withholding || negativeHead) && temporal?.durations?.some(duration => !duration.selectedScope &&
-            local(duration.sourceRange))) return undefined;
+          (withholding || negativeHead || dependentRepeat && modalRepeatCadence(owner)) &&
+          temporal?.durations?.some(duration => !duration.selectedScope && local(duration.sourceRange))) return undefined;
     }
   }
   // Shared directives may close through an ordinary procedure mother as well

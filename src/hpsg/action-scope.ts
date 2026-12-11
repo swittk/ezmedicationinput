@@ -1,4 +1,4 @@
-import { isRepeatTime } from "./cadence-argument";
+import { modalRepeatCadence, isRepeatTime } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
@@ -344,21 +344,26 @@ export function selectedReviewOnlyFollowUp(
         action.predicate.semanticClass !== "repeat" || action.polarity === AdvicePolarity.Negate) continue;
     const modal = modalRepeat(action);
     if (!modal && action.force !== AdviceForce.Sequence) continue;
-    // An immediate measured administration followed by an unresolved
+    const cadence = modal && modalRepeatCadence(action);
+    // A measured administration followed by an unresolved
     // product and a real measure has no defensible complete total. Keep
     // the Object intact, without promoting a second executable Dose.
-    if (action.args[0]?.role === AdviceArgumentRole.Object && action.args.length === 2 &&
-        isElapsedRepeatReference(action.args[1]) && synsem.head.schedule?.when?.[0] === EventTiming.Immediate) {
+    let possibleAmount = false;
+    if (action.args[0]?.role === AdviceArgumentRole.Object &&
+        (cadence || action.args.length === 2 && isElapsedRepeatReference(action.args[1]))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       const measure = intrinsicActionDirective(action)?.possibleRepeatAmount?.span;
       const object = action.args[0].span;
       if (prior && prior.end <= action.span.start && object && measure &&
-          object.start <= measure.start && measure.end <= object.end) return true;
+          object.start <= measure.start && measure.end <= object.end) {
+        if (synsem.head.schedule?.when?.[0] === EventTiming.Immediate) return true;
+        possibleAmount = !!cadence;
+      }
     }
     const scope = synsem.cont.scopedAdministrations?.find(scope => scope.condition.frames.length === 1 &&
       occurrences.current(scope.condition.frames[0]) === action);
-    const argument = action.args[action.args.length - 1];
-    if (!argument || !selectsRepeatDose(action, !!scope?.head.dose) ||
+    const argument = cadence || action.args[action.args.length - 1];
+    if (!argument || !selectsRepeatDose(action, possibleAmount || !!scope?.head.dose, argument) ||
         !(isElapsedRepeatReference(argument) || (modal || scope) && isRepeatTime(argument))) continue;
     // A local modal Repeat selects its antecedent without requiring
     // a sequencing relation. A choice of follow-ups does not make

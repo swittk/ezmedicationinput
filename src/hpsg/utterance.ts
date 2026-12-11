@@ -11,6 +11,7 @@ import { generalEventOperandClosed } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
+import { modalRepeatCadence } from "./cadence-argument";
 import { isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
@@ -6837,6 +6838,14 @@ function composeUtteranceDaughters(
         // A lexical Dose and a local elapsed argument do not by
         // themselves supply a separate scheduled point. Preserve
         // independently timed courses and explicit coordination.
+        // A recurrence already selected by a local modal Repeat cannot
+        // also supply a second administered member or a shared cadence.
+        const localDose = successor.synsem.head.dose?.actionBinding;
+        if ((link.kind === "sequence" || link.implicit) && !prior.choice && !successor.choice &&
+            prior.synsem.head.dose?.unit && localDose && !localDose.administration &&
+            modalRepeatCadence(localDose.frame) && successor.synsem.valence.instructionActions?.length === 1 &&
+            selectedActionOrigin(localDose.frame) === selectedActionOrigin(successor.synsem.valence.instructionActions[0]))
+          return undefined;
         if (prior.choice || successor.choice || !prior.synsem.head.dose?.unit ||
             prior.synsem.head.schedule?.when?.[0] !== EventTiming.Immediate) continue;
         const target = successor.synsem, actions = target.valence.instructionActions;
