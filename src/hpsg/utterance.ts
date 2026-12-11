@@ -2238,12 +2238,21 @@ function selectedRecipientDelay(
   const administration = inheritedTimeOwner(s);
   if (!administration || administration.polarity === AdvicePolarity.Negate ||
       !selectedActionOwnsMethod(administration, method)) return undefined;
-  for (const relation of s.cont.instructionRelations ?? []) {
-    const wait = relation.to.action && occurrences.current(relation.to.action);
-    if (relation.kind !== AdviceRelation.Then || !relation.from.action || !wait ||
-        occurrences.current(relation.from.action) !== administration ||
-        wait.predicate.semanticClass !== "wait" || wait.polarity === AdvicePolarity.Negate ||
+  // Punctuation can bind the two heads with a Then edge. A bare
+  // juxtaposition or AND already supplies its own selected conjunction.
+  // Neither source adjacency nor a disjunction entails that dependency.
+  for (const wait of s.valence.instructionActions ?? []) {
+    if (wait.predicate.semanticClass !== "wait" || wait.force !== AdviceForce.Sequence ||
+        wait.polarity === AdvicePolarity.Negate || wait.modality ||
         wait.span.end > connective.sourceRange.start) continue;
+    const linked = s.cont.instructionRelations?.some(edge =>
+      edge.kind === AdviceRelation.Then && edge.from.action && edge.to.action &&
+      occurrences.current(edge.from.action) === administration && occurrences.current(edge.to.action) === wait);
+    if (!linked && !s.valence.instructionCoordinations?.some(edge =>
+        edge.coordination === "conjunction" && occurrences.current(edge.left) === administration &&
+        occurrences.current(edge.right) === wait)) continue;
+    if (s.valence.instructionConditionAntecedents?.some(guard =>
+        guard.frames.some(frame => occurrences.current(frame) === wait))) continue;
     // A later selective modifier can extend the member's source hull. The
     // actual Wait must instead be adjacent to this selected THEN daughter.
     let adjacent = true;
@@ -2252,9 +2261,12 @@ function selectedRecipientDelay(
         adjacent = false; break;
       }
     if (!adjacent) continue;
-    const durations = wait.args.filter(argument => argument.role === AdviceArgumentRole.Duration);
-    if (durations.length !== 1) continue;
-    const duration = durations[0], quantity = duration.quantity;
+    // An Activity or other complement can own this pause itself.
+    // Only the bare selected interval bridges two administrations.
+    if (wait.args.length !== 1) continue;
+    const duration = wait.args[0], quantity = duration.quantity;
+    if (duration.role !== AdviceArgumentRole.Duration ||
+        duration.relation && duration.relation !== AdviceRelation.For) continue;
     if (!duration.span || !quantity || quantity.range || quantity.comparator ||
         typeof quantity.value !== "number" || !Number.isFinite(quantity.value) || quantity.value < 0 ||
         !quantity.unit || duration.span.start < wait.span.start || duration.span.end > wait.span.end) continue;
@@ -7563,7 +7575,13 @@ function join(
       for (let i = 0; i < evSels.length; i++) if (!evSels[i].timing) { alternativeEvent = false; break; }
     }
   }
+  // A bare Site can borrow a whole administration only for the
+  // corresponding recipient of that same selected anatomical region.
+  const previousSite = predecessor.synsem.valence.site, nextSite = successor.synsem.valence.site;
   const recipientEllipsis = sequential && recipientFragment(latestSuccessorSign) &&
+    previousSite && nextSite && hasSiteCode(previousSite) && hasSiteCode(nextSite) &&
+    disjointBodySiteSelections(previousSite, nextSite) &&
+    administrationHeadCompatible(successor.synsem, predecessor.synsem) &&
     Boolean(selectedRecipientDelay(predecessor, connective, context));
   if (eventEllipsis && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
