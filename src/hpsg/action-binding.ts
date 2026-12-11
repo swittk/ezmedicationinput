@@ -3558,9 +3558,9 @@ export function selectedActionEventsCompatible(
         // registered head plus location must not weaken that same source into an
         // opaque Time wrapper; genuinely expanded unknown events remain eligible.
         const eventArguments = event.arguments;
-        // A warning's selected Site cannot be weakened to an opaque
-        // Object or divided into a prefix and a new administration Site.
-        // A wider complement or a typed alternative still competes.
+        // A warning or a typed direct participant with its own WITH Site
+        // cannot lose that Site to a coincident opaque Object or a prefix
+        // plus an independent Site. Wider or typed arguments still compete.
         if (argument.role === AdviceArgumentRole.Site && argument.relation === AdviceRelation.With &&
             event.kind === "complement" && !measuredEvent && !event.timing &&
             (!event.owner || selectedActionOrigin(event.owner) === selectedActionOrigin(action)) &&
@@ -3569,7 +3569,12 @@ export function selectedActionEventsCompatible(
           if (nominal.kind === "opaque" && !nominal.argument && !nominal.adjuncts?.length &&
               selected.role === AdviceArgumentRole.Object && selected.relation === argument.relation &&
               selected.span?.start === argument.span.start && selected.span.end <= argument.span.end &&
-              selectedWarningSite(action) === argument) return false;
+              (selectedWarningSite(action) === argument ||
+                (argument.conceptId || argument.coding || argument.codings?.length) &&
+                action.args.some(direct => !direct.relation && !direct.quantity &&
+                  (direct.role === AdviceArgumentRole.Container || direct.role === AdviceArgumentRole.Object) &&
+                  (direct.conceptId || direct.coding || direct.codings?.length) &&
+                  direct.span && direct.span.end <= event.source.start))) return false;
         }
         if (argument.role === "activity" && !measuredEvent && eventArguments) {
           for (let i = 0, length = eventArguments.length; i < length; i++) {
