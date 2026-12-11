@@ -4540,6 +4540,62 @@ interface InstructionDisplayNode {
   rowIndex?: number;
 }
 
+/** Apply the selected condition to the translated clause that actually owns it.
+ * A null supplement leaves that relation available to the composite owner.
+ */
+function completeDirectGuard(
+  graph: CanonicalInstructionGraph, relation: CanonicalInstructionRelation, target: AdviceFrame,
+  directNode: InstructionDisplayNode, nodes: InstructionDisplayNode[], sourceLocale: string,
+  locale: string, measured: boolean, coded: boolean
+): boolean {
+  const span = relation.span!;
+  let body = retainedGuardBody(relation, target, directNode.text,
+    graph.sourceText.slice(directNode.start, span.start),
+    graph.sourceText.slice(span.end, directNode.end));
+  let terminal = span.end === directNode.end && span.start > target.span.start;
+  if (terminal && relation.conditionTiming) {
+    const separator = localeRealizationProfile(locale).tokenSeparator;
+    const retained = relation.text && trimSemanticText(relation.text);
+    let guard = retained ? directGuardTail(directNode.text, retained, separator) : undefined;
+    if (!guard) {
+      const condition = relation.condition;
+      const label = condition && !("operator" in condition) && localizedValue(condition.i18n, locale)?.trim();
+      const lead = label && localizeAdviceRelation(relation.kind, locale);
+      if (lead && label) guard = directGuardTail(directNode.text, lead + separator + label, separator);
+    }
+    // Even a final source span may be followed by a new instruction
+    // in the translation. Only the guard's clause can supply its Time.
+    if (guard) {
+      // Measurement comparison consumes the predicate without its If lead.
+      body = measured ? conditionRelationBody(guard.text, relation.kind) : guard.text;
+      if (guard.coordinated) terminal = false;
+    }
+    if (body) {
+      const stop = medicationGuardClauseBoundary(body);
+      if (stop < body.length) {
+        terminal = false;
+        body = body.slice(0, stop);
+      }
+    }
+  }
+  const text = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
+    terminal, body, coded ? directNode.text : undefined);
+  if (text === null) return false;
+  const stop = text && relation.conditionTiming && !terminal
+    ? medicationGuardClauseBoundary(directNode.text) : directNode.text.length;
+  if (text && stop < directNode.text.length && /[.!?;]/u.test(directNode.text[stop])) {
+    // A supplied translation may introduce a second, independent
+    // direction. Keep the extra guard inside the first action.
+    directNode.text = joinLocalizedTokens(locale, [directNode.text.slice(0, stop), text]) +
+      directNode.text.slice(stop);
+  } else if (text) nodes.push({
+    start: directNode.end, end: directNode.end,
+    text, understood: false,
+    conditionTargetActionIndex: relation.toActionIndex, conditionRelation: relation
+  });
+  return true;
+}
+
 function realizeInstructionGraphInternal(
   graph: CanonicalInstructionGraph,
   locale: string,
@@ -5009,51 +5065,8 @@ function realizeInstructionGraphInternal(
         : undefined;
       if (!needsGuard || directNode) {
         if (directNode) {
-          const span = relation.span!;
-          let body = retainedGuardBody(relation, target, directNode.text,
-            graph.sourceText.slice(directNode.start, span.start),
-            graph.sourceText.slice(span.end, directNode.end));
-          let terminal = span.end === directNode.end && span.start > target.span.start;
-          if (terminal && relation.conditionTiming) {
-            const separator = localeRealizationProfile(locale).tokenSeparator;
-            const retained = relation.text && trimSemanticText(relation.text);
-            let guard = retained ? directGuardTail(directNode.text, retained, separator) : undefined;
-            if (!guard) {
-              const condition = relation.condition;
-              const label = condition && !("operator" in condition) && localizedValue(condition.i18n, locale)?.trim();
-              const lead = label && localizeAdviceRelation(relation.kind, locale);
-              if (lead && label) guard = directGuardTail(directNode.text, lead + separator + label, separator);
-            }
-            // Even a final source span may be followed by a new instruction
-            // in the translation. Only the guard's clause can supply its Time.
-            if (guard) {
-              // Measurement comparison consumes the predicate without its If lead.
-              body = measured ? conditionRelationBody(guard.text, relation.kind) : guard.text;
-              if (guard.coordinated) terminal = false;
-            }
-            if (body) {
-              const stop = medicationGuardClauseBoundary(body);
-              if (stop < body.length) {
-                terminal = false;
-                body = body.slice(0, stop);
-              }
-            }
-          }
-          const text = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
-            terminal, body, coded ? directNode.text : undefined);
-          if (text === null) continue;
-          const stop = text && relation.conditionTiming && !terminal
-            ? medicationGuardClauseBoundary(directNode.text) : directNode.text.length;
-          if (text && stop < directNode.text.length && /[.!?;]/u.test(directNode.text[stop])) {
-            // A supplied translation may introduce a second, independent
-            // direction. Keep the extra guard inside the first action.
-            directNode.text = joinLocalizedTokens(locale, [directNode.text.slice(0, stop), text]) +
-              directNode.text.slice(stop);
-          } else if (text) nodes.push({
-            start: directNode.end, end: directNode.end,
-            text, understood: false,
-            conditionTargetActionIndex: relation.toActionIndex, conditionRelation: relation
-          });
+          if (!completeDirectGuard(graph, relation, target, directNode, nodes,
+              sourceLocale, locale, Boolean(measured), Boolean(coded))) continue;
         }
         coveredRanges?.push(relation.span!);
         coveredConditions?.add(relation);

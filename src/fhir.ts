@@ -2299,35 +2299,37 @@ export function deserializeCanonicalContext(
     if (codingDisplay !== undefined) clause.route.codingDisplay=codingDisplay;
   }
 
-  const siteCoding = selectPreferredSiteCoding(dosage.site);
-  const siteSpatialRelation = parseBodySiteSpatialRelationExtension(dosage.site);
-  const siteRestrictions = parseBodySiteRestrictionExtensions(dosage.site);
-  const siteText = getFallbackSiteText(dosage.site);
-  const siteI18n = codeableConceptTranslationI18n(dosage.site, siteCoding);
-  const siteAdministrationTargetCount = getBodySiteAdministrationTargetCount(dosage.site);
-  if (
-    siteText ||
-    siteCoding?.code ||
-    siteSpatialRelation ||
-    siteRestrictions?.length ||
-    siteAdministrationTargetCount !== undefined
-  ) {
-    clause.site = {
-      text: siteText,
-      i18n: siteI18n.text,
-      spatialRelation: siteSpatialRelation,
-      restrictions: siteRestrictions,
-      administrationTargetCount: siteAdministrationTargetCount,
-      coding: siteCoding?.code
-        ? {
-          code: siteCoding.code,
-          display: siteCoding.display,
-          system: siteCoding.system,
-          i18n: siteI18n.display
-        }
-        : undefined,
-      source: "text"
-    };
+  if (dosage.site) {
+    const siteCoding = selectPreferredSiteCoding(dosage.site);
+    const siteSpatialRelation = parseBodySiteSpatialRelationExtension(dosage.site);
+    const siteRestrictions = parseBodySiteRestrictionExtensions(dosage.site);
+    const siteText = getFallbackSiteText(dosage.site);
+    const siteI18n = codeableConceptTranslationI18n(dosage.site, siteCoding);
+    const siteAdministrationTargetCount = getBodySiteAdministrationTargetCount(dosage.site);
+    if (
+      siteText ||
+      siteCoding?.code ||
+      siteSpatialRelation ||
+      siteRestrictions?.length ||
+      siteAdministrationTargetCount !== undefined
+    ) {
+      clause.site = {
+        text: siteText,
+        i18n: siteI18n.text,
+        spatialRelation: siteSpatialRelation,
+        restrictions: siteRestrictions,
+        administrationTargetCount: siteAdministrationTargetCount,
+        coding: siteCoding?.code
+          ? {
+            code: siteCoding.code,
+            display: siteCoding.display,
+            system: siteCoding.system,
+            i18n: siteI18n.display
+          }
+          : undefined,
+        source: "text"
+      };
+    }
   }
 
   const methodCoding = selectMedicationInstructionMethodCoding(dosage.method?.coding, options);
@@ -2450,7 +2452,8 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     dosage.timing?.code?.text === undefined && timingText !== undefined) ? true : undefined;
   const administrationDurationMarker = repeat?.extension?.find(
     extension => extension.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
-  const administrationDuration = parseTimingAdministrationDuration(administrationDurationMarker, repeat);
+  const administrationDuration = administrationDurationMarker
+    ? parseTimingAdministrationDuration(administrationDurationMarker, repeat) : undefined;
   const frequencyMinExtension = repeat?.extension?.find(
     (extension) => extension.url === TIMING_FREQUENCY_MIN_EXTENSION_URL
   )?.valueInteger;
@@ -2463,7 +2466,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   const offsetMinExtension = timingOffsetExtensionValue(repeat, TIMING_OFFSET_MIN_EXTENSION_URL);
   const offsetMaxExtension = timingOffsetExtensionValue(repeat, TIMING_OFFSET_MAX_EXTENSION_URL);
   const timingBounds = extractCanonicalTimingBounds(dosage);
-  const activityTiming = parseActivityTimingExtensions(repeat);
+  const activityTiming = repeat?.extension?.length ? parseActivityTimingExtensions(repeat) : undefined;
   const clocks = getTimingClocks(repeat);
   const clockWindow = getTimingClockWindow(repeat);
   const weekdayOrdinal = getTimingWeekdayOrdinal(repeat);
@@ -2471,7 +2474,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   const eventWindow = getTimingEventWindow(repeat);
   const occurrenceCap = getTimingOccurrenceCap(repeat);
   const sharedCount = getTimingSharedCount(repeat);
-  const cycleDayConstraint = getCycleDayConstraint(dosage);
+  const cycleDayConstraint = dosage.modifierExtension?.length ? getCycleDayConstraint(dosage) : undefined;
   const maxDosePerPeriod = canonicalDosePeriodMaximums(dosage);
   const administrationOffsetMinutes = getAdministrationOffsetMinutes(dosage);
   if (
@@ -2598,7 +2601,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     if (allocation !== undefined || (clause.site?.administrationTargetCount ?? 1) > 1)
       clause.dose.allocation = allocation ?? "total";
   }
-  const carrierQuantity = clinicalCarrierQuantityFromFhir(dosage);
+  const carrierQuantity = dosage.doseAndRate?.[0]?.rateRatio ? clinicalCarrierQuantityFromFhir(dosage) : undefined;
   if (carrierQuantity) {
     clause.clinicalQuantity = carrierQuantity;
     const duration = carrierQuantity.administrationDuration;
@@ -2667,7 +2670,8 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
   const repeat = dosage.timing?.repeat;
   const administrationDurationMarker = repeat?.extension?.find(
     extension => extension.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
-  const administrationDuration = parseTimingAdministrationDuration(administrationDurationMarker, repeat);
+  const administrationDuration = administrationDurationMarker
+    ? parseTimingAdministrationDuration(administrationDurationMarker, repeat) : undefined;
   if (repeat?.duration !== undefined || repeat?.durationMax !== undefined ||
       repeat?.durationUnit !== undefined || administrationDuration) {
     state.primaryClause.schedule = {
@@ -2876,7 +2880,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
     if (comparator) (state.primaryClause.dose ??= {}).comparator = comparator;
   }
 
-  const carrierQuantity = clinicalCarrierQuantityFromFhir(dosage);
+  const carrierQuantity = dosage.doseAndRate?.[0]?.rateRatio ? clinicalCarrierQuantityFromFhir(dosage) : undefined;
   if (carrierQuantity) {
     state.primaryClause.clinicalQuantity = carrierQuantity;
     const duration = carrierQuantity.administrationDuration;

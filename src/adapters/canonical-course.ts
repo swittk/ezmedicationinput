@@ -889,9 +889,9 @@ function baseAdministration(
   if (sourceFields?.clocks !== undefined) output.provenance!.sourceHasStructuredClocks = sourceFields.clocks;
   if (sourceFields?.events !== undefined) output.provenance!.sourceHasStructuredEvents = sourceFields.events;
   if (sourceFields?.site !== undefined) output.provenance!.sourceHasStructuredSite = sourceFields.site;
-  const siteSpatialRelation = (format === "r6"
-    ? parseBodySiteSpatialRelationExtension((raw as FhirR6Dosage).site) : undefined) ??
-    parseBodySiteSpatialRelationExtension(target);
+  const site = format === "r6" ? (raw as FhirR6Dosage).site : undefined;
+  const siteSpatialRelation = (site?.extension?.length ? parseBodySiteSpatialRelationExtension(site) : undefined) ??
+    (target?.extension?.length ? parseBodySiteSpatialRelationExtension(target) : undefined);
   if (siteSpatialRelation) output.siteSpatialRelation = siteSpatialRelation;
   if (dosageHasAgreedSourceText(raw)) output.provenance!.sourceTextAgreed = true;
   if (phasePredecessors !== undefined) {
@@ -3060,7 +3060,10 @@ function stepOwnerFingerprint(step: FhirR6DosageStep): string {
  * replaces that authority rather than reviving an old safety instruction. */
 export function retainedSingleStepSafety(input: FhirR6DosageInstructionInput): LiftedSafety | undefined {
   const marker = input.extension?.find(item => item.url === R6_SINGLE_STEP_SAFETY_SOURCE_URL);
-  if (!marker) return undefined;
+  return marker ? reconcileRetainedSafety(input, marker) : undefined;
+}
+
+function reconcileRetainedSafety(input: FhirR6DosageInstructionInput, marker: FhirR6Extension): LiftedSafety | undefined {
   try {
     const saved = decodeR6SourceMetadata(marker, "safety") as unknown as LiftedSafety | undefined;
     const current = input.safety;

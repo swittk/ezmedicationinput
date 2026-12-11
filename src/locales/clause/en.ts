@@ -1406,9 +1406,9 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       integratedThinLayer ? "a thin layer" :
       !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
     );
-    const renderedSite = formatSite(clause, grammar, directSiteObject, words, locale,
+    const renderedSite = clause.site ? formatSite(clause, grammar, directSiteObject, words, locale,
       Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options),
-      resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n));
+      resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n)) : undefined;
     const sitePart = renderedSite?.text;
     const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
     let routePart = !retainedRoute && shouldSuppressRoutePhrase(clause, grammar, baseVerb)
@@ -1426,8 +1426,9 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       describeFrequency(schedule, words) ??
       standaloneOccurrenceCount ??
       describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
-    const eventParts = alternateEventCadence ? [] : collectLocalizedWhenPhrases(
-      timingEventPreviewSchedule(schedule), EN_TIMING_GRAMMAR, options, temporalQualifiers);
+    const events = alternateEventCadence ? undefined : timingEventPreviewSchedule(schedule);
+    const eventParts = events?.when?.length
+      ? collectLocalizedWhenPhrases(events, EN_TIMING_GRAMMAR, options, temporalQualifiers) : [];
     timingText = schedule.timingTextIsLiteral ? schedule.timingText
       : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
     const frequencyPart = frequencyBesideTimingLabel(schedule, cadence, timingText);
@@ -1453,9 +1454,12 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
           : `for ${stripTrailingZero(schedule.count)} doses`
         : undefined;
     const wordingLocale = resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n);
-    const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING,
-      undefined, wordingLocale);
-    const durationPart = describeDuration(schedule, words, ENGLISH_DURATION_WORDING);
+    const administrationDurationPart = schedule.administrationDurationRange ||
+      schedule.administrationDuration !== undefined || schedule.administrationDurationMax !== undefined
+      ? describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING, undefined, wordingLocale)
+      : undefined;
+    const durationPart = schedule.duration !== undefined || schedule.durationMax !== undefined
+      ? describeDuration(schedule, words, ENGLISH_DURATION_WORDING) : undefined;
     const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
     const hasOnset = clause.prn?.reasons?.length
       ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")

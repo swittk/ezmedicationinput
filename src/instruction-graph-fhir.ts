@@ -1363,7 +1363,10 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
     const item = extensions[index];
     if (item.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) { graph = item as FhirExtension; break; }
   }
-  if(!graph)return undefined;
+  return graph ? readInstructionGraph(graph) : undefined;
+}
+
+function readInstructionGraph(graph: FhirExtension): CanonicalInstructionGraph | undefined {
   const actions: AdviceFrame[] = [];
   let relations: CanonicalInstructionRelation[] | undefined;
   let opaque: CanonicalSourceSpan[] | undefined;
