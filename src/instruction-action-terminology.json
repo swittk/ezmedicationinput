@@ -1601,10 +1601,12 @@
         "inhale",
         "inhaling",
         "สูด",
-        "สูดยา"
+        "สูดยา",
+        "สูดพ่น",
+        "สูดพ่นยา"
       ],
-      "activityAliases": ["inhaling", "สูด", "สูดยา"],
-      "dualUseActivityAliases": ["สูด", "สูดยา"],
+      "activityAliases": ["inhaling", "สูด", "สูดยา", "สูดพ่น", "สูดพ่นยา"],
+      "dualUseActivityAliases": ["สูด", "สูดยา", "สูดพ่น", "สูดพ่นยา"],
       "procedural": false,
       "externalCodings": [
         {

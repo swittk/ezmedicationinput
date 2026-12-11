@@ -4913,11 +4913,23 @@ function realizeInstructionGraphInternal(
       const needsGuard = measured || relation.conditionTiming || finding ||
         condition && !("operator" in condition) && condition.aspect;
       // Shared rows must leave the supplement on the actual target below.
-      const node = needsGuard && direct.actionIndices.length === 1
+      const node = (needsGuard || standaloneGuard) && direct.actionIndices.length === 1
         ? nodes.find(item => item.rowIndex === direct.rowIndex && item.actionIndex === relation.toActionIndex)
         : undefined;
       if (!needsGuard || node) {
-        if (node) {
+        // A standalone row may emit the complete authored command and guard
+        // together. Carry that same occurrence to the ordinary predicate check
+        // only when both endpoints survived verbatim in the displayed row.
+        if (standaloneGuard && node && direct.completeRow && relation.targetBindingComplete &&
+            target.polarity === AdvicePolarity.Negate && condition && !("operator" in condition) &&
+            relation.span && relation.text && condition.span && !relation.conditionTiming &&
+            target.span.start >= node.start && target.span.end <= node.end &&
+            condition.span.start >= relation.span.start && condition.span.end <= relation.span.end &&
+            target.sourceText === graph.sourceText.slice(target.span.start, target.span.end) &&
+            relation.text === graph.sourceText.slice(relation.span.start, relation.span.end) &&
+            condition.text === graph.sourceText.slice(condition.span.start, condition.span.end) &&
+            node.text === graph.sourceText.slice(node.start, node.end)) node.emittedGuard = relation;
+        if (needsGuard && node) {
           const span = relation.span!;
           // Anchor the guard by its unchanged surroundings. Its displayed
           // body may be longer or shorter than the authored source.
