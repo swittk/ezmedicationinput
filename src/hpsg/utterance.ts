@@ -8641,10 +8641,18 @@ function frontedDuration(s: HpsgSynsem, before?: number): boolean {
   return false;
 }
 
+/** Only the authored punctuation consumers below license a fronted
+ * adjunct while a connector is still awaiting its left member. */
+function allowsFrontedPendingAdjunct(pending: NonNullable<HpsgUtterance["pending"]>): boolean {
+  return pending.kind === "independent" ||
+    pending.kind === "coordination" && pending.implicit === true;
+}
+
 function applyExtendPendingRight(
   value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext, cadence: boolean
 ): HpsgUtterance | undefined {
   const pending = value.pending!, s = adjunct.synsem;
+  if (!allowsFrontedPendingAdjunct(pending)) return undefined;
   const frontedInstruction = pending.kind === "coordination" && pending.implicit === true &&
     frontedAdministrationInstruction(adjunct) && sourceRange(adjunct).end <= pending.sourceRange.start;
   // A completed independent warning retains its own selected Action before
@@ -10186,7 +10194,12 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;
     if (!adjunct || !adjunctConstraints?.adjunct) return undefined;
-    if (a && !b && right.pending && !adjunctConstraints.frontedPendingRight) return undefined;
+    // Connector/administration joins have already been considered. A
+    // pending utterance has no outer conditional or calendar adjunct; its
+    // only remaining route is that same fronted-adjunct construction.
+    if (a && !b && right.pending && (!adjunctConstraints.frontedPendingRight ||
+        !allowsFrontedPendingAdjunct(right.pending) && canPlanNativeUnification(context.deps)))
+      return undefined;
     const nextPending = !a ? left.pending : undefined;
     const nextOwner = !a ? left.pendingIdentity : undefined;
     const body = !a ? left : !b ? right : left;
