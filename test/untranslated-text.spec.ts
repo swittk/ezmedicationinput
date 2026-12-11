@@ -3283,9 +3283,11 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
         const graph = row.extension?.find(field => field.url.endsWith("medication-instruction-graph"));
         const predicate = graph?.extension?.find(field => field.url === "graphRelation")?.extension
           ?.find(field => field.url === "condition");
-        const wording = predicate?.extension?.find(field => field.url === "measurement")?.extension
-          ?.find(field => field.url === "text");
-        expect(wording).toMatchObject({ valueString: source, _valueString: companion });
+        const fields = predicate?.extension?.find(field => field.url === "measurement")?.extension;
+        expect(fields?.find(field => field.url === "operation")?.valueCode).toBe("gt");
+        expect(fields?.find(field => field.url === "value")?.valueDecimal).toBe(38);
+        expect(fields?.find(field => field.url === "unit")?.valueString).toBe("C");
+        expect(fields?.find(field => field.url === "text")).toMatchObject({ valueString: source, _valueString: companion });
       }
       expect(input).toStrictEqual(original);
     }

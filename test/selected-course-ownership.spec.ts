@@ -24,7 +24,7 @@ it("selects a shared appointment group only under an active plan", () => {
     });
     expect(run("appointment", "late")).toEqual(["2027-01-05T09:00:00+00:00"]);
     expect(run("appointment", "early")).toEqual(["2027-01-03T09:00:00+00:00"]);
-    expect(run("standard", "early")).toHaveLength(2);
+    expect(run("standard", "early")).toEqual(["2027-01-03T09:00:00+00:00", "2027-01-04T09:00:00+00:00"]);
     expect(() => run("standard", "late")).toThrow(/slot/);
   }
 });

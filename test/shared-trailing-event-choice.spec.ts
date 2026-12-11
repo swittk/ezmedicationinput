@@ -906,6 +906,7 @@ describe("FULL622901 complete timing and successor owners", () => {
             expect(direction).toMatch(locale === "en" ? /^Instill\b/iu : /^หยอด/u);
             expect(direction.match(locale === "en" ? /\bdrops?\b/giu : /หยด/gu)).toHaveLength(1);
             expect(direction).toMatch(timing);
+            expect(direction.match(locale === "en" ? /\bbreakfast\b/giu : /อาหารเช้า/gu)).toHaveLength(1);
           }
           expect(option).toMatch(locale === "en"
             ? /\bInstill\s+1\s+drop\b[^.;\n]*\bleft eye\b/iu : /หยอดตาซ้าย\s*ครั้งละ\s*1\s*หยด/u);

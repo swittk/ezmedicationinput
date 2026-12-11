@@ -230,8 +230,12 @@ describe("complete clinical owners after measured and selected nominals", () => 
         const nauseaAbsentAdmission = locale === "en"
           ? /\bonly\s+if\s+(?:not\s*\(\s*dizziness\s*\)\s+and\s+)?not\s*\(\s*nausea\s*\)/iu
           : /เฉพาะเมื่อ\s*(?:ไม่\s*\(\s*เวียนศีรษะ\s*\)\s*และ\s*)?ไม่\s*\(\s*คลื่นไส้\s*\)/u;
-        // Separate each admission even when R5 joins bedtime with a comma.
-        const admissions = text.split(locale === "en" ? /\bTake\b/iu : /รับประทาน(?:ครั้งละ)?/u).slice(1);
+        // Keep the administration verb and check its polarity before separating joined options.
+        expect(text).not.toMatch(locale === "en"
+          ? /\b(?:not|never|don['’]t|avoid)\s+(?:to\s+)?take\b/iu
+          : /(?:ห้าม|ไม่(?:ต้อง|ควร)?|อย่า|งด)\s*รับประทาน/u);
+        const admissions = text.split(locale === "en" ? /(?=\bTake\b)/iu : /(?=รับประทาน)/u)
+          .filter(part => (locale === "en" ? /^Take\b/iu : /^รับประทาน/u).test(part));
         expect(affirmativeShared || admissions.length === 3 && admissions.every(admission =>
           positiveNauseaException.test(admission) || nauseaAbsentAdmission.test(admission))).toBe(true);
       }

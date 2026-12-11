@@ -554,6 +554,8 @@ describe("next-day selected event option counts", () => {
         expect.soft(finiteDay.test(commonHeading) || renderedOptions.every(option => finiteDay.test(option))).toBe(true);
         expect.soft(commonHeading + renderedOptions.join(" ")).not.toMatch(locale === "en" ? /\bonward\b/iu : /เป็นต้นไป/u);
         for (const option of renderedOptions) {
+          expect.soft(option.match(locale === "en" ? /\b\d+(?:\.\d+)?\s+tablets?\b/giu : /\d+(?:\.\d+)?\s*เม็ด/gu))
+            .toEqual([locale === "en" ? "1 tablet" : "1 เม็ด"]);
           expect.soft(option.match(locale === "en" ? /\bfor 2 doses\b/giu : /จำนวน 2 ครั้ง/gu) ?? [])
             .toHaveLength(1);
           expect.soft(option).toMatch(locale === "en" ? /breakfast.*dinner/iu : /อาหารเช้า.*อาหารเย็น/u);
