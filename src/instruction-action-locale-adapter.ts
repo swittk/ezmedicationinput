@@ -966,6 +966,79 @@ function suppliedTimeDurationMatches(
       upper === elapsedDurationInUnit(duration.maximum, duration.unit, unit));
 }
 
+/** Only the established definite and addressee renderings share a reference. */
+function referenceHead(value: string, locale: string): string {
+  const nominal = NATIVE_ADAPTERS.get(baseLanguageTag(locale) ?? locale)?.qualifiedObjectNominal?.(value, "");
+  return (nominal && !nominal.productReference &&
+    (nominal.determiner === "definite" || nominal.determiner === "addressee") ? nominal.head : value).toLowerCase();
+}
+
+/** Check coverage against the same registered spelling and amount. A
+ * provider alias can carry different wording and retains its own rendering. */
+function measuredSourceReference(selected: AdviceArgument, language: string) {
+  if (selected.role !== AdviceArgumentRole.Time || !selected.quantity || !getQuantityDurationUnit(selected.quantity) ||
+      selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After ||
+      selected.authoredPhrase || selected.normalized || selected.conceptId || selected.coding || selected.codings?.length ||
+      selected.relationAlternatives?.length || selected.sourceRelationCoding) return undefined;
+  const measure = translatedQuantity(selected.quantity, language);
+  const lead = localizeAdviceRelation(selected.relation, language, "temporal");
+  if (!measure || !lead) return undefined;
+  const prefix = joinLocalizedTokens(language, [measure, lead]) + " ";
+  if (!selected.text.startsWith(prefix)) return undefined;
+  const original = referenceHead(selected.text.slice(prefix.length), language);
+  return original ? { original, measure, lead, prefix } : undefined;
+}
+
+/** Only the selected Time owns its direction. A registered rendering of
+ * the other direction cannot stand in for it. Check the complete measure
+ * and reference first, preserving any independently qualified wording. */
+function measuredReferenceWithOtherLabel(
+  selected: AdviceArgument, language: string, label: string,
+  evidence?: { tokens: ReturnType<typeof suppliedTimeContext>["tokens"]; measureEnd: number }
+): string | undefined {
+  const reference = measuredSourceReference(selected, language);
+  if (!reference) return undefined;
+  const other = selected.relation === AdviceRelation.After ? AdviceRelation.Before : AdviceRelation.After;
+  const marker = localizeAdviceRelation(other, language, "temporal");
+  const measured = label.startsWith(reference.measure + " ");
+  const start = measured ? reference.measure.length + 1 : 0;
+  if (!marker || !label.startsWith(marker + " ", start)) return undefined;
+  // Respect the existing provider's label evidence where the caller has it.
+  if (evidence) {
+    const governor = evidence.tokens[measured ? evidence.measureEnd : 0];
+    if (governor?.sourceStart !== start || resolveActionRelationSurface(normalizeTokenLower(governor)) !== other)
+      return undefined;
+  }
+  return reference.original === referenceHead(label.slice(start + marker.length + 1), language)
+    ? selected.text : undefined;
+}
+
+/** A guard without a target translation can still have one source-language
+ * label extending its measured reference. Keep the full label and its
+ * original measure together. Never select between competing translations. */
+function qualifiedSourceReference(selected: AdviceArgument, language: string): string | undefined {
+  if (!selected.quantity || !isAuthoredMeasuredTime(selected) || !selected.i18n ||
+      Object.keys(selected.i18n).length !== 1) return undefined;
+  const label = localizedValue(selected.i18n, language);
+  if (!label) return undefined;
+  const reference = measuredSourceReference(selected, language);
+  if (!reference) return undefined;
+  const { original, measure, lead, prefix } = reference;
+  const complete = label.startsWith(prefix);
+  const marker = complete ? prefix : lead + " ";
+  if (!label.startsWith(marker)) return undefined;
+  const retained = referenceHead(label.slice(marker.length), language);
+  if (!retained.startsWith(original + " ")) return undefined;
+  const suffix = retained.slice(original.length + 1);
+  const boundary = suffix.indexOf(" ");
+  if (boundary < 1 || boundary === suffix.length - 1) return undefined;
+  const qualifier = resolveActionRelationSurface(suffix.slice(0, boundary));
+  if (relationHasGrammarFeature(qualifier, "conditionalTail") ||
+      relationHasSemanticClass(qualifier, "accompaniment") || relationHasSemanticClass(qualifier, "locative"))
+    return complete ? label : joinLocalizedTokens(language, [measure, label]);
+  return undefined;
+}
+
 /** A duration alone covers only the measure. An independent event must
  * survive unless the supplied wording covers the complete Time. */
 function completeAuthoredTime(
@@ -980,19 +1053,20 @@ function completeAuthoredTime(
       const sourceLanguage = inferMedicationLocale(selected.text) ?? locale;
       const source = suppliedTimeContext(selected.text, sourceLanguage);
       const duration = clinicalDurationAt(source, 0, true);
-      if (duration && duration.end + 1 < source.limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
-          resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) === selected.relation &&
-          label.limit > 1 && suppliedEventStart(label.tokens, selected.relation) === 1) {
+      if (!duration || duration.end + 1 >= source.limit || !suppliedTimeDurationMatches(duration, selected.quantity) ||
+          resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) !== selected.relation ||
+          label.limit <= 1) return requested;
+      if (language === sourceLanguage) {
+        const reference = measuredReferenceWithOtherLabel(selected, language, requested,
+          { tokens: label.tokens, measureEnd: duration.end });
+        if (reference) return reference;
+      }
+      if (suppliedEventStart(label.tokens, selected.relation) === 1) {
         // The definite article and the addressee's determiner can govern
         // the same complete nominal. An independent tail stays significant.
-        const head = (value: string) => {
-          const nominal = NATIVE_ADAPTERS.get(baseLanguageTag(locale) ?? locale)?.qualifiedObjectNominal?.(value, "");
-          return nominal && !nominal.productReference &&
-            (nominal.determiner === "definite" || nominal.determiner === "addressee") ? nominal.head : value;
-        };
         const original = selected.text.slice(source.tokens[duration.end + 1].sourceStart, source.tokens[source.limit - 1].sourceEnd);
         const supplied = requested.slice(label.tokens[1].sourceStart, label.tokens[label.limit - 1].sourceEnd);
-        const nominal = head(original).toLowerCase(), translated = head(supplied).toLowerCase();
+        const nominal = referenceHead(original, locale), translated = referenceHead(supplied, locale);
         if (nominal === translated) return selected.text;
         // A translation need not repeat the source noun. Within one language
         // require the very same nominal before retaining an independent tail.
@@ -1011,8 +1085,10 @@ function completeAuthoredTime(
     }
     return requested;
   }
-  const source = suppliedTimeContext(selected.text, inferMedicationLocale(selected.text) ?? locale);
-  return suppliedTimeIsMeasure(source, selected.quantity) ? undefined : selected.text;
+  const sourceLanguage = inferMedicationLocale(selected.text) ?? locale;
+  const source = suppliedTimeContext(selected.text, sourceLanguage);
+  if (suppliedTimeIsMeasure(source, selected.quantity)) return undefined;
+  return (!requested && qualifiedSourceReference(selected, sourceLanguage)) || selected.text;
 }
 
 /** An unnormalized Before still carries a complete reference when its
@@ -1036,7 +1112,7 @@ function measuredReferenceBefore(
   if (!selected.text.startsWith(prefix)) return undefined;
   const complete = requested.startsWith(prefix);
   const lead = complete ? prefix : marker + " ";
-  if (!requested.startsWith(lead)) return undefined;
+  if (!requested.startsWith(lead)) return measuredReferenceWithOtherLabel(selected, locale, requested);
   const reference = requested.slice(lead.length);
   if (!reference) return undefined;
   if (selected.text !== prefix + reference) {
