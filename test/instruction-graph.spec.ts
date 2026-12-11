@@ -7268,8 +7268,11 @@ describe("independent primary graph rendering owners", () => {
         ]);
       } else if (complement === "breakfast or lunch") {
         expect(times).toEqual([expect.objectContaining({
-          role: AdviceArgumentRole.Time, text: complement, normalized: complement, relation: AdviceRelation.Before
+          role: AdviceArgumentRole.Time, text: complement, relation: AdviceRelation.Before,
+          span: { start: source.indexOf(complement), end: source.length }
         })]);
+        // A single code for breakfast would lose the other side of the disjunction.
+        expect(times[0].normalized ?? times[0].text).toBe(complement);
         expect(action.args.some(arg => arg.role === AdviceArgumentRole.Activity)).toBe(false);
       } else {
         expect(times).toEqual([]);
@@ -7287,6 +7290,30 @@ describe("independent primary graph rendering owners", () => {
             : (locale === "en" ? "before " : "ก่อน") + complement);
           expect(JSON.stringify(input)).toBe(before);
         }
+      if (complement !== "breakfast and lunch") {
+        const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" }, limit: 3 };
+        for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+          const before = JSON.stringify(input), course = importCanonicalCourse(input);
+          expect(course.stages).toHaveLength(1);
+          expect(course.stages[0].administrations).toHaveLength(1);
+          const member = course.stages[0].administrations[0], graph = member.syntax!.instructionGraph!;
+          expect(graph.sourceText).toBe(source);
+          expect(graph.actions).toMatchObject([{ predicate: { lemma: "dilute" }, args: [
+            { role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "mL" } },
+            { role: complement === "breakfast or lunch" ? AdviceArgumentRole.Time : AdviceArgumentRole.Activity,
+              text: complement, relation: AdviceRelation.Before, span: { start: source.indexOf(complement), end: source.length } }
+          ] }]);
+          expect(member.schedule).toBeUndefined();
+          expect(member.choice).toBeUndefined();
+          expect(member.amounts).toBeUndefined();
+          expect(member.route).toBeUndefined();
+          expect(nextDueDosesDetailed(input, query)).toEqual([]);
+          expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+            .toThrow(expect.objectContaining({ code: "missing-dose" }));
+          expect(JSON.stringify(input)).toBe(before);
+        }
+      }
       expect(parsed.fhirNext.renderedInstruction).toBe(source);
     }
   );

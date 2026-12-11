@@ -1,3 +1,4 @@
+import { nextDueDosesDetailed } from "../src/index";
 import { resolveMedicationInstructionAction as resolveRC02Action, resolveMedicationInstructionConcept as resolveRC02Concept } from "../src/index";
 import { evaluateMedicationCondition as evaluateInclusiveGuard, getDosageCondition as readInclusiveGuard } from "../src/index";
 import { tokenize } from "../src/parser";
@@ -6345,21 +6346,68 @@ describe("round77 independent advice and selected Time ownership", () => {
   it("preserves a disjunctive meal complement without promoting breakfast to the sole event", () => {
     const source = "Rinse mouth 15 mL after breakfast or dinner";
     const parsed = parsePublicSig(source);
-    const frame = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
-    expect(frame.args.filter(arg => arg.role === AdviceArgumentRole.Time)).toEqual([
-      expect.objectContaining({ role: AdviceArgumentRole.Time, text: "breakfast or dinner", relation: AdviceRelation.After })
-    ]);
-    expect(frame.args.some(arg => arg.role === AdviceArgumentRole.Activity)).toBe(false);
-    expect(frame.relation).toBe(AdviceRelation.After);
-    expect(parsed.meta.canonical.clauses[0].schedule?.when ?? []).toEqual([]);
-    for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext), persist(toFhirR5Dosages(parsed.fhirNext))]) {
+    const meals = [
+      { text: "breakfast", normalized: EventTiming.Breakfast, anchor: EventTiming["After Breakfast"], hour: "08" },
+      { text: "dinner", normalized: EventTiming.Dinner, anchor: EventTiming["After Dinner"], hour: "18" }
+    ];
+    expect(parsed.meta.canonical.clauses.map(clause => clause.schedule?.when))
+      .toEqual(meals.map(meal => [meal.anchor]));
+    const wire = persist(parsed.fhir), next = persist(parsed.fhirNext), r5 = toFhirR5Dosages(parsed.fhirNext);
+    for (const input of [parsed.meta.canonical.course!, wire, next, persist(r5)]) {
+      const before = JSON.stringify(input);
       for (const locale of ["en", "th"] as const) {
         const text = current(formatSig(input, "long", { locale, realizationMode: "normalized" }), locale);
-        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
-        expect(text).toContain((locale === "en" ? "after " : "หลัง") + "breakfast or dinner");
-        expect(text).toContain(locale === "en" ? "15 mL" : "15 มิลลิลิตร");
+        expect(importCanonicalCourse(input).stages[0].administrations.map(member => member.schedule?.recurrence?.anchors))
+          .toEqual(meals.map(meal => [meal.anchor]));
+        expect(text).toBe(locale === "en"
+          ? "Choose one: Rinse mouth 15 mL after breakfast or Rinse mouth 15 mL after dinner"
+          : "เลือกอย่างใดอย่างหนึ่ง: บ้วนปาก 15 มิลลิลิตรหลังอาหารเช้า หรือ บ้วนปาก 15 มิลลิลิตรหลังอาหารเย็น");
       }
-      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.sourceText).toBe(source);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(members[0].choice?.groupId).toBeTruthy();
+      expect(members[1].choice?.groupId).toBe(members[0].choice!.groupId);
+      expect(members[1].choice?.branchId).not.toBe(members[0].choice!.branchId);
+      for (const [i, member] of members.entries()) {
+        const graph = member.syntax!.instructionGraph!, meal = meals[i];
+        expect(graph.sourceText).toBe(source);
+        expect(graph.actions).toHaveLength(1);
+        const frame = graph.actions[0];
+        expect(frame.predicate.lemma).toBe("rinse_mouth");
+        expect(frame.relation).toBe(AdviceRelation.After);
+        expect(frame.args).toMatchObject([
+          { role: AdviceArgumentRole.Amount, quantity: { value: 15, unit: "mL" } },
+          { role: AdviceArgumentRole.Time, text: meal.text, normalized: meal.normalized,
+            relation: AdviceRelation.After, span: { start: source.indexOf(meal.text),
+              end: source.indexOf(meal.text) + meal.text.length } }
+        ]);
+        expect(member.route).toBeUndefined();
+        expect(member.amounts).toMatchObject([{ quantity: { value: 15, unit: "mL" } }]);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+
+    const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+      eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" }, limit: 3 };
+    const day = { durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, r5]) {
+      const before = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
+      const required = expect.objectContaining({ code: "alternative-choice-required" });
+      expect(() => nextDueDosesDetailed(input, query)).toThrow(required);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, ...day })).toThrow(required);
+      for (const [i, meal] of meals.entries()) {
+        const choice = members[i].choice!;
+        const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const due = nextDueDosesDetailed(input, selected);
+        expect(due.map(item => item.time)).toEqual(["01", "02", "03"].map(date =>
+          "2027-01-" + date + "T" + meal.hour + ":00:00+00:00"));
+        for (const item of due) expect(item.administration.text).toBe("Rinse mouth 15 mL after " + meal.text + ".");
+        expect(calculateTotalUnits({ dosage: input, ...selected, ...day }))
+          .toMatchObject({ totalUnits: 15, unit: "mL", quantityKind: "scheduled" });
+      }
+      expect(JSON.stringify(input)).toBe(before);
     }
   });
 
