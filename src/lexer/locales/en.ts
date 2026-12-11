@@ -5,13 +5,13 @@ import { LexKind, type LexToken } from "../token-types";
 
 export const englishScriptBoundary = /[A-Za-z]/u;
 
-const COMPACT_MERIDIEM = /^@?([0-9]{1,2})(?:[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?)?\s*(am|pm)$/iu;
+const COMPACT_MERIDIEM = /^@?([0-9]{1,2})(?:[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?)?\s*([ap])\.?m\.?$/iu;
 
 /** English compact meridiem spellings contribute an explicit canonical clock.
  * Numeric validation and conversion remain in the shared clock grammar. */
 export function englishCompactClockLexeme(value: string): string | undefined {
   const match = COMPACT_MERIDIEM.exec(value);
-  return match ? `${match[1]}:${match[2] ?? "00"}${match[3] === undefined ? "" : ":" + match[3]} ${match[4].toLowerCase()}` : undefined;
+  return match ? `${match[1]}:${match[2] ?? "00"}${match[3] === undefined ? "" : ":" + match[3]} ${match[4].toLowerCase()}m` : undefined;
 }
 
 const RELATION_PHRASES = new Map<string, Array<{ parts: string[]; canonical: string }>>();
