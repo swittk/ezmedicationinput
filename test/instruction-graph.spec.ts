@@ -16868,7 +16868,27 @@ describe("selected whole-dose warnings and clinician objects", () => {
       if (source.startsWith("Take")) {
         expect(administration.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
         expect(administration.asNeeded).toBeUndefined();
-        expect(graph?.relations?.[0]).toMatchObject({ toActionIndex: 0, text: expect.stringMatching(/nausea persists/iu) });
+        expect(administration.predicate).toBeUndefined();
+        expect(graph?.actions).toHaveLength(1);
+        expect(graph?.actions[0].predicate.lemma).toBe("consult");
+        const guards = graph?.relations?.filter(relation => relation.kind === AdviceRelation.If);
+        expect(guards).toHaveLength(1);
+        const guard = guards![0];
+        expect(guard).toMatchObject({
+          toActionIndex: 0, text: expect.stringMatching(/nausea persists/iu),
+          condition: { role: AdviceArgumentRole.Condition, aspect: "persists",
+            coding: { system: "http://snomed.info/sct", code: "422587007" } }
+        });
+        expect(guard.span).toBeDefined();
+        expect(guard.text).toBe(source.slice(guard.span!.start, guard.span!.end));
+        const sequence = graph?.relations?.filter(relation => relation.kind === AdviceRelation.Then);
+        const postposed = source.toLowerCase().indexOf("consult") < source.toLowerCase().indexOf("if nausea");
+        if (postposed) expect(graph!.actions[0].span.end).toBeLessThanOrEqual(guard.span!.start);
+        else expect(guard.span!.end).toBeLessThanOrEqual(graph!.actions[0].span.start);
+        expect(sequence).toHaveLength(postposed ? 1 : 0);
+        if (postposed) expect(sequence![0]).toMatchObject({
+          toActionIndex: 0, implicit: true, administrationSource: true, text: "."
+        });
         expect(nextDueDoses(input, dueOptions)).toEqual(due);
       }
     }
