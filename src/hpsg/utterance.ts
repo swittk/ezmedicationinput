@@ -918,9 +918,9 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // shared warning or limit, it does not scope over later course phases.
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
   // preceding phrase selects the scope; generic clause unification cannot.
-  // A delimited onset closes on the local head. It cannot spread into
-  // a later stage or the sibling of a subsequent alternative.
-  const type = calendar || course || instruction || support || immediate ? "head-marker-phrase" : "utterance-adjunct-phrase";
+  // A delimited onset is also postposed. It still needs the preceding
+  // administration and cannot discharge on the next method to its right.
+  const type = calendar || course || instruction || support ? "head-marker-phrase" : "utterance-adjunct-phrase";
   const markers = (anatomical || negative) && left.synsem.cont.instructionRelationMarkers;
   const boundary = markers && markers.length === 1 ? markers[0] : undefined;
   return { type, programBoundary: boundary, rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
