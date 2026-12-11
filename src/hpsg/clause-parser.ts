@@ -1456,7 +1456,74 @@ function bindPrecedingDirective(context: HpsgClauseContext, starts: LexicalBound
     }
     return intrinsic && explicit;
   }
+  function joinedFront(a: HpsgSynsem, actions: readonly AdviceFrame[], at: number): boolean {
+    // Store live chart entries only. Recheck the argument and both
+    // endpoints after any higher-scoring replacement of an entry.
+    for (; seen < roots.length; seen++) {
+      const item = roots[seen].sign;
+      if (!item || item.span.end < end || item.synsem.cont.utterance || !item.synsem.head.dose) continue;
+      const stop = item.tokens[item.tokens.length - 1].sourceEnd;
+      const list = witnesses.get(stop);
+      if (list) list.push(roots[seen]);
+      else witnesses.set(stop, [roots[seen]]);
+    }
+    let intrinsic = false, explicit = false;
+    const entries = witnesses.get(at);
+    if (!entries) return false;
+    witness: for (const entry of entries) {
+      const item = entry.sign;
+      if (!item || item.warnings?.length || item.tokens[item.tokens.length - 1].sourceEnd !== at) continue;
+      const s = item.synsem;
+      if (s.cont.utterance ||
+          s.head.dose !== a.head.dose || s.head.method !== a.head.method ||
+          s.valence.instructionCondition || s.nonlocal?.scopeRequirements?.length ||
+          s.valence.instructionActions?.length !== actions.length + 1 || s.valence.instructionActions[0] !== previous ||
+          s.cont.instructionRelations?.length !== actions.length) continue;
+      for (let i = 0; i < actions.length; i++)
+        if (s.valence.instructionActions[i + 1] !== actions[i]) continue witness;
+      if (!equalStructuredValues(s.valence.site, a.valence.site) ||
+          !equalStructuredValues(s.head.schedule, a.head.schedule) ||
+          !equalStructuredValues(s.valence.prn, a.valence.prn) ||
+          !equalStructuredValues(s.valence.temporal, a.valence.temporal)) continue;
+      for (let i = 1; i < actions.length; i++)
+        if (!equalStructuredValues(s.cont.instructionRelations[i], a.cont.instructionRelations?.[i - 1])) continue witness;
+      const edge = s.cont.instructionRelations[0];
+      if (!edge.implicit || edge.from.action !== previous || edge.to.action !== next ||
+          !equalStructuredValues(edge.sourceRange, incoming.sourceRange)) continue;
+      const selected = s.valence.instructionManners;
+      if (!selected) intrinsic = true;
+      else if (selected.length === 1 && selected[0].frame === previous && selected[0].argument === manner.argument)
+        explicit = true;
+      if (intrinsic && explicit) return true;
+    }
+    return false;
+  }
+  const terminal = soleSequenceLink(starts[context.limit - 1]);
+  const finalLink = terminal?.synsem.cont.instructionRelationMarkers![0].implicit ? terminal : undefined;
+  const selected = full.synsem;
   context.clinicalCache.coveredTransfer = (left, right) => {
+    // The sole implicit terminal extends only the last authored
+    // member. Keep the open tail available for the leading directive
+    // and close it there. Both Manner readings must already attach
+    // to the same preparation, with its next Action still selected.
+    if (finalLink && left.span.start === head && left.span.end > end && right.span.end === context.limit &&
+        (right === finalLink || right.synsem.cont.utterance) && !right.warnings?.length && !left.warnings?.length &&
+        left.consumedTokenIndices.length === left.span.end - head &&
+        right.consumedTokenIndices.length === context.limit - right.span.start) {
+      const body = left.synsem.cont.utterance, first = body?.members[0]?.synsem ?? left.synsem;
+      const actions = first.valence.instructionActions, edge = first.cont.instructionRelations?.[0];
+      const tail = right.synsem.cont.utterance;
+      if (!body?.pending && !body?.mealPattern && !body?.members[0].choice && !body?.members[0].allowance &&
+          !tail?.pending?.condition && !tail?.mealPattern && !left.synsem.nonlocal?.scopeRequirements?.length &&
+          actions?.[0] === next && actions[1] === following && edge?.implicit &&
+          edge.from.action === next && edge.to.action === following &&
+          equalStructuredValues(edge.sourceRange, boundary.sourceRange) &&
+          !first.valence.instructionCondition && !first.valence.instructionReferences &&
+          !first.nonlocal?.scopeRequirements?.length && !right.synsem.nonlocal?.scopeRequirements?.length &&
+          selectedFronts() && joinedFront(selected, selected.valence.instructionActions!, next.span.end)) {
+        for (const item of first.valence.instructionAmounts ?? []) if (item.dose.actionBinding === amount) return true;
+      }
+    }
     // A leading delimiter can also enter on its governing directive.
     // The right daughter must already carry the selected preparation
     // and actual outgoing dependency. Any uncertain edge stays open.
@@ -1533,47 +1600,7 @@ function bindPrecedingDirective(context: HpsgClauseContext, starts: LexicalBound
         a.valence.instructionCondition || a.valence.instructionReferences || a.cont.eventSelections ||
         a.cont.coordinationMarker || a.cont.instructionRelationMarkers?.length ||
         a.nonlocal?.scopeRequirements?.length || right.synsem.nonlocal?.scopeRequirements?.length) return false;
-    // Store live chart entries only. Recheck the argument and both
-    // endpoints after any higher-scoring replacement of an entry.
-    const at = localAmount ? next.span.end : tail.members[0].sourceRange.end;
-    for (; seen < roots.length; seen++) {
-      const item = roots[seen].sign;
-      if (!item || item.span.end < end || item.synsem.cont.utterance || !item.synsem.head.dose) continue;
-      const stop = item.tokens[item.tokens.length - 1].sourceEnd;
-      const list = witnesses.get(stop);
-      if (list) list.push(roots[seen]);
-      else witnesses.set(stop, [roots[seen]]);
-    }
-    let intrinsic = false, explicit = false;
-    const entries = witnesses.get(at);
-    if (!entries) return false;
-    witness: for (const entry of entries) {
-      const item = entry.sign;
-      if (!item || item.warnings?.length || item.tokens[item.tokens.length - 1].sourceEnd !== at) continue;
-      const s = item.synsem;
-      if (s.cont.utterance ||
-          s.head.dose !== a.head.dose || s.head.method !== a.head.method ||
-          s.valence.instructionCondition || s.nonlocal?.scopeRequirements?.length ||
-          s.valence.instructionActions?.length !== actions.length + 1 || s.valence.instructionActions[0] !== previous ||
-          s.cont.instructionRelations?.length !== actions.length) continue;
-      for (let i = 0; i < actions.length; i++)
-        if (s.valence.instructionActions[i + 1] !== actions[i]) continue witness;
-      if (!equalStructuredValues(s.valence.site, a.valence.site) ||
-          !equalStructuredValues(s.head.schedule, a.head.schedule) ||
-          !equalStructuredValues(s.valence.prn, a.valence.prn) ||
-          !equalStructuredValues(s.valence.temporal, a.valence.temporal)) continue;
-      for (let i = 1; i < actions.length; i++)
-        if (!equalStructuredValues(s.cont.instructionRelations[i], a.cont.instructionRelations?.[i - 1])) continue witness;
-      const edge = s.cont.instructionRelations[0];
-      if (!edge.implicit || edge.from.action !== previous || edge.to.action !== next ||
-          !equalStructuredValues(edge.sourceRange, incoming.sourceRange)) continue;
-      const selected = s.valence.instructionManners;
-      if (!selected) intrinsic = true;
-      else if (selected.length === 1 && selected[0].frame === previous && selected[0].argument === manner.argument)
-        explicit = true;
-      if (intrinsic && explicit) return true;
-    }
-    return false;
+    return joinedFront(a, actions, localAmount ? next.span.end : tail.members[0].sourceRange.end);
   };
 }
 
