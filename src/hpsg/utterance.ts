@@ -755,7 +755,19 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const source = !schedule && !right.synsem.head.method && !right.synsem.head.dose && !actions?.length &&
     rows?.length === 1 && rows[0].evidence?.length === 1 && rows[0].evidence[0].spans?.length === 1
     ? rows[0].evidence[0].spans[0] : undefined;
-  const instruction = !limit && !calendar && !course &&
+  // A complete undosed procedure can select its own preposed Time,
+  // including after a dose with an implicit administration verb.
+  const localAction = connective.implicit && connective.kind === "coordination" &&
+    !schedule && !advice.head.method && !advice.head.dose && !advice.cont.condition &&
+    !advice.valence.prn && !advice.cont.guard && actions?.length === 1 ? actions[0] : undefined;
+  const directive = localAction && intrinsicActionDirective(localAction);
+  const procedure = directive && localAction && localAction.span.start === right.tokens[0].sourceStart &&
+    localAction.span.end === right.tokens[right.tokens.length - 1].sourceEnd &&
+    localAction.args.some(arg => arg.role === AdviceArgumentRole.Time && !arg.relation &&
+      arg.span?.start === localAction.span.start && arg.span.end <= directive.head.start) &&
+    !localAction.args.some(arg => arg.role === AdviceArgumentRole.Amount) &&
+    selectedDirectiveClosure(right).closed;
+  const instruction = procedure || !limit && !calendar && !course &&
     (schedule && right.synsem.head.schedule?.attachmentClass === "administration" ||
       source && source.start === right.tokens[0]?.sourceStart &&
         source.end === right.tokens[right.tokens.length - 1]?.sourceEnd) &&
@@ -768,8 +780,12 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // schedule dependent. A lexical anchor must cover this very daughter
   // and still be available for attachment to an administration.
   const anchors = right.synsem.valence.temporal?.eventAnchors;
+  // Immediate is already complete, with no elided governor. It is a
+  // possible delimited Time even though it cannot be a bare list noun.
+  const immediate = anchors?.length === 1 && anchors[0].event === EventTiming.Immediate;
   const temporal = connective.implicit === true && schedule &&
-    (anchors?.length === 1 && anchors[0].bare && !anchors[0].owner && !anchors[0].onset &&
+    (anchors?.length === 1 && (anchors[0].bare || immediate) &&
+      !anchors[0].owner && !anchors[0].onset &&
       anchors[0].sourceRange.start === right.tokens[0].sourceStart &&
       anchors[0].sourceRange.end === right.tokens[right.tokens.length - 1].sourceEnd &&
       right.synsem.head.schedule?.when?.some(event => event === anchors[0].event) ||
@@ -798,7 +814,9 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // shared warning or limit, it does not scope over later course phases.
   // Comma-marked temporal modifiers keep the utterance-adjunct category: the complete
   // preceding phrase selects the scope; generic clause unification cannot.
-  const type = calendar || course || instruction || support ? "head-marker-phrase" : "utterance-adjunct-phrase";
+  // A delimited onset closes on the local head. It cannot spread into
+  // a later stage or the sibling of a subsequent alternative.
+  const type = calendar || course || instruction || support || immediate ? "head-marker-phrase" : "utterance-adjunct-phrase";
   const markers = (anatomical || negative) && left.synsem.cont.instructionRelationMarkers;
   const boundary = markers && markers.length === 1 ? markers[0] : undefined;
   return { type, programBoundary: boundary, rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"

@@ -1,4 +1,4 @@
-import { registerActionLexicalValence } from "./action-binding";
+import { intrinsicActionDirective, registerActionLexicalValence } from "./action-binding";
 import { actionValenceCovering, type ActionValenceSelection, type HpsgAttachmentClass, type InstructionValenceSelection } from "./action-valence";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
@@ -13,10 +13,10 @@ import { isFirstAdministrationReference } from "../instruction-concept-terminolo
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import { ACTION_SEQUENCE_MARKERS, ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
-import { clinicalDurationAt, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
+import { clinicalDurationAt, isPunctuation, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
 import { guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
-import { FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
+import { LIST_SEPARATORS, FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, cycleSchedulesForContext } from "./rules/timing-rules";
 import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefore, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
@@ -230,4 +230,27 @@ export function selectedActionValenceAt(
 ): ActionValenceSelection | undefined {
   const selection = actionValenceCandidates(context).selection;
   return actionValenceCovering(selection.actions, sourceStart, sourceEnd);
+}
+
+/** A procedure's overt preposed modifier belongs to that same lexical
+ * action. Neither a direct onset nor a coordinated event nominal may
+ * donate its occurrence to the preceding administration. */
+export function preposedProcedureTime(context: HpsgClauseContext, start: number, code?: string): boolean {
+  if (!code || start <= 0 || start + 1 >= context.limit) return false;
+  const token = context.tokens[start], next = context.tokens[start + 1];
+  const selected = selectedActionValenceAt(context, token.sourceStart, next.sourceEnd);
+  if (!selected?.definition || selected.frame.span.start !== token.sourceStart ||
+      intrinsicActionDirective(selected.frame)?.head.start !== next.sourceStart) return false;
+  if (selected.definition.administrationMethod || !selected.definition.procedural) {
+    // With an administration-capable head an explicit coordinator can
+    // link a prepared Amount to this use. A separately delimited command
+    // with its own object or site retains its own local modifier.
+    const delimiter = normalizeTokenLower(context.tokens[start - 1]);
+    if (selected.dose || !isPunctuation(delimiter) || !LIST_SEPARATORS.has(delimiter) ||
+        !selected.frame.args.some(arg => arg.role === AdviceArgumentRole.Site ||
+          arg.role === AdviceArgumentRole.Substance || !arg.relation &&
+          (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme))) return false;
+  } else if (selected.attachmentClass !== "procedure") return false;
+  return selected.frame.args.some(arg => arg.role === AdviceArgumentRole.Time && !arg.relation &&
+    arg.conceptId === code && arg.span?.start === token.sourceStart && arg.span.end === token.sourceEnd);
 }

@@ -4897,7 +4897,14 @@ function prefixedActionAt(
   // cannot absorb a preceding action's postposed Manner as a bare procedure.
   if (modifier && !NEGATIVE_ACTION_DIRECTIVE_LEADS.has(key(parts[index + 1]))) {
     const match = actionMatchAt(parts, index + 1, options);
-    if (match?.definition.procedural && !actionMatchAt(parts, index, options)) return {
+    // A delimited command with its own overt object can also take
+    // a preposed onset. Its own frame must still select the object.
+    const object = match && index + 1 + match.length;
+    const directed = object !== undefined && modifier.role === AdviceArgumentRole.Time && index > 0 &&
+      isPunctuation(key(parts[index - 1])) && LIST_SEPARATORS.has(key(parts[index - 1])) &&
+      INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[object])) &&
+      !medicationAmountAt({ tokens: parts, options, limit: parts.length }, object)?.unit;
+    if (match && (match.definition.procedural || directed) && !actionMatchAt(parts, index, options)) return {
       actionIndex: index + 1, match,
       preposedModifier: { index, argument: argumentFromConceptDefinition(modifier,
         parts[index].sourceText ?? parts[index].original) }
@@ -6357,12 +6364,21 @@ export function instructionActionLexicalCandidates(
       // outside the preceding affirmative Action; a conjunction can still
       // coordinate that Action's own Time arguments. Whole registered nominals
       // and negative directives retain their existing complement scope.
-      const detachedTime = index > argumentStart && prefix?.polarity !== AdvicePolarity.Negate &&
-          isPunctuation(key(parts[index - 1])) && LIST_SEPARATORS.has(key(parts[index - 1])) &&
-          relationHasGrammarFeature(actionArgumentRelation(key(parts[index])), "timeComplement")
+      const separated = index > argumentStart && prefix?.polarity !== AdvicePolarity.Negate &&
+        isPunctuation(key(parts[index - 1])) && LIST_SEPARATORS.has(key(parts[index - 1]));
+      const detachedTime = separated && relationHasGrammarFeature(actionArgumentRelation(key(parts[index])), "timeComplement")
         ? timeArgumentFromParts(parts, index + 1, end, sourceText, true, options) : undefined;
-      if (detachedTime) {
-        end = index - 1;
+      // A direct onset and a measured offset are also complete Times.
+      // Keep both the WITHOUT object and that Time outside a provisional
+      // Action span when the Amount immediately precedes the modifier.
+      const negativeObject = separated && primaryAmount?.unit && accompanimentRelationStart !== undefined &&
+        index > accompanimentRelationStart + 2 &&
+        actionArgumentRelation(key(parts[accompanimentRelationStart])) === AdviceRelation.Without &&
+        !resolveMedicationInstructionConcept(canonicalTokenRange(parts, accompanimentRelationStart + 1, end), options) &&
+        !resolveMedicationInstructionConcept(sourceFor(parts, accompanimentRelationStart + 1, end, sourceText), options);
+      if (detachedTime || negativeObject && (EVENT_TIMING_TOKENS[key(parts[index])] === EventTiming.Immediate ||
+          preparedOffsetAt(parts, accompanimentRelationStart! + 1, index, end, sourceText, options))) {
+        end = negativeObject && accompanimentRelationStart === primaryAmount!.end ? primaryAmount!.end : index - 1;
         break;
       }
       // A complete accompaniment Event followed by a second measured dose

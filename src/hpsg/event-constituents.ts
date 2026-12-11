@@ -28,7 +28,7 @@ import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
 import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext } from "./rule-context";
 import { quantityTokenAvailable } from "./quantity-lexicon";
-import { actionArgumentSpan, getProceduralFrames } from "./procedural-context";
+import { actionArgumentSpan, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
   EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
   coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
@@ -277,9 +277,13 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       argument: { ...qualified.argument, text: source(context, start, qualified.end) },
       specificity: nominalSpecificity(context, start, qualified.end, 3) });
   const event = resolveEventTimingExpression(eventExpressionPartsAt(context, start).parts);
-  if (event && available(context, start, start + event.length))
-    result.push({ start, end: start + event.length, kind: "event", event, lead,
-      argument: nominalArgument(context, start, start + event.length), specificity: 2 });
+  let localTime = false;
+  if (event && available(context, start, start + event.length)) {
+    const argument = nominalArgument(context, start, start + event.length);
+    localTime = event.timing === EventTiming.Immediate && preposedProcedureTime(context, start, argument?.conceptId);
+    if (!localTime)
+      result.push({ start, end: start + event.length, kind: "event", event, lead, argument, specificity: 2 });
+  }
   // The action's lexical material daughter may contain registered quantity
   // and temperature modifiers. A complete governed unknown object also keeps
   // its exact source extent; a recognized prefix must not replace the whole.
@@ -361,7 +365,7 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
         result.push({ start, end, kind: "substance", argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
       // Registered Time nominals need not have an executable EventTiming code.
       // Their actual Before/After governor and Action select scope in the chart.
-      else if (argument?.role === AdviceArgumentRole.Time &&
+      else if (argument?.role === AdviceArgumentRole.Time && !(localTime && end === start + 1) &&
           !result.some(nominal => nominal.end === end && nominal.argument?.role === AdviceArgumentRole.Time))
         result.push({ start, end, kind: "event", argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
       else if (argument && (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
@@ -1777,6 +1781,12 @@ function combineEventTail(
             daughter.bare && relation === inherited) ? { quantity: governing.quantity } : {}),
         connector: index ? daughter.connector : r.connector };
     })];
+    // WITHOUT selects its coordinated nominal arguments, never an
+    // independently headed Time. Only a licensed meal noun can inherit
+    // WITHOUT. A separate Time must retain its own schedule.
+    if (inherited === "without" && first.every(daughter => daughter.relation === "without") &&
+        daughters.some(daughter => daughter.relation !== "without" && selectedTiming(daughter) &&
+          coordinationConnectorKind(daughter.connector) !== "disjunction")) return undefined;
     // Qualified/opaque AND daughters with their own governors are independent
     // clauses; only an actual alternative or a licensed material/negative list
     // forms one non-executable event constituent.

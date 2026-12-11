@@ -4139,6 +4139,17 @@ export function unifySynsem(
     ? composeInstructionManners(left.valence.instructionManners, right.valence.instructionManners, instructionActions, method)
     : undefined;
   const leftEvents = left.cont.eventSelections, rightEvents = right.cont.eventSelections;
+  // An adjacent bare meal continues the open WITHOUT list. It cannot
+  // become a positive schedule by coordinating with an independent Time.
+  if (leftEvents?.length && rightEvents?.length) {
+    const negative = leftEvents[leftEvents.length - 1];
+    const next = rightEvents[0], nominal = next.daughters[0];
+    if (negative.representation === "instruction" && next.representation === "schedule" &&
+        next.daughters.length > 1 && nominal?.bare && !nominal.relation && nominal.nominal.event &&
+        MEAL_TIMING_BY_RELATION.get("with")?.has(nominal.nominal.event.timing) &&
+        negative.end + 1 === nominal.start && negative.daughters.every(d => d.relation === "without"))
+      return undefined;
+  }
   let eventSelections = leftEvents?.length && rightEvents?.length
     ? [...leftEvents, ...rightEvents]
     : leftEvents?.length ? leftEvents : rightEvents?.length ? rightEvents : undefined;
