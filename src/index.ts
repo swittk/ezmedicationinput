@@ -1111,12 +1111,14 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
        primary?.doseExpression || primary?.rateExpression || dosage.maxDosePerPeriod?.length ||
        dosage.maxDosePerAdministration || dosage.maxDosePerLifetime || dosage.safety ||
        dosage.condition?.length || dosage.modifierExtension?.some(extension =>
-         extension.url === DOSAGE_CONDITION_R5_URL) ||
-       // The projected weight dose does not retain its period-total derivation.
-       // Keep that established source policy when a calendar qualifier coexists.
-       !primary?.doseQuantity?.unit?.includes("/kg") && (dosage.excludedDates?.length ||
-         dosage.extension?.some(extension => extension.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL) ||
-         dosage.modifierExtension?.some(extension => extension.url === DOSAGE_EXCLUDED_DATES_R5_URL)))) return true;
+         extension.url === DOSAGE_CONDITION_R5_URL))) return true;
+  // The calendar belongs to the native course. Its row text can be a
+  // generated exception summary, so reconcile saved directions there in
+  // source mode too. Keep independent row wording and divided weight doses.
+  if (!primary?.doseQuantity?.unit?.includes("/kg") && (dosage.excludedDates?.length ||
+      dosage.extension?.some(extension => extension.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL) ||
+      dosage.modifierExtension?.some(extension => extension.url === DOSAGE_EXCLUDED_DATES_R5_URL)) &&
+      (options?.realizationMode !== "roundtrip" || dosage.extension?.some(isRenderedInstructionMarker))) return true;
   const range = primary?.doseRange;
   return Boolean(range && (getQuantityComparator(range.low) || getQuantityComparator(range.high) ||
     range.low?.value !== undefined && range.high?.value !== undefined &&
