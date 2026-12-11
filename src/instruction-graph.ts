@@ -1573,7 +1573,7 @@ function actionLabel(
 type ActionRealizationContext = InstructionActionRealizationInput & {
   selectedTime?: AdviceArgument;
   selectedManner?: AdviceArgument;
-  presentation?: "adjunct";
+  presentation?: "adjunct" | "dose";
 };
 
 type ActionRealizer = (context: ActionRealizationContext) => string;
@@ -1881,7 +1881,7 @@ function recordRenderedClock(
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
   coverage?: ActionRealizationCoverage, clause?: CanonicalSigClause, useAdviceWording = true,
-  trailingPreparations?: string[], presentation?: "adjunct", graph?: CanonicalInstructionGraph
+  trailingPreparations?: string[], presentation?: "adjunct" | "dose", graph?: CanonicalInstructionGraph
 ): string {
   if (presentation === "adjunct" && frame.args.length && frame.args.every(argument => argument.authoredPhrase))
     return frame.args.map(argument => argument.text).join(" ");
@@ -2369,7 +2369,13 @@ export function realizeRichPrimaryWithCanonicalDose(
   const dose = clause.dose;
   if (!dose || frame.args.some(arg =>
     arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
-    (dose.value === undefined && !dose.range)) return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations);
+    (dose.value === undefined && !dose.range)) {
+    // A configured preparation's lexical definition need not be installed
+    // when a saved graph is read. Its selected dose binding is persistent.
+    const directDose = realizer === "mix-substance" && dose && sourceAmount?.role === AdviceArgumentRole.Amount &&
+      clause.instructionGraph?.primaryOwnership?.dose?.preparation === "amount";
+    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations, directDose ? "dose" : undefined);
+  }
   // A preceding preparation already supplies the unchanged amount. Add the
   // live dose only when no independently rendered owner still supplies it.
   if (amountOwner && amountOwner.action !== sourceFrame)

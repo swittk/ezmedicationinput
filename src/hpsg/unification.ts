@@ -7162,6 +7162,13 @@ function finalizeCombinedSynsem(
   const consumedCount = typeof consumed === "number" ? consumed : consumed?.size;
   if (completeSourceLimit !== undefined && consumedCount === completeSourceLimit &&
       synsem.valence.prn && unfilledModalAdministration(synsem)) return undefined;
+  // A bare preparation is a dose head only after its actual daughters
+  // close the administration. An open condition or consuming Action may
+  // still select the earlier phrase as a procedure, including its Site.
+  if (completeSourceLimit !== undefined && consumedCount === completeSourceLimit &&
+      synsem.head.dose?.actionBinding?.preparation === "amount" && synsem.valence.site?.spatialRelation &&
+      synsem.valence.instructionActions?.length === 1)
+    synsem = completeSelectedAdministrationNominal(synsem, context.sourceText, true);
   const completed = completeSourceLimit !== undefined && consumedCount === completeSourceLimit &&
       synsem.head.schedule?.relativeAdministrationInterval
     ? closeRelativeAdministrationPoint(synsem) : synsem;

@@ -1025,7 +1025,7 @@ function instructionCompanionContent(c: InstructionActionRealizationInput, arg: 
 }
 
 /** Typed ownership is shared; each locale only orders the resolved words. */
-function mixArgumentContent(c: InstructionActionRealizationInput) {
+function mixArgumentContent(c: InstructionActionRealizationInput & { presentation?: "adjunct" | "dose" }) {
   let themeArg: AdviceArgument | undefined, substanceArg: AdviceArgument | undefined,
     unmarkedSubstance: AdviceArgument | undefined, unmarkedNominal: AdviceArgument | undefined,
     nominalThemeArg: AdviceArgument | undefined, amountArg: AdviceArgument | undefined;
@@ -1121,8 +1121,11 @@ function mixArgumentContent(c: InstructionActionRealizationInput) {
       themeArg.text.includes(amountArg.text.trim()));
   // A separate medication Amount belongs with the Theme, never with an
   // unmeasured accompaniment. A measured Substance owns its own quantity.
+  // A selected Time may supply the frame relation. It cannot turn
+  // a direct medication Amount into a mixing vehicle.
   const vehicleRelation = substanceArg?.relation ??
-    (additionalCompanions?.some(arg => arg.relation === c.frame.relation) ? undefined : c.frame.relation);
+    (additionalCompanions?.some(arg => arg.relation === c.frame.relation) ||
+      !substanceArg && c.time && c.timeRelation === c.frame.relation ? undefined : c.frame.relation);
   const vehicleAmount = amountArg?.conceptId && amountArg.relation &&
     (relationHasSemanticClass(amountArg.relation, "accompaniment") ||
       relationHasSemanticClass(amountArg.relation, "locative"));
@@ -1133,7 +1136,8 @@ function mixArgumentContent(c: InstructionActionRealizationInput) {
   // A dose-defining action can take its Amount directly. Without a
   // vehicle or a governing relation, that amount is not an instrument.
   const doseAmount = themeArg || hasSeparateVehicle ||
-    (!substanceArg && !vehicleRelation && amountArg?.quantity && !amountArg.relation && c.definition?.definesDose);
+    (!substanceArg && !vehicleRelation && amountArg?.quantity && !amountArg.relation &&
+      (c.definition?.definesDose || c.presentation === "dose"));
   const primaryAmount = !vehicleAmount && doseAmount && !amountAlreadyInTheme ? c.amount : undefined;
   const substanceAmount = substanceArg?.quantity ? substanceQuantity
     : vehicleAmount ? c.amount : doseAmount || amountAlreadyInTheme ? undefined : c.amount;

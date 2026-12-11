@@ -1205,7 +1205,7 @@ export function bindSelectedDoseArgument(
  * or qualified content remains an argument; only source gaps that are whitespace
  * may connect the selected Amount, Route and explicit PRN occurrences. */
 export function completeSelectedAdministrationNominal(
-  synsem: HpsgSynsem, sourceText?: (start: number, end: number) => string
+  synsem: HpsgSynsem, sourceText?: (start: number, end: number) => string, completePreparation = false
 ): HpsgSynsem {
   const { dose, method, route } = synsem.head, { prn, instructionActions: actions } = synsem.valence;
   // A selected spatial Site can fill the entire open complement of this
@@ -1252,20 +1252,24 @@ export function completeSelectedAdministrationNominal(
       }
     }
   }
-  if (!sourceText || !binding || amount?.role !== AdviceArgumentRole.Amount || !amount.quantity || !source ||
-      !prn?.enabled || prn.conditional || !prn.sourceRange || !actions?.length) return synsem;
-  // The selected dose can come directly from a preparation. Its spatial
-  // complement remains a Site, never an inferred Route or a second Method.
+  if (!sourceText || !binding || amount?.role !== AdviceArgumentRole.Amount || !amount.quantity ||
+      !source || !actions?.length || !completePreparation &&
+      (!prn?.enabled || prn.conditional || !prn.sourceRange)) return synsem;
+  // A preparation can select its own spatial Site, with or without an
+  // indication. Even an uncoded target retains its selected wording on
+  // the Site. A transfer Destination is a different argument.
   const spatial = binding.preparation === "amount" && !binding.administration && !method && !route &&
-    site?.spatialRelation?.targetCoding && site.spatialRelation.relationCoding &&
-    (!site.actionOwner || site.actionOwner === binding.frame) ? site.range : undefined;
+    site?.spatialRelation?.targetText && site.spatialRelation.relationCoding &&
+    !site.destination && (!site.actionOwner || site.actionOwner === binding.frame) ? site.range : undefined;
   if (!spatial && (binding.preparation || dose?.attachmentClass === "procedure" ||
       method?.headClass !== "administration" || !route)) return synsem;
-  const prnArgument = prn.instructionArguments?.find(argument =>
-    argument.role === AdviceArgumentRole.Manner && argument.authoredPhrase &&
-    argument.span?.start === prn.sourceRange!.start && argument.span.end === prn.sourceRange!.end);
+  const prnArgument = prn?.enabled && !prn.conditional && prn.sourceRange
+    ? prn.instructionArguments?.find(argument =>
+      argument.role === AdviceArgumentRole.Manner && argument.authoredPhrase &&
+      argument.span?.start === prn.sourceRange!.start && argument.span.end === prn.sourceRange!.end)
+    : undefined;
   const prnSource = prnArgument?.span;
-  if (!prnSource) return synsem;
+  if (!prnSource && (!completePreparation || !spatial || dose?.attachmentClass === "procedure")) return synsem;
   const origin = selectedActionOrigin(binding.frame);
   const ownerIndex = actions.findIndex(frame => (spatial ? frame === binding.frame :
     selectedActionOrigin(frame) === origin && selectedActionOwnsMethod(frame, method!)) &&
@@ -1273,12 +1277,19 @@ export function completeSelectedAdministrationNominal(
   if (ownerIndex < 0) return synsem;
   const owner = actions[ownerIndex];
   const complements = spatial ? [spatial] : route!.sourceRanges ?? (route!.sourceRange ? [route!.sourceRange] : []);
-  const ranges = [source, ...complements, prnSource]
-    .sort((left, right) => left.start - right.start);
+  const ranges = [source, ...complements];
+  if (prnSource) ranges.push(prnSource);
+  if (spatial && synsem.head.schedule?.duration !== undefined) {
+    for (const duration of synsem.valence.temporal?.durations ?? []) {
+      if (duration.kind === "duration" && !duration.selectedScope && duration.sourceRange.start >= spatial.end)
+        ranges.push(duration.sourceRange);
+    }
+  }
+  ranges.sort((left, right) => left.start - right.start);
   // The complete selected PRN nominal also owns its exact registered FOR
   // reason. Its lookup occurrence and constituent coding must both agree;
   // another condition with the same code is not this occurrence.
-  const reasons = spatial ? [] : owner.args.filter(argument => {
+  const reasons = spatial || !prnSource || !prn ? [] : owner.args.filter(argument => {
     const span = argument.span, coding = argument.coding;
     if (argument.role !== AdviceArgumentRole.Object || argument.relation !== AdviceRelation.For ||
         !span || !coding?.code || argument.conceptId !== coding.code ||
@@ -1297,14 +1308,21 @@ export function completeSelectedAdministrationNominal(
   const discharged = owner.args.filter(argument => {
     if (reasons.indexOf(argument) >= 0) return true;
     const span = argument.span;
-    if (argument.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(argument) || !span ||
-        span.start !== source.start || span.end < source.end || prnSource.start >= span.end) return false;
-    if (spatial && (span.end !== prnSource.end || spatial.start < source.end || spatial.end > prnSource.start ||
-        argument.authoredPhrase || argument.sourceId || argument.sourceExtensions?.length)) return false;
+    if (!span || span.start !== source.start || span.end < source.end) return false;
+    if (spatial && argument.role === AdviceArgumentRole.Theme && argument.quantity &&
+        equalStructuredValues(argument.quantity, amount.quantity)) {
+      if (hasAdviceArgumentFacts({ ...argument, quantity: undefined })) return false;
+    } else if (argument.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(argument)) return false;
+    if (spatial) {
+      if (spatial.start < source.end || span.end < spatial.end ||
+          argument.authoredPhrase || argument.sourceId || argument.sourceExtensions?.length) return false;
+      if (!completePreparation && (!prnSource || span.end !== prnSource.end || spatial.end > prnSource.start)) return false;
+    } else if (!prnSource || prnSource.start >= span.end) return false;
     let covered = span.start;
     for (const range of ranges) {
       const start = Math.max(span.start, range.start), end = Math.min(span.end, range.end);
       if (end <= covered || end <= start) continue;
+      if (spatial && range.end > span.end) return false;
       if (start > covered && sourceText(covered, start).trim()) return false;
       covered = Math.max(covered, end);
       if (covered === span.end) return true;
@@ -1314,9 +1332,12 @@ export function completeSelectedAdministrationNominal(
   if (!discharged.length) return synsem;
   const selected = actions.slice();
   let frame = selectActionArguments(owner, discharged);
-  // Only the discharged reason supplied this summary relation. Complete
-  // lexical arguments remain in the existing private discharge/origin binding.
-  if (frame.relation && reasons.some(argument => argument.relation === frame.relation) &&
+  // FOR on a discharged nominal belongs to its selected indication or
+  // course. A governing relation on a retained argument stays intact.
+  if (frame.relation &&
+      (reasons.some(argument => argument.relation === frame.relation) ||
+        spatial && frame.relation === AdviceRelation.For && frame.args.length === 1 && frame.args[0] === amount &&
+        (prnSource || synsem.valence.temporal?.durations?.some(d => d.relation === frame.relation))) &&
       !frame.args.some(argument => argument.relation === frame.relation))
     frame = preserveSelectedActionOrigin(frame, { ...frame, relation: undefined });
   selected[ownerIndex] = frame;
