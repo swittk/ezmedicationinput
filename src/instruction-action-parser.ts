@@ -4833,14 +4833,15 @@ function buildActionFrame(
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
-  // analyzeFrameRelations bounds the head at its conditional daughter.
-  // With a selected elapsed reference a Repeat can take its own Amount.
-  // Only the complete, unresolved direct nominal can fill that slot:
-  // a registered object and an independent regimen keep their readings.
+  // A modal Repeat can select an Amount without an interval. A
+  // nonmodal guarded Repeat needs the selected elapsed complement.
+  // Only a complete, unresolved direct nominal can fill this slot.
   if (definition.semanticClass === "repeat" && definition.acceptsAmount === undefined &&
-      directObjectValence && relIndex > argumentStart && semanticEnd < argumentLimit &&
-      polarity !== AdvicePolarity.Negate && !modality && args.some(isElapsedRepeatReference)) {
-    const bounds = semanticArgumentBounds(parts, argumentStart, relIndex);
+      directObjectValence && polarity !== AdvicePolarity.Negate &&
+      (modality ? args.length === 1 && semanticEnd > argumentStart &&
+        !definition.argumentParserConfig?.directObjectRole && !definition.argumentParserConfig?.directObjectCategory :
+        relIndex > argumentStart && semanticEnd < argumentLimit && args.some(isElapsedRepeatReference))) {
+    const bounds = semanticArgumentBounds(parts, argumentStart, modality ? semanticEnd : relIndex);
     for (let i = 0; i < args.length; i++) {
       const nominal = args[i], span = nominal.span;
       if (nominal.role !== AdviceArgumentRole.Object || !span || hasAdviceArgumentFacts(nominal) ||

@@ -104,6 +104,14 @@ export function modalRepeat(frame: AdviceFrame): boolean {
     frame.polarity !== AdvicePolarity.Negate);
 }
 
+/** A modal Repeat can be saturated by its measured nominal alone.
+ * The amount remains local even when a provider gives it a Dose. */
+export function measuredModalRepeat(frame: AdviceFrame): boolean {
+  const arg = frame.args[0];
+  return frame.args.length === 1 && arg.role === AdviceArgumentRole.Amount &&
+    !!arg.quantity?.unit && modalRepeat(frame);
+}
+
 /** The Amount and the elapsed complement exhaust this Repeat's
  * valence. A measured Object or another activity stays independent. */
 export function isDirectElapsedRepeat(action: AdviceFrame): boolean {

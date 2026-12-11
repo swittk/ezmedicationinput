@@ -14,7 +14,7 @@ import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
-import { repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
+import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedActionLink, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
@@ -4850,7 +4850,8 @@ export function unifySynsem(
   const followUp = right.head.dose?.actionBinding;
   const dependent = left.head.dose?.unit && !left.head.dose.defaulted && followUp &&
     !followUp.administration && (left.head.schedule?.when?.[0] === EventTiming.Immediate &&
-      isDirectElapsedRepeat(followUp.frame) || modalRepeatCadence(followUp.frame)) &&
+      isDirectElapsedRepeat(followUp.frame) || modalRepeatCadence(followUp.frame) ||
+      measuredModalRepeat(followUp.frame)) &&
     right.valence.instructionActions?.length === 1 &&
     selectedActionOrigin(right.valence.instructionActions[0]) === selectedActionOrigin(followUp.frame);
   let dose = referenced?.dose ?? (dependent ? left.head.dose : mergeDose(left.head.dose, right.head.dose, primaryHead));
@@ -6765,7 +6766,8 @@ function completeSelectedProcedureCoordination(
       Boolean(left.synsem.head.dose) === Boolean(right.synsem.head.dose) &&
       !(left.synsem.head.dose && synsem.head.dose === left.synsem.head.dose &&
         right.synsem.head.dose?.actionBinding && (isDirectElapsedRepeat(right.synsem.head.dose.actionBinding.frame) ||
-          modalRepeatCadence(right.synsem.head.dose.actionBinding.frame)))) return synsem;
+          modalRepeatCadence(right.synsem.head.dose.actionBinding.frame) ||
+          measuredModalRepeat(right.synsem.head.dose.actionBinding.frame)))) return synsem;
   const administration = left.synsem.head.dose ? left : right;
   const procedure = administration === left ? right : left;
   const a = administration.synsem, b = procedure.synsem, dose = a.head.dose!;
@@ -6800,7 +6802,7 @@ function completeSelectedProcedureCoordination(
     // A medication reference or an unresolved measured Object is a
     // complete modal complement even without a separate time daughter.
     const licensed = frame.predicate.semanticClass === "repeat"
-      ? repeat || frame === current && (modalRepeatCadence(frame) ||
+      ? repeat || frame === current && (modalRepeatCadence(frame) || measuredModalRepeat(frame) ||
         frame.args.length === 1 && (repeatMedicationReference(frame.args[0]) ||
           intrinsicActionDirective(frame)?.possibleRepeatAmount))
       : frame === current && (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction) &&

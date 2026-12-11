@@ -12,7 +12,7 @@ import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature
 import { equalStructuredValues } from "../stable-structure";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { modalRepeatCadence } from "./cadence-argument";
-import { isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
+import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
@@ -7039,17 +7039,20 @@ function composeUtteranceDaughters(
         }
       }
       if (!repeat) {
-        // A lexical Dose and a local elapsed argument do not by
-        // themselves supply a separate scheduled point. Preserve
-        // independently timed courses and explicit coordination.
-        // A recurrence already selected by a local modal Repeat cannot
-        // also supply a second administered member or a shared cadence.
-        const localDose = successor.synsem.head.dose?.actionBinding;
+        // A modal Repeat owns its own Amount and optional cadence.
+        // Its Dose can be selected inside a guard. Neither binding
+        // licenses an extra point or a PRN on the preceding dose.
+        const local = successor.synsem, scopes = local.cont.scopedAdministrations;
+        const localDose = local.head.dose?.actionBinding ??
+          (scopes?.length === 1 ? scopes[0].head.dose?.actionBinding : undefined);
         if ((link.kind === "sequence" || link.implicit) && !prior.choice && !successor.choice &&
             prior.synsem.head.dose?.unit && localDose && !localDose.administration &&
-            modalRepeatCadence(localDose.frame) && successor.synsem.valence.instructionActions?.length === 1 &&
-            selectedActionOrigin(localDose.frame) === selectedActionOrigin(successor.synsem.valence.instructionActions[0]))
+            (modalRepeatCadence(localDose.frame) || measuredModalRepeat(localDose.frame)) &&
+            local.valence.instructionActions?.length === 1 &&
+            selectedActionOrigin(localDose.frame) === selectedActionOrigin(local.valence.instructionActions[0]))
           return undefined;
+        // A lexical Dose and a local elapsed argument do not by
+        // themselves supply a separate scheduled point.
         if (prior.choice || successor.choice || !prior.synsem.head.dose?.unit ||
             prior.synsem.head.schedule?.when?.[0] !== EventTiming.Immediate) continue;
         const target = successor.synsem, actions = target.valence.instructionActions;

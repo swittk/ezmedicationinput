@@ -1,7 +1,7 @@
 import { modalRepeatCadence, isRepeatTime } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
+import { measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -344,7 +344,7 @@ export function selectedReviewOnlyFollowUp(
     const modal = modalRepeat(action);
     if (!modal && action.force !== AdviceForce.Sequence) continue;
     const cadence = modal && modalRepeatCadence(action);
-    if (modal && action.args.length === 1 && repeatMedicationReference(action.args[0])) {
+    if (modal && action.args.length === 1 && (measuredModalRepeat(action) || repeatMedicationReference(action.args[0]))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (prior && prior.end <= action.span.start) return true;
     }
