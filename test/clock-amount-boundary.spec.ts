@@ -92,3 +92,35 @@ describe("clock and measured amount boundaries", () => {
     }
   });
 });
+
+describe("a coordinated elapsed measure after a medication clock", () => {
+  it.each([
+    ["Take 1 tablet at 08:30 – ", "2.50 minutes at 20:30"],
+    ["Take 1 tablet at 08:30 and ", "2.50 hours at 20:30"],
+    ["Take 1 tablet at 08:30, ", "2.50 minutes at 20:30"],
+    ["Take 1 tablet at 08:30 — ", "0.50 hour at 20:30"],
+    ["Take 1 tablet at 08:30 - ", "2.50 minutes before 20:30"],
+    ["Take 1 tablet at 08:30, ", "30 minutes at 8:30 pm"],
+    ["Take 1 tablet at 08:30 and ", "2.50 hours"],
+    ["กิน 1 เม็ด เวลา 08:30 และ ", "2.50 นาที เวลา 20:30"],
+    ["กิน 1 เม็ด เวลา 08:30 – ", "2.50 ชั่วโมง เวลา 20:30"]
+  ])("retains the ungoverned phrase in %s%s without adding a dose or course", (head, measure) => {
+    const parsed = parseSig(head + measure);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(head + measure);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(course.stages[0].administrations[0].schedule?.recurrence?.clocks).toEqual(["08:30:00"]);
+      expect(nextDueDosesDetailed(input, query).map(d => d.time.slice(8, 16)))
+        .toEqual(["21T08:30", "22T08:30", "23T08:30", "24T08:30"]);
+      expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 1, unit: "tab" });
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).split(measure)).toHaveLength(2);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
