@@ -7436,6 +7436,16 @@ function retainedAntecedent(
     delete schedule[field];
     if (after?.[field] !== undefined) (schedule as Record<string, unknown>)[field] = after[field];
   }
+  // A Clock replacement leaves independently coordinated Event positions
+  // in this phase. A daypart qualifying a Clock is not another position.
+  // Divide only the donor's complete daily count on its selected daughters.
+  if (operation === "replace-target" && !prior.choice && !adjustment.choice &&
+      before.when?.length && when?.length === before.when.length && before.timeOfDay && times &&
+      times.length < before.timeOfDay.length && countedDailyPositions(before) &&
+      selectedCoordinatedTimePositions(prior)) {
+    schedule.frequency = times.length + when.length;
+    delete schedule.timingCode;
+  }
   const anchors = previous.valence.temporal?.eventAnchors?.filter(anchor => when?.some(selected => selected === anchor.event));
   const selections = previous.cont.eventSelections?.map(event => {
     if (event.representation !== "schedule" || !event.timing) return event;
