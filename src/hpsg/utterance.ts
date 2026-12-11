@@ -6906,10 +6906,12 @@ function composeUtteranceDaughters(
       const a = previous.synsem, b = current.synsem, route = a.head.route;
       const left = a.head.dose, right = b.head.dose;
       // A bare hour may join before its meridiem adjoins. Check the
-      // completed daughters: a Clock argument in the same coordination
-      // cannot also take the preceding administration's unit by ellipsis.
-      if (!link.condition && previous.phase === current.phase && left?.unit && right?.unit === left.unit &&
-          !right.actionBinding && a.head.method === b.head.method && a.head.schedule?.timeOfDay?.length &&
+      // completed daughters. A Clock in the same coordination cannot
+      // also supply an elliptical Amount, even before the preceding
+      // administration lends its Method or unit.
+      if (!link.condition && !link.phaseBoundary && right && !right.actionBinding &&
+          (!right.unit || right.unit === left?.unit) && (!b.head.method || a.head.method === b.head.method) &&
+          a.head.schedule?.timeOfDay?.length &&
           b.valence.temporal?.eventAnchors?.length === 1) {
         const amount = b.valence.temporal.doseRanges, event = b.valence.temporal.eventAnchors[0];
         if (event.bare && !event.owner && amount?.length === 1 && amount[0].start === current.sourceRange.start &&

@@ -6063,16 +6063,28 @@ function selectedCountCadenceAcceptsAmount(amount: HpsgSign, cadence: HpsgSign):
   // A local count immediately followed by its count-selecting period cannot
   // close early and donate the period to a different administration. Test
   // actual adjacent daughters, including a larger right-hand constituent.
-  if (amount.synsem.valence.instructionReferences?.length && amount.span.end === cadence.span.start &&
+  if (amount.span.end === cadence.span.start &&
       cadence.synsem.valence.temporal?.countCadences?.some(range =>
         range.start === cadence.tokens[0]?.sourceStart)) {
     const last = amount.tokens[amount.tokens.length - 1];
-    for (const prior of amount.synsem.valence.temporal?.constraints ?? []) {
-      if (prior.selectedScope !== "procedure" || !prior.owner || !prior.argument ||
-          prior.sourceRange.end !== last?.sourceEnd || prior.sourceRange.start !== last.sourceStart ||
-          prior.value.frequency === undefined || prior.value.period === undefined ||
-          prior.value.periodUnit === undefined) continue;
-      if (countFrequencyNominalAt({ tokens: [last, cadence.tokens[0]] }, 0)?.end === 2) return false;
+    // A count word and its adjacent period supply one counted cadence.
+    // The first few Clocks can already match the count, allowing two
+    // separate recurrences to unify and lose the explicit frequency.
+    const schedule = amount.synsem.head.schedule;
+    if (schedule?.frequency && amount.synsem.valence.temporal?.recurrenceRanges?.some(range =>
+        range.start === last?.sourceStart && range.end === last.sourceEnd)) {
+      const counted = countFrequencyNominalAt({ tokens: [last, cadence.tokens[0]] }, 0);
+      if (counted?.end === 2 && counted.schedule?.frequency === schedule.frequency &&
+          counted.schedule.period === schedule.period && counted.schedule.periodUnit === schedule.periodUnit) return false;
+    }
+    if (amount.synsem.valence.instructionReferences?.length) {
+      for (const prior of amount.synsem.valence.temporal?.constraints ?? []) {
+        if (prior.selectedScope !== "procedure" || !prior.owner || !prior.argument ||
+            prior.sourceRange.end !== last?.sourceEnd || prior.sourceRange.start !== last.sourceStart ||
+            prior.value.frequency === undefined || prior.value.period === undefined ||
+            prior.value.periodUnit === undefined) continue;
+        if (countFrequencyNominalAt({ tokens: [last, cadence.tokens[0]] }, 0)?.end === 2) return false;
+      }
     }
   }
   const dose = amount.synsem.head.dose;
