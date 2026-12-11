@@ -964,10 +964,27 @@ export function bindTreatmentSiteDaughters(
     selectedActionOwnsMethod(action, method));
   if (!application || application.polarity === AdvicePolarity.Negate ||
       application.args.some(argument => argument.role === AdviceArgumentRole.Site)) return undefined;
-  // An intervening selected head is a separate daughter, not an implicit bridge.
-  if (leftSynsem.valence.instructionActions?.some(action =>
-      selectedActionOrigin(action) !== origin && action.span.start >= origin.span.end &&
-      !site.preparationHeads?.some(head => selectedActionOrigin(head) === selectedActionOrigin(action)))) return undefined;
+  // A sequenced container preparation keeps its own participant. When
+  // linked to the application it contributes no competing patient Site.
+  for (const action of leftSynsem.valence.instructionActions) {
+    const head = selectedActionOrigin(action);
+    if (head === origin || action.span.start < origin.span.end ||
+        site.preparationHeads?.some(prior => selectedActionOrigin(prior) === head)) continue;
+    const link = leftSynsem.cont.coordinationMarker ?? rightSynsem.cont.coordinationMarker;
+    const sequence = leftSynsem.cont.instructionRelationMarkers ?? rightSynsem.cont.instructionRelationMarkers;
+    if (!(link?.coordination === "conjunction" && !link.implicit ||
+          !link && sequence?.length === 1 && sequence[0].kind === AdviceRelation.Then && !sequence[0].implicit) ||
+        origin.modality || application.modality || leftSynsem.head.dose || leftSynsem.head.schedule ||
+        leftSynsem.valence.prn || leftSynsem.cont.eventSelections?.length || leftSynsem.cont.condition ||
+        leftSynsem.cont.guard || rightSynsem.head.schedule?.sourceRanges?.some(range =>
+          range.start < method.sourceRange!.start) ||
+        action.predicate.semanticClass !== "prepare" || action.force !== AdviceForce.Sequence ||
+        action.polarity || action.modality || action.args.length !== 1 ||
+        action.args[0].role !== AdviceArgumentRole.Container || !action.args[0].span || action.args[0].quantity ||
+        !leftSynsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
+          !edge.implicit && edge.from.action && selectedActionOrigin(edge.from.action) === origin &&
+          edge.to.action && selectedActionOrigin(edge.to.action) === head)) return undefined;
+  }
   const localMethod = leftSynsem.head.method && selectedActionOwnsMethod(site.actionOwner, leftSynsem.head.method)
     ? { ...leftSynsem.head.method, headClass: "procedure" as const } : leftSynsem.head.method;
   return { left: { ...leftSynsem, head: { ...leftSynsem.head, method: localMethod },
