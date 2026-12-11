@@ -2318,10 +2318,21 @@ export function durationNominalAt(
 ): HpsgSign | undefined {
   const first = tokens[start];
   if (!first || start >= limit) return undefined;
-  const lower = normalizeTokenLower(first);
+  let head = start;
+  let lower = normalizeTokenLower(first);
+  // The same treatment-period restrictor can modify a bounded quantity
+  // as well as an ordinal period. The duration head supplies its relation,
+  // while the whole nominal retains the restrictor in its source.
+  if (lexicalClasses.treatmentPeriodRestrictors.indexOf(lower) >= 0 && start + 1 < limit && tokens[start + 1]) {
+    const bound = normalizeTokenLower(tokens[start + 1]);
+    if (lexicalClasses.treatmentPeriodBoundLeads.indexOf(bound) >= 0 && DURATION_LEAD_TOKENS.has(bound)) {
+      head++;
+      lower = bound;
+    }
+  }
   const headed = DURATION_LEAD_TOKENS.has(lower);
   const marked = COUNT_MARKER_TOKENS.has(lower);
-  const following = headed ? followingCourseDurationHeaderAt(tokens, start) : undefined;
+  const following = headed ? followingCourseDurationHeaderAt(tokens, head) : undefined;
   const make = (
     end: number, value: number | undefined, unit: FhirPeriodUnit | undefined,
     rule: string, score: number, maximum?: number, upper?: { value: number; unit: FhirPeriodUnit },
@@ -2376,7 +2387,7 @@ export function durationNominalAt(
     continuation.end, continuation.value, continuation.unit,
     "hpsg.lex.schedule.duration.continuation", 18 + continuation.end - start
   );
-  let cursor = start + (headed || marked ? 1 : 0);
+  let cursor = head + (headed || marked ? 1 : 0);
   const article = tokens[cursor];
   const hasArticle = Boolean(article && EVENT_OFFSET_ARTICLES.has(normalizeTokenLower(article)));
   const articleModifiesCount = Boolean(hasArticle &&
