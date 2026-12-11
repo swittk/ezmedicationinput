@@ -168,15 +168,19 @@ function nominalArgument(context: HpsgClauseContext, start: number, end: number)
   return selected ? argumentFromConceptDefinition(selected, text)
     : resolveAdviceNominalArgument(canonical, text);
 }
-function nominalSpecificity(context: HpsgClauseContext, start: number, end: number, fallback: number): number {
-  if (!context.options?.instructionConceptMap) return fallback;
+function callerSelectedNominal(context: HpsgClauseContext, start: number, end: number): boolean {
+  if (!context.options?.instructionConceptMap) return false;
   const text = source(context, start, end);
   const direct = resolveMedicationInstructionConcept(text, context.options);
-  if (direct && direct !== resolveMedicationInstructionConcept(text)) return 4;
+  if (direct && direct !== resolveMedicationInstructionConcept(text)) return true;
   const canonical = context.tokens.slice(start, end).map(normalizeTokenLower).join(" ");
-  if (canonical === text) return fallback;
+  if (canonical === text) return false;
   const selected = resolveMedicationInstructionConcept(canonical, context.options);
-  return selected && selected !== resolveMedicationInstructionConcept(canonical) ? 4 : fallback;
+  return !!selected && selected !== resolveMedicationInstructionConcept(canonical);
+}
+
+function nominalSpecificity(context: HpsgClauseContext, start: number, end: number, fallback: number): number {
+  return callerSelectedNominal(context, start, end) ? 4 : fallback;
 }
 
 /** A governed registered material has one authored argument at its exact
@@ -954,6 +958,22 @@ export function selectedRegimenEventNominal(
     [{ start, end, nominal, connector: "", ...eventTimingNominalFacts(timing).bare ? { bare: true as const } : {} }],
     "complement"));
 }
+/** A compact fixed meal nominal has one temporal argument. Its noun
+ * cannot separately discharge WITH as a Substance while its adjacent
+ * daypart supplies a second Time. Keep independent materials, selected
+ * procedural arguments and caller-defined nominals available. */
+function splitsFixedMeal(context: HpsgClauseContext, nominal: HpsgEventNominal): boolean {
+  if (nominal.kind !== "substance" || !nominal.argument?.conceptId || nominal.argument.quantity ||
+      nominal.argument.relation || nominal.adjuncts || nominal.locations || nominal.action ||
+      nominal.end >= context.limit ||
+      context.tokens[nominal.end - 1].sourceEnd !== context.tokens[nominal.end].sourceStart) return false;
+  const event = resolveEventTimingExpression(eventExpressionPartsAt(context, nominal.start).parts);
+  if (!event?.nominalEllipsis || nominal.start + event.length !== nominal.end + 1) return false;
+  const tail = resolveEventTimingExpression([normalizeTokenLower(context.tokens[nominal.end])]);
+  return !!tail && event.nominalEllipsis[tail.timing] === event.timing &&
+    !callerSelectedNominal(context, nominal.start, nominal.end);
+}
+
 function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean {
   if (nominal.siteValence === "nominal") return false;
   // A registered action may fill a temporal activity argument. WITHOUT keeps
@@ -1929,6 +1949,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         !r.nominal.action && !r.nominal.actionSynsem && !r.nominal.locations?.length &&
         !r.nominal.siteValence && !r.nominal.administrationRange;
       if (!openCondition && !l.heads.every(head => acceptsNominal(head, r.nominal))) return undefined;
+      if (l.heads.length === 1 && head.relation === "with" && splitsFixedMeal(context, r.nominal)) return undefined;
       if (r.nominal.kind === "opaque" && r.nominal.adjuncts?.length &&
           activityOwnsOpaqueNominal(context, left, right, r.nominal)) return undefined;
       // A registered headed nominal (for example AFTER + the first dose)
