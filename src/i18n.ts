@@ -1,5 +1,5 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
-import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish } from "./locales/clause/en";
+import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT } from "./locales/clause/en";
 import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
@@ -1324,6 +1324,11 @@ const TH_FREQUENCY_CODE_TEXT: Readonly<Record<string, string>> = {
   QOD: "วันเว้นวัน", WK: "สัปดาห์ละครั้ง", MO: "เดือนละครั้ง"
 };
 
+/** Stock wording is used only to distinguish independent display text. */
+export function stockActionFrequencyText(code: string, locale: "en" | "th"): string | undefined {
+  return locale === "th" ? TH_FREQUENCY_CODE_TEXT[code] : EN_FREQUENCY_CODE_TEXT[code];
+}
+
 function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage): string | undefined {
   const display = frequencyDisplay(schedule);
   if (!display) return undefined;
@@ -2073,7 +2078,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   const sourceText = reason.text?.trim() ?? reason.coding?.display?.trim();
   const sourceIsThai = Boolean(sourceText && /[\u0E00-\u0E7F]/u.test(sourceText));
   const reasonTranslation = localizedValue(reason.i18n, locale);
-  const translated = reasonTranslation ?? localizedValue(getPrnReasonTextFallbackI18n(reason), locale);
+  const translated = reasonTranslation ?? localizedValue(getPrnReasonTextFallbackI18n(reason, locale), locale);
   let text = sourceIsThai ? sourceText : translated ?? sourceText;
   const coding = reason.coding;
   const system = codingSystemWithSnomedDefault(coding);

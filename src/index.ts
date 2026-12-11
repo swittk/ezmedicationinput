@@ -1196,9 +1196,7 @@ export function formatSig(
     if (style !== "long" && displayExcludedWeekdays.length) {
       displayed = appendMedicationExcludedWeekdaysText(displayed, displayExcludedWeekdays, options);
     }
-    return appendSourceLessRateRanges(displayed, dosage,
-      resolveCourseLanguage(options?.locale,options?.i18n,localization),
-      localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
+    return displayed;
   }
   const quantity = dosage.doseAndRate?.[0];
   // Retain source wording for weight-based amounts whose projected dose
@@ -1232,10 +1230,7 @@ export function formatSig(
       }
       return body;
     } : undefined;
-  const displayed = formatCanonicalClause(clause, style, localization, options, nativeDefault);
-  return appendSourceLessRateRanges(displayed, dosage,
-    resolveCourseLanguage(options?.locale,options?.i18n,localization),
-      localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
+  return formatCanonicalClause(clause, style, localization, options, nativeDefault);
 }
 
 export function formatSigBatch(

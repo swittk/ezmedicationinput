@@ -3206,8 +3206,10 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
           candidate.predicates?.indexOf(right) !== -1);
       if (matches) { definition = candidate; nominalLength = atomic ? 1 : 2; break; }
     }
-    if (!definition) {
+    if (!definition || definition.kind === "event" && context.tokens[next + nominalLength])
       event = activityEventNominalAt(context, next);
+    if (event?.hasEventPhase && event.end > next + nominalLength) definition = undefined;
+    if (!definition) {
       if (!event || !event.activity && !event.hasEventPhase) return undefined;
       nominalLength = event.end - next;
     }

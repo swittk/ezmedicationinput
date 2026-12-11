@@ -34,6 +34,7 @@ import {
   resolveSigLocalization,
   resolveNativeClauseRendering,
   resolveSigDoseFormatter,
+  stockActionFrequencyText,
   hasClauseFormatOverride,
   resolveCourseLanguage,
   appendClinicalConditionText,
@@ -1068,7 +1069,14 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
 /** Independent role wording qualifies the selected coded amount itself. */
 export function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding, selected?: string): string | undefined {
   const text = selected === undefined ? role?.text?.trim() || coding.display?.trim() : selected.trim();
-  return text && text.toLowerCase() !== coding.code ? text : undefined;
+  if (text && text.toLowerCase() !== coding.code) return text;
+  if (selected === undefined && !role?.text?.trim() && role?.coding) {
+    for (const item of role.coding) {
+      const display = item.display?.trim();
+      if (display && !standardAmountRoleCode(item) && display.toLowerCase() !== coding.code) return display;
+    }
+  }
+  return undefined;
 }
 
 /** Amount roles qualify their own dose/rate; neither array position nor a
@@ -1082,9 +1090,11 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   const translated = suppliedAmountRoleWording(role, locale);
   for (const coding of role.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);
-    if (standardRole)
-      return words.amountRoleLabel(kind, !roleAlreadyCovered && independentAmountRoleText(role, coding, translated) ? undefined : standardRole,
-        translated ?? source ?? coding.display ?? standardRole);
+    if (standardRole) {
+      const qualifier = roleAlreadyCovered ? undefined : independentAmountRoleText(role, coding, translated);
+      return words.amountRoleLabel(kind, qualifier ? undefined : standardRole,
+        qualifier ?? translated ?? source ?? coding.display ?? standardRole);
+    }
     source ??= coding.display?.trim() || coding.code;
   }
   const text = translated ?? source;
@@ -1098,6 +1108,19 @@ interface AuthoredDirectionsState {
   headerRendered?: boolean;
   /** Locale-selected authored wording, supplied by the public interchange boundary. */
   displayText?: string;
+}
+
+/** A standard code supplies cadence but may have a more specific display. */
+export function independentTimingDisplay(coding: FhirCoding | undefined): string | undefined {
+  const label = coding?.display?.trim();
+  if (!label || !coding?.code || !isPreviewTimingCoding(coding)) return undefined;
+  const code = coding.code.toUpperCase();
+  // The interval and event formatters own their own lexical expansions.
+  // Only compare an authored label against a registered frequency nominal.
+  const frequency = stockActionFrequencyText(code, "en");
+  if (!frequency || label.toUpperCase() === code || label.toLowerCase() === frequency ||
+      label === stockActionFrequencyText(code, "th")) return undefined;
+  return label;
 }
 
 /** Common clause preview; whole-course composition adds rich rates/expressions
@@ -1204,6 +1227,14 @@ function formatCanonicalBaseNative(
       condition: undefined, excludedDates: undefined, excludedWeekdays: undefined
     }) })
     : clause;
+  if (displayClause.schedule && a.schedule?.code?.coding?.length && !a.schedule.code.text?.trim()) {
+    const coding = preferredTimingCoding(a.schedule) as FhirCoding | undefined;
+    const label = independentTimingDisplay(coding);
+    if (label && coding) {
+      const timingText = getPrimitiveTranslation(coding._display, env.locale) ?? localizedValue(coding.i18n, env.locale) ?? label;
+      displayClause = { ...displayClause, schedule: { ...displayClause.schedule, timingText, timingTextIsLiteral: true } };
+    }
+  }
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? selectedText : undefined;
   const ranges: string[] = [];
