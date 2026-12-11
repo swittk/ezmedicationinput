@@ -30,14 +30,21 @@ interface LiveDaughter {
   sign?: HpsgSign;
 }
 
+interface LocalChartDomains {
+  admits(start: number, end: number): boolean;
+  owns(root: HpsgSign): boolean;
+  compareRoots?(candidate: HpsgSign, incumbent: HpsgSign): number;
+  admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean;
+}
+
 export interface HpsgLexicalClosure<TContext> {
   /** Best-only normal form over the admitted lexical daughters. */
   lexicalRoot?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): HpsgSign | undefined;
   /** Complete local readings of independently governed source members. */
   directiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
-    { admits(start: number, end: number): boolean; owns(root: HpsgSign): boolean;
-      compareRoots?(candidate: HpsgSign, incumbent: HpsgSign): number;
-      admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean } | undefined;
+    LocalChartDomains | undefined;
+  /** Closed members whose native competition can finish before the utterance joins. */
+  independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
   /** Certify concatenation in the absence of gaps and lexical requests. */
   adjacentSpans?(context: TContext, grammar: HpsgGrammar<TContext>): boolean;
   /** A single-valued feature whose distinct local values cannot combine. */
@@ -1254,9 +1261,15 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // One synchronous pending insertion reuses the exact packing decision. It
   // holds no second meaning index and is discarded if materialization fails.
   let pendingAdmission: ChartAdmission | undefined;
+  const independent = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size &&
+    lexicalClosure?.resolve ? lexicalClosure.independentMembers?.(context, byStart) : undefined;
+  if (independent) {
+    stagedRules.clear();
+    recordingOrder = false;
+  }
   const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
   const lexicalDomains = options.bestOnly && resolve && projectRootRanks
-    ? lexicalClosure?.directiveDomains?.(context, byStart) : undefined;
+    ? independent ?? lexicalClosure?.directiveDomains?.(context, byStart) : undefined;
   const makeAcceptance = (): HpsgMotherAcceptance => {
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
       pendingAdmission = prepareEnqueue(type, start, end, synsem, consumed, score, evidence, relations);

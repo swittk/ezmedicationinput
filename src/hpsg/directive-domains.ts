@@ -40,7 +40,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
   let previous = first, through = 0, sourceEnd = 0;
   let members: Member[] | undefined, unmarked = false, markedOnly = true, negative = false;
   let linkEnds: Uint8Array | undefined;
-  let linkStart = -1, linkEnd = -1;
+  let linkStart = -1, linkEnd = -1, temporalEnd = 0;
   for (let i = 0; i < limit; i++) {
     const entries = starts[i];
     if (!entries) continue;
@@ -49,6 +49,9 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
         (!linkEnds?.[i] || marked)) {
       const origin = directiveOrigin(entries, tokens[i].sourceStart);
       if (origin && origin !== previous) {
+        // A left-adjacent Time can still be a fronted argument of the
+        // new directive. A shared Action origin cannot certify its scope.
+        if (!marked && temporalEnd === i) return;
         (members ??= [{ start: 0, origin: first }]).push({
           start: i, delimiter: marked ? linkStart : undefined, origin
         });
@@ -62,6 +65,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
       if (!sign) continue;
       const { head, cont, valence, nonlocal } = sign.synsem;
       if (sign.span.end > through) through = sign.span.end;
+      if ((head.schedule || valence.temporal) && sign.span.end > temporalEnd) temporalEnd = sign.span.end;
       // An interval before a second measured head may introduce its
       // phase. Retaining both Action origins does not establish which
       // member owns the interval. Keep that attachment in competition.

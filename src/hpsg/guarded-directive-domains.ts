@@ -4,8 +4,12 @@ import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgSign } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
-interface Port { start: number; end: number; origin: AdviceFrame }
-interface Guard { start: number; end: number; low: number; high: number }
+interface Port { start: number; end: number; origin: AdviceFrame; quantity?: { value: number; unit: string } }
+interface Guard { start: number; end: number; low: number; high: number; delimiterEnd?: number }
+
+function matchesGuardExtent(g: { sourceStart: number; sourceEnd: number }, port: Guard): boolean {
+  return g.sourceStart === port.low && (g.sourceEnd === port.high || g.sourceEnd === port.delimiterEnd);
+}
 
 function sourceGroundedGuard(context: HpsgClauseContext, starts: Daughters, start: number,
   ports: readonly (Port | undefined)[]): Guard | undefined {
@@ -16,14 +20,30 @@ function sourceGroundedGuard(context: HpsgClauseContext, starts: Daughters, star
         !(("coding" in g.predicate && g.predicate.coding) ||
           g.clinicalCondition?.kind === "state" && g.clinicalCondition.expected === true &&
           g.predicate.span?.end === g.sourceEnd) ||
-        g.sourceStart !== context.tokens[start].sourceStart || !ports[sign.span.end] ||
+        g.sourceStart !== context.tokens[start].sourceStart ||
         g.sourceEnd !== context.tokens[sign.span.end - 1].sourceEnd) continue;
-    const selected = { start, end: sign.span.end, low: g.sourceStart, high: g.sourceEnd };
+    let next = sign.span.end;
+    if (!ports[next]) {
+      // A typed implicit sequence delimiter may be part of the guard's
+      // interface. It must select the same adjacent finite Action port;
+      // the guard itself still owns only its authored predicate span.
+      for (const { sign: delimiter } of starts[next] ?? []) {
+        const links = delimiter?.synsem.cont.instructionRelationMarkers;
+        if (delimiter?.type !== "connector-sign" || !ports[delimiter.span.end] ||
+            links?.length !== 1 || links[0].kind !== AdviceRelation.Then || !links[0].implicit ||
+            delimiter.synsem.cont.coordinationMarker && !delimiter.synsem.cont.coordinationMarker.implicit) continue;
+        if (next !== sign.span.end && next !== delimiter.span.end) return;
+        next = delimiter.span.end;
+      }
+    }
+    if (!ports[next]) continue;
+    const selected: Guard = { start, end: next, low: g.sourceStart, high: g.sourceEnd,
+      delimiterEnd: next > sign.span.end ? context.tokens[next - 1].sourceEnd : undefined };
     if ("coding" in g.predicate && g.predicate.coding) {
-      if (result && result.end !== sign.span.end) return;
+      if (result && result.end !== next) return;
       result = selected;
     } else {
-      if (fallback && fallback.end !== sign.span.end) fallbackAmbiguous = true;
+      if (fallback && fallback.end !== next) fallbackAmbiguous = true;
       fallback = selected;
     }
   }
@@ -40,12 +60,28 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
   if (!tokens[0]) return;
   const ports: (Port | undefined)[] = new Array(limit);
   const temporal = new Uint8Array(limit + 1);
+  const measured: { start: number; end: number; value: number; unit: string }[] = [];
+  const schedules: { start: number; end: number; period: number; unit: string }[] = [];
   for (let i = 0; i < limit; i++) {
     for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
       const { head, valence: v, cont: c, nonlocal } = sign.synsem;
-      if (head.dose || head.method?.doseReference || v.instructionReferences?.length ||
+      if (head.method?.doseReference || v.instructionReferences?.length ||
           nonlocal?.scopeRequirements?.length || sign.selectedScheduleDaughters?.length) return;
+      const dose = head.dose;
+      if (dose) {
+        if (!dose.unit || dose.value === undefined || dose.range || dose.comparator || dose.defaulted ||
+            dose.attachmentClass === "procedure") return;
+        if (!measured.some(x => x.start === i && x.end === sign.span.end && x.value === dose.value && x.unit === dose.unit))
+          measured.push({ start: i, end: sign.span.end, value: dose.value, unit: dose.unit });
+      }
+      const schedule = head.schedule;
+      if (schedule && schedule.attachmentClass !== "procedure") {
+        if (schedule.period === undefined || !schedule.periodUnit || schedule.frequency && schedule.frequency !== 1 ||
+            schedule.when?.length || schedule.timeOfDay?.length) return;
+        if (!schedules.some(x => x.start === i && x.end === sign.span.end && x.period === schedule.period && x.unit === schedule.periodUnit))
+          schedules.push({ start: i, end: sign.span.end, period: schedule.period, unit: schedule.periodUnit });
+      }
       const event = c.eventSyntax;
       if (event?.kind === "head" && event.heads.length === 1 && !event.heads[0].unresolved &&
           (event.heads[0].relation === "before" || event.heads[0].relation === "after")) temporal[i] = 1;
@@ -60,10 +96,13 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       if (tokens[end - 1].sourceEnd !== a[0].span.end) continue;
       const previous = ports[i];
       if (previous && previous.origin !== origin) return;
-      ports[i] = { start: i, end, origin };
+      const amounts = a[0].args.filter(arg => arg.role === "amount" && arg.span?.end === a[0].span.end);
+      const quantity = amounts.length === 1 ? amounts[0].quantity : undefined;
+      ports[i] = { start: i, end, origin,
+        quantity: quantity?.value !== undefined && quantity.unit ? { value: quantity.value, unit: quantity.unit } : undefined };
     }
   }
-  for (let i = 0; i < limit; i++) if (ports[i] && !temporal[ports[i]!.end]) ports[i] = undefined;
+  for (let i = 0; i < limit; i++) if (ports[i] && !temporal[ports[i]!.end] && !ports[i]!.quantity) ports[i] = undefined;
   const firstGuard = sourceGroundedGuard(context, starts, 0, ports);
   if (!firstGuard) return;
   const left = ports[firstGuard.end]!;
@@ -95,6 +134,12 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
   }
   if (!right || !seam || seam <= left.end) return;
   const successor = right, rightLow = tokens[successor.start].sourceStart;
+  const measuredPort = successor.quantity, cadence = schedules[0];
+  if (left.quantity || measured.length !== Number(!!measuredPort) || measuredPort && !rightGuard ||
+      measuredPort && (schedules.length !== 1 || cadence.start !== successor.end ||
+        measured[0].start <= successor.start || measured[0].end !== successor.end ||
+        measuredPort.value !== measured[0].value || measuredPort.unit !== measured[0].unit) ||
+      !measuredPort && schedules.length) return;
   const leftHigh = tokens[seam].sourceStart;
   function localDaughterClosed(sign: HpsgSign, port: Port): boolean {
     const { valence, cont, head } = sign.synsem;
@@ -139,17 +184,26 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       const { valence: v, cont: c } = root.synsem;
       const members = v.instructionActions, guards = v.instructionConditionAntecedents;
       if (!members || members.length < 2 || !guards?.length ||
-          !guards.some(g => g.sourceStart === firstGuard.low && g.sourceEnd === firstGuard.high)) return false;
+          !guards.some(g => matchesGuardExtent(g, firstGuard))) return false;
       const a = members.find(f => selectedActionOrigin(f) === left.origin);
       const b = members.find(f => selectedActionOrigin(f) === successor.origin);
       if (!a || !b || a.span.end > leftHigh || b.span.start < rightLow ||
           !c.eventSelections?.some(e => e.owner && selectedActionOrigin(e.owner) === left.origin && e.source.end <= leftHigh) ||
-          !c.eventSelections.some(e => e.owner && selectedActionOrigin(e.owner) === successor.origin && e.source.start >= rightLow))
+          !measuredPort && !c.eventSelections.some(e => e.owner && selectedActionOrigin(e.owner) === successor.origin && e.source.start >= rightLow))
         return false;
-      if (rightGuard && (!guards.some(g => g.sourceStart === firstGuard.low && g.sourceEnd === firstGuard.high &&
+      if (measuredPort) {
+        const { dose, schedule } = root.synsem.head, guard = rightGuard!, prn = v.prn;
+        const source = prn?.lookupRequest?.range ?? prn?.sourceRange;
+        if (dose?.value !== measuredPort.value || dose.unit !== measuredPort.unit ||
+            schedule?.period !== cadence.period || schedule.periodUnit !== cadence.unit ||
+            !source || guard.low > source.start || source.end > (guard.delimiterEnd ?? guard.high) ||
+            c.scopedAdministrations?.some(scope => scope.head.dose && scope.condition.frames.some(f =>
+              selectedActionOrigin(f) === left.origin))) return false;
+      }
+      if (rightGuard && (!guards.some(g => matchesGuardExtent(g, firstGuard) &&
           g.frames.some(f => selectedActionOrigin(f) === left.origin) &&
           !g.frames.some(f => selectedActionOrigin(f) === successor.origin)) ||
-          !guards.some(g => g.sourceStart === rightGuard!.low && g.sourceEnd === rightGuard!.high &&
+          !measuredPort && !guards.some(g => matchesGuardExtent(g, rightGuard!) &&
           g.frames.some(f => selectedActionOrigin(f) === successor.origin) &&
           !g.frames.some(f => selectedActionOrigin(f) === left.origin)))) return false;
       if (coordination && !v.instructionCoordinations?.some(edge => !edge.implicit &&

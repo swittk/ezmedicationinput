@@ -7752,6 +7752,29 @@ export function unfilledModalAdministration({ head, valence, cont }: HpsgSynsem)
   return false;
 }
 
+/** A selected Event may attach to a guarded Action alone or together with
+ * its explicit Route. Require the actual retained daughter, its governor
+ * and complete local source coverage in either bracketing. */
+function guardedEventComplement(right: HpsgSign, synsem: HpsgSynsem, current: AdviceFrame): boolean {
+  const events = right.synsem.cont.eventSelections;
+  if (events?.length !== 1) return false;
+  const event = events[0];
+  if (event.owner || event.condition || event.inheritedAdministration ||
+      event.representation !== "schedule" && event.representation !== "instruction" ||
+      event.end !== right.span.end || event.source.end !== right.tokens[right.tokens.length - 1]?.sourceEnd ||
+      !synsem.cont.eventSelections?.some(selected => selected.daughters === event.daughters &&
+        selected.source === event.source && selected.representation === event.representation && selected.owner === current)) return false;
+  if (event.start === right.span.start) return event.source.start === right.tokens[0].sourceStart;
+  const index = event.start - right.span.start;
+  const route = right.synsem.head.route, retained = synsem.head.route;
+  const source = route?.sourceRange;
+  if (!source || !retained || route.attachmentClass === "procedure" || retained.attachmentClass === "procedure" ||
+      source.start !== right.tokens[0].sourceStart || source.end !== right.tokens[index - 1]?.sourceEnd ||
+      event.source.start !== right.tokens[index]?.sourceStart) return false;
+  const matches = (range: TextRange) => range.start === source.start && range.end === source.end;
+  return !!(retained.sourceRange && matches(retained.sourceRange) || retained.sourceRanges?.some(matches));
+}
+
 /** A fronted predicate governs the selected measured administration. Its
  * target includes an adjoining lexical complement that actually survives in
  * the mother's features, regardless of when the predicate attached. */
@@ -7772,7 +7795,9 @@ function completeGuardedAdministrationTarget(left: HpsgSign, right: HpsgSign, sy
   const first = right.tokens[0], last = right.tokens[right.tokens.length - 1];
   if (!first || !last) return synsem;
   const exact = (range: TextRange | undefined) => range?.start === first.sourceStart && range.end === last.sourceEnd;
+  const current = synsem.valence.instructionActions[0];
   let retained: boolean;
+  let frames = guard.frames;
   if (right.type === "route-sign") {
     const route = synsem.head.route;
     retained = !!route && route.attachmentClass !== "procedure" &&
@@ -7780,13 +7805,18 @@ function completeGuardedAdministrationTarget(left: HpsgSign, right: HpsgSign, sy
   } else if (right.type === "site-sign") {
     const site = synsem.valence.site;
     retained = !!site && site.attachmentClass !== "procedure" && exact(right.synsem.valence.site?.range) && exact(site.range);
+  } else if (right.synsem.cont.eventSelections?.length) {
+    retained = guardedEventComplement(right, synsem, current);
+    // The selected Event may have filled an argument since the predicate
+    // attached. Preserve the actual occurrence selected by the Event.
+    if (current !== frame) frames = [current];
   } else {
     const schedule = synsem.head.schedule;
     retained = !!schedule && schedule.attachmentClass !== "procedure" &&
       !!right.synsem.head.schedule?.sourceRanges?.some(exact) && !!schedule.sourceRanges?.some(exact);
   }
   if (!retained) return synsem;
-  const complete = { ...guard, targetEnd: last.sourceEnd };
+  const complete = { ...guard, targetEnd: last.sourceEnd, frames };
   const predicate = selectedConditionPredicateSign(guard);
   if (predicate) CONDITION_PREDICATE_SIGNS.set(complete, predicate);
   return { ...synsem, valence: { ...synsem.valence, instructionConditionAntecedents: [complete] } };
@@ -7807,7 +7837,8 @@ function finalizeCombinedSynsem(
   const operation = selectedConstruction.construction.operation;
   const { selectedLeft, selectedRight } = prepared;
   if (operation === "unify" && left.synsem.valence.instructionConditionAntecedents &&
-      (right.type === "route-sign" || right.type === "schedule-sign" || right.type === "site-sign"))
+      (right.type === "route-sign" || right.type === "schedule-sign" || right.type === "site-sign" ||
+       right.synsem.cont.eventSelections?.length))
     synsem = completeGuardedAdministrationTarget(left, right, synsem);
   if (operation === "unify" && synsem.head.dose?.actionBinding?.preparation === "amount" &&
       synsem.valence.temporal?.clocks?.length)
