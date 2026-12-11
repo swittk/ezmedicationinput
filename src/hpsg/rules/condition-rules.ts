@@ -1065,11 +1065,17 @@ function absorbsGuardedRate(context: HpsgClauseContext, state: HpsgSign, reading
     const guard = reading.synsem.valence.instructionCondition;
     if (!guard?.clinicalGuard || guard.sourceStart !== whole.sourceStart ||
         guard.relation !== whole.relation || guard.sourceEnd >= whole.sourceEnd) continue;
+    // Adjacency belongs to the selected tokens. Whitespace after the
+    // predicate is outside both daughters. Do not cross an intervening
+    // token or an unconsumed part of the predicate's final token.
+    const next = context.tokens[reading.span.end];
+    if (!next || next.sourceStart < guard.sourceEnd ||
+        context.state.input.slice(guard.sourceEnd, next.sourceStart).trim()) continue;
     for (const action of prepareInstructionCandidates(context).actions) {
       if (action.attachmentClass !== "administration" || !action.definition?.acceptsAmount ||
-          action.frame.span.start !== guard.sourceEnd || action.frame.span.end !== whole.sourceEnd) continue;
+          action.frame.span.start !== next.sourceStart || action.frame.span.end !== whole.sourceEnd) continue;
       const head = intrinsicActionDirective(action.frame);
-      if (!head || head.head.start !== guard.sourceEnd || head.activityForm === "nonfinite") continue;
+      if (!head || head.head.start !== next.sourceStart || head.activityForm === "nonfinite") continue;
       for (let i = reading.span.end; i < state.span.end; i++) {
         if (context.tokens[i].sourceStart < head.head.end) continue;
         for (const sign of clinicalQuantityAt(context, i)) {
