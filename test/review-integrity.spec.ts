@@ -6877,7 +6877,7 @@ describe("reviewed native and FHIR quantity, annotation and wording invariants",
   });
   it("renders clinically distinct seconds without rounding exact administration clocks", () => {
     const course: import("../src/canonical/course").CanonicalCourse = { kind: "course", stages: [{ administrations: [{
-      ...member, schedule: { recurrence: { frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00", "08:00:30", "08:01:30.500"] } }
+      ...member, schedule: { recurrence: { frequency: 3, period: 1, periodUnit: "d", clocks: ["08:00:00", "08:00:30", "08:01:30.500"] } }
     }] }] };
     for (const dosage of views(course)) {
       const before = structuredClone(dosage);

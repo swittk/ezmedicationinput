@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirDayOfWeek, FhirPeriodUnit,
   buildInstructionGraphExtension, calculateTotalUnits, formatSig, importCanonicalCourse,
-  nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages,
+  lintSig, nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages,
   type CanonicalCourse, type CanonicalInstructionGraph, type FhirDosage
 } from "../src/index";
 
@@ -145,6 +145,34 @@ describe("selected temporal boundaries and independent clock ownership", () => {
     }
   });
 
+  it("keeps a stated daily count and refuses to schedule more distinct clocks", () => {
+    for (const source of ["Instill 1 drop right eye once daily at 08:00 and 20:00",
+      "Take 1 tablet twice daily at 08:00, 12:00 and 20:00"]) {
+      const parsed = parseSig(source);
+      const code = "frequency-clock-count-conflict";
+      expect(parsed.warnings.some(w => w.includes(code))).toBe(true);
+      expect(lintSig(source).items.some(i => i.issues.some(issue => issue.message.includes(code)))).toBe(true);
+      for (const input of views(parsed)) {
+        const before = structuredClone(input);
+        const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!;
+        expect(recurrence.frequency).toBe(source.startsWith("Instill") ? 1 : 2);
+        expect(recurrence.clocks?.length).toBe(recurrence.frequency! + 1);
+        expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code }));
+        expect(() => nextDueDosesDetailed(input, query)).toThrowError(expect.objectContaining({ code }));
+        expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+          .toThrowError(expect.objectContaining({ code }));
+        expect(input).toStrictEqual(before);
+      }
+    }
+    for (const interval of ["every day", "every 1 day"]) {
+      const parsed = parseSig("Instill 1 drop right eye " + interval + " at 08:00 and 20:00");
+      for (const input of views(parsed)) {
+        expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      }
+    }
+  });
+
   it("keeps both Thai amounts beside a three-token clock and a dash", () => {
     const source = "กิน 1 เม็ด เวลา 8:00 น. - 2 เม็ด เวลา 20:00 น.", parsed = parseSig(source);
     for (const input of views(parsed)) {
@@ -154,6 +182,9 @@ describe("selected temporal boundaries and independent clock ownership", () => {
         .toEqual([[1, ["08:00:00"]], [2, ["20:00:00"]]]);
       expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
         "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
+      expect(nextDueDosesDetailed(input, query).map(item => [item.time, item.administration.amounts[0].quantity?.value]))
+        .toEqual(["01", "02"].flatMap(day => [["2027-01-" + day + "T08:00:00+00:00", 1],
+          ["2027-01-" + day + "T20:00:00+00:00", 2]]));
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 6, unit: "tab", quantityKind: "scheduled" });
       for (const locale of ["en", "th"])

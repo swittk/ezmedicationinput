@@ -1,4 +1,4 @@
-import { preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
+import { dailyClockConflict, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
@@ -1734,7 +1734,10 @@ function licensedDailyRangeRecurrence(
 }
 /** Standard codes must agree with one another and overlap a complete repeat.
  * A disjoint frequency/period range cannot make contradictory facts executable. */
-function requireConsistentTimingCode(timing: CanonicalTiming | undefined): void {
+function requireConsistentTiming(member: CanonicalAdministration): void {
+  const conflict = dailyClockConflict(member);
+  if (conflict) throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", conflict);
+  const timing = member.schedule;
   const repeat = timing?.recurrence;
   const codings = timing?.code?.coding;
   if (!codings?.length) return;
@@ -6931,7 +6934,7 @@ function scheduleDue(
     if (detail) detail.owners.set(execution, dueOwner(detail, one));
     return scheduleDue(execution, options, detail);
   }
-  requireConsistentTimingCode(one.schedule);
+  requireConsistentTiming(one);
   if (administrationRequiresCourseContext(one))
     return scheduleDue(courseFromCanonicalRows([one]), options, detail);
   // The same known-code cadence must own both count eligibility and clock
@@ -10133,7 +10136,7 @@ function calculateTotalUnitsSingle(
   unitResult?: SupplyUnitResult
 ): TotalUnitsResult {
   const { dosage: sourceDosage, roundToMultiple, context } = options;
-  requireConsistentTimingCode(sourceDosage.schedule);
+  requireConsistentTiming(sourceDosage);
   requireResolvedOccurrenceCount(sourceDosage);
   requireResolvedConditionAllocation(sourceDosage, options);
   requireResolvedCycleDays(sourceDosage);
@@ -11946,7 +11949,7 @@ function successorIntervalStart(
       !getDosageExcludedDates(dosage).length && !getDosageExcludedWeekdays(dosage).length &&
         !getTimingOccurrenceCap(repeat) && !isWakingHoursInterval(repeat) &&
         !clockAnchoredElapsedOrigin(repeat, nominalPredecessor, zone)) {
-      requireConsistentTimingCode(dosage.schedule);
+      requireConsistentTiming(dosage);
       const dayFilter = eventDays ?? new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase()));
       const enforceDayFilter = dayFilter.size > 0;
       const config = eventConfig ?? resolveExecutionConfig(options ?? {}, zone);

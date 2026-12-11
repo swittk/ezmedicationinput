@@ -3888,7 +3888,7 @@ describe("round63 local timing and quantity ownership", () => {
     for (const [timing, frequency] of [
       ["at bedtime and at 22:00 every day", 2], ["at bedtime and at 22:00 once daily", 1],
       ["with dinner and at 22:00 daily", 2], ["with dinner and at 22:00 every day", 2],
-      ["with dinner and at 22:00 every 1 day", 1], ["with dinner at 22:00 once daily", 1],
+      ["with dinner and at 22:00 every 1 day", 2], ["with dinner at 22:00 once daily", 1],
       ["with dinner or at 22:00 daily", 1]
     ] as const) {
       const text = "Take 1 tablet " + timing;
@@ -9920,7 +9920,9 @@ describe("FULL6300431421 daily position ownership", () => {
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits)
         .toBe(2);
     }
-    for (const timing of ["daily at 08:00", "once daily at 08:00 and 20:00", "every 1 day at 08:00 and 20:00"]) {
+    // The numeral in "every 1 day" measures the interval. Only "once" counts doses.
+    expect(parseClauseSign("Instill 1 drop right eye every 1 day at 08:00 and 20:00")?.synsem.head.schedule?.frequency).toBe(2);
+    for (const timing of ["daily at 08:00", "once daily at 08:00 and 20:00"]) {
       expect(parseClauseSign("Instill 1 drop right eye " + timing)?.synsem.head.schedule?.frequency).toBe(1);
     }
   });

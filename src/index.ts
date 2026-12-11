@@ -174,7 +174,7 @@ import {
   projectAdministrationTargetClauses
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
-import { preferredTimingCoding } from "./timing-summary";
+import { dailyClockConflict, preferredTimingCoding } from "./timing-summary";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
 import { resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
@@ -2103,11 +2103,12 @@ function buildParseResult(
     }
   }
 
+  const clockConflict = dailyClockConflict(administration);
   return {
     fhir,
     shortText,
     longText,
-    warnings: state.warnings,
+    warnings: clockConflict ? [...state.warnings, clockConflict] : state.warnings,
     meta: {
       consumedTokens,
       leftoverText: leftoverParts.length ? leftoverParts.join(" ") : undefined,

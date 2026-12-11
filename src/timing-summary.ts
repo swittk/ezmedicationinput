@@ -1,8 +1,27 @@
+import type { CanonicalAdministration } from "./canonical/course";
+import { normalizeClock } from "./execution/calendar";
 import type { CanonicalScheduleExpr, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { TIMING_ABBREVIATIONS } from "./maps";
 import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA, positionQualifiesClock } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
+
+/** Only fixed scheduled clocks can contradict an exact daily count.
+ * A PRN ceiling or explicit event list need not use every opportunity. */
+export function dailyClockConflict(member: CanonicalAdministration | undefined): string | undefined {
+  const timing = member?.schedule, repeat = timing?.recurrence;
+  if (!repeat?.clocks || !repeat.frequency || repeat.clocks.length <= repeat.frequency ||
+      repeat.period !== 1 || repeat.periodUnit !== "d" || repeat.anchors?.length ||
+      repeat.periodMax !== undefined || repeat.frequencyMax !== undefined ||
+      member?.asNeeded || timing?.explicitEvents?.length) return undefined;
+  const times = new Set<string>();
+  for (const time of repeat.clocks) {
+    times.add(normalizeClock(time));
+    if (times.size > repeat.frequency)
+      return "Unresolved schedule (frequency-clock-count-conflict). More distinct clocks than prescribed daily doses. Confirm the times or daily count before execution.";
+  }
+  return undefined;
+}
 
 /** Resolve authored event-relative offsets without changing their stored sign. */
 export function signedTimingEventOffset(code: string, offset: number): number {
