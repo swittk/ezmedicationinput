@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, fromFhir, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+import { AdviceArgumentRole, fromFhir, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src";
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { parseClauseSign } from "../src/parser";
 
@@ -217,3 +217,130 @@ it.each(["as needed for 7 days", "for 7 days as needed", "as needed for 7 days t
     }
   }, 30000
 );
+
+it.each([
+  { wording: "with gauze", timing: "two times daily", frequency: 2, prn: undefined },
+  { wording: "with sterile gauze", timing: "once daily as needed", frequency: 1, prn: true },
+  { wording: "without gauze", timing: "once daily as needed", frequency: 1, prn: true }
+])("keeps the application $wording separate from the preceding preparation", ({ wording, timing, frequency, prn }) => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse the eye; use twice daily; " +
+    "apply to the wound " + wording + " " + timing + ".";
+  const result = parseSig(source, { locale: "en" });
+  expect(result.fhir[1].site?.text).toBe("wound");
+  for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+    JSON.parse(JSON.stringify(result.fhirNext))]) {
+    const stages = importCanonicalCourse(input).stages;
+    expect(stages).toHaveLength(1);
+    expect(stages[0].administrations).toHaveLength(2);
+    const [preparation, application] = stages[0].administrations;
+    expect(preparation.schedule?.recurrence?.frequency).toBe(2);
+    expect(preparation.asNeeded).toBeUndefined();
+    expect(preparation.syntax?.instructionGraph?.primaryOwnership?.dose).toMatchObject({
+      actionIndex: 1, preparation: "amount"
+    });
+    expect(preparation.additionalInstructions?.some(row => row.text?.includes("gauze"))).not.toBe(true);
+    expect(application.additionalInstructions?.some(row => row.text?.includes(wording))).toBe(true);
+    expect(application.schedule?.recurrence).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+    expect(application.asNeeded).toBe(prn);
+    expect(application.amounts?.length ?? 0).toBe(0);
+  }
+}, 30000);
+
+it.each([
+  { reason: "pain and fever", indications: ["pain and fever"], sequel: false },
+  { reason: "fever or pain", indications: ["fever", "pain"], sequel: false },
+  { reason: "pain or fever or headache", indications: ["pain", "fever", "headache"], sequel: false },
+  { reason: "pain or fever", indications: ["pain", "fever"], sequel: true }
+])("keeps $reason on its own application in the authored order", ({ reason, indications, sequel }) => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse the eye; use twice daily; " +
+    "apply to the wound once daily as needed for " + reason + (sequel ? " then take 1 tablet daily." : ".");
+  const result = parseSig(source, { locale: "en" });
+  for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+    JSON.parse(JSON.stringify(result.fhirNext))]) {
+    const course = importCanonicalCourse(input);
+    const members = [];
+    for (const stage of course.stages) members.push(...stage.administrations);
+    expect(members).toHaveLength(sequel ? 3 : 2);
+    expect(members[0].schedule?.recurrence?.frequency).toBe(2);
+    expect(members[0].asNeeded).toBeUndefined();
+    expect(members[1].schedule?.recurrence?.frequency).toBe(1);
+    expect(members[1].asNeeded).toBe(true);
+    expect(members[1].amounts?.length ?? 0).toBe(0);
+    const rows = projectCanonicalCourse(course).fhir;
+    expect(rows[0].asNeededFor).toBeUndefined();
+    expect(rows[1].site?.text).toBe("wound");
+    expect(rows[1].asNeededFor?.map(item => item.text)).toEqual(indications);
+    if (sequel) {
+      expect(rows[2].asNeededFor).toBeUndefined();
+      expect(members[2].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[2].asNeeded).toBeUndefined();
+      expect(members[2].phaseStart?.anchor).toBe("unresolved");
+    }
+  }
+}, 30000);
+
+it.each([
+  { phrase: "apply to the wound without gauze or cotton once daily", wording: "Apply without gauze or cotton", frequency: 1 },
+  { phrase: "apply to the wound with gauze or cotton or wool once daily", wording: "Apply with gauze or cotton or wool", frequency: 1 },
+  { phrase: "apply to the wound with cotton or gauze two times daily", wording: "Apply with cotton or gauze", frequency: 2 },
+  { phrase: "take 1 tablet with milk or food once daily", wording: "Take with milk or food", frequency: 1 },
+  { phrase: "take 1 tablet with food once daily or take 2 tablets at bedtime", wording: "Take with food", frequency: 1 }
+])("distinguishes a local argument from another measured administration in $phrase", ({ phrase, wording, frequency }) => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse the eye; use twice daily; " + phrase + ".";
+  const result = parseSig(source, { locale: "en" });
+  for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+    JSON.parse(JSON.stringify(result.fhirNext))]) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    const alternative = phrase.includes("bedtime");
+    expect(members).toHaveLength(alternative ? 3 : 2);
+    const rows = projectCanonicalCourse(course).fhir;
+    expect(rows[0].timing?.repeat?.frequency).toBe(2);
+    expect(rows[0].site).toBeUndefined();
+    expect(members[0].choice).toBeUndefined();
+    expect(rows[1].additionalInstruction?.[0].text).toBe(wording);
+    expect(rows[1].timing?.repeat?.frequency).toBe(frequency);
+    if (phrase.includes("wound")) {
+      expect(rows[1].site?.text).toBe("wound");
+      expect(members[1].amounts?.length ?? 0).toBe(0);
+    } else expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    if (alternative) {
+      expect(members[1].choice?.groupId).toBeTruthy();
+      expect(members[2].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[2].choice?.branchId).not.toBe(members[1].choice?.branchId);
+      expect(members[2].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(rows[2].timing?.repeat?.when).toEqual(["HS"]);
+    } else expect(members[1].choice).toBeUndefined();
+  }
+}, 30000);
+
+it("keeps the two scheduled treatment sites on separate branches after a preparation", () => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse the eye; use twice daily; " +
+    "apply to the wound without gauze once daily or apply to the arm twice daily.";
+  const parsed = parseSig(source, { locale: "en" });
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members).toHaveLength(3);
+    expect(members[0].choice).toBeUndefined();
+    expect(members[1].choice?.groupId).toBeTruthy();
+    expect(members[2].choice?.groupId).toBe(members[1].choice?.groupId);
+    expect(members[2].choice?.branchId).not.toBe(members[1].choice?.branchId);
+    const rows = projectCanonicalCourse(course).fhir;
+    expect(rows[0].site).toBeUndefined();
+    expect(rows[0].timing?.repeat?.frequency).toBe(2);
+    expect(rows[1].site?.text).toBe("wound");
+    expect(rows[1].timing?.repeat?.frequency).toBe(1);
+    expect(rows[1].additionalInstruction?.[0].text).toBe("Apply without gauze");
+    expect(rows[2].site?.text).toBe("arm");
+    expect(rows[2].timing?.repeat?.frequency).toBe(2);
+    expect(rows[2].additionalInstruction?.length ?? 0).toBe(0);
+  }
+}, 30000);
