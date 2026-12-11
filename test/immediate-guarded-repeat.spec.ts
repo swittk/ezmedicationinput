@@ -125,3 +125,33 @@ it("keeps a dose ceiling outside a repeated procedure object", () => {
     expect(calculateTotalUnits({ ...query, dosage: v, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
   }
 });
+
+it.each([
+  { source: "1 tablet now repeat 2 tablets in 6 hours if needed", amount: 2 },
+  { source: "1 tablet now repeat 1 tablet after 6 hours if pain persists", amount: 1 }
+])("binds a postposed guard to the Repeat of a headless dose in $source", ({ source, amount }) => {
+  for (const input of views(source)) {
+    const before = JSON.stringify(input);
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const dose = members[0];
+    expect(dose.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(dose.asNeeded).toBeFalsy();
+    expect(dose.syntax?.instructionGraph?.actions).toMatchObject([
+      { predicate: { semanticClass: "repeat" }, args: [
+        { role: "amount", quantity: { value: amount, unit: "tab" } },
+        { role: "duration", quantity: { value: 6, unit: "h" } }
+      ] }
+    ]);
+    expect(dose.syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({
+      kind: "if", toActionIndex: 0
+    }));
+    expect(dose.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});

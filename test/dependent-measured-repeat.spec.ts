@@ -11,6 +11,15 @@ function views(source: string, options?: Parameters<typeof parseSig>[1]) {
 }
 
 it.each([
+  { source: "1 tablet now, repeat 2 tablets after 6 hours, up to 3 doses", amount: 2, cap: 3 },
+  { source: "1 tablet now then repeat 2 tablets after 6 hours up to 3 doses", amount: 2, cap: 3 },
+  { source: "1 tablet now. Repeat 1 tablet after 6 hours max 3 doses", amount: 1, cap: 3 },
+  { source: "1 tablet now repeat 2 tablets after 6 hours", amount: 2 },
+  { source: "1 เม็ดทันที, กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง", amount: 2 },
+  { source: "1 เม็ดทันที กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง", amount: 2 },
+  { source: "1 เม็ดทันที แล้วกินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง ไม่เกิน 3 ครั้ง", amount: 2, cap: 3 },
+  { source: "ถ้าปวด กิน 1 เม็ดทันที กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง ไม่เกิน 3 ครั้ง", reason: "ปวด", amount: 2, cap: 3 },
+  { source: "1 tablet now, repeat 2 tablets after 6 hours up to 3 times", amount: 2, cap: 3 },
   { source: "If pain take 1 tablet now repeat 1 tablet after 6 hours up to 3 doses", reason: "pain", amount: 1, cap: 3 },
   { source: "If pain take 1 tablet now then repeat 2 tablets in 6 hours up to 3 doses", reason: "pain", amount: 2, cap: 3 },
   { source: "If pain take 1 tablet now then repeat 2 tablets after 6 hours", reason: "pain", amount: 2 },
@@ -99,5 +108,222 @@ it("keeps a repeated test outside the medication calculation", () => {
     expect(nextDueDoses(input, query)).toEqual(immediate);
     expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 1, unit: "tab" });
+  }
+});
+
+it.each(["2 tests", "blood test"])("retains the procedural Object %s after a headless dose", object => {
+  const source = "1 tablet now, repeat " + object + " after 6 hours, up to 3 doses";
+  for (const input of views(source)) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const m = members[0];
+    expect(m.schedule?.recurrence?.countMax).toBe(3);
+    expect(m.syntax?.instructionGraph?.actions[0].args[0]).toMatchObject({ role: "object", text: object });
+    expect(m.unresolvedFollowUpDose).toBeUndefined();
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 1, unit: "tab" });
+  }
+});
+
+it("keeps an unqualified ordered pair of measured points executable without an initial Method", () => {
+  for (const input of views("1 tablet now then repeat 2 tablets after 6 hours")) {
+    expect(nextDueDoses(input, query)).toEqual([...immediate, "2027-01-01T06:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 3, unit: "tab" });
+  }
+});
+
+it.each([
+  { acceptsAmount: false, definesDose: false, role: "object", units: 1 },
+  { acceptsAmount: true, definesDose: false, role: "amount", units: undefined },
+  { acceptsAmount: true, definesDose: true, role: undefined, units: 3 }
+])("distinguishes configured quantity and administration valence $acceptsAmount/$definesDose",
+  ({ acceptsAmount, definesDose, role, units }) => {
+    const retake = { code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+      realizer: "relation-duration" as const, acceptsAmount, definesDose };
+    const source = "1 tablet now then retake 2 tablets after 6 hours";
+    for (const input of views(source, { instructionActionMap: { retake } })) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(definesDose ? 2 : 1);
+      const first = course.stages[0].administrations[0];
+      expect(first.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (role) expect(first.syntax?.instructionGraph?.actions[0]).toMatchObject({
+        predicate: { lemma: "retry" }, args: [
+          { role, text: "2 tablets" }, { role: "duration", quantity: { value: 6, unit: "h" } }
+        ]
+      });
+      if (definesDose)
+        expect(course.stages[1].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(nextDueDoses(input, query)).toEqual(definesDose ? [...immediate, "2027-01-01T06:00:00+00:00"] : immediate);
+      const total = () => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day });
+      if (units) expect(total()).toMatchObject({ totalUnits: units, unit: "tab" });
+      else {
+        expect(first.unresolvedFollowUpDose).toBe(true);
+        expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      }
+    }
+  });
+
+it("keeps an unpunctuated elapsed reference open when its own amount is omitted", () => {
+  for (const input of views("กิน 1 เม็ดทันที กินซ้ำหลัง 6 ชั่วโมง ไม่เกิน 3 ครั้ง")) {
+    const m = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.schedule?.recurrence?.countMax).toBe(3);
+    expect(m.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "duration", quantity: { value: 6, unit: "h" } }
+    ]);
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("keeps the period on the generic daily limit outside the measured repeat", () => {
+  for (const input of views("กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง ไม่เกิน 3 ครั้งต่อวัน")) {
+    const m = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(m.schedule?.recurrence?.occurrenceCap).toMatchObject({ max: 3, period: 1, periodUnit: FhirPeriodUnit.Day });
+    expect(m.schedule?.recurrence?.countMax).toBeUndefined();
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+  }
+});
+
+it("retains the postposed When condition on the actual timed repeat", () => {
+  for (const input of views("1 เม็ดทันที กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมงเมื่อปวด")) {
+    const m = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(m.syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({
+      kind: "when", toActionIndex: 0, condition: expect.objectContaining({ text: "ปวด" })
+    }));
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+  }
+});
+
+it("does not promote an implicit nominal to a provider-defined lexical dose", () => {
+  const retake = { code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+    realizer: "relation-duration" as const, definesDose: true };
+  const source = "1 tablet now retake 2 tablets after 6 hours up to 3 times";
+  for (const input of views(source, { instructionActionMap: { retake } })) {
+    const m = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.schedule?.recurrence?.countMax).toBe(3);
+    expect(m.syntax?.instructionGraph?.actions[0].args[0]).toMatchObject({
+      role: "amount", quantity: { value: 2, unit: "tab" }
+    });
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+  }
+});
+
+it.each(["1 tablet now, repeat after 6 hours", "1 เม็ดทันที, กินซ้ำหลัง 6 ชั่วโมง"])(
+  "keeps the initial dose across a comma before an unmeasured follow-up in %s", source => {
+    for (const input of views(source)) {
+      const m = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(m.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+        { role: "duration", quantity: { value: 6, unit: "h" } }
+      ]);
+      expect(m.unresolvedFollowUpDose).toBe(true);
+      expect(nextDueDoses(input, query)).toEqual(immediate);
+    }
+  });
+
+const registered = { instructionActionMap: { retake: {
+  code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+  realizer: "relation-duration" as const, acceptsAmount: true, definesDose: true
+} } };
+
+it.each([
+  { source: "1 tablet now retake 2 tablets after 6 hours", amount: 2 },
+  { source: "1 tablet now, retake 2 tablets after 6 hours up to 3 doses", amount: 2, count: 3 },
+  { source: "1 tablet now then retake 1 tablet after 6 hours no more than 3 times per day", amount: 1, daily: 3 },
+  { source: "1 tablet now as needed for pain then retake 2 tablets after 6 hours if pain persists",
+    amount: 2, reason: "pain", condition: "pain persists" },
+  { source: "1 tablet now if pain persists retake 2 tablets after 6 hours", amount: 2, condition: "pain persists" }
+])("keeps an explicitly licensed follow-up on its own action in $source", ({ source, amount, count, daily, reason, condition }) => {
+  for (const input of views(source, registered)) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].administrations).toHaveLength(1);
+    const m = course.stages[0].administrations[0];
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.schedule?.recurrence?.countMax).toBe(count);
+    if (daily) expect(m.schedule?.recurrence?.occurrenceCap)
+      .toMatchObject({ max: daily, period: 1, periodUnit: FhirPeriodUnit.Day });
+    expect(m.syntax?.prn?.reason?.text).toBe(reason);
+    expect(m.syntax?.instructionGraph?.actions[0]).toMatchObject({ predicate: { lemma: "retry" }, args: [
+      { role: "amount", quantity: { value: amount, unit: "tab" } },
+      { role: "duration", quantity: { value: 6, unit: "h" } }
+    ] });
+    if (condition) expect(m.syntax?.instructionGraph?.relations).toContainEqual(expect.objectContaining({
+      kind: "if", toActionIndex: 0, condition: expect.objectContaining({ text: condition })
+    }));
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("preserves both authored alternatives when a registered Repeat defines a dose", () => {
+  for (const input of views("1 tablet now or retake 2 tablets after 6 hours", registered)) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("after 6 hours");
+    expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+  }
+});
+
+it.each([
+  "repeat 2 tablets after 6 hours up to 3 times",
+  "repeat 2 tablets in 6 hours, at most 3 times",
+  "กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง ไม่เกิน 3 ครั้ง"
+])("binds the measured dose independently without an antecedent in %s", source => {
+  for (const input of views(source)) {
+    const m = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(m.schedule?.recurrence?.countMax).toBe(3);
+    expect(m.unresolvedFollowUpDose).toBeUndefined();
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 6, unit: "tab" });
+  }
+});
+
+it("keeps a separate sentence's preposed event with its Repeat", () => {
+  for (const input of views("Take 1 tablet. Immediately repeat after six hours")) {
+    const m = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "duration", quantity: { value: 6, unit: "h" } }, { role: "time", text: "Immediately" }
+    ]);
+    expect(nextDueDoses(input, query)).toEqual([]);
+  }
+});
+
+it("keeps a standalone provider administration and its own conditional indication", () => {
+  for (const input of views("retake 2 tablets after 6 hours if pain persists", registered)) {
+    const m = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(m.syntax?.prn?.reason?.text).toBe("pain persists");
+    expect(m.unresolvedFollowUpDose).toBeUndefined();
+    expect(nextDueDoses(input, query)).toEqual([]);
+  }
+});
+
+it.each(["", " if needed"])("retains two separately licensed doses across an explicit choice%s", tail => {
+  for (const input of views("Take 1 tablet now or retake 2 tablets after 6 hours" + tail, registered)) {
+    const [first, other] = importCanonicalCourse(input).stages[0].administrations;
+    expect(first.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(other.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(first.syntax?.prn?.enabled).toBeFalsy();
+    expect(Boolean(other.syntax?.prn?.enabled)).toBe(Boolean(tail));
+    expect(other.syntax?.instructionGraph?.actions[0].args[1]).toMatchObject({
+      role: "duration", quantity: { value: 6, unit: "h" }
+    });
+    expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
   }
 });
