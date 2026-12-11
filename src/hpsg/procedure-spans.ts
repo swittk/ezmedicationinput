@@ -1,3 +1,4 @@
+import { bindTreatmentSiteDaughters } from "./action-scope";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin } from "./action-binding";
@@ -373,4 +374,160 @@ export function resolveProcedurePairs(
   for (const sign of terminal) if (offer(root.marked, sign)) complete = true;
   for (const sign of markedTerminal) if (offer(root.bare, sign)) complete = true;
   return complete || resume();
+}
+
+/** A run starts with a live chart sign. A new binding is indivisible.
+ * Extend a prefix only through actual immutable daughter identities,
+ * including the connectors, so a span with many readings never scans
+ * their Cartesian product to find its own witness. */
+interface ProcedurePrefix {
+  next?: Map<HpsgSign, ProcedurePrefix>;
+  witness?: HpsgSign;
+}
+
+interface SelectedRun {
+  prefix: ProcedurePrefix;
+  parts: HpsgSign[];
+}
+
+export interface SelectedProcedureRuns {
+  /** An agenda rewind discards admissions made in the discarded suffix. */
+  accept?: HpsgMotherAcceptance;
+  selected: Map<HpsgSign, SelectedRun | null>;
+}
+
+function closedRunMember(sign: HpsgSign): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const scoped = cont.scopeClosed && cont.scopedAdministrations?.length &&
+    valence.instructionConditionAntecedents?.length && !valence.instructionCondition;
+  if (sign.warnings?.length || nonlocal?.scopeRequirements?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      !onlyFields(head, "method", "route", "dose", "schedule") ||
+      !onlyFields(valence, "site", "instructions", "temporal", "instructionActions", "instructionDirectives",
+        "instructionCoordinations", "instructionAmounts", "instructionWithholding",
+        "instructionConditionAntecedents", "patientInstruction") ||
+      !scoped && (valence.instructionConditionAntecedents || valence.patientInstruction ||
+        cont.scopeClosed || cont.scopedAdministrations) ||
+      !onlyFields(cont, "clauseKind", "instructionRelations", "instructionRelationMarkers",
+        "eventSelections", "coordinationMarker", "scopedAdministrations", "scopeClosed")) return false;
+  if (sign.type === "connector-sign") return true;
+  if (scoped) {
+    // Closed guard rows and their antecedents must travel together.
+    // A later PRN, clinical target or dose must still discharge normally.
+    if (head.dose || valence.site || cont.scopedAdministrations!.length !== valence.instructionConditionAntecedents!.length)
+      return false;
+    for (const scope of cont.scopedAdministrations!) {
+      if (scope.head.dose || scope.prn || scope.clinicalAdjunct || !scope.condition.frames.length) return false;
+    }
+  }
+  const site = valence.site, actions = valence.instructionActions;
+  if (site && (site.attachmentClass !== "procedure" || !site.actionOwner || site.administrationOwner ||
+      !actions || actions.indexOf(site.actionOwner) < 0)) return false;
+  if (!actions?.length || actions.length !== valence.instructionDirectives?.length ||
+      (cont.instructionRelations?.length ?? 0) + (valence.instructionCoordinations?.length ?? 0) !== actions.length - 1)
+    return false;
+  const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  let relation = 0, coordination = 0;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    if (i) {
+      // Every edge must select its two observed neighbours. A grouped
+      // coordination, gap or nonlocal endpoint keeps its normal search.
+      const link = cont.instructionRelations?.[relation];
+      const pair = valence.instructionCoordinations?.[coordination];
+      const prior = actions[i - 1];
+      if (link && link.from.action === prior && link.to.action === action &&
+          link.sourceRange.start >= prior.span.end && link.sourceRange.end <= action.span.start) relation++;
+      else if (pair && pair.left === prior && pair.right === action &&
+          pair.sourceRange.start >= prior.span.end && pair.sourceRange.end <= action.span.start) coordination++;
+      else return false;
+    }
+    if (action !== valence.instructionDirectives[i].frame || action.span.start < first || action.span.end > last ||
+        action.modality || (action.polarity || action.force !== AdviceForce.Sequence) &&
+          !(i === actions.length - 1 && action.force === AdviceForce.Warning &&
+            valence.instructionDirectives[i].explicit)) return false;
+    for (const arg of action.args) if (!arg.span || arg.span.start < first || arg.span.end > last) return false;
+  }
+  for (const event of cont.eventSelections ?? []) {
+    if (scoped && event.timing && !event.owner) continue;
+    if ((!scoped && event.timing) || !event.owner || actions.indexOf(event.owner) < 0 || !event.arguments?.length) return false;
+    for (const arg of event.arguments) if (event.owner.args.indexOf(arg) < 0) return false;
+  }
+  return true;
+}
+
+function fixedParts(table: SelectedProcedureRuns, sign: HpsgSign): SelectedRun | null {
+  const known = table.selected.get(sign);
+  if (known !== undefined) return known;
+  const result = closedRunMember(sign) ? { prefix: {}, parts: [sign] } : null;
+  table.selected.set(sign, result);
+  return result;
+}
+
+function unchangedMembers(all: readonly unknown[] | undefined, left: readonly unknown[] | undefined,
+  right: readonly unknown[] | undefined): boolean {
+  const n = left?.length ?? 0;
+  if ((all?.length ?? 0) !== n + (right?.length ?? 0)) return false;
+  for (let i = 0; i < n; i++) if (all![i] !== left![i]) return false;
+  if (right) for (let i = 0; i < right.length; i++) if (all![n + i] !== right[i]) return false;
+  return true;
+}
+
+export function recordSelectedProcedure(table: SelectedProcedureRuns,
+  left: HpsgSign, right: HpsgSign, sign: HpsgSign): void {
+  if (sign.type === "clause-sign" || sign.type === "phrase-sign" || !closedRunMember(sign)) return;
+  const a = fixedParts(table, left);
+  if (!a) return;
+  const b = fixedParts(table, right);
+  if (!b) return;
+  const m = sign.synsem, l = left.synsem, r = right.synsem;
+  // A new Event binding, Action refinement or directive replacement
+  // creates a new atom, even when the eventual wording is identical.
+  if ((m.cont.scopedAdministrations || l.cont.scopedAdministrations || r.cont.scopedAdministrations) && (
+      !unchangedMembers(m.cont.scopedAdministrations, l.cont.scopedAdministrations, r.cont.scopedAdministrations) ||
+      !unchangedMembers(m.valence.instructionConditionAntecedents, l.valence.instructionConditionAntecedents,
+        r.valence.instructionConditionAntecedents))) return;
+  if (l.valence.site && r.valence.site || m.valence.site !== (l.valence.site ?? r.valence.site) ||
+      !unchangedMembers(m.valence.instructionActions, l.valence.instructionActions, r.valence.instructionActions) ||
+      !unchangedMembers(m.valence.instructionDirectives, l.valence.instructionDirectives, r.valence.instructionDirectives) ||
+      !unchangedMembers(m.valence.instructions, l.valence.instructions, r.valence.instructions) ||
+      !unchangedMembers(m.cont.eventSelections, l.cont.eventSelections, r.cont.eventSelections)) return;
+  let prefix = a.prefix;
+  for (const part of b.parts) {
+    const next: Map<HpsgSign, ProcedurePrefix> = prefix.next ??= new Map();
+    let item = next.get(part);
+    if (!item) next.set(part, item = {});
+    prefix = item;
+  }
+  prefix.witness = sign;
+  table.selected.set(sign, { prefix, parts: a.parts.concat(b.parts) });
+}
+
+export function admittedSelectedProcedure(table: SelectedProcedureRuns,
+  left: HpsgSign, right: HpsgSign): boolean {
+  const a = table.selected.get(left);
+  if (!a?.prefix.next) return false;
+  const b = table.selected.get(right);
+  let prefix = a.prefix;
+  // An unknown right daughter can still be the last indivisible sign.
+  if (b) {
+    for (const part of b.parts) {
+      const next = prefix.next?.get(part);
+      if (!next) return false;
+      prefix = next;
+    }
+  } else {
+    const next = prefix.next?.get(right);
+    if (!next) return false;
+    prefix = next;
+  }
+  const sign = prefix.witness;
+  if (!sign || sign.score !== left.score + right.score + 1 ||
+      sign.evidence.length !== left.evidence.length + right.evidence.length + 1) return false;
+  const site = left.synsem.valence.site;
+  // A treatment Site can select a preparation even if its own owner
+  // stays identical. Preserve both readings when that dependency exists.
+  return !(site && right.synsem.valence.site) &&
+    sign.synsem.valence.site === (site ?? right.synsem.valence.site) &&
+    (!site?.treatmentLocus || !bindTreatmentSiteDaughters(left, right));
 }

@@ -1,4 +1,4 @@
-import { hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
+import { admittedSelectedProcedure, recordSelectedProcedure, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { getMedicationInstructionAction } from "../instruction-action-terminology";
@@ -1826,6 +1826,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
         lastDose = sign.span.end;
     }
     const closing = outsideBindings(context, byStart);
+    if (local || guard) context.clinicalCache.selectedProcedureRuns = { selected: new Map() };
     for (let i = 1; i < context.limit; i++) {
       if (!guard && !closing && ends[i] !== undefined && suffix[i] && ends[i] <= context.tokens[i].sourceStart) continue;
       return (left, right) => {
@@ -1878,6 +1879,13 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
       };
     }
     const key = left.span.start * (context.limit + 1) + right.span.end;
+    let selected = context.clinicalCache.selectedProcedureRuns;
+    if (selected) {
+      if (!selected.accept) selected.accept = acceptMother;
+      if (!acceptMother || selected.accept !== acceptMother)
+        selected = context.clinicalCache.selectedProcedureRuns = undefined;
+      else if (admittedSelectedProcedure(selected, left, right)) return undefined;
+    }
     if (table?.pending && deferProcedurePair(table, left, right)) return undefined;
     const spans = table?.admitted.get(key);
     if (table && spans) {
@@ -1890,6 +1898,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     }
     const result = combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother,
       left.span.start === 0 && right.span.end === context.limit ? context.limit : undefined);
+    if (result && selected) recordSelectedProcedure(selected, left, right, result);
     if (result && context.clinicalCache.localProcedureArguments) recordLocalArguments(context, left, right, result);
     if (table && result && (result.type === "head-marker-phrase" || result.type === "procedure-sequence-phrase")) {
       const run = procedureRun(table, result);
@@ -1932,6 +1941,7 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   // lifetime in projection or a later chart on the same lexical context.
   if (context.clinicalCache.eventDaughters) context.clinicalCache.eventDaughters = undefined;
   if (context.clinicalCache.procedureSpans) context.clinicalCache.procedureSpans = undefined;
+  if (context.clinicalCache.selectedProcedureRuns) context.clinicalCache.selectedProcedureRuns = undefined;
   if (context.clinicalCache.localProcedureArguments) context.clinicalCache.localProcedureArguments = undefined;
   if (context.clinicalCache.temporalEndpoints) context.clinicalCache.temporalEndpoints = undefined;
   if (context.clinicalCache.closedProcedureCover) context.clinicalCache.closedProcedureCover = undefined;

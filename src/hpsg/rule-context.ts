@@ -115,6 +115,7 @@ export interface HpsgClauseContext {
     /** Anchored Site daughters requested by an earlier measured action. */
     anchoredSiteLookahead?: Map<number, HpsgSign[]>;
     /** Actual admitted procedure chains within this chart only. */
+    selectedProcedureRuns?: import("./procedure-spans").SelectedProcedureRuns;
     procedureSpans?: import("./procedure-spans").ProcedureSpans;
     closedProcedureCover?: boolean;
     /** Bare Site daughters already discharged by their unique full Action. */
