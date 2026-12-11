@@ -12637,6 +12637,43 @@ function scalarCadenceAt(starts: ScalarLexicon, start: number): HpsgSign | undef
       scalarFields(rest[0].sign) === ScalarField.Cadence) return cadence;
 }
 
+/** A complete lexical count can share its path with two shorter cadences.
+ * Keep the competition whenever those shorter signs can actually combine. */
+function scalarCountAt(context: HpsgClauseContext, starts: ScalarLexicon, start: number,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  const entries = starts[start]!;
+  if (entries.length !== 2) return;
+  const a = entries[0].sign, b = entries[1].sign;
+  const full = a?.span.end === start + 2 ? a : b, first = full === a ? b : a;
+  const rest = starts[start + 1];
+  const second = rest?.length === 1 ? rest[0].sign : undefined;
+  if (!full || !first || !second || full.span.end !== start + 2 || first.span.end !== start + 1 ||
+      second.span.end !== full.span.end || scalarFields(full) !== ScalarField.Cadence ||
+      scalarFields(first) !== ScalarField.Cadence || scalarFields(second) !== ScalarField.Cadence ||
+      !second.synsem.valence.temporal?.countCadences?.length) return;
+  const time = full.synsem.head.schedule!, count = first.synsem.head.schedule!, unit = second.synsem.head.schedule!;
+  if (time.frequency === count.frequency && time.period === unit.period && time.periodUnit === unit.periodUnit &&
+      !adjacent.combine(context, first, second)) return full;
+}
+
+/** A measured Method already selects its route. An open modifier without a
+ * nominal selector cannot detach a matching anatomical noun, while a second
+ * complete lexical route, independent Site head, or wider sign stays live. */
+function scalarRouteAt(starts: ScalarLexicon, start: number, routeCode: string): HpsgSign | undefined {
+  const entries = starts[start]!;
+  if (entries.length !== 2) return;
+  const a = entries[0].sign, b = entries[1].sign;
+  const route = a?.type === "route-sign" ? a : b, other = route === a ? b : a;
+  if (!route || scalarFields(route) !== ScalarField.Route || route.synsem.head.route?.code !== routeCode ||
+      route.span.end !== start + 2 || other?.span.end !== start + 1 ||
+      other.synsem.cont.eventSyntax?.kind !== "modifier" || other.synsem.cont.eventSyntax.article) return;
+  const inside = starts[start + 1];
+  if (!inside || !inside.every(({ sign }) => sign && sign.span.end === route.span.end &&
+      (sign.synsem.cont.eventSyntax?.kind === "modifier" || scalarFields(sign) === ScalarField.Site &&
+       sign.synsem.valence.site?.routeHint === routeCode))) return;
+  return route;
+}
+
 /** A Site abbreviation can also denote a recurrence. Only the ordinary
  * cadence construction decides whether that reading survives the adjacent
  * recurrence. The measured Amount must still admit the Site in its turn. */
@@ -12666,6 +12703,7 @@ export function scalarCourseRoot(
   let clockHead: AdviceFrame | undefined, hasMethod = false;
   let resolved: (HpsgSign | undefined)[] | undefined;
   let inheritsAmount = false, resolvedTiming = false;
+  let measuredHead: HpsgSign | undefined, singleAdministration = false, explicitRoute = false;
   let siteCode: string | null | undefined;
   let completedSites: Set<string> | undefined;
   const cadencePhase = ScalarField.Cadence | ScalarField.Duration;
@@ -12678,13 +12716,27 @@ export function scalarCourseRoot(
       sign = scalarSiteBeforeCadence(context, starts, start, adjacent);
       if (sign) (resolved ??= [])[start] = sign;
     }
-    if (!sign && entries && !hasMethod && !clockHead && (fields & ScalarField.Amount) && !(fields & timed)) {
-      sign = scalarCadenceAt(starts, start) ?? scalarEventAt(starts, start);
-      if (sign) { (resolved ??= [])[start] = sign; resolvedTiming = true; }
+    if (!sign && entries && !clockHead && (fields & ScalarField.Amount) && !(fields & (ScalarField.Clock | ScalarField.Event))) {
+      if (!hasMethod && !(fields & ScalarField.Cadence)) {
+        sign = scalarCadenceAt(starts, start) ?? scalarEventAt(starts, start);
+        if (sign) resolvedTiming = true;
+      }
+      if (!sign && !series) {
+        const route = measuredHead?.synsem.head.route?.code;
+        if (!(fields & ScalarField.Cadence)) {
+          sign = route ? scalarRouteAt(starts, start, route) : undefined;
+          sign ??= scalarCountAt(context, starts, start, adjacent);
+          if (!sign && hasMethod) sign = scalarCadenceAt(starts, start);
+        }
+        if (!sign && (hasMethod || (fields & ScalarField.Cadence))) sign = scalarEventAt(starts, start);
+        if (sign) singleAdministration = true;
+      }
+      if (sign) (resolved ??= [])[start] = sign;
     }
     if (!sign || sign.consumedTokenIndices.length !== sign.span.end - start) return;
     start = sign.span.end;
     if (sign.type === "connector-sign") {
+      if (singleAdministration) return;
       const link = marker(sign);
       // An independent marker ends a bounded taper on its own coded Site.
       // Require a distinct measured Site course on the other side as well.
@@ -12716,6 +12768,7 @@ export function scalarCourseRoot(
       if (fields || resolved || clockHead || !amount || amount.consumedTokenIndices.length !== amount.span.end - start ||
           !scalarMeasuredHead(sign, amount)) return;
       hasMethod = true;
+      measuredHead = sign;
       const frame = sign.synsem.valence.instructionActions![0];
       if (frame.args.length > 1) clockHead = frame;
       fields = ScalarField.Amount | (sign.synsem.head.route ? ScalarField.Route : 0);
@@ -12724,7 +12777,10 @@ export function scalarCourseRoot(
       const introduced = sign.type === "event-complement-phrase" && resolved?.[sign.span.start] === sign
         ? ScalarField.Event : scalarFields(sign);
       if ((fields & ScalarField.Event) && (introduced & timed)) return;
-      if (!introduced || (introduced & fields) || clockHead &&
+      const matchingMethodRoute = measuredHead && !explicitRoute && !series && introduced === ScalarField.Route &&
+        (fields & ScalarField.Route) && measuredHead.synsem.head.route?.code === sign.synsem.head.route?.code;
+      if (matchingMethodRoute) { singleAdministration = true; explicitRoute = true; }
+      if (!introduced || (introduced & fields) && !matchingMethodRoute || clockHead &&
           introduced !== ScalarField.Clock && introduced !== ScalarField.Amount) return;
       if (introduced & ScalarField.Site) siteCode = siteCode === undefined ? sign.synsem.valence.site?.coding?.code ?? null : null;
       fields |= introduced;
@@ -12753,6 +12809,15 @@ export function scalarCourseRoot(
         if (!course) return;
       } else course = local;
       local = undefined;
+    }
+  }
+  if (singleAdministration) {
+    if (!course?.synsem.head.dose?.unit || course.synsem.valence.site) return;
+    const actions = course.synsem.valence.instructionActions, source = measuredHead?.synsem.valence.instructionActions?.[0];
+    if (source ? actions?.length !== 1 || selectedActionOrigin(actions[0]) !== selectedActionOrigin(source) : actions?.length) return;
+    if (fields & ScalarField.Event) {
+      const selected = course.synsem.cont.eventSelections;
+      if (selected?.length !== 1 || selected[0].owner !== actions?.[0] || selected[0].representation !== "schedule") return;
     }
   }
   return !clockHead || ownsMeasuredClocks(course, clockHead) ? course : undefined;
