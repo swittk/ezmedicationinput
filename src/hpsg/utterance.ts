@@ -2352,8 +2352,19 @@ function closeDelayedRecipientTransitions(value: HpsgUtterance, context: HpsgCla
         delay.wait.span.start <= token.sourceStart && token.sourceEnd <= delay.wait.span.end ||
         link.sourceRange.start <= token.sourceStart && token.sourceEnd <= link.sourceRange.end ||
         counted && counted.sourceRange.start <= token.sourceStart && token.sourceEnd <= counted.sourceRange.end).map(token => token.index) };
+    // The recipient owns its own count budget but inherits the donor's
+    // exact lexical count. A local ceiling or a different source with
+    // the same numeric value cannot supply that evidence.
+    const evidence = original.evidence.slice();
+    if (counted) for (const item of memberSigns.get(donor)!.evidence) {
+      if (!item.scheduleFields?.some(field => field === "count" || field === "countMax")) continue;
+      const range = evidenceRanges([item], context)[0];
+      if (range?.start === counted.sourceRange.start && range.end === counted.sourceRange.end)
+        evidence.push(item);
+    }
+    evidence.push(proof);
     if (!changed) { changed = members.slice(); members = changed; }
-    changed[link.to] = changedMember(inherited, synsem, { ...original, evidence: [...original.evidence, proof] });
+    changed[link.to] = changedMember(inherited, synsem, { ...original, evidence });
     phases ??= new Map(value.members.map(item => [item.phase, item.phase]));
     const from = phases.get(donor.phase)!, to = phases.get(target.phase)!;
     if (from !== to) for (const [phase, selected] of phases) if (selected === to) phases.set(phase, from);
