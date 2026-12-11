@@ -109,6 +109,38 @@ function administrationDaughter(sign: HpsgSign): boolean {
     head.method && (head.schedule || valence.site || head.method.doseReference ||
       cont.eventSelections?.some(event => event.coordination === "disjunction")));
 }
+/** A dual-use Method with a selected direct anatomical object does not by
+ * itself establish an independent medication recipient. An actual selected
+ * Amount, Time, administration reference, route or treatment relation still
+ * licenses the ordinary medication readings. */
+function closedDirectProcedure(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  const method = head.method, site = valence.site;
+  const owner = site?.actionOwner;
+  if (!method?.procedureHead || !site || !owner || method.doseReference || head.dose || head.schedule ||
+      site.administrationOwner || site.locativeGovernor || site.preparationHeads?.length ||
+      valence.prn || valence.instructionReferences?.length || cont.clinicalAdjunct || cont.condition ||
+      !selectedActionOwnsMethod(owner, method) || owner.predicate.semanticClass === "administration") return false;
+  const range = site.nominalRange ?? site.range, route = head.route, anchor = site.range;
+  if (!range || !anchor) return false;
+  if (route) {
+    // An inferred route from this same anatomical daughter is not a
+    // second authored medication witness. Independently sourced routes are.
+    if (route.code !== site.routeHint || route.productFormKey ||
+        route.sourceRange?.start !== anchor.start || route.sourceRange.end !== anchor.end) return false;
+    for (const source of route.sourceRanges ?? [])
+      if (source.start !== anchor.start || source.end !== anchor.end) return false;
+  }
+  let directSite = false;
+  for (const argument of owner.args) {
+    if (argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Object ||
+        argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Theme) return false;
+    if (argument.role === AdviceArgumentRole.Site && !argument.relation && argument.span &&
+        argument.span.start === range.start && argument.span.end === range.end) directSite = true;
+  }
+  return directSite;
+}
+
 function administration(sign: HpsgSign): boolean {
   if (!administrationDaughter(sign)) return false;
   if (sign.synsem.cont.utterance) return !sign.synsem.cont.utterance.pending;
@@ -116,6 +148,7 @@ function administration(sign: HpsgSign): boolean {
   if (head.method && valence.instructionActions?.some(frame =>
       frame.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(frame, head.method!))) return false;
   if (!closed(sign) || head.method?.headClass === "procedure" || head.dose?.attachmentClass === "procedure") return false;
+  if (closedDirectProcedure(sign)) return false;
   if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.unresolvedAmount) ||
       head.method && (head.schedule || valence.site || repeatedEventHeadAdjunct(sign.synsem))) return true;
   const reference = head.method?.doseReference;
