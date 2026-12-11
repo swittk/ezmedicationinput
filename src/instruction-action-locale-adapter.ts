@@ -597,9 +597,15 @@ function selectedTimeQualifier(
       selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After) return undefined;
   if (!label || label === selected.text) return undefined;
   if (label !== selected.normalized && label !== localizedTimeArgument(selected.normalized, locale)) {
-    const point = suppliedTimeContext(label, locale);
-    if (!point.limit || selectedTimeAnchorEnd(point, label, 0, selected, locale, false) !== point.limit)
-      return undefined;
+    if (CLOCK_ARGUMENT.test(selected.normalized)) {
+      // Match the whole supplied clock, including an optional registered governor.
+      if (suppliedTimeAnchor(label, selected.normalized, locale, undefined, selected.relation) === undefined)
+        return undefined;
+    } else {
+      const point = suppliedTimeContext(label, locale);
+      if (!point.limit || selectedTimeAnchorEnd(point, label, 0, selected, locale, false) !== point.limit)
+        return undefined;
+    }
   }
   const language = inferMedicationLocale(selected.text) ?? locale;
   const source = suppliedTimeContext(selected.text, language);
@@ -758,11 +764,30 @@ function suppliedTimeDurationMatches(
       upper === elapsedDurationInUnit(duration.maximum, duration.unit, unit));
 }
 
+/** A duration alone covers only the measure. An independent event must
+ * survive unless the supplied wording covers the complete Time. */
+function completeAuthoredTime(
+  selected: AdviceArgument, requested: string | undefined, locale: string
+): string | undefined {
+  const durationOnly = (wording: string) => {
+    const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? locale);
+    const duration = clinicalDurationAt(context, 0, true);
+    return duration && duration.end === context.limit && selected.quantity &&
+      suppliedTimeDurationMatches(duration, selected.quantity);
+  };
+  if (requested && !durationOnly(requested)) return requested;
+  return durationOnly(selected.text) ? undefined : selected.text;
+}
+
 /** Share retained wording between realization and translation audit. */
 export function retainedTimeArgumentWording(
   selected: AdviceArgument, locale: string, time: string, relation = selected.relation,
   requested = localizedValue(selected.i18n, locale)
 ): string | undefined {
+  if (isAuthoredMeasuredTime(selected)) {
+    const chosen = completeAuthoredTime(selected, requested, locale);
+    return chosen !== requested ? chosen : undefined;
+  }
   if (!selected.quantity || !selected.normalized ||
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
       !getQuantityDurationUnit(selected.quantity) ||
@@ -803,12 +828,17 @@ export function retainedTimeArgumentWording(
 }
 
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
-  if (c.selectedTime && (c.selectedTime.authoredPhrase || isAuthoredMeasuredTime(c.selectedTime))) {
+  if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
+    const wording = completeAuthoredTime(c.selectedTime, localizedValue(c.selectedTime.i18n, c.locale), c.locale);
+    if (wording) {
+      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      return wording;
+    }
+  } else if (c.selectedTime?.authoredPhrase) {
     if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
     // A supplied translation of the complete phrase includes its governor.
-    const selected = c.selectedTime;
-    return selected.authoredPhrase && selected.normalized
-      ? localizedValue(selected.i18n, c.locale) ?? selected.text : selected.text;
+    return c.selectedTime.normalized
+      ? localizedValue(c.selectedTime.i18n, c.locale) ?? c.selectedTime.text : c.selectedTime.text;
   }
   if (!c.time) return undefined;
   const relation = c.timeRelation;
