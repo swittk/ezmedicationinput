@@ -2634,11 +2634,15 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     return scheduledSupport(context, starts) ?? directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts) ??
       (experimentalCoordinationCuts.get(context)?.membership.scope ? lexicalClosure.stagedDirectiveDomains?.(context, starts) : undefined);
   },
-  stagedDirectiveDomains(context) {
+  stagedDirectiveDomains(context, starts) {
     // closedCoverage already proved the selected native source membership.
     const certificate = experimentalCoordinationCuts.get(context);
     const membership = certificate?.membership;
-    if (!membership) return;
+    if (!membership) {
+      if (!context.clinicalCache.closedProcedureCover && canPlanNativeUnification(context.deps) &&
+          nativeDependencyOptions(context)) return directiveDomains(context, starts, true);
+      return;
+    }
     const body = new Int32Array(context.limit);
     const boundaries = new Uint8Array(context.limit + 1);
     const memberEnd = new Int32Array(membership.members.length);

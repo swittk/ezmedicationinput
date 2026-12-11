@@ -1,3 +1,4 @@
+import { relationHasGrammarFeature } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import type { HpsgClauseContext } from "./rule-context";
@@ -7,10 +8,18 @@ type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
 /** Every reading at this position projects the same overt, affirmative
  * directive. Keep different objects, amounts and other local attachments. */
-function directiveOrigin(entries: Daughters[number], start: number): AdviceFrame | undefined {
+function directiveOrigin(entries: Daughters[number], start: number, ungovernedActivity: boolean): AdviceFrame | undefined {
   let origin: AdviceFrame | undefined;
   for (const { sign } of entries ?? []) {
     if (!sign) continue;
+    const syntax = sign.synsem.cont.eventSyntax;
+    // A registered bare Activity still needs a selecting governor. Its
+    // homographic finite directive remains in local lexical competition.
+    if (ungovernedActivity && sign.type === "event-nominal-sign" && syntax?.kind === "nominal" &&
+        syntax.nominal.kind === "activity" && syntax.nominal.temporalActivity && !syntax.nominal.action &&
+        !syntax.nominal.actionSynsem && !syntax.nominal.event && !syntax.nominal.adjuncts && !syntax.nominal.locations &&
+        !syntax.nominal.argument?.relation && sign.tokens.length === 1 &&
+        syntax.nominal.argument?.role === AdviceArgumentRole.Activity) continue;
     const { instructionActions: actions, instructionDirectives: heads } = sign.synsem.valence;
     if (actions?.length !== 1 || heads?.length !== 1) return;
     const head = heads[0], action = actions[0];
@@ -84,11 +93,13 @@ function frontedDirective(starts: Daughters, head: HpsgSign, first: AdviceFrame,
 /** A lexical edge or selected argument across a head prevents an independent
  * boundary. Each actual linking token can still attach to either member.
  * A chain may have its own local directive tail after the last agreed head. */
-export function directiveDomains(context: HpsgClauseContext, starts: Daughters) {
+export function directiveDomains(context: HpsgClauseContext, starts: Daughters, requireDelimited = false) {
   const { tokens, limit } = context;
-  const first = limit && directiveOrigin(starts[0], tokens[0].sourceStart);
+  const first = limit && directiveOrigin(starts[0], tokens[0].sourceStart, true);
   if (!first) return;
-  let previous = first, through = 0, sourceEnd = 0;
+  let previous = first, through = 0, sourceEnd = 0, activityGovernor = false;
+  let coordinated: Map<AdviceFrame, AdviceFrame[]> | undefined, coordinatedCount = 0;
+  let terminalDelimiter = -1;
   let members: Member[] | undefined, unmarked = false, markedOnly = true, negative = false;
   let linkEnds: Uint8Array | undefined;
   let linkStart = -1, linkEnd = -1, temporalEnd = 0;
@@ -100,7 +111,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
     const marked = linkEnd === i;
     if (i && through <= i && sourceEnd <= tokens[i].sourceStart && !negative &&
         (!linkEnds?.[i] || marked)) {
-      const origin = directiveOrigin(entries, tokens[i].sourceStart);
+      const origin = directiveOrigin(entries, tokens[i].sourceStart, marked && !activityGovernor);
       if (origin && origin !== previous) {
         // A left-adjacent Time can still be a fronted argument of the
         // new directive. A shared Action origin cannot certify its scope.
@@ -112,11 +123,14 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
         previous = origin;
       } else if (marked) markedOnly = false;
     } else if (marked) markedOnly = false;
-    let sequence = false, other = false;
+    let sequence = false, other = false, conjunction = false, otherLink = false;
     const crossed = through > i;
     for (const { sign } of entries) {
       if (!sign) continue;
       const { head, cont, valence, nonlocal } = sign.synsem;
+      const syntax = cont.eventSyntax;
+      if (!activityGovernor && syntax?.kind === "head" && syntax.heads.some(h => h.relation || h.quantity ||
+          relationHasGrammarFeature(h.argumentRelation, "activityFallback"))) activityGovernor = true;
       if (frontOpen && !crossed && sourceEnd <= tokens[i].sourceStart &&
           sign.type === "connector-sign" && sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit &&
           sign.span.end === i + 1) initialDelimiterEnd = i + 1;
@@ -153,10 +167,33 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
       const marker = cont.coordinationMarker;
       const links = cont.instructionRelationMarkers;
       const then = links?.length === 1 && links[0].kind === AdviceRelation.Then ? links[0] : undefined;
-      if (marker && !marker.implicit || then && !then.implicit) markedOnly = false;
+      if (marker?.coordination === "conjunction" && !marker.implicit && sign.type === "connector-sign" &&
+          sign.span.end === i + 1) conjunction = true;
+      else if (sign.type !== "event-coordinator-sign" || sign.span.end !== i + 1) otherLink = true;
+      if (marker && !marker.implicit && marker.coordination !== "conjunction" || then && !then.implicit) markedOnly = false;
       if (sign.type === "connector-sign" && sign.span.end === i + 1 && (then || marker?.implicit))
         sequence = true;
       else if (sign.type !== "event-coordinator-sign" || sign.span.end !== i + 1) other = true;
+    }
+    // Keep both conjuncts in one native chart domain. Only complete
+    // procedural heads of the same lexical class can certify this member.
+    if (conjunction) {
+      const locals = coordinated?.get(previous);
+      const left = locals?.[locals.length - 1] ?? previous;
+      const right = !otherLink && !crossed && !negative && i > 0 && i + 1 < limit &&
+        left.span.end === tokens[i - 1].sourceEnd && sourceEnd <= tokens[i].sourceStart
+          ? directiveOrigin(starts[i + 1], tokens[i + 1].sourceStart, false) : undefined;
+      if (!right || right === left || left.predicate.semanticClass === "administration" ||
+          !left.predicate.semanticClass || left.predicate.semanticClass !== right.predicate.semanticClass) markedOnly = false;
+      else {
+        if (locals) locals.push(right);
+        else (coordinated ??= new Map()).set(previous, [right]);
+        coordinatedCount++;
+      }
+    }
+    if (sequence && i + 1 === limit && !other && !crossed && markedOnly) {
+      terminalDelimiter = i;
+      continue;
     }
     if (sequence) {
       if (crossed || other || sourceEnd > tokens[i].sourceStart || i + 1 === limit) markedOnly = false;
@@ -166,6 +203,9 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
       }
     }
   }
+  // In the staged forest only independently delimited affirmative clauses
+  // have this certificate. Other root-level coordinations remain in the forest.
+  if (requireDelimited && (!members || unmarked || !markedOnly)) return;
   if (!members || !unmarked && !markedOnly) {
     if (!frontOpen || !front) return;
     const cut = front.start, right = front.marked ? cut - 1 : cut;
@@ -189,6 +229,10 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
       domains[member.delimiter] = -1;
     }
   }
+  if (terminalDelimiter >= 0) {
+    boundary[terminalDelimiter] = 1;
+    domains[terminalDelimiter] = -1;
+  }
   const selected = members;
   return {
     admits(start: number, end: number): boolean {
@@ -201,7 +245,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
     },
     owns(root: HpsgSign): boolean {
       const actions = root.synsem.valence.instructionActions;
-      if (!actions || actions.length < selected.length || !unmarked && actions.length !== selected.length) return false;
+      if (!actions || actions.length < selected.length || !unmarked && actions.length !== selected.length + coordinatedCount) return false;
       // Each agreed head opens its own member. Other locally selected
       // actions can occur inside a bare member or its unrestricted tail.
       let cursor = 0;
@@ -209,8 +253,16 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
         const member = selected[i], next = selected[i + 1], action = actions[cursor++];
         const start = tokens[member.start].sourceStart;
         if (!action || selectedActionOrigin(action) !== member.origin || action.span.start !== start) return false;
+        const end = next ? tokens[next.delimiter ?? next.start].sourceStart : tokens[limit - 1].sourceEnd;
+        const locals = coordinated?.get(member.origin);
+        let previousEnd = action.span.end;
+        if (locals) for (const local of locals) {
+          const selectedLocal = actions[cursor++];
+          if (!selectedLocal || selectedActionOrigin(selectedLocal) !== local || selectedLocal.span.start !== local.span.start ||
+              selectedLocal.span.start < previousEnd || selectedLocal.span.end > end) return false;
+          previousEnd = selectedLocal.span.end;
+        }
         if (!next) break;
-        const end = tokens[next.delimiter ?? next.start].sourceStart;
         if (action.span.end > end) return false;
         while (cursor < actions.length && actions[cursor].span.start < end) {
           const local = actions[cursor++];
