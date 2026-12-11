@@ -1,4 +1,4 @@
-import { nativeDependencyOptions } from "./native-unification-context";
+import { canPlanNativeUnification, nativeDependencyOptions } from "./native-unification-context";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { opaqueWorkflowArgument } from "./action-binding";
 import type { HpsgLexicalClosure } from "./chart";
@@ -1996,7 +1996,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
  * registered construction on the same live native daughter objects. */
 export const lexicalSubstanceClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   rule: EVENT_CONSTITUENT_PHRASE_RULE,
-  apply(modifiers, lexicalEnd, starting, ending, offer) {
+  apply(modifiers, lexicalEnd, starting, ending, offer, context) {
     for (const entry of modifiers) {
       const modifier = entry.sign;
       if (!modifier) continue;
@@ -2007,10 +2007,25 @@ export const lexicalSubstanceClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       for (let i = 0, n = adjacent.length; i < n; i++) {
         if (adjacent[i].agendaIndex >= lexicalEnd) break;
         const noun = adjacent[i].sign, syntax = noun?.synsem.cont.eventSyntax;
-        if (!noun || syntax?.kind !== "nominal" || syntax.nominal.kind !== "substance") continue;
-        if (!atModifier.some(({ sign, agendaIndex }) => agendaIndex < lexicalEnd && sign?.span.end === noun.span.end &&
-            sign.synsem.cont.eventSyntax?.kind === "nominal" &&
-            sign.synsem.cont.eventSyntax.nominal.kind === "substance")) continue;
+        if (!noun || syntax?.kind !== "nominal" ||
+            syntax.nominal.kind !== "substance" && syntax.nominal.kind !== "material") continue;
+        // An authored Material may also have a modifier + noun
+        // derivation. Admit both through the same registered rule before
+        // another Event consumes the argument. A registered callback
+        // must still observe its original order.
+        let whole = false;
+        for (const { sign, agendaIndex } of atModifier) {
+          if (agendaIndex >= lexicalEnd) break;
+          const value = sign?.synsem.cont.eventSyntax;
+          if (sign?.span.end !== noun.span.end || value?.kind !== "nominal") continue;
+          if (syntax.nominal.kind === "substance" && value.nominal.kind === "substance" ||
+              value.nominal.kind === "material" && value.nominal.argument?.role === AdviceArgumentRole.Material &&
+              canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
+            whole = true;
+            break;
+          }
+        }
+        if (!whole) continue;
         let nominal: HpsgSign | undefined;
         for (let j = 0, count = governors.length; j < count; j++) {
           if (governors[j].agendaIndex >= lexicalEnd) break;

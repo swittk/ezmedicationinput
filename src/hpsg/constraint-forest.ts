@@ -11,6 +11,7 @@ interface ConstraintNode {
   id: number; start: number; end: number; active: HpsgActiveConstraint; leaf?: HpsgSign;
   edges: ConstraintEdge[];
   asLeft?: ConstraintEdge; asRight?: ConstraintEdge;
+  selection?: number;
   omitted?: { score: number; minEvidence: number };
   bound?: { score: number; evidence: number };
 }
@@ -313,6 +314,25 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       return node.omitted = { score, minEvidence };
     }
+    // A selection property is an entailment of the entire inside domain.
+    // In particular, an optimal-only traversal cannot infer it by ignoring a
+    // lower-ranked edge. No SYNSEM, edge decision or rank is stored here.
+    const selection = direct ? production.selection : undefined;
+    function project(node: ConstraintNode): number {
+      if (node.selection !== undefined) return node.selection;
+      if (node.leaf) return node.selection = selection!.leaf(node.active);
+      let common = 0;
+      for (const edge of node.edges) {
+        const left = project(edge.left);
+        if (!left) return node.selection = 0;
+        const right = project(edge.right);
+        if (!right) return node.selection = 0;
+        const value = selection!.mother(node.active, left, right);
+        if (!value || common && common !== value) return node.selection = 0;
+        common = value;
+      }
+      return node.selection = common;
+    }
     function collectTierNodes(tierRoots: readonly ConstraintNode[], target: Set<ConstraintNode>, optimalEdgesOnly: boolean): void {
       const pending: ConstraintNode[] = tierRoots.slice();
       // Full dependency closure must revisit previously optimal-only nodes.
@@ -327,6 +347,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           if (optimalEdgesOnly && bound(edge.left).score + bound(edge.right).score + scoreInc < nodeScore) {
             skippedOptimalEdge = true;
             continue;
+          }
+          // Demand is the union of all supported contexts. Leave incident
+          // edges intact for other contexts and for unrestricted release.
+          if (selection && edge.left.leaf && !edge.right.leaf) {
+            const excluded = selection.incompatibleRight(project(edge.left));
+            if (excluded && excluded === project(edge.right)) continue;
           }
           pending.push(edge.left);
           pending.push(edge.right);
@@ -453,12 +479,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           throw new Error("A deferred construction was offered before its original admission event");
         push(queue, { left, right, node, order }); stats.queuedConstructions++;
       }
-      // Demanded nodes are reachable in the complete dependency graph.
-      // A domain starting with every leaf can use it only if none was
-      // detached by the prefix or suffix proof. The live boundary lists
-      // remain populated for later unrestricted and diagnostic demand.
-      let domains = direct && (wanted || leaves.every(n => prefix![n.start] && suffix![n.end]))
+      // Every live span has an actual path of leaves. For adjacent spans,
+      // their union has a complete outside path iff both do: each sibling
+      // supplies the other's missing segment. Keep the compiled incidence
+      // for this entire domain, including during unrestricted release.
+      const domains = direct && prefix![limit]
         ? new Array<LiveValue[] | undefined>(nodes.length) : undefined;
+      let detachedStarts: (LiveValue[] | undefined)[] | undefined;
+      let detachedEnds: (LiveValue[] | undefined)[] | undefined;
       function deliver(value: LiveValue, nativePrior: boolean, active: (LiveValue[] | undefined)[]) {
         const node = value.node;
         for (let e = node.asRight; e; e = e.nextRight) {
@@ -487,7 +515,21 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const { start, end } = value.sign.span;
         let priors = actualEnds[start];
         const nativeOnly = start && !value.node.leaf && needsNativeLeft?.(value.sign);
-        if (domains) deliver(value, Boolean(nativeOnly), domains);
+        const covered = domains && prefix![start] && suffix![end];
+        if (covered) {
+          deliver(value, Boolean(nativeOnly), domains!);
+          // Only earlier disconnected partners need dynamic composition.
+          const before = detachedEnds?.[start], after = detachedStarts?.[end];
+          if (before) for (const prior of before)
+            if (!nativeOnly || prior.node.leaf) offer(prior, value);
+          if (after) for (const following of after)
+            if (!following.nativePrior || value.node.leaf) offer(value, following);
+        } else if (domains) {
+          if (nativeOnly) value.nativePrior = true;
+          ((detachedStarts ??= [])[start] ??= []).push(value);
+          ((detachedEnds ??= [])[end] ??= []).push(value);
+        }
+        // A disconnected arrival still needs every eligible earlier partner.
         if (nativeOnly) {
           let boundary = nativeBoundaries?.[start];
           if (!boundary) {
@@ -497,12 +539,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           }
           priors = boundary.priors;
         }
-        if (!domains && priors) for (let i = 0; i < priors.length; i++) offer(priors[i], value);
+        if (!covered && priors) for (let i = 0; i < priors.length; i++) offer(priors[i], value);
         const followings = actualStarts[end];
-        if (!domains && followings) for (let i = 0; i < followings.length; i++) offer(value, followings[i]);
+        if (!covered && followings) for (let i = 0; i < followings.length; i++) offer(value, followings[i]);
         const boundary = nativeBoundaries?.[end];
         if (boundary && value.node.leaf) {
-          if (!domains) for (const following of boundary.followings) offer(value, following);
+          if (!covered) for (const following of boundary.followings) offer(value, following);
           boundary.priors.push(value);
         }
         if (nativeOnly) nativeBoundaries![start]!.followings.push(value);
@@ -561,9 +603,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       function release() {
         if (!wanted) return;
-        // Partial constituents outside the root graph can now enter.
-        // Resume on the same values and queue with ordinary composition.
-        domains = undefined;
         wanted = undefined;
         skippedOptimalEdge = false;
         stats.resumptions++; stats.retainedValuesAtRelease += output.length;

@@ -10251,7 +10251,7 @@ function viableInheritedClockContinuation(synsem: HpsgSynsem): boolean {
   return viableClockContinuation(synsem, true);
 }
 
-function onlyClockFields(value: object | undefined, keys: readonly string[]): boolean {
+function onlyDefinedFields(value: object | undefined, keys: readonly string[]): boolean {
   if (!value) return true;
   for (const key in value)
     if ((value as Record<string, unknown>)[key] !== undefined && keys.indexOf(key) < 0) return false;
@@ -10268,12 +10268,12 @@ function lastClockIntervention(signs: readonly HpsgSign[]): number {
     const start = sign.tokens[0].sourceStart;
     if (start <= last) continue;
     const { head, valence, cont } = sign.synsem;
-    if (!onlyClockFields(head, ["route", "schedule"]) ||
-        !onlyClockFields(head.schedule, ["dayOfWeek", "sourceRanges"]) ||
-        !onlyClockFields(valence, ["site", "temporal", "instructionActions", "instructionDirectives",
+    if (!onlyDefinedFields(head, ["route", "schedule"]) ||
+        !onlyDefinedFields(head.schedule, ["dayOfWeek", "sourceRanges"]) ||
+        !onlyDefinedFields(valence, ["site", "temporal", "instructionActions", "instructionDirectives",
           "instructions", "instructionWithholding"]) ||
-        !onlyClockFields(valence.temporal, ["constraints"]) ||
-        !onlyClockFields(cont, ["clauseKind", "eventSyntax", "clinicalAdjunct", "instructionRelationMarkers", "instructionRelations"]) ||
+        !onlyDefinedFields(valence.temporal, ["constraints"]) ||
+        !onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "clinicalAdjunct", "instructionRelationMarkers", "instructionRelations"]) ||
         cont.eventSyntax?.kind === "phrase" || sign.synsem.nonlocal?.scopeRequirements?.length ||
         cont.clinicalAdjunct && !anatomicalCalendarTargets(sign) ||
         cont.instructionRelationMarkers?.some(link => !link.implicit || link.kind !== AdviceRelation.Then) ||
@@ -10327,35 +10327,35 @@ function prepareClockContinuations(
   }
   for (const sign of signs) {
     const { head, valence, cont } = sign.synsem, dose = head.dose, schedule = head.schedule;
-    if (!onlyClockFields(head, ["dose", "route", "schedule"]) || !onlyClockFields(valence, ["temporal"]) ||
-        !onlyClockFields(cont, ["clauseKind", "coordinationMarker", "eventSyntax"]) ||
-        !onlyClockFields(sign.synsem.nonlocal, ["scopeRequirements"]) ||
+    if (!onlyDefinedFields(head, ["dose", "route", "schedule"]) || !onlyDefinedFields(valence, ["temporal"]) ||
+        !onlyDefinedFields(cont, ["clauseKind", "coordinationMarker", "eventSyntax"]) ||
+        !onlyDefinedFields(sign.synsem.nonlocal, ["scopeRequirements"]) ||
         cont.clauseKind && cont.clauseKind !== "administration" ||
-        !onlyClockFields(head.route, ["code", "text", "sourceRange", "sourceRanges", "productFormKey", "attachmentClass"]) ||
+        !onlyDefinedFields(head.route, ["code", "text", "sourceRange", "sourceRanges", "productFormKey", "attachmentClass"]) ||
         head.method || valence.site || cont.instructionRelationMarkers?.length ||
-        !onlyClockFields(dose, ["value", "unit"]) || dose && (typeof dose.value !== "number" || !Number.isFinite(dose.value)) ||
+        !onlyDefinedFields(dose, ["value", "unit"]) || dose && (typeof dose.value !== "number" || !Number.isFinite(dose.value)) ||
         head.route?.attachmentClass && head.route.attachmentClass !== "administration" ||
-        !onlyClockFields(schedule, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
+        !onlyDefinedFields(schedule, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
         schedule?.attachmentClass && schedule.attachmentClass !== "administration" ||
-        !onlyClockFields(valence.temporal, ["doseRanges", "clocks"])) return undefined;
+        !onlyDefinedFields(valence.temporal, ["doseRanges", "clocks"])) return undefined;
     if (cont.coordinationMarker && cont.coordinationMarker.coordination !== "conjunction") return undefined;
     for (const clock of valence.temporal?.clocks ?? []) {
-      if (!onlyClockFields(clock, ["values", "arguments", "sourceRange", "selectedScope"]) ||
+      if (!onlyDefinedFields(clock, ["values", "arguments", "sourceRange", "selectedScope"]) ||
           clock.selectedScope && clock.selectedScope !== "administration" ||
           clock.arguments?.some(argument => argument.role !== AdviceArgumentRole.Time)) return undefined;
     }
     const syntax = cont.eventSyntax;
     if (syntax) {
       if (syntax.kind === "head") {
-        if (!onlyClockFields(syntax, ["kind", "heads"])) return undefined;
+        if (!onlyDefinedFields(syntax, ["kind", "heads"])) return undefined;
         if (syntax.heads.some(head => head.argumentRelation !== AdviceRelation.On ||
-            !onlyClockFields(head, ["start", "end", "argumentRelation"]))) return undefined;
+            !onlyDefinedFields(head, ["start", "end", "argumentRelation"]))) return undefined;
       } else if (syntax.kind === "nominal") {
-        if (!onlyClockFields(syntax, ["kind", "nominal"]) || syntax.nominal.kind !== "opaque" ||
-            !onlyClockFields(syntax.nominal, ["start", "end", "kind", "argument", "lead", "specificity"]) ||
+        if (!onlyDefinedFields(syntax, ["kind", "nominal"]) || syntax.nominal.kind !== "opaque" ||
+            !onlyDefinedFields(syntax.nominal, ["start", "end", "kind", "argument", "lead", "specificity"]) ||
             syntax.nominal.argument?.role !== AdviceArgumentRole.Object) return undefined;
       } else if (syntax.kind === "connector") {
-        if (!onlyClockFields(syntax, ["kind", "connector", "coordination"]) ||
+        if (!onlyDefinedFields(syntax, ["kind", "connector", "coordination"]) ||
             syntax.connector !== "and" || syntax.coordination !== "conjunction") return undefined;
       } else return undefined;
     }
@@ -10396,7 +10396,141 @@ function viableClockContinuation(synsem: HpsgSynsem, inheritedMethod = false): b
   return true;
 }
 
+// A bare chain has only overt, connected coordinators and unmeasured
+// arguments. The first Action is either an independent prohibition or a
+// bare imperative. Do not project through scope boundaries or open owners.
+enum DirectiveInput {
+  Unknown, Administration, Recipient, Pending, Connective, Terminal, Prefix, Suffix, Prohibition
+}
+function directiveInput(active: UtteranceConstraint): DirectiveInput {
+  const sign = active.native!, ac = active.nativeConstraints!;
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const marker = cont.coordinationMarker, links = cont.instructionRelationMarkers;
+  if (sign.type === "connector-sign") {
+    if (ac.terminal && !marker && links?.length === 1 && links[0].implicit &&
+        links[0].kind === AdviceRelation.Then) return DirectiveInput.Terminal;
+    const link = ac.connective;
+    return link && !link.condition && !link.implicit &&
+      (link.kind === "alternative" || link.kind === "coordination")
+      ? DirectiveInput.Connective : DirectiveInput.Unknown;
+  }
+  if (!ac.administration && (!ac.adjunct || !marker || sign.type === "utterance-adjunct-phrase"))
+    return DirectiveInput.Unknown;
+  const actions = valence.instructionActions, directives = valence.instructionDirectives;
+  const edges = valence.instructionCoordinations;
+  if (!actions?.length || directives?.length !== actions.length || (edges?.length ?? 0) + 1 !== actions.length ||
+      nonlocal?.scopeRequirements?.length || sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      !onlyDefinedFields(head, ["method", "route"]) ||
+      !onlyDefinedFields(valence, ["instructionActions", "instructionCoordinations", "instructionDirectives",
+        "instructions", "site"]) ||
+      !onlyDefinedFields(cont, ["clauseKind", "eventSelections", "coordinationMarker", "instructionRelationMarkers"]))
+    return DirectiveInput.Unknown;
+  const negative = actions[0].polarity === AdvicePolarity.Negate;
+  const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  let last = start;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i], origin = selectedActionOrigin(action), directive = directives[i];
+    if (selectedActionOrigin(directive.frame) !== origin || !!directive.explicit !== (negative && i === 0) ||
+        directive.dependent || directive.complementRelation || directive.unresolvedCoordinationTail ||
+        directive.directObjectCoordinations?.length || action.modality || !action.args.length ||
+        (negative ? action.polarity !== AdvicePolarity.Negate || action.force !== AdviceForce.Warning
+          : action.polarity || action.force !== AdviceForce.Sequence) ||
+        origin.span.start < last || action.span.start < last || directive.head.start < last ||
+        directive.head.end <= directive.head.start || directive.head.end > end ||
+        origin.span.end > end || action.span.end > end) return DirectiveInput.Unknown;
+    for (const argument of action.args) {
+      if (!argument.span || argument.span.start < last || argument.span.end > end ||
+          argument.quantity || argument.components?.length ||
+          !((argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Object) && !argument.relation ||
+            argument.role === AdviceArgumentRole.Substance && argument.relation === AdviceRelation.With))
+        return DirectiveInput.Unknown;
+    }
+    last = Math.max(origin.span.end, action.span.end, directive.head.end);
+    const edge = edges?.[i];
+    if (edge) {
+      if (selectedActionOrigin(edge.left) !== origin || selectedActionOrigin(edge.right) !== selectedActionOrigin(actions[i + 1]) ||
+          edge.implicit || edge.sourceRange.start < last || edge.sourceRange.end <= edge.sourceRange.start)
+        return DirectiveInput.Unknown;
+      last = edge.sourceRange.end;
+    }
+  }
+  for (const event of cont.eventSelections ?? []) {
+    if (event.representation !== "instruction" || !event.owner ||
+        !actions.some(action => selectedActionOrigin(action) === selectedActionOrigin(event.owner!)) ||
+        event.arguments?.some(argument => argument.quantity) ||
+        event.daughters.some(d => d.quantity || d.relation !== "with" || d.nominal.action ||
+          d.nominal.administrationRange || d.nominal.actionSynsem)) return DirectiveInput.Unknown;
+  }
+  const method = head.method, route = head.route, site = valence.site;
+  if (method && (!method.sourceRange || method.actionOwner || method.supportVerb || method.doseReference ||
+      !method.procedureHead || method.sourceRange.start < start || method.sourceRange.end > end ||
+      method.sourceRanges?.some(r => r.start < start || r.end > end || !actions.some(action => {
+        const span = selectedActionOrigin(action).span;
+        return span.start <= r.start && r.end <= span.end;
+      })) || !actions.some(action => selectedActionOwnsMethod(action, method)))) return DirectiveInput.Unknown;
+  if (site && (!site.actionOwner || !site.range || site.range.start < start || site.range.end > end ||
+      site.treatmentLocus || site.administrationOwner || site.locativeGovernor || site.preparationHeads?.length ||
+      site.coordination || site.lateralComplement || site.lateralComplementRequired)) return DirectiveInput.Unknown;
+
+  // An administration supplies its own selected Site and a Route with
+  // evidence outside that Site. A procedure cannot replace this Method.
+  // Two compatible administration Methods retain both source domains.
+  if (method?.headClass === "administration") {
+    const anchor = route?.sourceRange, range = site?.range;
+    if (negative || !anchor || !range || !site?.actionOwner ||
+        route.attachmentClass !== "administration" || site.attachmentClass !== "administration" ||
+        !selectedActionOwnsMethod(site.actionOwner, method) ||
+        !actions.some(action => selectedActionOrigin(action) === selectedActionOrigin(site.actionOwner!) &&
+          action.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
+            arg.span.start <= range.start && arg.span.end >= range.end)) ||
+        !(anchor.start === range.start && anchor.end === range.end ||
+          anchor.start === method.sourceRange!.start && anchor.end === method.sourceRange!.end))
+      return DirectiveInput.Unknown;
+    const sources = route.sourceRanges ?? [anchor];
+    if (sources.some(r => r.start < start || r.end > end) ||
+        ac.administration && !sources.some(r => r.start !== range.start || r.end !== range.end))
+      return DirectiveInput.Unknown;
+  } else if (method && method.headClass !== "procedure" || route && route.attachmentClass !== "procedure")
+    return DirectiveInput.Unknown;
+  if (ac.administration) return method?.headClass === "administration" && !marker && !links?.length
+    ? DirectiveInput.Administration : DirectiveInput.Unknown;
+  const boundary = marker?.sourceRange;
+  if (!boundary || marker.implicit ||
+      marker.coordination !== "conjunction" && marker.coordination !== "disjunction") return DirectiveInput.Unknown;
+  if (boundary.end === end && boundary.start >= last && !links?.length)
+    return !negative ? DirectiveInput.Prefix :
+      negativeAdjunct(sign) ? DirectiveInput.Prohibition : DirectiveInput.Unknown;
+  if (!negative && boundary.start === start && boundary.end <= directives[0].head.start &&
+      (!links?.length || links.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
+        links[0].sourceRange.start >= last)) return DirectiveInput.Suffix;
+  return DirectiveInput.Unknown;
+}
+
+// In this projection a pending link introduces bare recipients only.
+// No Amount, cadence, preparation, reference, guard or open predicate can
+// license fusion or transfer an argument across an utterance boundary.
+// An ordinary marked prefix extends the first recipient by actual Action
+// coordination. A suffix on a later member cannot modify the first one.
+function directiveMother(active: UtteranceConstraint, left: DirectiveInput, right: DirectiveInput): DirectiveInput {
+  const D = DirectiveInput;
+  const body = left === D.Administration || left === D.Recipient;
+  if (right === D.Terminal && (body || left === D.Pending)) return body ? D.Recipient : D.Pending;
+  if (left === D.Connective && (right === D.Administration || right === D.Recipient)) return D.Pending;
+  if (body && right === D.Pending || left === D.Prefix && right === D.Recipient) return D.Recipient;
+  if (right === D.Suffix && (left === D.Pending || left === D.Recipient && active.members > 1)) return left;
+  return D.Unknown;
+}
+
 const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext> = {
+  selection: {
+    leaf: active => directiveInput(active as UtteranceConstraint),
+    mother: (active, left, right) => directiveMother(active as UtteranceConstraint, left, right),
+    // Every Action in this recipient is a bare conjunct of the marked
+    // prohibition. Preparation binds polarity across all explicit links.
+    // Its Method is then procedural and no Amount can restore the
+    // administration required by extend on this very first member.
+    incompatibleRight: left => left === DirectiveInput.Prohibition ? DirectiveInput.Recipient : 0
+  },
   nativeConstraintEdges: context => canPlanNativeUnification(context.deps) && nativeDependencyOptions(context),
   canDeferPartial: context => canPlanNativeUnification(context.deps),
   closedDependencies: closedAdjunctDependencies,
