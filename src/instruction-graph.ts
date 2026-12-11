@@ -4874,10 +4874,15 @@ function realizeInstructionGraphInternal(
         understood: true,
         actionIndex,
         sourceReplayed: !direct && Boolean(sourceFaithful),
-        // A spanless selected row can own the whole negative action even when
-        // its stock wording does not reproduce the authored source range.
-        completeAction: !direct || binding?.completeRow ||
-          frame.polarity === AdvicePolarity.Negate && spanlessMemberRepresented,
+        // A localized modal warning may have no literal source range.
+        // Only a complete row for this one selected occurrence can stand
+        // in for the Action at an authored coordination endpoint.
+        completeAction: !direct || binding?.completeRow || spanlessMemberRepresented &&
+          (frame.polarity === AdvicePolarity.Negate ||
+            !!frame.modality && !uncoveredExternalRelation && binding?.actionIndices.length === 1 &&
+            binding.instruction.frames?.length === 1 && frame.authoredOccurrenceId !== undefined &&
+            binding.instruction.frames[0].authoredOccurrenceId === frame.authoredOccurrenceId &&
+            sameTypedWarning(binding.instruction.frames[0], frame)),
         scheduledClocks: clockCoverage?.scheduledClocks,
         rowIndex: direct ? binding?.rowIndex : undefined,
         warning: isInstructionGraphDisplayWarning(frame) || frame.force === AdviceForce.Caution
