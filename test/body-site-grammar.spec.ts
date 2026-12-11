@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { RouteCode } from "../src/types";
 import {
-  resolveBodySitePhrase, resolveBodySiteRestrictionPredicate,
+  lookupBodySiteDefinition, resolveBodySitePhrase, resolveBodySiteRestrictionPredicate,
   formBodySiteRestriction, realizeBodySiteRestriction, composeBodySiteNominalModifiers
 } from "../src/body-site-grammar";
+import { lookupBodySiteDefinition as lookupFinalSite } from "../src/site-coding";
 import { formatCanonicalClause } from "../src/format";
 import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { getBodySiteRelationDefinition } from "../src/relation-terminology";
@@ -52,6 +53,18 @@ function findFeatureNode(
   }
   return undefined;
 }
+
+it("preserves exact and conflicting configured site aliases at both lookup boundaries", () => {
+  const first = { text: "first site", aliases: ["Common Site"] };
+  const last = { text: "last site", aliases: ["common site"] };
+  const map = { first, last };
+  expect(lookupBodySiteDefinition(map, "common site")).toBe(last);
+  expect(lookupFinalSite(map, "common site")).toBe(first);
+  for (const lookup of [lookupBodySiteDefinition, lookupFinalSite]) {
+    expect(lookup(map, "unknown site")).toBeUndefined();
+    expect(lookup({ ...map, "common site": first }, "common site")).toBe(first);
+  }
+});
 
 describe("body-site terminal inheritance", () => {
   it("does not erase clinically meaningful modifiers into an exact base-site code", () => {
