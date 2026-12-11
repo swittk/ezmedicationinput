@@ -31,6 +31,7 @@ import {
 import {
   DurationUnit,
   isPreviousPhaseAnchor,
+  primaryAdministrationAmount,
   stageRepeatsSharedAllowance,
   TimingEvent,
   numericAdministrationLimits,
@@ -9802,12 +9803,12 @@ function sumCourseUnits(
   entries: SupplyEntry[],
   options: CanonicalSupplyOptions,
   lifetimeCeiling?: number,
-  unitResult?: SupplyUnitResult
+  unitResult?: SupplyUnitResult,
+  zeroBasis?: CanonicalMeasure
 ): TotalUnitsResult {
   let commonUnit: string | undefined;
   let commonBasis: CanonicalMeasure | undefined;
-  let zeroUnit: string | undefined;
-  let zeroBasis: CanonicalMeasure | undefined;
+  let zeroUnit = zeroBasis && getDoseQuantityUnit(zeroBasis);
   let hasQuantity = false;
   let totalUnits = 0;
   let approximate: TotalUnitsResult["totalApproximateQuantity"];
@@ -10600,6 +10601,32 @@ function calculateTotalUnitsSingle(
   }
   return result;
 }
+/** With every timed position omitted, no accepted event carries a unit.
+ * The shared administration still declares its own measurement, whether
+ * its positions remain separate or were reunited under the same guard.
+ * A finite allowance changes the count, never the measurement dimension. */
+function sharedAdministrationUnitBasis(
+  course: CanonicalCourse, originalOf: Map<CanonicalAdministration, CanonicalAdministration>
+): CanonicalMeasure | undefined {
+  if (course.stages.length !== 1) return undefined;
+  let group: string | undefined, basis: CanonicalMeasure | undefined;
+  for (const member of course.stages[0].administrations) {
+    const source = originalOf.get(member) ?? member;
+    const repeat = source.schedule?.recurrence, shared = repeat?.sharedCount;
+    if (!shared?.sameAdministration || !shared.groupId || group !== undefined && group !== shared.groupId ||
+        !(repeat?.anchors?.length || repeat?.clocks?.length)) return undefined;
+    const amount = primaryAdministrationAmount(source), quantity = amount?.quantity;
+    if (!quantity || quantity.value === undefined || !Number.isFinite(quantity.value) || quantity.value <= 0 ||
+        quantity.comparator || amount?.range || amount?.expression || amount?.rateExpression) return undefined;
+    // Do not convert across scales, infer a presentation from a sibling,
+    // or equate codes in different namespaces by their display text.
+    if (basis && (quantity.system !== basis.system || quantity.code !== basis.code ||
+        getDoseQuantityUnit(quantity) !== getDoseQuantityUnit(basis))) return undefined;
+    group = shared.groupId;
+    basis ??= quantity;
+  }
+  return basis;
+}
 function calculateChronologicalCourseUnits(
   course: CanonicalCourse, originalOf: Map<CanonicalAdministration, CanonicalAdministration>,
   options: CanonicalSupplyOptions, zone: string, queryStart: Date, queryEnd: Date,
@@ -10663,7 +10690,8 @@ function calculateChronologicalCourseUnits(
       // Empty timed supply is a feasible candidate. Another clock plan or
       // the same course's untimed allowance can still contribute.
       const measured: SupplyUnitResult = {};
-      const total = sumCourseUnits(entries, options, undefined, measured);
+      const zeroBasis = entries.length ? undefined : sharedAdministrationUnitBasis(course, originalOf);
+      const total = sumCourseUnits(entries, options, undefined, measured, zeroBasis);
       return { total, unit: measured.unit, clipped: clippedSupply };
 }
 /** A single component shares its rolling quantity ceiling across active
