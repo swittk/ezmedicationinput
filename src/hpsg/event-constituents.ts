@@ -1,7 +1,7 @@
 import { canPlanNativeUnification, nativeDependencyOptions } from "./native-unification-context";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
-import { opaqueWorkflowArgument } from "./action-binding";
+import { opaqueWorkflowArgument, selectedVerbalActivitySite } from "./action-binding";
 import type { HpsgLexicalClosure } from "./chart";
 import { equalStructuredValues } from "../stable-structure";
 import {
@@ -1848,6 +1848,11 @@ function combineEventTail(
         daughter.nominal.argument?.role === AdviceArgumentRole.Activity && daughter.relation === inherited) &&
       following.every(daughter => daughter.bare && !daughter.relation && daughter.nominal.kind === "activity" &&
         daughter.nominal.argument?.role === AdviceArgumentRole.Activity);
+    // A bare verbal Activity with its own selected Site is not an
+    // ellipsis of the preceding temporal governor. The nominal itself
+    // supplies the lexical head and the completed Site argument.
+    if (sharedActivity && following.some(({ nominal }) =>
+        selectedVerbalActivitySite(nominal, nominal.locations?.[0]?.site))) return undefined;
     // One overt temporal head selects the complete coordinated nominal list,
     // including registered meals whose qualified meaning is not executable.
     const sharedTemporalNominal = coordinationConnectorKind(r.connector) !== "unknown" &&

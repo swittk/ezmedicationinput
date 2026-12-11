@@ -6,7 +6,7 @@ import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { defaultAccompanimentWording, realizeSelectedInstructionAction } from "../instruction-graph";
 import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
-import { isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
+import { getMedicationInstructionConcept, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
@@ -16,9 +16,25 @@ import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
 import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
 import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
-import type { HpsgEventSelection } from "./event-constituents";
+import type { HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext } from "./unification";
 import { canPlanNativeUnification } from "./native-unification-context";
+
+/** A registered verbal alias and its own direct Site form an independent
+ * command after coordination. Consult only the selected lexical noun, either
+ * before or after the Site has joined its argument. */
+export function selectedVerbalActivitySite(nominal: HpsgEventNominal, site?: HpsgSiteFeature): boolean {
+  if (!site || site.locativeGovernor || site.actionOwner || site.administrationOwner ||
+      nominal.kind !== "activity" || nominal.action || nominal.actionSynsem ||
+      nominal.eventPhase || nominal.specificity === 4) return false;
+  const argument = nominal.argument;
+  const head = nominal.locations?.length ? argument?.components?.[0] : undefined;
+  const coding = head?.role === "head" ? head.coding : argument?.coding;
+  if (!coding?.code) return false;
+  const activity = getMedicationInstructionConcept(coding.code, coding.system);
+  return activity?.role === AdviceArgumentRole.Activity &&
+    (activity.verbalAliases?.indexOf(nominal.lead) ?? -1) >= 0;
+}
 
 /** A relative clause extends the anatomical complement, without extending
  * the lexical head. A provisional untyped Object is refined only when its
