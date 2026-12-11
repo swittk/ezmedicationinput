@@ -5062,11 +5062,19 @@ function realizeInstructionGraphInternal(
   let prePrevious: typeof previous;
   let postPrevious: typeof previous;
   let firstPost: typeof previous;
+  // The endpoint fact already supplies polarity. Keep the provider's entire
+  // continuation when it also supplies the localized affirmative prefix.
+  function affirmativeContinuation(prefix: string, continuation: string): string {
+    return prefix && !continuation.startsWith(prefix) ? prefix + continuation : continuation;
+  }
   let explicitAlternatives: Set<string> | undefined;
+  let explicitConjuncts: Set<string> | undefined;
   for (const span of graph.connectorSpans ?? []) {
     const pair = span.actionEndpoints;
     if (span.coordination === "disjunction" && pair?.explicitRight)
       (explicitAlternatives ??= new Set<string>()).add(pair.leftActionIndex + ":" + pair.rightActionIndex);
+    if (span.coordination === "conjunction" && pair?.explicitRight)
+      (explicitConjuncts ??= new Set<string>()).add(pair.leftActionIndex + ":" + pair.rightActionIndex);
   }
   for (let nodeIndex = 0; nodeIndex < nodes.length; nodeIndex++) {
     let node = nodes[nodeIndex];
@@ -5254,7 +5262,7 @@ function realizeInstructionGraphInternal(
           // explicit connective. Complete prohibitions use a clause boundary;
           // the existing continuation provider still owns its whole return.
           output += (completeSharedNegativeRow ? "; " : " " + actionConnector + " ") +
-            affirmativePrefix + localeAdapter.continuationText(node.text, true);
+            affirmativeContinuation(affirmativePrefix, localeAdapter.continuationText(node.text, true));
         } else if (node.understood && explicitRelation &&
             relationHasSemanticClass(explicitRelation.kind, "temporal") &&
             !relationHasSemanticClass(explicitRelation.kind, "sequence")) {
@@ -5267,7 +5275,14 @@ function realizeInstructionGraphInternal(
             !relationHasSemanticClass(explicitRelation?.kind, "sequence")) {
           const moreSiblings = sameAuthoredInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
           output += localeAdapter.coordinatedAdviceSeparator?.(moreSiblings) ?? "; ";
-          output += localeAdapter.continuationText(node.text, true);
+          // Sharing the condition does not share a prohibition across an
+          // explicitly affirmative conjunct. Its own modality still wins.
+          if (previous.actionIndex !== undefined && node.actionIndex !== undefined &&
+              explicitConjuncts?.has(previous.actionIndex + ":" + node.actionIndex) &&
+              graph.actions[previous.actionIndex].polarity === AdvicePolarity.Negate &&
+              owner && owner.polarity !== AdvicePolarity.Negate && !owner.modality)
+            affirmativePrefix = localeAdapter.affirmativeAlternativePrefix ?? "";
+          output += affirmativeContinuation(affirmativePrefix, localeAdapter.continuationText(node.text, true));
         } else if (previous.understood && node.understood && node.warning &&
             (!explicitRelation || previous.warning && coordinated)) {
           const text = presentSentence
