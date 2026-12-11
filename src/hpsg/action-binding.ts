@@ -10,7 +10,7 @@ import { getMedicationInstructionConcept, isElapsedRepeatReference, isMedication
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
-import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
+import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
@@ -2380,6 +2380,20 @@ export function opaqueInstructionDaughters(
   };
 }
 
+/** The selected Activity supplies a lexical temporal relation that can
+ * precede a head without projecting a schedule of its own. */
+function preposedActivityRelation(event: HpsgEventSelection): AdviceRelation | undefined {
+  if (event.kind !== "complement" || event.representation !== "instruction" || event.timing ||
+      event.administration || event.inheritedAdministration || event.condition ||
+      event.daughters.length !== 1 || event.arguments?.length !== 1) return undefined;
+  const daughter = event.daughters[0], arg = event.arguments[0];
+  const relation = daughter.argumentRelation;
+  if (relation && !daughter.quantity && !daughter.nominal.action && !daughter.nominal.administrationRange &&
+      arg.role === AdviceArgumentRole.Activity && arg.conceptId && !arg.quantity && arg.relation === relation &&
+      relationHasGrammarFeature(relation, "preposedAction") && relationHasGrammarFeature(relation, "activityFallback"))
+    return relation;
+}
+
 /** A Site can already belong to the head, or arrive as the first
  * constituent of [Site Event]. Both associations require the same Site. */
 function adjacentSiteHead(
@@ -2460,9 +2474,10 @@ export function eventHeadDaughters(
     }
   }
   if (!actions?.length) return undefined;
+  const initial = headSide === "right" && event && !event.owner && preposedActivityRelation(event);
   const local = event && !event.owner && !event.inheritedAdministration &&
       !adjunct.head.dose && !adjunct.head.method
-    ? adjacentSiteHead(actions, head, adjunct, headSign, adjunctSign, event, headSide, !!delimited) : undefined;
+    ? adjacentSiteHead(actions, head, adjunct, headSign, adjunctSign, event, headSide, !!delimited || !!(marked && initial)) : undefined;
   // An initial Activity or Event time with its own delimiter may modify a
   // complete advice head. A cleansing procedure selects it via its Site.
   const args = event?.timing?.arguments ?? event?.arguments;
@@ -2485,7 +2500,12 @@ export function eventHeadDaughters(
     args?.length === 1 && (args[0].role === AdviceArgumentRole.Activity ||
       args[0].role === AdviceArgumentRole.Time && event.daughters[0].nominal.event && !args[0].quantity) &&
     (args[0].relation === AdviceRelation.Before || args[0].relation === AdviceRelation.After);
-  const localActivity = advice ? actions[0] : local && local.predicate.semanticClass === "cleanse" &&
+  // Binding this Event discharges only the fronted Activity. The Site
+  // and its Method remain the head of the original administration.
+  const initialSite = initial && (fronted || marked) && local && actions.length === 1 &&
+    !head.head.dose && !local.polarity && !local.modality &&
+    local.span.end === headSign.tokens[headSign.tokens.length - 1]?.sourceEnd;
+  const localActivity = advice || initialSite ? actions[0] : local && local.predicate.semanticClass === "cleanse" &&
     args?.length && args.every(arg => arg.role === AdviceArgumentRole.Activity &&
       (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) &&
     event!.daughters.every(d => !d.quantity && !d.nominal.action && !d.nominal.administrationRange) &&
@@ -2562,14 +2582,14 @@ export function eventHeadDaughters(
   const bound = { ...adjunct, valence, ...(localTiming ? { head: { ...adjunct.head, schedule: undefined } } : {}),
     cont: { ...adjunct.cont,
       eventSelections: selected.length ? selected : undefined,
-      ...(advice || localActivity && delimited ? { coordinationMarker: undefined, instructionRelationMarkers: undefined } : {}),
+      ...(advice || initialSite && marked || localActivity && delimited ? { coordinationMarker: undefined, instructionRelationMarkers: undefined } : {}),
       ...(syntax?.kind === "phrase" ? { eventSyntax: selectedSyntax
         ? { ...syntax, selection: selectedSyntax } : undefined } : {}) } };
   const method = head.head.method;
-  const selectedHead = localActivity && method?.procedureHead && !method.doseReference &&
+  const selectedHead = localActivity && !initialSite && method?.procedureHead && !method.doseReference &&
       selectedActionOwnsMethod(owner, method) && method.headClass !== "procedure"
     ? { ...head, head: { ...head.head, method: { ...method, headClass: "procedure" as const } } } : head;
-  if (advice && marked) return { left: bound, right: selectedHead, dischargedDelimiter: true };
+  if ((advice || initialSite) && marked) return { left: bound, right: selectedHead, dischargedDelimiter: true };
   return headSide === "left" ? { left: selectedHead, right: bound } : { left: bound, right: selectedHead };
 }
 
@@ -3067,7 +3087,9 @@ function bindEvent(
     ? AdviceRelation.Without : event.daughters.length === 1 &&
     event.daughters[0].nominal.argument?.role === AdviceArgumentRole.Activity &&
     (event.daughters[0].relation === "before" || event.daughters[0].relation === "after")
-      ? event.daughters[0].relation as AdviceRelation : undefined;
+      ? event.daughters[0].relation as AdviceRelation
+      : event.owner && event.source.end <= selectedActionOrigin(frame).span.start
+        ? preposedActivityRelation(event) : undefined;
   if (previous && context && !ownerInstruction && !actionEvent && prior?.sourceText === sourceText &&
       (frame.relation !== undefined || !eventRelation) &&
       retainedEventArguments(frame, event, previous) && canPlanNativeUnification(context) &&
