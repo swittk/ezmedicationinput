@@ -1629,16 +1629,23 @@ describe("round 25: typed source owners survive independent clinical edits", () 
 
   it("retains an independent priming amount when the sole spanless dose definer is edited", () => {
     const source = "Prime with 2 sprays, then spray 1 spray into each nostril";
+    const actions = parseInstructionActions(source);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["prime", "spray"]);
+    const amounts = actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Amount);
+    expect(amounts).toHaveLength(1);
+    expect(amounts[0].quantity).toMatchObject({ value: 1, unit: "spray" });
+    const primaryOwnership = { administrationActionIndex: 1,
+      dose: { actionIndex: 1, argumentIndex: actions[1].args.indexOf(amounts[0]) } };
     const graph: CanonicalInstructionGraph = {
-      sourceText: source, sourceLocale: "en", actions: parseInstructionActions(source)
+      sourceText: source, sourceLocale: "en", actions, primaryOwnership
     };
     const dosage: FhirDosage = {
       method: { text: "Spray", coding: [{ code: "spray" }] },
-      doseAndRate: [{ doseQuantity: { value: 1, unit: "spray" } }],
+      doseAndRate: [{ doseQuantity: { value: 3, unit: "spray" } }],
       extension: [buildInstructionGraphExtension(graph)!]
     };
-    dosage.doseAndRate![0].doseQuantity!.value = 3;
     const saved = JSON.stringify(dosage), sourceGraph = JSON.stringify(graph);
+    expect(parseInstructionGraphExtension(dosage.extension!)?.primaryOwnership).toEqual(primaryOwnership);
     for (const locale of ["en", "th"]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
       const text = formatSig(dosage, "long", { locale, realizationMode });
       expect(text).toContain(locale === "en" ? "Prime with 2 sprays" : "เตรียมอุปกรณ์พ่น 2 พ่น");
@@ -3506,7 +3513,13 @@ describe("review family: instruction graphs use live quantity and timing", () =>
   it("keeps a later independent dose definer separate from the primary dose", () => {
     const source = "Take 1 tablet, then dissolve 2 tablets in water";
     const actions = parseInstructionActions(source);
-    const graph = { sourceText: source, sourceLocale: "en", actions };
+    expect(actions.map(a => a.predicate.lemma)).toEqual(["take", "dissolve"]);
+    const amounts = actions[0].args.filter(a => a.role === AdviceArgumentRole.Amount);
+    expect(amounts).toHaveLength(1);
+    expect(amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    const graph = { sourceText: source, sourceLocale: "en", actions,
+      primaryOwnership: { administrationActionIndex: 0,
+        dose: { actionIndex: 0, argumentIndex: actions[0].args.indexOf(amounts[0]) } } };
     const clause = { ...parseSig("Take 3 tablets").meta.canonical.clauses[0] };
     clause.instructionGraph = graph;
     const snapshot = JSON.stringify(graph);
@@ -4278,13 +4291,22 @@ describe("review 21 R5 quantity and indication import", () => {
 describe("review 21 source graph amount ownership", () => {
   it("renders the unchanged preparation amount once beside an amountless rich drink action", () => {
     const source = "Dissolve 2 tablets in water, then drink slowly";
-    const actions = parseInstructionActions(source);
-    const drink = actions.find(action => action.predicate.lemma === "drink")!;
-    drink.args = [{ role: AdviceArgumentRole.Manner, text: "slowly", normalized: "slowly" }];
-    const graph = { sourceText: source, sourceLocale: "en", actions,
-      primaryAdministrationSpan: { ...drink.span } };
-    const clause = canonicalFromFhir(parseSig("Drink 2 tablets").fhir[0]);
-    clause.instructionGraph = parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!]);
+    const [preparation, administration] = parseInstructionActions(source);
+    expect(preparation.predicate.lemma).toBe("dissolve");
+    expect(administration.predicate.lemma).toBe("drink");
+    const drink = { ...administration,
+      args: [{ role: AdviceArgumentRole.Manner, text: "slowly", normalized: "slowly" }] };
+    const amounts = preparation.args.filter(a => a.role === AdviceArgumentRole.Amount);
+    expect(amounts).toHaveLength(1);
+    expect(amounts[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    // The amount belongs to Dissolve. Drink supplies only the administration and manner.
+    const primaryOwnership = { administrationActionIndex: 1,
+      dose: { actionIndex: 0, argumentIndex: preparation.args.indexOf(amounts[0]) } };
+    const graph = { sourceText: source, sourceLocale: "en", actions: [preparation, drink],
+      primaryAdministrationSpan: { ...drink.span }, primaryOwnership };
+    const clause = { ...canonicalFromFhir(parseSig("Drink 2 tablets").fhir[0]),
+      instructionGraph: parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!]) };
+    expect(clause.instructionGraph?.primaryOwnership).toEqual(primaryOwnership);
     const saved = JSON.stringify(clause.instructionGraph);
     for (const locale of ["en", "th"]) {
       const text = formatCanonicalClause(clause, "long", resolveSigLocalization(locale), normalized);
