@@ -1412,6 +1412,16 @@ export function selectEventDaughters(
     }
     if (recChanged) recurrenceRanges = keptRec;
   }
+  // The selected consuming head can promote a previously procedural
+  // Event with its own cadence and alternatives, before there is any
+  // independent schedule on this daughter.
+  const promoted = !source.head.schedule && binding?.preparation && binding.administration &&
+    method?.doseReference && selected.length === 1 && selected[0].representation === "schedule" &&
+    events[0].representation === "instruction" && selected[0].owner &&
+    selectedActionOrigin(selected[0].owner) === selectedActionOrigin(binding.administration) &&
+    !selectedInnerTiming(source, selected[0]) ? selected[0] : undefined;
+  if (promoted?.timing && !recurrenceRanges?.length && promoted.daughters.some(d => d.recurring))
+    recurrenceRanges = [promoted.source];
   const syntax = source.cont.eventSyntax;
   const valence = Object.assign({}, source.valence, {
     instructions: instructions?.length ? instructions : undefined
@@ -1433,7 +1443,9 @@ export function selectEventDaughters(
     cont.eventSyntax = Object.assign({}, syntax, { selection: matchedSel });
   }
   return Object.assign({}, source, {
-    head: Object.assign({}, source.head, { schedule: eventScheduleAtMother(source, events, selected) }),
+    head: Object.assign({}, source.head, { schedule: promoted?.timing
+      ? { ...promoted.timing.schedule, attachmentClass: "administration" as const }
+      : eventScheduleAtMother(source, events, selected) }),
     valence,
     cont
   });

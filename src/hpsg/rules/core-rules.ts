@@ -1,4 +1,4 @@
-import { parseClockAt } from "../lexical-classes";
+import { parseClockAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
 import { selectedRegimenEventNominal } from "../event-constituents";
 import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
@@ -26,7 +26,7 @@ import {
   ROUTE_TEXT
 } from "../../maps";
 import { getRouteMeaning, getDayOfWeekMeaning } from "../../lexer/meaning";
-import { selectAdditionalInstructionFromFrames } from "../../advice";
+import { selectAdditionalInstructionFromFrames, registeredMedicationMaterialReference, hasAdviceArgumentFacts } from "../../advice";
 import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
@@ -563,6 +563,29 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
       // adjacent complete nominal form the positive complement construction.
       const nominalSign = directActionNominalSign(context, sign, actionValence, selectedAction);
       if (nominalSign) signs.push(nominalSign);
+      // A direct registered medication reference can end before the
+      // determiner of a following Event. Keep the wider opaque reading.
+      if (nominalSign && actionValence && selectedAction?.predicate.semanticClass === "ingest" &&
+          headClass === "administration" && !selectedAction.polarity && !selectedAction.modality &&
+          nominalSign.span.end === sign.span.end + 2) {
+        const head = context.tokens[sign.span.end], next = context.tokens[sign.span.end + 1];
+        const determiner = normalizeTokenLower(next);
+        if (!EVERY_INTERVAL_TOKENS_DATA.has(determiner)) continue;
+        const object = selectedAction.args.find(arg => arg.role === AdviceArgumentRole.Object &&
+          arg.span?.start === head.sourceStart && arg.span.end === next.sourceEnd &&
+          !arg.authoredPhrase && !arg.sourceId && !arg.sourceExtensions?.length && !hasAdviceArgumentFacts(arg));
+        if (!object) continue;
+        const span = { start: head.sourceStart, end: head.sourceEnd };
+        const text = context.state.input.slice(span.start, span.end);
+        const argument = { ...object, text, normalized: text, span };
+        if (!registeredMedicationMaterialReference(argument)) continue;
+        const frame = preserveSelectedActionOrigin(selectActionArguments(selectedAction, [object]),
+          { ...selectedAction, args: selectedAction.args.map(arg => arg === object ? argument : arg) });
+        const short = directActionNominalSign(context, { ...sign, synsem: { ...sign.synsem,
+          valence: { ...sign.synsem.valence, instructionActions: [frame] } } },
+          { ...actionValence, frame, complements: [{ argument, span, attachmentClass: "procedure" }] }, frame);
+        if (short) signs.push(short);
+      }
     }
     return signs;
   });

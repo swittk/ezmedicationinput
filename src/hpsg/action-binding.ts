@@ -783,7 +783,7 @@ export function preparationUseDaughters(
   const dose = leftSynsem.head.dose, binding = dose?.actionBinding;
   const method = rightSynsem.head.method;
   if (!binding?.preparation || binding.administration ||
-      method?.headClass === "procedure" || left.span.end !== right.span.start ||
+      left.span.end !== right.span.start ||
       left.consumedTokenIndices.length !== left.span.end - left.span.start ||
       right.consumedTokenIndices.length !== right.span.end - right.span.start) return undefined;
   const preparation = selectedActionOrigin(binding.frame);
@@ -791,6 +791,18 @@ export function preparationUseDaughters(
     const origin = selectedActionOrigin(action);
     return origin.span.start <= method.sourceRange!.start && method.sourceRange!.end <= origin.span.end;
   });
+  // The direct object of a consuming head may refer to this prepared
+  // material. Only the selected measured preparation supplies a referent.
+  const reference = use?.predicate.semanticClass === "ingest" && !use.modality && !use.polarity &&
+    !binding.frame.polarity && !binding.frame.modality && binding.frame.force === AdviceForce.Sequence &&
+    use.force === AdviceForce.Sequence && !rightSynsem.head.dose &&
+    rightSynsem.cont.eventSelections?.some(event => event.timing && event.owner &&
+      selectedActionOrigin(event.owner) === selectedActionOrigin(use) &&
+      event.daughters.some(daughter => daughter.recurring && daughter.nominal.kind === "event")) &&
+    use.args.find(arg =>
+      arg.span && arg.span.end <= right.tokens[right.tokens.length - 1].sourceEnd &&
+      registeredMedicationMaterialReference(arg));
+  if (method?.headClass === "procedure" && !reference) return undefined;
   // The selected application can share its actual treatment locus with
   // an intervening preparatory Action. Only that bound head is transparent
   // to the Amount. An unrelated procedure still needs its own license.
@@ -881,9 +893,11 @@ export function preparationUseDaughters(
         const origin = selectedActionOrigin(action);
         return origin !== selectedActionOrigin(use) && preparation.span.end <= origin.span.start &&
           origin.span.end <= use.span.start && !continuesPreparation(action);
-      }) || use.args.some(argument => argument.role !== "time" && argument.role !== "meal_state" &&
+      }) || use.args.some(argument => argument !== reference && argument.role !== "time" && argument.role !== "meal_state" &&
         argument.role !== "manner" && argument.role !== "site" && argument.role !== "activity" &&
         !courseDuration(argument) && !activityDuration(argument) &&
+        !(reference && argument.role === AdviceArgumentRole.Duration && argument.span &&
+          argument.span.start >= right.tokens[right.tokens.length - 1].sourceEnd) &&
         !(argument.role === "duration" && use.args.some(activity => activity.role === "activity" &&
           activity.relation === argument.relation)) &&
         !((argument.role === "substance" || argument.role === "material") &&
@@ -903,7 +917,11 @@ export function preparationUseDaughters(
     daughter.cont.instructionRelationMarkers?.some(marker => marker.kind !== "then" && connects(marker.sourceRange)) ||
     daughter.cont.coordinationMarker && daughter.cont.coordinationMarker.coordination !== "conjunction" &&
       connects(daughter.cont.coordinationMarker.sourceRange));
-  if (!marked && incompatible) return undefined;
+  if (reference ? !marked || incompatible : !marked && incompatible) return undefined;
+  if (reference) {
+    rightSynsem = { ...rightSynsem, head: { ...rightSynsem.head, method: { ...method,
+      headClass: "administration", doseReference: { frame: use, argument: reference } } } };
+  }
   return { left: { ...leftSynsem, head: { ...leftSynsem.head, dose: { ...dose,
     attachmentClass: "administration", actionBinding: { ...binding, administration: use } } } }, right: rightSynsem };
 }

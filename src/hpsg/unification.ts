@@ -6519,7 +6519,10 @@ function checkDirectiveClosureConflict(left: HpsgSign, right: HpsgSign): 0 | 1 |
         const binding = left.synsem.head.dose?.actionBinding;
         const use = right.synsem.head.method;
         if (!leftActualHeads.closed || !binding?.preparation || binding.administration ||
-            !use?.sourceRange || use.headClass === "procedure") return 1;
+            !use?.sourceRange || use.headClass === "procedure" &&
+            !right.synsem.cont.eventSelections?.some(event => event.timing && event.owner &&
+              event.owner.predicate.semanticClass === "ingest" && selectedActionOwnsMethod(event.owner, use) &&
+              event.daughters.some(d => d.recurring))) return 1;
         requiresPreparationUse = true;
       }
     }
@@ -7147,6 +7150,11 @@ function fixedAmountOwnerConflict(a: HpsgSign, b: HpsgSign): boolean {
       left.head.dose && right.head.dose || left.head.method && right.head.method ||
       doseBindingAcceptsMethod(dose, method) || selectedActionOwnsMethod(binding.frame, method) ||
       hasScheduleRefinementOperands(left, right)) return false;
+  // A selected consuming reference can still take this prepared amount
+  // even when its Event was initially procedure-local.
+  if (left.head.dose && right.head.method && right.valence.instructionActions?.some(action =>
+      action.predicate.semanticClass === "ingest" && selectedActionOwnsMethod(action, method) &&
+      action.args.some(arg => registeredMedicationMaterialReference(arg)))) return false;
   if (method.headClass !== "procedure") {
     if (!left.head.dose || !right.head.method || method.applicationVerb || method.supportVerb ||
         !left.valence.instructionActions || left.valence.instructionActions.indexOf(binding.frame) < 0) return false;
