@@ -12567,7 +12567,8 @@ describe("FULL6290763737 independent actions and condition fields", () => {
       // These are wording Codings without an independently asserted finding.
       const clinical = release626347.compareDosages(a, b);
       expect(clinical.differences.some(difference => difference.reason === "input")).toBe(false);
-      expect(clinical.status).not.toBe("equivalent");
+      expect(clinical.status).toBe("indeterminate");
+      expect(release626347.combineMultilingualDosages({ en: a, th: b }).ok).toBe(false);
       expect(release626347.areDosagesEquivalent(a, b)).toBe(false);
       expect(release626347.compareDosages(a, b, { policy: { unknownContent: "exact" } }).status)
         .toBe("different");
@@ -12578,6 +12579,8 @@ describe("FULL6290763737 independent actions and condition fields", () => {
       [eye("left"), eye("left", "argumentCoding", "right"), false]
     ] as const) {
       const before = structuredClone([a, b]);
+      expect(release626347.combineMultilingualDosages({ en: a, th: b }).ok).toBe(equal);
+      expect(release626347.combineMultilingualDosages({ en: b, th: a }).ok).toBe(equal);
       expect(release626347.areDosagesEquivalent(a, b)).toBe(equal);
       expect(release626347.areDosagesEquivalent(b, a)).toBe(equal);
       expect([a, b]).toStrictEqual(before);
@@ -12780,9 +12783,46 @@ describe("FULL6294756902 procedure and course ownership", () => {
     }
     for (const input of views("Take 1 tablet daily 15 minutes before breakfast or before dinner")) {
       const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(2);
       expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offset: 15 });
+      expect(members[1].schedule?.recurrence).toMatchObject({ anchors: ["ACV"] });
+      expect(members[1].schedule?.recurrence?.offset).toBeUndefined();
+      const [breakfast, dinner] = members.map(member => member.choice);
+      expect(breakfast?.groupId).toBeTruthy();
+      expect(dinner?.groupId).toEqual(breakfast?.groupId);
+      expect(breakfast?.branchId).toBeTruthy();
+      expect(dinner?.branchId).toBeTruthy();
+      expect(dinner?.branchId).not.toEqual(breakfast?.branchId);
       for (const member of members) expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
     }
+  });
+
+  it("FULL6300431421 I16 covers a matching cycle count and retains independent qualifications", () => {
+    const source = "Take 1 tablet on days 1-5 of the menstrual cycle for 3 cycles";
+    for (const input of views(source)) {
+      const before = structuredClone(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].cycleDays)
+        .toMatchObject({ days: [1, 2, 3, 4, 5], cycles: 3, reason: "missing-cycle-length" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect.soft(en).toBe("Take 1 tablet orally; On days 1-5 of the menstrual cycle; Unresolved cycle timing (3 cycles).");
+      expect.soft(th).toBe("รับประทานครั้งละ 1 เม็ด; ใช้ในวันที่ 1-5 ของรอบเดือน; ยังระบุเวลาในรอบไม่ได้ (3 รอบ).");
+      expect.soft(hasUntranslatedText(input, "th")).toBe(false);
+      expect(input).toStrictEqual(before);
+    }
+    for (const suffix of [" for 4 cycles", " for 3 cycles after confirmation"]) {
+      const course = parseSig(source).meta.canonical.course!;
+      const retained = "on days 1-5 of the menstrual cycle" + suffix;
+      course.stages[0].administrations[0].cycleDays!.sourceText = retained;
+      expect(formatSig(course, "long", { locale: "th", realizationMode: "normalized" })).toContain(retained);
+      expect(hasUntranslatedText(course, "th")).toBe(true);
+    }
+  });
+
+  it("FULL6300431421 B11 leaves an explicit singular eye singular", () => {
+    for (const input of views("You should close the eye for 1 minute"))
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Should close the eye for 1 minute.");
   });
 
   it("B04 renders the manner of closing the eyes once alongside the duration", () => {
@@ -12793,7 +12833,7 @@ describe("FULL6294756902 procedure and course ownership", () => {
         expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Manner).map(arg => arg.text))
           .toEqual(gentle ? ["gently"] : []);
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-          .toBe(gentle ? "Should close the eye gently for 1 minute." : "Should close the eye for 1 minute.");
+          .toBe(gentle ? "Should close the eyes gently for 1 minute." : "Should close the eyes for 1 minute.");
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
           .toBe(gentle ? "ควรหลับตาเบาๆ 1 นาที." : "ควรหลับตา 1 นาที.");
         expect(input).toStrictEqual(before);

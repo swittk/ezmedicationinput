@@ -1220,7 +1220,7 @@ export function stockTimingConcept(coding: FhirCoding, text?: string): boolean {
   return !label || Boolean(code && (label.toUpperCase() === code || stockTimingLabel(coding, label) === true));
 }
 
-/** Wording beside a daily code is independent of the executable cadence.
+/** Wording beside a timing code is independent of the executable cadence.
  * Retain an otherwise untranslated qualification even on a stock scalar. */
 export function independentTimingDisplay(
   coding: FhirCoding | undefined, locale: string, concept: { text?: string; _text?: FhirR6PrimitiveElement }
@@ -1230,7 +1230,7 @@ export function independentTimingDisplay(
   // A spelled-out stock cadence, like an abbreviation, cannot cover
   // an independent restriction. An authored concept still takes priority.
   if (!stockTimingConcept(coding, concept.text)) return undefined;
-  const independent = (label: string) => stockTimingLabel(coding, label) === false;
+  const independent = (label: string) => !stockTimingConcept(coding, label);
   if (concept._text?.extension?.length) {
     const translated = getPrimitiveTranslation(concept._text, locale);
     if (translated) {
@@ -1243,7 +1243,9 @@ export function independentTimingDisplay(
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
   if (selected && independent(selected)) return { text: selected };
   const label = coding.display?.trim();
-  if (label && independent(label)) return { text: label, scalarDisplay: true };
+  // A scalar may spell out the same compact interval as the code.
+  // Its expansion belongs to the cadence renderer unless known to differ.
+  if (label && stockTimingLabel(coding, label) === false) return { text: label, scalarDisplay: true };
   const source = firstTranslationContent(coding._display, independent);
   return source ? { text: source, retained: true } : undefined;
 }
@@ -1592,12 +1594,12 @@ function formatStageScope(
         } else {
           // Current structured bounds own the window. Descriptive source is
           // a fallback, and each side is a point rather than an open window.
-          const start = startRange ?? boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
-            courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart) ??
-            boundaryDescriptionText(step.start, environment.locale ?? environment.localization?.locale);
-          const end = endRange ?? boundaryEventText(displayEnd, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
-            courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart) ??
-            boundaryDescriptionText(displayEnd, environment.locale ?? environment.localization?.locale);
+          openingPoint = startRange ?? boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
+            courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart);
+          closingPoint = endRange ?? boundaryEventText(displayEnd, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
+            courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart);
+          const start = openingPoint ?? boundaryDescriptionText(step.start, environment.locale ?? environment.localization?.locale);
+          const end = closingPoint ?? boundaryDescriptionText(displayEnd, environment.locale ?? environment.localization?.locale);
           const contextualStart = index > 0 && isPreviousPhaseAnchor(step.start?.anchor);
           const contextualEnd = index > 0 && isPreviousPhaseAnchor(displayEnd?.anchor);
           const unresolvedEnd = Boolean(displayEnd && !end);

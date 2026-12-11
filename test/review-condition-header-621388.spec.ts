@@ -663,10 +663,10 @@ describe("FULL6252731992 Thai selected pain polarity", () => {
       expect(th).toMatch(twiceDailyGargle);
       if (lead === "if") {
         expect(member.syntax?.prn?.reason?.coding).toMatchObject({ system: "http://snomed.info/sct", code: "22253000" });
-        const affirmative = /(?:^|\s)ใช้เมื่อปวด(?=[.;]|$)/u;
-        expect("ไม่ใช้เมื่อปวด.").not.toMatch(affirmative);
+        const affirmative = /^(?:ปัจจุบัน:\s*)?กลั้วคอ\s*10\s*มิลลิลิตร\s*นาน\s*30\s*วินาที\s*วันละ\s*2\s*ครั้ง\s*ใช้เมื่อปวด(?=[.]?$|;\s*ข้อความเดิม:)/u;
+        for (const negation of ["ไม่", "ไม่ควร "])
+          expect("กลั้วคอ 10 มิลลิลิตร นาน 30 วินาที วันละ 2 ครั้ง " + negation + "ใช้เมื่อปวด.").not.toMatch(affirmative);
         expect(th).toMatch(affirmative);
-        expect(th).toMatch(/^(?:ปัจจุบัน:\s*)?กลั้วคอ\s*10\s*มิลลิลิตร[^.;\n]*ใช้เมื่อปวด(?=[.;]|$)/u);
         expect(th).not.toMatch(/เว้นแต่[^.;]*(?:ปวด|pain)/u);
       } else {
         expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" } });

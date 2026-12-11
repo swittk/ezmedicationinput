@@ -315,6 +315,13 @@ function applySiteDefinition(
     // remains its own annotation and cannot become the complete nominal.
     // Only the supplied label's registered wording provider may realize its
     // inherited side. A missing capability retains the complete label.
+    // A local identifier stays on the Site. Its selected nominal supplies
+    // the anatomical head for a registered whole-label translation.
+    const local = coding?.system && coding.system !== SNOMED_SYSTEM;
+    const selectedSite = suppliedI18n && selectedText && (local || modifiers?.length)
+      ? resolveBodySitePhrase(selectedText) : undefined;
+    const translationHead = local && selectedText
+      ? selectedSite?.resolutionCanonical : internal.siteLookupRequest?.canonical;
     const wholeI18n = suppliedI18n
       ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => {
         const adapter = getInstructionActionLocaleAdapter(locale);
@@ -322,7 +329,7 @@ function applySiteDefinition(
         const wording = registered && siteTranslationWording(adapter);
         let wholeText = wording
           ? bodySiteTextWithInheritedLaterality(
-            text, coding, internal.siteLookupRequest?.canonical, wording) ?? text
+            text, local ? undefined : coding, translationHead, wording) ?? text
           : text;
         if (registered && modifiers?.length && adapter.bodySiteNominalModifiers) {
           const selected = resolveBodySitePhrase(wholeText, undefined, { allowTerminalModifierInheritance: true });
@@ -336,7 +343,7 @@ function applySiteDefinition(
           // A local identifier does not replace the typed anatomy of a
           // selection without a scalar label. Match its wording to that head.
           const anatomy = head ? DEFAULT_BODY_SITE_SNOMED[head]?.coding : undefined;
-          const sourceCoding = selectedText && resolveBodySitePhrase(selectedText)?.coding ||
+          const sourceCoding = selectedSite?.coding ||
             sided || (!selectedText && coding?.system && coding.system !== SNOMED_SYSTEM && anatomy) ||
             coding || anatomy;
           // Only a recognized label for the same anatomy omits these source-owned

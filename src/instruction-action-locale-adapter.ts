@@ -139,6 +139,8 @@ export interface InstructionActionLocaleAdapter {
   bodySiteTranslation?(text: string, code?: string): string | undefined;
   bodySiteRestriction?(input: BodySiteRestrictionRealizationInput): string | undefined;
   bodySiteObject?(features: BodySiteFeatureStructure): string;
+  /** Preserve the registered object's number when a compound verb consumes its nominal. */
+  matchedSiteObject?(text: string, object: string): string;
   bodySiteDisplay?(features: BodySiteFeatureStructure): string;
   bodySiteLaterality?(text: string, laterality: "left" | "right" | "both"): string;
   bodySiteSpatialText?(relation: string, target: string, kind: "locative" | "modifier"): string;
@@ -758,7 +760,19 @@ function suppliedDurationOnly(selected: AdviceArgument, wording: string, locale:
 function completeAuthoredTime(
   selected: AdviceArgument, requested: string | undefined, locale: string
 ): string | undefined {
-  if (requested && !suppliedDurationOnly(selected, requested, locale)) return requested;
+  if (requested && !suppliedDurationOnly(selected, requested, locale)) {
+    // Without a normalized anchor the selected wording is authoritative,
+    // except when it is just the governed tail of this exact measured Time.
+    if (selected.quantity && selected.text !== requested) {
+      const source = suppliedTimeContext(selected.text, inferMedicationLocale(selected.text) ?? locale);
+      const duration = clinicalDurationAt(source, 0, true);
+      if (duration && duration.end + 1 < source.limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
+          resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) === selected.relation &&
+          selected.text.slice(source.tokens[duration.end].sourceStart, source.tokens[source.limit - 1].sourceEnd)
+            .toLowerCase() === requested.trim().toLowerCase()) return selected.text;
+    }
+    return requested;
+  }
   return suppliedDurationOnly(selected, selected.text, locale) ? undefined : selected.text;
 }
 
@@ -879,6 +893,15 @@ function qualifiedMeasuredSource(
   const context = suppliedTimeContext(source, sourceLocale);
   const duration = clinicalDurationAt(context, 0, true);
   if (!duration) {
+    // The quantity and governor may be independent fields. Retain only a
+    // qualified nominal of this same point that the offset renderer accepts.
+    if (partialAnchor) {
+      const start = suppliedEventAnchorStart(context.tokens, relation);
+      const end = selectedTimeAnchorEnd(context, source, start, selected, sourceLocale, false);
+      if (end !== undefined && end < context.limit &&
+          suppliedTimeAnchor(source, selected.normalized, sourceLocale, selected.quantity, relation) !== undefined)
+        return source;
+    }
     const relative = eventRelativeTimeAt(context, 0, true);
     return relative && relative.timing === selected.normalized && relative.relation === relation &&
       (relative.anchorEnd > relative.eventEnd || relative.end < context.limit) &&
@@ -912,8 +935,8 @@ export function selectedConditionTimeWording(
   const first = ownContext.tokens[0] && normalizeTokenLower(ownContext.tokens[0]);
   const ownStart = first && ((selected.relation && resolveActionRelationSurface(first) === selected.relation) ||
     CLOCK_LEAD_TOKENS.has(first)) ? 1 : 0;
-  let completeTypedSource = selectedTimeAnchorEnd(
-    ownContext, ownedWording, ownStart, selected, ownLocale, false) === ownContext.limit;
+  const ownAnchorEnd = selectedTimeAnchorEnd(ownContext, ownedWording, ownStart, selected, ownLocale, false);
+  let completeTypedSource = ownAnchorEnd === ownContext.limit;
   let measuredSourceCoversTime = false;
   let measuredPrefixEnd: number | undefined;
   if (selected.quantity) {
@@ -982,7 +1005,23 @@ export function selectedConditionTimeWording(
         if (tokens[last].sourceEnd! > end) break;
       }
     }
-    if (!retained) return undefined;
+    if (!retained) {
+      // Complete a final bare point only behind its matching offset. Coverage
+      // checks and incomplete or independently qualified predicates still fail.
+      if (completeInline && qualified && selected.quantity && ownAnchorEnd !== undefined &&
+          ownAnchorEnd < ownContext.limit && tokens[limit - 1]?.sourceEnd === wording.length) {
+        const point = ownedWording.slice(ownContext.tokens[ownStart].sourceStart,
+          ownContext.tokens[ownAnchorEnd - 1].sourceEnd);
+        for (let index = 0; index < limit; index++) {
+          const duration = clinicalDurationAt(context, index, true);
+          if (duration && duration.end + 1 < limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
+              resolveActionRelationSurface(normalizeTokenLower(tokens[duration.end])) === selected.relation &&
+              wording.slice(tokens[duration.end + 1].sourceStart) === point)
+            return wording + ownedWording.slice(ownContext.tokens[ownAnchorEnd - 1].sourceEnd);
+        }
+      }
+      return undefined;
+    }
     // The whole qualified phrase is already present. Its own typed measure,
     // relation and anchor do not depend on the adjoining condition's tokens.
     if (measuredSourceCoversTime) return wording;
@@ -1780,6 +1819,11 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   hasContrastiveNominal: text => /\b(?:new|replacement|another|fresh)\b/i.test(text),
   composeAttributiveSite: (_head, _qualifiers, source) => source,
   bodySiteObject: renderBodySiteObject,
+  matchedSiteObject(text, object) {
+    const article = /^the\s+/iu.exec(object)?.[0] ?? "";
+    const plural = pluralizeBodySiteText(object.slice(article.length));
+    return plural.toLowerCase() === text.toLowerCase() ? article + plural : object;
+  },
   bodySiteDisplay: featureDisplayText,
   bodySiteNominalModifiers: applyBodySiteNominalModifiersEnglish,
   bodySiteLaterality: (text, laterality) => {

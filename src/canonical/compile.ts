@@ -780,7 +780,11 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       : displayOnly;
     schedule.timingTextIsLiteral = literalTimingText ? true : undefined;
     result.schedule=schedule;
-  }else result.schedule=a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
+  } else {
+    // Cycle eligibility is a modifier in its own right, even without a Timing.
+    result.schedule = a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
+    if (a.cycleDays) (result.schedule ??= {}).cycleDayConstraint = a.cycleDays;
+  }
   result.clinicalAdjuncts=base?.clinicalAdjuncts?Object.assign({},base.clinicalAdjuncts):{};
   result.clinicalAdjuncts.condition=a.predicate;
   result.clinicalAdjuncts.calendarDayCondition=a.calendarPredicate;

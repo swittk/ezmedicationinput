@@ -5356,9 +5356,10 @@ describe("reviewed explicit clock and canonical connector ownership", () => {
       const guarded = members.filter(member => member.predicate);
       expect(guarded.flatMap(member => member.schedule?.recurrence?.clocks ?? [])).toEqual(
         target === "PM" ? [] : ["20:00:00"]);
+      expect(members).toHaveLength(target === "PM" ? 1 : 2);
       for (const member of members) {
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: target === "PM" ? 2 : 1, period: 1, periodUnit: "d" });
       }
       for (const member of guarded) expect(member.predicate).toMatchObject(
         { kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });

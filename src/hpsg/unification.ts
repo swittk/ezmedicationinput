@@ -1681,8 +1681,9 @@ function bindDailyPositions(
       schedule.eventAlternatives?.length || schedule.offset !== undefined ||
       schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return mother;
   const positions = schedule.timeOfDay.length + (schedule.when?.length ?? 0);
+  const marker = mother.cont.coordinationMarker;
   if (positions < 2 || schedule.frequency === positions ||
-      mother.cont.coordinationMarker?.coordination !== "conjunction") return mother;
+      (marker ? marker.coordination !== "conjunction" : schedule.timeOfDay.length < 2)) return mother;
 
   let daily = false, selected = 0, joined = false;
   for (const daughter of [left, right]) {
@@ -1695,7 +1696,7 @@ function bindDailyPositions(
       if (item.coordination === "conjunction" && !item.implicitCoordination) {
         joined = selected > 0;
       } else if (fields && (fields.indexOf("when") >= 0 || fields.indexOf("timeOfDay") >= 0)) {
-        if (!selected || joined) selected++;
+        if (!selected || joined) selected += item.conjunctiveClockCount ?? 1;
         joined = false;
       } else if (item.lexicalCategory === "dose" || item.lexicalCategory === "method") {
         joined = false;

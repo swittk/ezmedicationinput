@@ -3630,6 +3630,11 @@ describe("FULL6296828592 appointment and clock ownership", () => {
           if (dinner !== "22:00") expected.unshift(["2027-01-02T" + (dinner ?? "18:30") + ":00+00:00", 1]);
           expect(verify(input, options, expected, 1, expected.length))
             .toEqual(dinner === "22:00" ? [[anchor, clock]] : [[anchor], [clock]]);
+          if (dinner === "22:00") {
+            expect(verify(input, { ...options, limit: 2 },
+              [["2027-01-02T22:00:00+00:00", 1], ["2027-01-03T22:00:00+00:00", 1]], 1, 1))
+              .toEqual([[anchor, clock], [anchor, clock]]);
+          }
         }
       }
     }
@@ -3651,6 +3656,65 @@ describe("FULL6296828592 appointment and clock ownership", () => {
           : [["2027-01-02T" + earlier + ":00+00:00", 1], ["2027-01-02T22:00:00+00:00", 1]];
         expect(verify(input, options, expected, 1, frequency))
           .toEqual(frequency === 1 ? [[anchor, clock], [anchor, clock]] : [[anchor], [clock]]);
+      }
+    }
+  });
+
+  it("FULL6300431421 I05 keeps exact appointments beside an unresolved dated breakfast range", () => {
+    const jan5 = "2027-01-05", appointment = "2027-01-04T09:00:00Z";
+    for (const explicitEvents of [[appointment, jan5], [jan5, appointment]]) {
+      const visit: Member = { ...tab(2), schedule: { explicitEvents,
+        recurrence: { anchors: [Q628Event["After Breakfast"]], offsetMin: 30, offsetMax: 60 } } };
+      for (const input of projected({ kind: "course", stages: [
+        { administrations: [induction()] }, { administrations: [visit] }
+      ] })) {
+        verify(input, visitOptions, [["2027-01-04T09:00:00+00:00", 2]], 1, 2);
+        const request = { dosage: input, ...visitOptions, durationValue: 2, durationUnit: day };
+        const before = structuredClone(request);
+        expect(() => calculateTotalUnits(request)).toThrowError(expect.objectContaining({ code: "timing-required" }));
+        expect(request).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("FULL6300431421 I06 crosses unresolved NEXT only for a later independent treatment start", () => {
+    const first: Member = { ...tab(1), schedule: { recurrence: { ...daily, count: 2, clocks: ["08:00:00"],
+      courseLength: { value: 1, unit: "d", comparator: "~" } } } };
+    const dependent: Member = { ...tab(4), schedule: { recurrence: { ...daily, count: 1, clocks: ["12:00:00"] } } };
+    const last: Member = { ...tab(2), schedule: { recurrence: { ...daily, count: 1, clocks: ["09:00:00"] } } };
+    for (const input of projected({ kind: "course", stages: [
+      { administrations: [first] },
+      { start: { anchor: "previous-phase-next-day" }, administrations: [dependent] },
+      { start: { anchor: "treatment-start", displacement: { value: 3, unit: day } }, administrations: [last] }
+    ] })) {
+      verify(input, utc, [["2027-01-02T08:00:00+00:00", 1], ["2027-01-05T09:00:00+00:00", 2]], 4, 3);
+      verify(input, { ...utc, from: "2027-01-05T00:00:00Z" }, [["2027-01-05T09:00:00+00:00", 2]], 1, 2);
+    }
+  });
+
+  it("FULL6300431421 I07 keeps one morning dose with an equal frequency maximum", () => {
+    for (const maxima of [{}, { frequencyMax: 1 }, { periodMax: 1 }, { frequencyMax: 1, periodMax: 1 }]) {
+      const member: Member = { ...tab(1), additionalInstructions: [{ coding: [
+        { system: "http://snomed.info/sct", code: "73775008", display: "Morning" }
+      ] }], schedule: { recurrence: { ...daily, ...maxima, clocks: ["09:00:00"], anchors: [Q628Event.Morning] } } };
+      for (const input of projected({ kind: "course", stages: [{ administrations: [member] }] })) {
+        verify(input, { ...utc, limit: 2, eventClock: { MORN: "08:30" } },
+          [["2027-01-02T09:00:00+00:00", 1], ["2027-01-03T09:00:00+00:00", 1]], 1, 1);
+      }
+    }
+  });
+
+  it("FULL6300431421 I17 keeps an early lunch clock without collapsing two prescribed positions", () => {
+    for (const [time, frequency] of [["11:30:00", 1], ["12:30:00", 1], ["11:30:00", 2]] as const) {
+      const row = { method: { text: "Take" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { ...daily, frequency, timeOfDay: [time], when: [Q628Event.Lunch] } } };
+      const anchor = { kind: "anchor", code: "CD" }, clock = { kind: "clock", clock: time };
+      for (const input of [importCanonicalCourse(fresh([row])), fresh([row]), fresh({ step: [{ component: [row] }] })]) {
+        const first = "2027-01-02T" + time + "+00:00";
+        const second = frequency === 1 ? "2027-01-03T" + time + "+00:00" : "2027-01-02T12:30:00+00:00";
+        expect(verify(input, { ...utc, limit: 2, eventClock: { CD: "12:30" } },
+          [[first, 1], [second, 1]], 1, frequency))
+          .toEqual(frequency === 1 ? [[anchor, clock], [anchor, clock]] : [[clock], [anchor]]);
       }
     }
   });

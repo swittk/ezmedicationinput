@@ -1,10 +1,10 @@
 import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
-import { standardAmountRoleCode } from "./canonical/course";
+import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, sourceOnlyAdministrationText, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
-import { registeredMethodManner, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
+import { registeredMethodManner, methodDisplayWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
@@ -18,7 +18,7 @@ import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localizat
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, retainedRouteQualification, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
-import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
+import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
 import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding } from "./prn";
@@ -61,6 +61,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   const text = value.text?.trim();
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) return false;
   const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value)
+    : kind === "method" ? selectMedicationInstructionMethodCoding(value.coding)
     : kind === "route" ? routeCodingForDisplay(value.coding, locale) : undefined) ?? value.coding?.[0]) as FhirCoding | undefined;
   const system = codingSystemWithSnomedDefault(coding);
   let definition: { i18n?: Record<string, string> } | undefined;
@@ -80,6 +81,10 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const method = resolveMedicationInstructionActionForMethod({ text, coding });
     const manner = method ? undefined : registeredMethodManner({ text, coding });
     definition = method ?? manner;
+    if (!definition && !text && !coding?.display) {
+      const display = methodDisplayWording(coding, locale);
+      if (display) return Boolean(display.retained);
+    }
     complete = Boolean(method || manner && isStockAdditionalInstructionWording(text ?? coding?.display, manner));
   } else if (kind === "route") {
     if (!text && missingCompanionWording(value._text, locale)) return true;
@@ -139,12 +144,12 @@ function registeredDoseUnitLabel(text: string,
 }
 
 function untranslatedUnit(unit: string | undefined, locale: string,
-  element?: FhirR6PrimitiveElement): boolean {
+  element?: FhirR6PrimitiveElement, primaryClause = false): boolean {
   const text = unit?.trim();
   if (!text) return Boolean(missingCompanionWording(element, locale));
   if (suppliedTranslation(locale, element)) return false;
   const normalized = normalizeUnit(text);
-  const labels = selectedDoseUnitLabels(locale);
+  const labels = selectedDoseUnitLabels(locale, primaryClause);
   const label = labels?.[text.toLowerCase()] ?? (normalized ? labels?.[normalized.toLowerCase()] : undefined);
   if (label?.long.trim() || label?.short.trim() || registeredDoseUnitLabel(text, labels)) return false;
   // Reuse the registered whole/factor lookup, retaining lexical qualifications
@@ -234,9 +239,9 @@ function untranslatedCourseUnit(measure: CanonicalMeasure | undefined, locale: s
   return !compatibleLocale(getPrimitiveLanguage(primitive), locale) && untranslatedVerbatimUnitLabel(label, locale);
 }
 
-function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
+function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: string, primaryClause = false): boolean {
   return Boolean(measure && untranslatedUnit(measure.unit, locale,
-    (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit));
+    (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, primaryClause));
 }
 
 function untranslatedArgument(
@@ -602,13 +607,15 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     if (untranslatedWording({ text: wording.retainedText }, locale, "concept", undefined, sourceLocale) ||
         untranslatedWording({ text: qualifier.retainedText }, locale, "concept", undefined, sourceLocale)) return true;
   }
+  const primary = primaryAdministrationAmount(a);
   for (const amount of a.amounts ?? [])
     if (untranslatedAmountRole(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||
         untranslatedExpression(amount.rateExpression, locale) ||
-        untranslatedMeasure(amount.quantity, locale) ||
+        untranslatedMeasure(amount.quantity, locale, amount === primary) ||
         (amount.range && doseRangeNeedsEndpointPreview(amount.range, locale)
           ? untranslatedDoseEndpoint(amount.range.low, locale) || untranslatedDoseEndpoint(amount.range.high, locale)
-          : untranslatedMeasure(amount.range?.low, locale) || untranslatedMeasure(amount.range?.high, locale)) ||
+          : untranslatedMeasure(amount.range?.low, locale, amount === primary) ||
+            untranslatedMeasure(amount.range?.high, locale, amount === primary)) ||
         untranslatedVerbatimMeasure(amount.rate, locale) ||
         untranslatedVerbatimMeasure(amount.rateRange?.low, locale) || untranslatedVerbatimMeasure(amount.rateRange?.high, locale) ||
         untranslatedVerbatimMeasure(amount.rateRatio?.numerator, locale) ||

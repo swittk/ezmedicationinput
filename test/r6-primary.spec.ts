@@ -347,13 +347,21 @@ describe("FHIR R5 Timing invariant and clinical scheduling safety", () => {
   it("keeps a daily cadence plus two explicit clocks instead of erasing timing", () => {
     const text = "1 tab po daily at 08:00 and 20:00";
     const parsed = parseSig(text);
-    expect(parsed.fhir[0].timing?.repeat).toMatchObject({
-      frequency: 1,
-      period: 1,
-      periodUnit: "d",
-      timeOfDay: ["08:00:00", "20:00:00"]
-    });
-    expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    const start = "2027-01-02T00:00:00Z";
+    const options = { orderedAt: start, from: start, timeZone: "UTC", limit: 3 };
+    for (const row of [parsed.fhir[0], parsed.fhirNext.step[0].component[0]]) {
+      expect(row.timing?.repeat).toMatchObject({
+        frequency: 2, period: 1, periodUnit: "d", timeOfDay: ["08:00:00", "20:00:00"]
+      });
+      expect(row.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    }
+    for (const input of [parsed, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(nextDueDoses(input, options)).toEqual([
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00", "2027-01-03T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
   });
 
   it("permits two explicit BID clocks without inventing an extra dose", () => {

@@ -5,6 +5,7 @@ import { getMedicationInstructionConcept } from "./instruction-concept-terminolo
 import {
   getMealTimingGroup,
   isSingleDailyClockAnchor,
+  isUnshiftedSingleDailyPosition,
   inferDailyOccurrenceCount,
   timingPreviewDescriptor,
   type MealTimingGroup,
@@ -222,10 +223,7 @@ export function appendLocalizedClockAndQualifiers(
   // dose. Only join the bare anchor, never an independent instruction.
   if (clock && schedule.timeOfDay?.length === 1 && schedule.when?.length === 1 &&
       events.length === 1 && !timingText && !qualifiers?.size && !independent?.size &&
-      schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
-      schedule.frequency === 1 && schedule.periodUnit === FhirPeriodUnit.Day && (schedule.period ?? 1) === 1 &&
-      schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
-      isSingleDailyClockAnchor(schedule.when[0], schedule.timeOfDay[0])) {
+      isUnshiftedSingleDailyPosition(schedule) && isSingleDailyClockAnchor(schedule.when[0], schedule.timeOfDay[0])) {
     events[0] += " " + clock;
     return;
   }

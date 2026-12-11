@@ -1225,8 +1225,12 @@ describe("Guarded action choices and bounded treatment courses", () => {
         expect(member.predicate).toMatchObject({ kind: "text", text: "temperature is over 38 C for 24 hours" });
         expect(repeat).toMatchObject({ period: 6, periodUnit: "h" });
         expect(repeat?.anchors).toBeUndefined();
-        if (suffix) expect(repeat?.courseLength).toMatchObject({ value: 2 });
-        else expect(repeat?.courseLength).toBeUndefined();
+        if (suffix) {
+          const length = repeat?.courseLength;
+          expect(length?.value).toBe(2);
+          expect(length?.code ?? length?.unit).toBe("d");
+          if (length?.unit) expect(["d", "days"]).toContain(length.unit);
+        } else expect(repeat?.courseLength).toBeUndefined();
       }
     }
   });

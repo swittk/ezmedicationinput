@@ -101,6 +101,7 @@ import {
   isExactTreatmentDayCadence,
   isSpecificMealTimingEvent,
   isSingleDailyClockAnchor,
+  isUnshiftedSingleDailyPosition,
   FHIR_GTS_TIMING_SYSTEM as GTS_TIMING_SYSTEM,
   FHIR_GTS_TIMING_CODES as GTS_TIMING_CODES,
   SIG_TIMING_SHORTHAND_SYSTEM,
@@ -3574,8 +3575,13 @@ function independentAppointmentOpening(
   // must not turn the calendar day's lower bound into an administration.
   if (visitFloor && !displacement && repeat?.anchors?.length && !repeat.calendarWindow &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
-      !repeat.activityTiming?.length && resolvedEventOffsetMinutes(repeat) !== null &&
+      !repeat.activityTiming?.length &&
       events.some(event => event.length === 10) && events.every(event => event.length >= 10)) {
+    // An offset range cannot locate the first visit. Use only the earlier
+    // admission floor, so the event reader retains exact timestamps and
+    // checks the unresolved dates against the actual supply interval.
+    if (resolvedEventOffsetMinutes(repeat) === null)
+      return { instant: visitFloor, clinicalOpeningKnown: false };
     const first = exactTimingEventOccurrences(member, member.schedule!, repeat,
       resolveExecutionConfig(options ?? {}, zone), visitFloor, null, null, zone, 1, 0, false, false,
       { possible: false, requireClock: true })?.[0];
@@ -4137,8 +4143,16 @@ function nextTreatmentStepRepetition(
 function independentVisitFloor(
   window: Pick<TreatmentStepWindow, "administrations" | "dependencies">, next: CanonicalStage
 ): Date | undefined {
-  if (next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1 ||
-      window.dependencies?.pending) return;
+  if (next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1) return;
+  return clippedAdmissionEnd(window);
+}
+
+/** Reaching a later treatment-relative stage requires a closed admission
+ * window, not permission to open the intervening stage or any of its visits. */
+function clippedAdmissionEnd(
+  window: Pick<TreatmentStepWindow, "administrations" | "dependencies">
+): Date | undefined {
+  if (window.dependencies?.pending) return;
   let closed: Date | undefined, clipped = false;
   for (const prior of window.administrations) {
     if (!prior.endExclusive) return;
@@ -4247,7 +4261,7 @@ function* treatmentStepWindows(
             restart.start.anchor !== "treatment-start" && restart.start.anchor !== "treatment-day-start" ||
             isPreviousPhaseAnchor(restart.end?.anchor) || restart.administrations.some(member =>
               isPreviousPhaseAnchor(member.phaseStart?.anchor) || isPreviousPhaseAnchor(member.phaseEnd?.anchor)) ||
-            !independentVisitFloor(window, course.stages[nextStageIndex])) return;
+            !clippedAdmissionEnd(window)) return;
         nextStageIndex++;
         previousEnd = predecessorPoint = undefined;
         predecessorClock = undefined;
@@ -11656,10 +11670,7 @@ function singleQualifiedClock(
   dosage: CanonicalAdministration, repeat: CanonicalRecurrence, capture: boolean
 ): ExpandedTime | undefined {
   if (repeat.clocks?.length !== 1 || repeat.anchors?.length !== 1 ||
-      repeat.frequency !== 1 ||
-      repeat.periodUnit !== DurationUnit.Day || (repeat.period ?? 1) !== 1 ||
-      repeat.periodMax !== undefined || repeat.frequencyMax !== undefined ||
-      repeat.offset !== undefined || repeat.offsetMin !== undefined || repeat.offsetMax !== undefined) return undefined;
+      !isUnshiftedSingleDailyPosition(repeat)) return undefined;
   const anchor = repeat.anchors[0], clock = repeat.clocks[0];
   if (!isSingleDailyClockAnchor(anchor, clock)) {
     const instructions = dosage.additionalInstructions;

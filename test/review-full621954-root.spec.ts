@@ -1470,6 +1470,7 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
         } else {
           const positiveHold = /(?:^|[.!?;]\s*|\band\s+)hold\b[^.!?;]*\bif your throat is numb\b/i;
           expect.soft(gargleGuard.test(en) || positiveHold.test(en), fixture.id + index).toBe(true);
+          expect.soft(en, fixture.id + index).not.toMatch(/\bgargle\b(?:(?!\bhold\b)[^.!?;])*\bif your throat is numb\b/i);
           expect.soft(en, fixture.id + index).not.toMatch(/\b(?:do not|don't|not)\s+hold\b/i);
         }
         expect.soft(en, fixture.id + index).not.toMatch(/\b(?:do not|don't)\s+gargle\b|\bgargle\b[^.!?;]*only if your throat is numb/i);
@@ -1487,7 +1488,8 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
         expect.soft(guarded.flatMap(member => member.schedule?.recurrence?.clocks ?? []), fixture.id + index).toEqual(fixture.expectedClocks);
         for (const member of members) {
           expect.soft(member.amounts?.[0].quantity, fixture.id + index).toMatchObject({ value: fixture.amount, unit: fixture.unit });
-          expect.soft(member.schedule?.recurrence, fixture.id + index).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+          expect.soft(member.schedule?.recurrence, fixture.id + index)
+            .toMatchObject({ frequency: fixture.physical ? 2 : 1, period: 1, periodUnit: "d" });
         }
         for (const member of guarded) expect.soft(member.predicate, fixture.id + index).toMatchObject(
           { kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
@@ -1497,6 +1499,9 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
         expect.soft(Q901.nextDueDoses(input, { ...query, evaluateCondition: () => true }), fixture.id + index).toEqual([
           "2026-11-22T18:00:00+00:00", "2026-11-22T20:00:00+00:00"
         ]);
+        if (fixture.physical) expect.soft(Q901.calculateTotalUnits({ dosage: input, ...query,
+          durationValue: 1, durationUnit: "d", evaluateCondition: () => true }), fixture.id + index)
+          .toMatchObject({ totalUnits: 40, unit: "mg" });
       }
       expect.soft(input, fixture.id + index).toStrictEqual(before);
     }

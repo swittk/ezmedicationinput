@@ -88,6 +88,8 @@ export interface HpsgEvidence {
   configuredRoute?: true;
   /** Lexical evidence that a schedule field is an inferred, construction-local default. */
   scheduleDefault?: "daily-frequency" | "weekday-recurrence";
+  /** Positions joined inside one selected clock sign, without a separate connector daughter. */
+  conjunctiveClockCount?: number;
   /** Exact typed schedule fields contributed by this lexical evidence. */
   scheduleFields?: CanonicalScheduleSemanticField[];
 }

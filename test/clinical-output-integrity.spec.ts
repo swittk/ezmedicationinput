@@ -544,7 +544,7 @@ describe("FULL6252731992 complete pressure observation wording", () => {
       });
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain("SBP < 100 " + unit);
+        expect(text).toContain((locale === "th" ? "เฉพาะเมื่อ " : "only if ") + "SBP < 100 " + unit);
         expect(text).not.toContain("DBP < 100 " + unit);
         expect(hasUntranslatedText(input, locale)).toBe(unit === "custom pressure unit");
       }

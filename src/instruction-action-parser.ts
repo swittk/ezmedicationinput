@@ -2698,6 +2698,13 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (nominal?.conceptId !== implicitConcept) continue;
       const end = rangeFor(parts, c.actionIndex, argumentStart, offset).end;
       object = { ...nominal, span: { start: end - text.length, end } };
+      if (nominal.role === AdviceArgumentRole.Site && nominal.i18n) {
+        const provider = getInstructionActionLocaleAdapter(inferMedicationLocale(text, options?.locale ?? "en"));
+        const label = nominal.i18n[provider.locale];
+        const matchedLabel = label && provider.matchedSiteObject?.(text, label);
+        if (matchedLabel && matchedLabel !== label)
+          object.i18n = { ...nominal.i18n, [provider.locale]: matchedLabel };
+      }
       break;
     }
   }
@@ -2808,7 +2815,7 @@ function trailingTimeArgument(
   end: number,
   input: string,
   options?: ParseOptions, governorIndex = -1, governingRelation?: AdviceRelation, offset = 0
-): { start: number; argument: AdviceArgument } | undefined {
+): { start: number; argument: AdviceArgument; ownsGovernors?: true } | undefined {
   const bounds = semanticArgumentBounds(parts, start, end);
   start = bounds.start;
   end = bounds.endExclusive;
@@ -2831,6 +2838,13 @@ function trailingTimeArgument(
       const clocks = referenceClocksAt(parts, index, input, offset, options, false, end);
       if (clocks?.extent === end && clocks.args.length === 1)
         return { start: index, argument: clocks.args[0] };
+      // An alternative can supply its own second governor. Only a complete
+      // relative choice owns both governors and the connector on one Time.
+      if (index === governorIndex + 1 && (governor === AdviceRelation.Before || governor === AdviceRelation.After)) {
+        const choice = referenceClocksAt(parts, governorIndex, input, offset, options, true);
+        if (choice?.extent === end && choice.args.length === 1 && !choice.args[0].relation)
+          return { start: governorIndex, argument: choice.args[0], ownsGovernors: true };
+      }
     }
     const time = timeArgumentFromParts(parts, index, end, input, true, options, true, governor);
     if (time) return { start: index, argument: time.quantity
@@ -2912,7 +2926,7 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     c.amount.span.end === c.offset + c.parts[objectEnd - 1]?.sourceEnd;
   return { args: parsedArgs(amountOnly ? undefined : object, selectedDuration ?? terminalDuration,
     time && timeRelation ? { ...time.argument, relation: c.relation } : time?.argument
-  ), ...(terminalDuration ? { ownsFrameRelation: true as const, tailRelationIndex: -1 } : ownsTemporalTail ? {
+  ), ...(terminalDuration || time?.ownsGovernors ? { ownsFrameRelation: true as const, tailRelationIndex: -1 } : ownsTemporalTail ? {
     ...(c.relIndex >= time!.start && c.offset + c.parts[c.relIndex].sourceEnd <= c.duration!.span!.end
       ? { ownsFrameRelation: true as const } : {}), tailRelationIndex: -1
   } : {}) };

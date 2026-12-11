@@ -443,7 +443,8 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           // The other order may carry it in any selected wording Coding.
           if (a.finding?.code && after.indexOf(codedIdentity(a.finding)) < 0 ||
               b.finding?.code && before.indexOf(codedIdentity(b.finding)) < 0) return false;
-          if (!sameSet(before, after)) return state?.policy.unknownContent === "exact"
+          // Composition has no indeterminate result. Do not discard a different guard.
+          if (!sameSet(before, after)) return !state || state.policy.unknownContent === "exact"
             ? false : uncertain(state, path, a, b, "uncompared-modifier");
           if (!a.finding && !b.finding && before.length)
             return sameSelectedStateWording(a, b, state, path);

@@ -203,7 +203,7 @@ it.each(["native", "r5", "r6"] as const)(
       const en = formatSig(single, "long", { locale: "en", realizationMode: "normalized" });
       expect(en.toLowerCase()).toContain("call the clinic");
       expect(en.match(/\bcall\b/giu)).toHaveLength(1);
-      const guard = "(?:if|when)[^.;]*(?:systolic\\s+(?:BP|blood pressure)|SBP)[^.;]*(?:over|above|>)[^.;]*100";
+      const guard = "(?:if|when)[^.;]*(?:systolic\\s+(?:BP|blood pressure)|SBP)[^.;]*(?:over|above|>)\\s*100(?!\\d|[.,]\\d)";
       expect(en).toMatch(new RegExp("(?:" + guard + "[^.;]*call the clinic|call the clinic[^.;]*" + guard + ")", "iu"));
       expect(en.toLowerCase()).toContain("swallow whole");
     }
@@ -648,7 +648,13 @@ describe("inherited event choices retain local finite allowances", () => {
     expect(own.sharedCount).toBeUndefined();
     const shared = projections.find(projection => projection.schedule.when?.[0] === "ACM")!.schedule;
     expect(shared.sharedCount?.count).toBe(3);
-    expect(shared.sharedCount).toEqual(projections[0].schedule.sharedCount);
+    const base = projections.find(projection => projection.alternativeIndex === undefined)!.schedule;
+    expect(base.timeOfDay).toEqual(["22:00"]);
+    expect(base.when).toBeUndefined();
+    expect(base.offset).toBeUndefined();
+    expect(base.offsetMin).toBeUndefined();
+    expect(base.offsetMax).toBeUndefined();
+    expect(shared.sharedCount).toEqual(base.sharedCount);
     expect(JSON.stringify(schedule)).toBe(before);
   });
 });

@@ -1148,6 +1148,7 @@ describe("FULL6271593562 complete minor clinical owners", () => {
       });
       const text = review627159BApi.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(text).toContain(fixture.expected.thaiFinding ?? fixture.expected.name);
+      if (fixture.expected.thaiFinding === "คัน") expect(text).not.toContain("แผล");
       expect(review627159BApi.hasUntranslatedText(input, "th")).toBe(fixture.expected.thaiFinding === null);
     });
     expect(review627159BFinding("Wound itching", { system: "http://snomed.info/sct", code: "271807003" }))

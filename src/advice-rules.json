@@ -1136,7 +1136,8 @@
           {
             "frame": {
               "predicateLemmas": ["chew"],
-              "polarity": "negate"
+              "polarity": "negate",
+              "relations": null
             }
           },
           {

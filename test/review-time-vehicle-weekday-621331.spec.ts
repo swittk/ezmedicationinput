@@ -149,9 +149,10 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
         expectWeekendExclusion(en, th);
         if (frequency === 5) {
           expect(en).toContain(style === "short" ? "5x/1wk" : "5 times weekly");
-          expect(en).toMatch(style === "short" ? /08:00/u : /8:00 am/u);
+          expect(en.match(/\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?\b/giu))
+            .toEqual([style === "short" ? "08:00" : "8:00 am"]);
           expect(th).toMatch(/สัปดาห์ละ\s*5\s*ครั้ง/u);
-          expect(th).toContain("08:00");
+          expect(th.match(/\d{1,2}:\d{2}(?::\d{2})?/gu)).toEqual(["08:00"]);
           expect(en).not.toMatch(/(?:5|five) (?:times|doses) (?:daily|(?:each|per) day)|5x\/d/iu);
           expect(th).not.toMatch(/วันละ\s*5\s*ครั้ง/u);
         }
@@ -195,8 +196,9 @@ describe("FULL622901 weekly clock observation", () => {
       for (const style of ["short", "long"] as const) {
         const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
-        expect(en).toMatch(style === "short" ? /08:00/u : /8:00 am/u);
-        expect(th).toContain("08:00");
+        expect(en.match(/\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?\b/giu))
+          .toEqual([style === "short" ? "08:00" : "8:00 am"]);
+        expect(th.match(/\d{1,2}:\d{2}(?::\d{2})?/gu)).toEqual(["08:00"]);
         expectPositiveWeekdays(en, th, style);
         expectWeekendExclusion(en, th);
       }

@@ -3093,6 +3093,12 @@ function primaryConditionOwnsRelation(
   return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected, requireSelectedMeasurement));
 }
 
+function conditionBodyHasAspect(text: string, aspect: "persists" | "worsens", locale: string): boolean {
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  return aspect === "persists" ? adapter.parseConditionPersistence(text).persists :
+    Boolean(adapter.parseConditionWorsening?.(text));
+}
+
 function instructionConditionHasAspect(condition: CanonicalInstructionCondition): boolean {
   if (!("operator" in condition)) return condition.aspect !== undefined;
   for (const operand of condition.operands) if (instructionConditionHasAspect(operand)) return true;
@@ -3182,11 +3188,11 @@ function sameInstructionConditionScope(
 export function sharedConditionDisplay(
   condition: Extract<CanonicalInstructionCondition, { text: string }>
 ): string | undefined {
+  if (condition.text.trim() || condition.normalized?.trim()) return undefined;
   const entries = condition.codings;
-  if (condition.coding || condition.text.trim() || condition.normalized?.trim() || !entries?.length) return undefined;
-  const first = entries[0], display = first.display?.trim();
-  if (!display) return undefined;
-  for (let index = 1; index < entries.length; index++) {
+  const first = condition.coding ?? entries?.[0], display = first?.display?.trim();
+  if (!first || !display || !entries?.length) return display || undefined;
+  for (let index = condition.coding ? 0 : 1; index < entries.length; index++) {
     const other = entries[index];
     if (!codingEquivalent(first, other) || first.version !== other.version || other.display?.trim() !== display)
       return undefined;
@@ -3347,7 +3353,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   const base = registeredForm !== undefined && selectedForm === registeredForm
     ? localizedValue(definition!.i18n, locale) ?? definition!.text ?? translatedArgumentConcept(condition, locale)
     : !selectedForm && condition.coding && !definition
-      ? condition.text.trim() || translatedArgumentConcept(condition, locale)
+      ? condition.text.trim() || suppliedDisplay || translatedArgumentConcept(condition, locale)
       : suppliedDisplay || translatedArgumentConcept(condition, locale) ||
         (selectedForm === undefined ? localizedValue(definition?.i18n, locale) ?? definition?.text ?? "" : "");
   const text = adapter.renderConditionBody(base,
@@ -3752,6 +3758,20 @@ function coveredConditionSupplement(
   terminal: boolean, body: string | undefined, codedRow?: string
 ): string | null | undefined {
   const timing = relation.conditionTiming;
+  const selected = relation.condition;
+  if (selected && !("operator" in selected) && selected.aspect && !selected.measurement &&
+      (!body || !conditionBodyHasAspect(body, selected.aspect, wordingLocale))) {
+    // Replay owns the supplied action. Its source span alone cannot cover
+    // persistence or deterioration asserted independently on the finding.
+    const guard = localizeConditionRelationText({ ...relation, text: undefined }, sourceLocale, targetLocale);
+    if (typeof guard === "string" && guard) {
+      // A complete guard can end in its Time rather than in the aspect verb.
+      const expected = conditionRelationBody(guard, relation.kind);
+      if (body && expected && normalizedInstructionSurface(body) === normalizedInstructionSurface(expected))
+        return undefined;
+      return "(" + guard + ")";
+    }
+  }
   if (codedRow !== undefined) {
     // A translated action can keep the source span while broadening its
     // trigger. Compare the actual guard, never a word anywhere in the action.
@@ -3762,13 +3782,15 @@ function coveredConditionSupplement(
     if (first === expected ||
         directGuardTail(row, expected, localeRealizationProfile(targetLocale).tokenSeparator)?.text === expected)
       return undefined;
-    const selected = relation.condition;
     if (!timing && selected && !("operator" in selected) && !selected.aspect) {
       // A complete alias with the same relation and Coding also suffices.
       const predicate = conditionRelationBody(first, relation.kind);
       const finding = predicate && predicate !== first && resolveWholePrnSymptom(predicate);
       const coding = selected.coding ?? selected.codings?.[0];
-      if (finding && coding && codingEquivalent(finding.coding, coding)) return undefined;
+      const display = sharedConditionDisplay(selected);
+      const named = display && resolveWholePrnSymptom(display);
+      if (finding && coding && codingEquivalent(finding.coding, coding) &&
+          (!display || named && codingEquivalent(named.coding, coding))) return undefined;
     }
     return "(" + guard + ")";
   }
@@ -3824,7 +3846,8 @@ function instructionGraphCondition(
     }
     if (sourceCovered) {
       const measured = relation.condition && instructionConditionHasMeasurement(relation.condition);
-      if (!measured && !relation.conditionTiming) return undefined;
+      if (!measured && !relation.conditionTiming &&
+          (!relation.condition || "operator" in relation.condition || !relation.condition.aspect)) return undefined;
       const terminal = Boolean(relation.span && relation.span.end === target.span.end &&
         relation.span.start > target.span.start);
       const source = target.sourceText;
@@ -3875,14 +3898,9 @@ function instructionGraphCondition(
           }
         } else selectedInlineBody = selected;
         if (condition && !("operator" in condition) && condition.aspect && !condition.measurement) {
-          const adapter = getInstructionActionLocaleAdapter(targetLocale);
-          const persistence = condition.aspect === "persists"
-            ? adapter.parseConditionPersistence(selected) : undefined;
-          const worsening = condition.aspect === "worsens"
-            ? adapter.parseConditionWorsening?.(selected) : undefined;
-          const completeAspect = persistence?.persists ?? Boolean(worsening);
-          if (!completeAspect) selectedInlineBody = realizeCodedCondition({ ...condition,
-            i18n: { ...condition.i18n, [targetLocale]: selected } }, targetLocale);
+          if (!conditionBodyHasAspect(selected, condition.aspect, targetLocale))
+            selectedInlineBody = realizeCodedCondition({ ...condition,
+              i18n: { ...condition.i18n, [targetLocale]: selected } }, targetLocale);
         }
         if (selectedInlineBody !== undefined && relation.conditionTiming) {
           const covered = selectedConditionTimeWording(selectedInlineBody, relation.conditionTiming, targetLocale, true);
@@ -4938,7 +4956,8 @@ function realizeInstructionGraphInternal(
         (codedInstructionConditionDefinition(condition) || sharedConditionDisplay(condition));
       // A source span alone cannot prove a comparison, named finding or
       // separate Time. Multi-action rows retain the targeted relation path.
-      const needsGuard = measured || relation.conditionTiming || coded;
+      const needsGuard = measured || relation.conditionTiming || coded ||
+        condition && !("operator" in condition) && condition.aspect;
       const directNode = needsGuard && directBinding.actionIndices.length === 1
         ? nodes.find(node => node.rowIndex === directBinding.rowIndex && node.actionIndex === relation.toActionIndex)
         : undefined;

@@ -52,6 +52,18 @@ export function calendarExclusionOwnsWeekdayDisplay(clause: CanonicalSigClause):
     days.every(day => !excludedSet.has(day));
 }
 
+/** Companion-only method wording may be the sole description of a local
+ * technique. Keep the source visible when the target language is absent. */
+export function methodDisplayWording(
+  coding: { _display?: FhirR6PrimitiveElement; i18n?: Record<string, string> } | undefined, locale: string
+): { text: string; retained?: boolean } | undefined {
+  if (!coding) return undefined;
+  const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
+  if (selected) return { text: selected };
+  const source = firstTranslationContent(coding._display);
+  return source ? { text: source, retained: true } : undefined;
+}
+
 /** A method can name a registered manner rather than an action head. */
 export function registeredMethodManner(
   method: CanonicalSigClause["method"],
@@ -822,7 +834,7 @@ function uncoveredNamedCycleSource(
   const lexicon = medicationConditionLexicalFeatures(locale).calendar.cycle;
   if (!hasStockNamedCycleFrames(lexicon)) return source;
   const definition = cycle.dayOneSourceText?.trim();
-  let ordinal = false, cap = false, dayOne = false;
+  let ordinal = false, cap = false, dayOne = false, repeated = false;
   while (rest) {
     let consumed = 0;
     if (!dayOne && definition) {
@@ -854,6 +866,14 @@ function uncoveredNamedCycleSource(
           days.length !== cycle.days.length || days.some((day, i) => day !== cycle.days[i])) return source;
       consumed = match[0].length;
       ordinal = true;
+    }
+    if (!consumed && ordinal && !repeated && cycle.cycles !== undefined) {
+      // The parser's repeat recognizer starts at the space after the day frame.
+      const repeat = lexicon.repeatCount.exec(" " + rest);
+      if (repeat?.index === 0 && repeat[0].length > 1 && Number(repeat[1]) === cycle.cycles) {
+        consumed = repeat[0].length - 1;
+        repeated = true;
+      }
     }
     if (!consumed || consumed < rest.length && !/\s/u.test(rest[consumed])) return source;
     if (dayOne && !ordinal && !cap) source = source.slice(consumed).trim();

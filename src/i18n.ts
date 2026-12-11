@@ -25,7 +25,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  frequencyDisplay, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
+  frequencyDisplay, registeredMethodManner, methodDisplayWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
 import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, retainedInstructionWording, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -303,10 +303,18 @@ function registeredLocalization(key: string | undefined): SigLocalization | unde
 }
 
 /** Coverage follows the registration that supplies a renderer, not a labels-only regional facet. */
-export function selectedDoseUnitLabels(locale: string): SigLocalization["doseUnitLabels"] {
+export function selectedDoseUnitLabels(locale: string, primaryClause = false): SigLocalization["doseUnitLabels"] {
   const key = locale.toLowerCase(), separator = key.indexOf("-");
   const exact = REGISTERED_LOCALIZATIONS.get(key)?.localization;
   const parent = separator < 0 ? undefined : REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.localization;
+  if (primaryClause) {
+    // An ordinary primary dose is rendered in the short clause itself.
+    // The independent formatDose callback only sees separately labelled amounts.
+    const short = exact?.formatShort ? exact : parent;
+    return hasClauseFormatOverride(short, "short")
+      ? short?.doseUnitLabels ?? parent?.doseUnitLabels
+      : registeredNativeClauseRendering(exact ?? parent)?.doseUnitLabels;
+  }
   const owner = exact?.formatDose || exact?.formatShort ? exact : parent;
   // An independent amount renderer does not inherit another renderer’s vocabulary.
   if (owner?.formatDose) return owner.doseUnitLabels;
@@ -1077,9 +1085,8 @@ function resolveThaiMethodVerb(
     return translatedText;
   }
 
-  const translatedDisplay =
-    clause.method?.coding?.i18n?.th ??
-    getPrimitiveTranslation(clause.method?.coding?._display, "th");
+  const display = methodDisplayWording(clause.method?.coding, "th");
+  const translatedDisplay = display?.retained ? undefined : display?.text;
   const manner = registeredMethodManner(clause.method, resolvedMethod);
   const localizedManner = manner && localizedValue(manner.i18n, "th");
   if (localizedManner) return translatedDisplay ?? localizedManner;
@@ -1110,7 +1117,7 @@ function resolveThaiMethodVerb(
     return label ? selectThaiApplyLabel(textAction?.code, label, unit) ?? label : methodText;
   }
 
-  return grammar.verb;
+  return display?.text ?? grammar.verb;
 }
 
 function joinThaiVerbAndBody(

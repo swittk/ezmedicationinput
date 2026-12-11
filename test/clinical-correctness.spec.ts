@@ -10286,7 +10286,7 @@ describe("selected temporal relations retain administration timing", () => {
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), projected = projectCanonicalCourse(importCanonicalCourse(input));
       expect(projected.fhir[0].timing?.repeat?.timeOfDay).toEqual(fixture.clocks.map(clock => clock + ":00"));
-      expect(projected.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(projected.fhir[0].timing?.repeat).toMatchObject({ frequency: fixture.clocks.length, period: 1, periodUnit: "d" });
       const expected = Array.from({length: fixture.days}, (_, index) => "2027-01-" + String(index + 1).padStart(2, "0"))
         .flatMap(day => fixture.clocks.map(clock => day + "T" + clock + ":00+00:00"));
       const timing = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };

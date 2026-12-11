@@ -17760,3 +17760,122 @@ describe("FULL621209 root independent condition ownership", () => {
     expect(direct.split(supplied ? selected : "เวียนศีรษะ")).toHaveLength(2);
   });
 });
+
+describe("FULL6300431421", () => {
+  const str = (url: string, valueString: string): FhirExtension => ({ url, valueString });
+  const code = (url: string, valueCode: string): FhirExtension => ({ url, valueCode });
+  const group = (url: string, ...extension: FhirExtension[]): FhirExtension => ({ url, extension });
+  const label = (text: string) => group("translation", code("locale", "en"), str("text", text));
+
+  function checkCall(relation: AdviceRelation, minutes: number, source: string, wording: string,
+    expected: string, normalized?: string, condition?: string) {
+    const time = [code("role", "time"), code("relation", relation), str("text", source),
+      ...(normalized ? [str("normalized", normalized)] : []),
+      group("quantity", { url: "value", valueDecimal: minutes }, str("unit", "min")), label(wording)];
+    const action = group("action", code("force", "instruction"), str("predicateLemma", "call"),
+      str("predicateDisplay", "Call"), str("semanticClass", "communication"),
+      { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: 15 },
+      str("sourceText", "Call the clinic"), group("argument", code("role", "object"), str("text", "the clinic")),
+      ...(condition ? [] : [group("argument", ...time)]));
+    const guard = condition ? [group("graphRelation", code("kind", "if"), { url: "toActionIndex", valueInteger: 0 },
+      group("condition", code("role", "condition"), str("text", "dizziness"), label(condition)),
+      group("conditionTiming", ...time))] : [];
+    const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      extension: [group(MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, code("sourceLocale", "en"), action, ...guard)] };
+    const views: [FhirDosage[], FhirR6DosageInstruction] = [[row], JSON.parse(JSON.stringify({ step: [{ component: [row] }] }))];
+    for (const input of views) {
+      const before = structuredClone(input);
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+      const selected = condition ? graph.relations![0].conditionTiming : graph.actions[0].args[1];
+      expect(selected).toMatchObject({ role: AdviceArgumentRole.Time, text: source, relation,
+        quantity: { value: minutes, unit: "min" }, i18n: { en: wording } });
+      expect(selected?.normalized).toBe(normalized);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("Call the clinic " + (condition ? "if dizziness " : "") + expected + ".");
+      expect(en.split(minutes + " minutes")).toHaveLength(2);
+      expect(input).toStrictEqual(before);
+    }
+  }
+
+  it("I08 retains the delay when the label names only the first dose", () => {
+    const source = "30 minutes after the first dose";
+    checkCall(AdviceRelation.After, 30, source, "after the first dose", source);
+    const complete = "30 minutes after your initial dose";
+    checkCall(AdviceRelation.After, 30, source, complete, complete);
+    checkCall(AdviceRelation.After, 30, "30 minutes", "30 minutes", "after 30 minutes");
+  });
+
+  it("I09 keeps dialysis days with the measured breakfast offset on actions and conditions", () => {
+    const anchor = "breakfast on dialysis days", full = "15 minutes before " + anchor;
+    checkCall(AdviceRelation.Before, 15, anchor, "breakfast", full, "CM");
+    for (const condition of ["dizziness 15 minutes before breakfast", "dizziness " + full])
+      checkCall(AdviceRelation.Before, 15, anchor, "breakfast", full, "CM", condition);
+    const complete = "15 minutes before breakfast on treatment days";
+    checkCall(AdviceRelation.Before, 15, anchor, complete, complete, "CM");
+    checkCall(AdviceRelation.Before, 15, "breakfast", "breakfast", "15 minutes before breakfast", "CM");
+  });
+
+  it("I10 retains both governed clock alternatives on one ring instruction", () => {
+    const choice = "before 8 am or after 8 pm";
+    for (const tail of [choice, "before 8 am", "at 8 am or 8 pm"]) {
+      const source = "Reinsert the ring " + tail, parsed = parsePublicSig(source);
+      for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+        structuredClone(parsed.fhirNext)]) {
+        const before = structuredClone(input);
+        const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+        const actions = graph.actions.filter(frame => frame.predicate.lemma === "reinsert");
+        expect(actions).toHaveLength(1);
+        const args = actions[0].args;
+        expect(args.filter(arg => arg.role === AdviceArgumentRole.Object).map(arg => arg.text)).toEqual(["the ring"]);
+        const times = args.filter(arg => arg.role === AdviceArgumentRole.Time);
+        expect(times).toHaveLength(1);
+        if (tail === choice) {
+          expect(times[0].text).toBe(choice);
+          expect(times[0].span).toMatchObject({ start: source.indexOf(choice), end: source.length });
+          expect(times[0].relation).toBeUndefined();
+          expect(times[0].normalized).toBeUndefined();
+          const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          expect(en.toLowerCase()).toContain(source.toLowerCase());
+          expect(en.split("8 am")).toHaveLength(2);
+          expect(en.split("8 pm")).toHaveLength(2);
+        } else if (tail === "before 8 am") {
+          expect(times[0]).toMatchObject({ relation: AdviceRelation.Before, normalized: "08:00:00" });
+        } else expect(times[0]).toMatchObject({ relation: AdviceRelation.On, text: "8 am or 8 pm" });
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("B01 keeps the whole slash list after a registered hour suffix", () => {
+    const previous = getMedicationLexerLocalePack("en")!;
+    registerMedicationLexerLocalePack({
+      ...previous, clockSuffixSequences: [...(previous.clockSuffixSequences ?? []), ["hours-local"]],
+      apply(tokens, source) {
+        return previous.apply(tokens, source).map((token, index, base) => {
+          const head = base[index - 1];
+          if (token.lower !== "hours-local" || head?.kind !== "NUMBER" || head.value !== 20) return token;
+          expect(source.slice(head.sourceStart, head.sourceEnd)).toBe("20");
+          return { ...token, clockSuffixLength: 1 };
+        });
+      }
+    });
+    try {
+      for (const separator of [" /", " / ", "/"]) {
+        const parsed = parsePublicSig("Take 1 tablet at 08:00/20 hours-local" + separator + "22:00/23:00", { locale: "en" });
+        for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+          structuredClone(parsed.fhirNext)]) {
+          const before = structuredClone(input), members = importCanonicalCourse(input).stages[0].administrations;
+          expect(members).toHaveLength(1);
+          expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00", "22:00:00", "23:00:00"]);
+          expect(input).toStrictEqual(before);
+        }
+      }
+      const half = parsePublicSig("Take 1/2 tablet daily").meta.canonical.course!.stages[0].administrations[0];
+      expect(half.amounts?.[0].quantity).toMatchObject({ value: 0.5, unit: "tab" });
+      expect(half.schedule?.recurrence?.clocks ?? []).toEqual([]);
+    } finally {
+      registerMedicationLexerLocalePack(previous);
+    }
+  });
+});

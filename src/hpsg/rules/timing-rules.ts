@@ -3950,6 +3950,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     const timeOfDay: string[] = [];
+    let conjunctive = true;
     let pendingSeparator: Token | undefined;
     while (cursor < context.limit) {
       const token = context.tokens[cursor];
@@ -3984,7 +3985,10 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       // A separator belongs to the list only with its next complete clock.
       // Keep an Oxford comma before AND outside the preceding clock daughter.
-      if (pendingSeparator) consumed.push(pendingSeparator);
+      if (pendingSeparator) {
+        consumed.push(pendingSeparator);
+        if (coordinationConnectorKind(normalizeTokenLower(pendingSeparator)) !== "conjunction") conjunctive = false;
+      }
       consumed.push(...parsed.tokens);
       timeOfDay.push(parsed.value);
       cursor += parsed.tokens.length;
@@ -4003,19 +4007,19 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!timeOfDay.length) {
       return [];
     }
-    return [
-      lexicalSign({
-        type: "schedule-sign",
-        rule: "hpsg.lex.schedule.timeOfDay",
-        tokens: consumed,
-        synsem: {
-          head: { schedule: { timeOfDay } },
-          valence: {},
-          cont: { clauseKind: "administration" }
-        },
-        score: 10 + timeOfDay.length
-      })
-    ];
+    const sign = lexicalSign({
+      type: "schedule-sign",
+      rule: "hpsg.lex.schedule.timeOfDay",
+      tokens: consumed,
+      synsem: {
+        head: { schedule: { timeOfDay } },
+        valence: {},
+        cont: { clauseKind: "administration" }
+      },
+      score: 10 + timeOfDay.length
+    });
+    if (conjunctive && timeOfDay.length > 1) sign.evidence[0].conjunctiveClockCount = timeOfDay.length;
+    return [sign];
   });
 }
 

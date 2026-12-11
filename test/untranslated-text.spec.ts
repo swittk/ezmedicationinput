@@ -1979,6 +1979,13 @@ it("INC6289986121 I01 distinguishes retained Thai unit rendering from a long-onl
   expect(formatSig(input, "long", alternate)).toBe(externalLong);
   expect(hasUntranslatedText(input, locale)).toBe(true);
   registerSigLocalization({
+    ...external,
+    formatDose: () => { calls.push("external amount"); return "1 cp"; }
+  });
+  expect(formatSig(input, "short", alternate)).toBe("1 tab 1x/d 08:00");
+  expect(hasUntranslatedText(input, locale)).toBe(true);
+  expect(calls).toEqual(["Thai long", "external long"]);
+  registerSigLocalization({
     ...external, formatShort: () => { calls.push("external short"); return "1 cp par jour à 08:00"; }
   });
   expect(formatSig(input, "short", alternate)).toBe("1 cp par jour à 08:00");
@@ -2260,9 +2267,10 @@ describe("FULL6292439675 selected clinical wording", () => {
 
   it("FULL6293349824 I11 retains the existing line on a Thai infusion without a matching translation", () => {
     const source = "through the existing IV line", th = "ผ่านสายให้น้ำเกลือเดิม";
-    for (const translated of [false, true]) {
+    for (const translated of [false, true]) for (const repeated of [false, true]) {
       const coding = { ...iv, _display: labels(source, translated ? th : undefined) };
-      const row = { ...infusion, route: { coding: [coding] }, timing: { repeat: daily } };
+      const route = { coding: [coding], ...(repeated ? { text: iv.display } : {}) };
+      const row = { ...infusion, route, timing: { repeat: daily } };
       for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })]) {
         check(wire, input => {
           const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
@@ -2615,6 +2623,93 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
     expect(native).toStrictEqual(prior);
   }
 
+  it("FULL6300431421 I03 keeps waking hours beside a six-hour cadence", () => {
+    const wording = "Every six hours while awake";
+    const repeat = { frequency: 1, period: 6, periodUnit: FhirPeriodUnit.Hour };
+    for (const qualified of [false, true]) {
+      const coding = { system: gts, code: "Q6H", display: "Q6H",
+        ...(qualified ? { _display: label(wording) } : {}) };
+      const row = { ...dose, timing: { code: { coding: [coding] }, repeat } };
+      for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })]) {
+        check(wire, input => {
+          expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence).toMatchObject(repeat);
+          for (const style of ["short", "long"] as const) {
+            const text = formatSig(input, style, en);
+            expect(text.split(wording)).toHaveLength(qualified ? 2 : 1);
+            expect(text).toMatch(/\b(?:q6h|every 6 hours)\b/iu);
+          }
+          expect(hasUntranslatedText(input, "th")).toBe(qualified);
+          const start = "2027-01-01T07:00:00Z";
+          expect(nextDueDoses(input, { ...query, orderedAt: start, from: start, limit: 3 }))
+            .toEqual(["07", "13", "19"].map(hour => "2027-01-01T" + hour + ":00:00+00:00"));
+        });
+      }
+    }
+  });
+
+  it("FULL6300431421 I04 preserves the supervised-dose note beside a previous-phase offset", () => {
+    const note = "Two hours after the final supervised dose of phase 1";
+    const contextCode = { coding: [{ system: "urn:ezmedicationinput:CodeSystem:course-phase-event",
+      code: "previous-phase-end" }] };
+    for (const qualified of [false, true]) {
+      const wire: FhirR6DosageInstruction = fresh({ step: [
+        { component: [{ ...dose, timing: { repeat: { count: 1 } } }] },
+        { start: { contextCode, offsetDuration: { value: 2, unit: "h", code: "h" },
+          ...(qualified ? { _text: label(note + ".") } : {}) },
+          component: [{ ...dose, timing: { repeat: { count: 1 } } }] }
+      ] });
+      check(wire, input => {
+        expect(importCanonicalCourse(input).stages[1].start).toMatchObject({
+          anchor: "previous-phase-end", displacement: { value: 2, unit: "h" }
+        });
+        for (const style of ["short", "long"] as const) {
+          const text = formatSig(input, style, en);
+          expect(text.split("2 hours after the end of the previous phase")).toHaveLength(2);
+          expect(text.split(note)).toHaveLength(qualified ? 2 : 1);
+        }
+      });
+    }
+  });
+
+  it("FULL6300431421 I15 retains the side of a local eye selection in exported translations", () => {
+    const coding = { system: "urn:clinic:sites", code: "left-eye" };
+    for (const thai of ["ตา", "ตาซ้าย", "บริเวณที่แพทย์ระบุ"]) {
+      const parsed = parseSig("Instill 1 drop into the left eye daily", {
+        siteCodeSelections: { canonical: "left eye", resolution: { text: "left eye", coding, i18n: { th: thai } } }
+      });
+      const projection = projectCanonicalCourse(parsed.meta.canonical.course!);
+      for (const site of [projection.fhir[0].site, projection.fhirNext.step![0].component![0].site?.concept]) {
+        expect(site?.coding?.[0]).toMatchObject(coding);
+        expect(site?.text).toBe("left eye");
+        expect(getPrimitiveTranslation(site?._text, "th")).toBe(thai === "ตา" ? "ตาซ้าย" : thai);
+      }
+    }
+  });
+
+  it("FULL6300431421 B02 retains the whole left hand restriction when the modifier provider declines", () => {
+    const stock = getInstructionActionLocaleAdapter("en");
+    const row = { ...morning, site: { text: "left hand", _text: label("hand only"),
+      coding: [{ system: SNOMED, code: "85562004", display: "Hand" }] } };
+    const wire: FhirDosage = fresh(row);
+    try {
+      for (const accepted of [false, true]) {
+        const calls: string[] = [];
+        registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers(head, modifiers) {
+          calls.push(head + " " + modifiers.join(" "));
+          return accepted ? head + " alone" : "";
+        } });
+        check(wire, input => {
+          calls.length = 0;
+          const text = formatSig(input, "long", en);
+          expect(text).toContain(accepted ? "left hand alone" : "left hand only");
+          expect(calls).toContain("left hand only");
+        });
+      }
+    } finally {
+      registerInstructionActionLocaleAdapter(stock);
+    }
+  });
+
   it("I02 keeps waking hours beside a regional stock BID translation", () => {
     for (const display of ["Twice daily during waking hours", "Twice daily", undefined]) {
       const coding = { system: gts, code: "BID", display,
@@ -2910,11 +3005,17 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
     for (const translated of [false, true]) {
       const local = { system: "urn:clinic:methods", code: "swallow",
         _display: label("Swallow without chewing", translated ? "กลืนโดยไม่เคี้ยว" : undefined) };
-      const wire: FhirDosage = fresh({ ...dose, timing: { repeat: daily }, method: { coding: [local] } });
-      check(wire, input => {
-        expect(hasUntranslatedText(input, "en")).toBe(false);
-        expect(hasUntranslatedText(input, "th")).toBe(!translated);
-      });
+      const row = { ...dose, timing: { repeat: daily }, method: { coding: [local] } };
+      for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })]) {
+        check(wire, input => {
+          expect(formatSig(input, "long", en).split("Swallow without chewing")).toHaveLength(2);
+          const text = formatSig(input, "long", th);
+          expect(text.split(translated ? "กลืนโดยไม่เคี้ยว" : "Swallow without chewing")).toHaveLength(2);
+          if (translated) expect(text).not.toContain("Swallow without chewing");
+          expect(hasUntranslatedText(input, "en")).toBe(false);
+          expect(hasUntranslatedText(input, "th")).toBe(!translated);
+        });
+      }
     }
   });
 
@@ -3202,10 +3303,12 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
         const english = formatSig(input, "long", en).toLowerCase(), thai = formatSig(input, "long", th);
         expect(english.match(/drowsiness/gu)).toHaveLength(1);
         expect(english.match(/do not drive/gu)).toHaveLength(1);
+        expect(english.split("do not drive or operate machinery")).toHaveLength(2);
         expect(english.match(/if affected/gu)).toHaveLength(1);
         expect(english.split("after breakfast")).toHaveLength(timed ? 2 : 1);
         expect(thai.match(/ง่วงซึม/gu)).toHaveLength(1);
         expect(thai.match(/ห้ามขับ/gu)).toHaveLength(1);
+        expect(thai.split("ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักร")).toHaveLength(2);
         expect(thai.match(/มีอาการ/gu)).toHaveLength(1);
         expect(thai.split("หลังอาหารเช้า")).toHaveLength(timed ? 2 : 1);
         if (timed) {

@@ -1422,9 +1422,11 @@ export function expandRegimenAdjustmentPhases(
               if (remaining.length !== oldClocks.length) {
                 if (!remaining.length && !schedule.when?.length && !schedule.eventAlternatives?.length) continue;
                 schedule.timeOfDay = remaining;
-                if (!schedule.when?.length && !schedule.eventAlternatives?.length &&
-                    schedule.frequency === oldClocks.length && schedule.period === 1 && schedule.periodUnit === 'd') {
-                  schedule.frequency = remaining.length;
+                const events = schedule.when?.length ?? 0;
+                if (!schedule.eventAlternatives?.length && schedule.frequency === oldClocks.length + events &&
+                    schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
+                    schedule.period === 1 && schedule.periodUnit === 'd') {
+                  schedule.frequency = remaining.length + events;
                   // The surviving partition has its own cadence; the donor's
                   // coded frequency no longer describes this administration.
                   delete schedule.timingCode;

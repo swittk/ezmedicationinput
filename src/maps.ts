@@ -137,13 +137,20 @@ export function retainedRouteQualification(
       if (translated) return { text: selected, translated: true };
       fallback ??= { text: phrase };
     } else if (selected === undefined || translated) {
+      // Repeated stock concept text still owns the route. A translation of
+      // the Coding alone cannot displace it. A distinct qualification in
+      // the terminology's source language may have its own translation.
+      if (text !== undefined) {
+        const source = routeCodingTranslation(coding, "en");
+        if (!source || !independent(source)) continue;
+      }
       const label = translated ? { text: selected, translated: true } : { text: phrase };
       if (!companion || translated && !companion.translated) companion = label;
     }
   }
-  // A translation of a repeated generic display cannot replace an
-  // independently supplied concept text. A distinct technique can.
-  return fallback ?? (text === undefined ? companion : undefined);
+  // Independent whole-route wording returned above. Repeated stock text
+  // does not cover a separate qualification on the coded display.
+  return fallback ?? companion;
 }
 
 /** Resolve whole-concept wording separately from the selected coded-route label. */

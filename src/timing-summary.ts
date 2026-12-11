@@ -273,12 +273,25 @@ export function isSpecificMealTimingEvent(code: EventTiming): boolean {
   return MEAL_TIMING_DETAILS[code] !== undefined;
 }
 
-/** Match an unshifted meal or bedtime to a single daily clock using
- * the same daypart ranges as named dose selection. Coordinated times
- * carry their own cardinality from the source schedule. */
+/** Equal authored endpoints describe one fixed cadence. Neither a true
+ * range nor a measured event displacement proves a single clock position. */
+export function isUnshiftedSingleDailyPosition(
+  timing: { frequency?: number; frequencyMax?: number; period?: number; periodMax?: number;
+    periodUnit?: string; offset?: number; offsetMin?: number; offsetMax?: number }
+): boolean {
+  return timing.frequency === 1 && (timing.frequencyMax === undefined || timing.frequencyMax === timing.frequency) &&
+    timing.periodUnit === FhirPeriodUnit.Day && (timing.period ?? 1) === 1 &&
+    (timing.periodMax === undefined || timing.periodMax === timing.period) &&
+    timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined;
+}
+
+/** On a single unshifted daily position the authored clock locates the
+ * meal itself. A directional meal or sleep cue retains its daypart proof. */
 export function isSingleDailyClockAnchor(anchor: EventTiming, clock: string): boolean {
   if (anchor === EventTiming["Before Sleep"]) return positionQualifiesClock(EventTiming.Night, clock);
-  switch (MEAL_TIMING_DETAILS[anchor]?.meal) {
+  const meal = MEAL_TIMING_DETAILS[anchor];
+  if (meal?.relation === "with") return true;
+  switch (meal?.meal) {
     case "breakfast": return positionQualifiesClock(EventTiming.Morning, clock);
     case "lunch": return positionQualifiesClock(EventTiming.Afternoon, clock);
     case "dinner": return positionQualifiesClock(EventTiming.Evening, clock);
