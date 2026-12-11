@@ -11132,14 +11132,16 @@ describe("governed material before complete anatomical tails", () => {
     eventClock: { HS: "22:00", PC: "12:00" },
     frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
   it.each([
-    { tail: "to right eye at bedtime BID", heads: ["Apply 1 drop", "Apply 1 drop after rinsing with saline"], body: "rinsing with saline" },
+    { tail: "to right eye at bedtime BID", missingPosition: true, heads: ["Apply 1 drop", "Apply 1 drop after rinsing with saline"], body: "rinsing with saline" },
     { tail: "to right eye after meals BID", heads: ["Apply 1 drop", "Apply 1 drop after rinsing with saline"], body: "rinsing with saline" },
     { tail: "to right eye and left eye BID", heads: ["Apply 1 drop", "Apply 1 drop after rinsing with saline"], body: "rinsing with saline" },
     ...["OS", "OU", "OD", "OS only"].map(site => ({ tail: "to " + site + " BID",
       heads: ["Apply 1 drop", "Apply 1 drop after rinsing with saline"], body: "rinsing with saline" })),
-    ...["ก่อนนอน", "หลังอาหาร"].map(event => ({ tail: "ที่ตาขวา " + event + " วันละ 2 ครั้ง",
+    ...["ก่อนนอน", "หลังอาหาร"].map(event => ({ missingPosition: event === "ก่อนนอน", tail: "ที่ตาขวา " + event + " วันละ 2 ครั้ง",
       heads: ["หยอด 1 หยด", "หยอด 1 หยด หลังล้างด้วยน้ำสบู่"], body: "หลังล้างด้วยน้ำสบู่" }))
-  ])("retains the same medication regimen after preparation: $tail", ({ tail, heads, body }) => {
+  ])("retains the same medication regimen after preparation: $tail", fixture => {
+    const { tail, heads, body } = fixture;
+    const missingPosition = "missingPosition" in fixture && fixture.missingPosition;
     const source = heads[1] + " " + tail;
     const reference = parseBatch(heads[0] + " " + tail), parsed = parseBatch(source);
     const selected = (rows: FhirDosage[]) => rows.map(row => ({
@@ -11148,7 +11150,18 @@ describe("governed material before complete anatomical tails", () => {
     expect(reference.fhir.every(row => row.site?.text?.toLowerCase().includes("eye"))).toBe(true);
     const expectedDue = nextDueDoses(reference.meta.canonical.course!, { ...query, limit: 4 });
     expect(expectedDue.length).toBeGreaterThan(0);
-    const expectedSupply = calculateTotalUnits({ dosage: reference.meta.canonical.course!, ...query, durationValue: 2, durationUnit: "d" });
+    // Both regimens retain BID. Bedtime supplies just one known time,
+    // so their partial due times agree but a definite total is unavailable.
+    const supply = (dosage: CanonicalCourse | FhirDosage[] | FhirR6DosageInstruction) =>
+      calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+    const referenceCourse = reference.meta.canonical.course!;
+    const expectedSupply = missingPosition ? undefined : supply(referenceCourse);
+    if (missingPosition) {
+      expect(referenceCourse.stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject({ frequency: 2, period: 1, periodUnit: "d", anchors: ["HS"] });
+      expect(expectedDue).toEqual([1, 2, 3, 4].map(day => "2027-01-0" + day + "T22:00:00+00:00"));
+      expect(() => supply(referenceCourse)).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
     const original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -11157,8 +11170,10 @@ describe("governed material before complete anatomical tails", () => {
       for (const row of rows) for (const instruction of row.additionalInstruction ?? [])
         expect(instruction.text?.trim()).not.toMatch(/\b(?:to|at)[.!]?$/iu);
       expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual(expectedDue);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: expectedSupply.totalUnits, unit: expectedSupply.unit });
+      if (expectedSupply)
+        expect(supply(input)).toMatchObject({ totalUnits: expectedSupply.totalUnits, unit: expectedSupply.unit });
+      else
+        expect(() => supply(input)).toThrowError(expect.objectContaining({ code: "timing-required" }));
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(body.toLowerCase());
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
