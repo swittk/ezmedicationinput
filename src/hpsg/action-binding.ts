@@ -2951,7 +2951,13 @@ function completeBoundEvent(
   // localized rows retain authority.
   const selectedInstruction = { ...instruction, frames: [local] };
   if (provisionalTake && event.arguments.every(argument => argument.role === AdviceArgumentRole.Substance ||
-      argument.role === AdviceArgumentRole.Material)) {
+      argument.role === AdviceArgumentRole.Material ||
+      // An Object of accompaniment also belongs to the selected Action.
+      // Preserve its own relation, authored phrases and provider wording.
+      argument.role === AdviceArgumentRole.Object && relationHasSemanticClass(argument.relation, "accompaniment") &&
+        !argument.authoredPhrase && frame.args.indexOf(argument) >= 0 &&
+        !hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate) &&
+        !hasRegisteredAdviceWording("en"))) {
     const text = realizeSelectedInstructionAction(local, "en");
     if (text) selectedInstruction.text = text;
   } else if (provisional && instruction.text && frame.predicate.lemma === original.predicate.lemma &&
