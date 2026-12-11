@@ -167,7 +167,7 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
         expect.soft(guarded.flatMap(member => member.schedule?.recurrence?.clocks ?? []), fixture.id + index).toEqual(fixture.expectedClocks);
         for (const member of members) {
           expect.soft(member.amounts?.[0].quantity, fixture.id + index).toMatchObject({ value: fixture.amount, unit: fixture.unit });
-          expect.soft(member.schedule?.recurrence, fixture.id + index).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+          expect.soft(member.schedule?.recurrence, fixture.id + index).toMatchObject({ frequency: fixture.physical ? 2 : 1, period: 1, periodUnit: "d" });
         }
         for (const member of guarded) expect.soft(member.predicate, fixture.id + index).toMatchObject(
           { kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
