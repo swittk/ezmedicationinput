@@ -2419,6 +2419,68 @@ function measuredOpening(context: HpsgClauseContext, starts: LexicalBoundaries) 
   };
 }
 
+/** The two ordered procedures have the same Site, a closed local cadence
+ * and their own indication. The next overt Method selects its own Amount.
+ * Keep both local charts and both attachments of their independent link.
+ * A nonlocal lexical reading or a missing selected owner requires replay. */
+function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBoundaries,
+  indicated: NonNullable<HpsgClauseContext["clinicalCache"]["indicationSuccessor"]>) {
+  const procedure = indicated.procedure;
+  if (!procedure) return;
+  const prn = starts[indicated.start]?.find(entry =>
+    entry.sign?.synsem.valence.prn?.sourceRange === indicated.range)?.sign;
+  if (!prn) return;
+  const end = prn.span.end, link = soleSequenceLink(starts[end]);
+  if (!link) return;
+  const next = link.span.end, edge = link.synsem.cont.instructionRelationMarkers![0].sourceRange;
+  const source = indicated.owner.span.start;
+  const head = starts[next]?.[0].sign, method = head?.synsem.head.method;
+  if (!head || method?.headClass !== "administration" || method.procedureHead || method.supportVerb ||
+      method.sourceRange?.start !== source) return;
+  const dose = starts[head.span.end]?.[0].sign?.synsem.head.dose;
+  if (!dose?.actionBinding || selectedActionOrigin(dose.actionBinding.frame) !== indicated.owner) return;
+  for (const entries of starts) for (const { sign } of entries ?? []) {
+    if (!sign || sign === link) continue;
+    const left = sign.span.start < end;
+    if (left ? sign.span.end > end : sign.span.start < next) return;
+    const { head: local, valence, cont } = sign.synsem;
+    if (valence.relativeInterval || valence.instructionSiteEllipsis || cont.utterance ||
+        local.method?.doseReference || local.method?.requiresPreparation) return;
+    if (!left && (local.dose && local.dose !== dose || local.method && sign !== head)) return;
+    for (const action of valence.instructionActions ?? []) {
+      if (left ? action.span.end > edge.start : action.span.start < source) return;
+      for (const arg of action.args)
+        if (arg.span && (left ? arg.span.end > edge.start : arg.span.start < source)) return;
+    }
+  }
+  return {
+    unrestricted(start: number, stop: number): boolean { return stop <= end || start >= next; },
+    admits(start: number, stop: number): boolean {
+      return stop <= end || start >= next || start === 0 && stop === next ||
+        (start === 0 || start === end) && stop === context.limit;
+    },
+    owns(root: HpsgSign): boolean {
+      const u = root.synsem.cont.utterance;
+      if (!u || u.pending || u.mealPattern) return false;
+      for (const join of u.links) {
+        if (join.kind !== "independent" || !join.implicit || join.condition ||
+            join.sourceRange.start !== edge.start || join.sourceRange.end !== edge.end ||
+            join.to !== join.from + 1) continue;
+        const before = u.members[join.from], after = u.members[join.to];
+        if (before.choice || after.choice || before.allowance || after.allowance ||
+            before.sourceRange.end !== indicated.range.end || after.sourceRange.start !== source) return false;
+        const v = before.synsem.valence, actions = v.instructionActions, range = v.prn?.sourceRange;
+        const b = after.synsem, binding = b.head.dose?.actionBinding;
+        return !!actions?.length && selectedActionOrigin(actions[actions.length - 1]) === procedure &&
+          !!v.temporal?.independentCadence && range?.start === indicated.range.start && range.end === indicated.range.end &&
+          !!binding && !binding.preparation && selectedActionOrigin(binding.administration ?? binding.frame) === indicated.owner &&
+          !b.valence.prn && !!b.head.method && selectedActionOwnsMethod(indicated.owner, b.head.method);
+      }
+      return false;
+    }
+  };
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   lexicalRoot(context, starts) {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
@@ -2426,6 +2488,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
   },
   independentMembers(context, starts) {
+    const indicated = context.clinicalCache.indicationSuccessor;
+    if (indicated?.procedure) return independentMeasuredMember(context, starts, indicated);
     if (starts[0]?.[0].sign?.type === "medication-guard-phrase" && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
       return guardedMemberDomains(context, starts) ?? conditionalDirectives(context, starts);
   },
@@ -2494,7 +2558,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           right.span.start !== next.span.start || right.span.end !== next.span.end ||
           selectedActionOrigin(edge.left) !== selectedActionOrigin(left) ||
           selectedActionOrigin(edge.right) !== selectedActionOrigin(right) ||
-          left.polarity !== AdvicePolarity.Negate || right.polarity !== AdvicePolarity.Negate ||
+          left.polarity !== cut.membership!.polarity || right.polarity !== cut.membership!.polarity ||
           left.span.end > edge.sourceRange.start || edge.sourceRange.end > right.span.start ||
           !left.args.length || !right.args.length) return false;
     }
@@ -2529,7 +2593,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (context.clinicalCache.preparationDestinations && coverage.indexOf(0) >= 0)
       coordinatedObjectCoverage(context, starts, coverage);
     const cutGraph = lexicalCoordinationCuts(starts, context.limit);
-    const membership = cutGraph && closedSignedLexicalCoordination(context, starts, cutGraph);
+    const membership = cutGraph && closedActionCoordinationMembership(context, starts, cutGraph);
     if (cutGraph && membership) {
       // Each viable native guard can observe the complete selected
       // target, irrespective of its position. Keep the target entrance
@@ -5030,18 +5094,21 @@ function lexicalCoordinationCuts(starts: LexicalBoundaries, limit: number): { cu
 /** The frontier is a proof about complete Action members, not every
  * occurrence of an AND/OR lexical sign. Calendar, dosage and other
  * nominal lists may share those signs and have different daughter demands. */
-interface SignedLexicalMembership {
+interface ClosedActionMembership {
   members: AdviceFrame[];
+  polarity: typeof AdvicePolarity.Negate | undefined;
   separators: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>[];
 }
-function closedSignedLexicalCoordination(context: HpsgClauseContext, starts: LexicalBoundaries,
-  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }): SignedLexicalMembership | undefined {
+function closedActionCoordinationMembership(context: HpsgClauseContext, starts: LexicalBoundaries,
+  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }): ClosedActionMembership | undefined {
   const { limit, tokens } = context;
   let memberStart = 0;
-  const members: AdviceFrame[] = [], separators: SignedLexicalMembership["separators"] = [];
+  const members: AdviceFrame[] = [], separators: ClosedActionMembership["separators"] = [];
+  let polarity: ClosedActionMembership["polarity"];
   let uniform: "conjunction" | "disjunction" | undefined;
   function certifiedMember(start: number, end: number, first: boolean) {
     let owner: AdviceFrame | undefined;
+    let firstPolarity: ClosedActionMembership["polarity"];
     for (const { sign } of starts[start] ?? []) {
       if (!sign || sign.span.end > end) continue;
       const frames = sign.synsem.valence.instructionActions, heads = sign.synsem.valence.instructionDirectives;
@@ -5050,12 +5117,14 @@ function closedSignedLexicalCoordination(context: HpsgClauseContext, starts: Lex
       if (head.dependent || head.complementRelation || head.frame !== frame || frame.modality ||
           frame.span.start !== tokens[start].sourceStart || frame.span.end !== tokens[end - 1].sourceEnd ||
           !frame.args.some(arg => !!arg.span && arg.span.end === frame.span.end) ||
-          (first ? !head.explicit || frame.polarity !== AdvicePolarity.Negate :
+          (first && head.explicit ? frame.polarity !== AdvicePolarity.Negate :
             head.explicit || frame.polarity)) continue;
       const next = selectedActionOrigin(frame);
-      if (owner && owner !== next) return undefined;
+      if (owner && (owner !== next || firstPolarity !== frame.polarity)) return undefined;
       owner = next;
+      firstPolarity = frame.polarity === AdvicePolarity.Negate ? frame.polarity : undefined;
     }
+    if (first && owner) polarity = firstPolarity;
     return owner;
   }
   for (let i = 0; i < limit; i++) {
@@ -5087,7 +5156,7 @@ function closedSignedLexicalCoordination(context: HpsgClauseContext, starts: Lex
   }
   if (members.length < 2 || members.length !== graph.cuts[limit]) return;
   const final = certifiedMember(memberStart, limit, false);
-  if (final) return { members: members.concat(final), separators };
+  if (final) return { members: members.concat(final), separators, polarity };
   // A complete final Action may precede exactly one native terminal Then
   // with no explicit semantic recurrence; it is not an interior separator.
   const close = limit - 1;
@@ -5096,7 +5165,7 @@ function closedSignedLexicalCoordination(context: HpsgClauseContext, starts: Lex
       const links = sign?.synsem.cont.instructionRelationMarkers;
       return sign?.type === "connector-sign" && sign.span.end === limit &&
         links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit;
-    }) ? { members: members.concat(last), separators } : undefined;
+    }) ? { members: members.concat(last), separators, polarity } : undefined;
 }
 
 function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -5142,9 +5211,9 @@ function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBounda
   return targets;
 }
 
-const experimentalCoordinationCuts = new WeakMap<HpsgClauseContext, {cuts: Int32Array; targets: Int32Array; membership: SignedLexicalMembership}>();
+const experimentalCoordinationCuts = new WeakMap<HpsgClauseContext, {cuts: Int32Array; targets: Int32Array; membership: ClosedActionMembership}>();
 
-function redundantSignedRightTransport(left: HpsgSign, right: HpsgSign, proof: SignedLexicalMembership): boolean {
+function redundantSignedRightTransport(left: HpsgSign, right: HpsgSign, proof: ClosedActionMembership): boolean {
   const l = left.synsem, r = right.synsem, leftActions = l.valence.instructionActions;
   const rightActions = r.valence.instructionActions;
   const marker = r.cont.coordinationMarker;

@@ -33,6 +33,8 @@ interface LiveDaughter {
 interface LocalChartDomains {
   admits(start: number, end: number): boolean;
   owns(root: HpsgSign): boolean;
+  /** Every subspan of this interval retains ordinary local competition. */
+  unrestricted?(start: number, end: number): boolean;
   compareRoots?(candidate: HpsgSign, incumbent: HpsgSign): number;
   admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean;
 }
@@ -1403,8 +1405,24 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         const result = selectBest();
         if (result.best && closedRoot(result.best, limit) && (!sections || sections.owns(result.best))) return result;
       }
-      const winner = sections && undo && !requestedDaughters.size ? selectBest(sections).best : undefined;
-      if (undo && (staged && !sections || requestedDaughters.size || (sections
+      // A non-adjacent request needs every possible derivation of the
+      // selected daughter. Its owner and the whole requested interval
+      // must lie in a single unrestricted domain, including the gap.
+      let external = requestedDaughters.size !== 0;
+      if (external && !staged && sections?.unrestricted && undo) {
+        external = false;
+        boundaries: for (const [start, requests] of requestedDaughters) {
+          for (const request of requests) {
+            const head = request.owner.sign;
+            if (!head || !sections.unrestricted(Math.min(head.span.start, start), Math.max(head.span.end, request.end))) {
+              external = true;
+              break boundaries;
+            }
+          }
+        }
+      }
+      const winner = sections && undo && !external ? selectBest(sections).best : undefined;
+      if (undo && (staged && !sections || external || (sections
           ? !winner || !closedRoot(winner, limit) || !sections.owns(winner)
           : !hasClosedRoot(byStart[0], limit)))) {
         // An early weaker derivation can license a daughter use before

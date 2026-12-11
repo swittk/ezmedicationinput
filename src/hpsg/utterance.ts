@@ -12418,6 +12418,35 @@ export function guardedCourseRoot(
   return course;
 }
 
+/** A closed Event can compose with the measured Action after its Amount and
+ * explicit Route. Open activities and nominal-internal governors retain the
+ * ordinary attachment domain. All of the Event's competing readings survive. */
+function closedGuardEvent(starts: GuardLexicon, start: number, end: number): boolean {
+  let complete = false;
+  for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (syntax?.kind === "head" && i === start && syntax.heads.length === 1) continue;
+    if (syntax?.kind === "phrase" && i === start && sign.span.end === end) {
+      const selected = syntax.selection;
+      if (selected.kind !== "complement" || selected.daughters.length !== 1 || selected.owner ||
+          selected.initialActivity || selected.administration || selected.condition ||
+          selected.alternativeDaughters || selected.immediateBase) return false;
+      const nominal = selected.daughters[0].nominal;
+      if (nominal.kind !== "event" && nominal.kind !== "substance" || nominal.action ||
+          nominal.actionSynsem || nominal.administrationRange || nominal.adjuncts || nominal.locations) return false;
+      complete = true;
+      continue;
+    }
+    if (syntax?.kind === "nominal" && (syntax.nominal.kind === "event" || syntax.nominal.kind === "substance") &&
+        !syntax.nominal.action && !syntax.nominal.actionSynsem && !syntax.nominal.administrationRange &&
+        !syntax.nominal.adjuncts && !syntax.nominal.locations) continue;
+    if (syntax?.kind === "modifier" && syntax.article || bareEventFragment(sign)) continue;
+    return false;
+  }
+  return complete;
+}
+
 /** A mandatory predicate and a separately authored measured Action on each
  * side of an independent connector delimit local grammar charts. Alternative
  * lexical routes, events and predicate readings still compete inside each
@@ -12425,7 +12454,7 @@ export function guardedCourseRoot(
 export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLexicon) {
   if (starts[0]?.[0].sign?.type !== "medication-guard-phrase" || context.clinicalCache.procedureSpans?.pending?.length) return;
   const { tokens, limit } = context;
-  const members: { start: number; end: number; head: HpsgSign; guards: HpsgSign[] }[] = [];
+  const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[] }[] = [];
   let start = 0;
   while (start < limit) {
     const guards: HpsgSign[] = [];
@@ -12490,21 +12519,35 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       }
     }
     if (furthest > tokens[end - 1].sourceEnd) return;
-    members.push({ start, end, head, guards });
+    members.push({ start, end, head, amount, guards });
     if (end === limit) break;
     start = soleGuardLeaf(starts, end)!.span.end;
     if (start === limit) return;
   }
   if (members.length < 2) return;
   const localEnd = new Int32Array(limit), completeEnds = new Uint8Array(limit + 1);
+  const guardedBody = new Int32Array(limit), selectedOperand = new Int32Array(limit);
   for (const arm of members) {
     localEnd.fill(arm.end, arm.start, arm.end);
     completeEnds[arm.end] = 1;
     if (arm.start) localEnd[arm.start - 1] = -arm.end;
+    if (!scalarMeasuredHead(arm.head, arm.amount)) continue;
+    const route = soleGuardLeaf(starts, arm.amount.span.end);
+    const hasRoute = route && scalarFields(route) === ScalarField.Route && !route.synsem.head.route?.attachmentClass;
+    if (!closedGuardEvent(starts, hasRoute ? route.span.end : arm.amount.span.end, arm.end)) continue;
+    guardedBody[arm.start] = arm.head.span.start;
+    selectedOperand[arm.amount.span.start] = arm.amount.span.end;
+    if (arm.guards[0].span.end < arm.head.span.start)
+      selectedOperand[arm.guards[0].span.end] = arm.head.span.start;
+    if (hasRoute) selectedOperand[route.span.start] = route.span.end;
   }
   return {
     admits(start: number, end: number): boolean {
       const bound = localEnd[start];
+      // The selected fronted guard takes its fully measured consequent.
+      // Preserve every local complement of the explicit Action.
+      if (guardedBody[start] && end > guardedBody[start] && end < bound ||
+          selectedOperand[start] && end > selectedOperand[start]) return false;
       return end <= bound || end === -bound || start === 0 && !!completeEnds[end];
     },
     owns(root: HpsgSign): boolean {
