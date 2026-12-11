@@ -76,8 +76,20 @@ describe('HPSG coordination cadence scope', () => {
       expect(donor.targets.map(target => source.slice(target.range!.start, target.range!.end)))
         .toEqual(["scalp", "forehead"]);
       expect(carried.sourceText).toBe(groupText);
-      expect(carried.range).toBeUndefined();
-      expect(carried.targets.map(target => target.range)).toEqual([undefined, undefined]);
+      // The Site remains grounded in the authored group. The recipient
+      // supplies its own Amount and cadence and has no new Site tokens.
+      expect(carried.range).toEqual(donor.range);
+      expect(carried.targets.map(target => target.range)).toEqual(donor.targets.map(target => target.range));
+      expect(carried.targets.map(target => target.coding?.code)).toEqual(["41695006", "52795006"]);
+      for (const [index, target] of carried.targets.entries()) {
+        const recipient = parsed.items[index + 2].meta.canonical.clauses[0];
+        expect(recipient.span).toEqual({ start: source.indexOf("2 g BID"), end: source.length });
+        expect(source.slice(recipient.span!.start, recipient.span!.end)).toBe(recipient.rawText);
+        expect(carried.range!.end).toBeLessThanOrEqual(recipient.span!.start);
+        expect(source.slice(target.range!.start, target.range!.end)).toBe(["scalp", "forehead"][index]);
+        expect(recipient.site?.range).toEqual(target.range);
+        expect(recipient.site?.coding?.code).toBe(target.coding!.code);
+      }
       expect(carried.targets.every(target => target.evidence === undefined)).toBe(true);
       expect(carried.targets.map(target => target.coding?.code))
         .toEqual(donor.targets.map(target => target.coding?.code));

@@ -2662,7 +2662,25 @@ describe("full review HPSG ownership corrections", () => {
     "1 drop OD q2h x7d then QID; 1 drop OS QID x1mo then BID"
   ])("keeps explicit eye-site ranges absolute across later segments: %s", source => {
     const parsed = parseSig(source);
-    const explicitSites = parsed.meta.canonical.clauses.filter(clause => clause.site?.range);
+    const clauses = parsed.meta.canonical.clauses;
+    const explicitSites = clauses.filter(clause => clause.site?.range && clause.span &&
+      clause.span.start <= clause.site.range.start && clause.site.range.end <= clause.span.end);
+    if (source.includes("then")) {
+      expect(clauses.map(clause => clause.rawText)).toEqual(["1 drop OD q2h x7d", "QID", "1 drop OS QID x1mo", "BID"]);
+      for (const [index, token] of ["OD", "OS"].entries()) {
+        const donor = clauses[2 * index], recipient = clauses[2 * index + 1];
+        const range = { start: source.indexOf(token), end: source.indexOf(token) + token.length };
+        expect(recipient.dose?.value).toBe(1);
+        expect(recipient.site?.range).toEqual(range);
+        expect(recipient.site?.coding?.code).toBe(["1290032005", "1290031003"][index]);
+        expect(recipient.site?.text).toBe(donor.site?.text);
+        expect(recipient.site?.coding).toEqual(donor.site?.coding);
+        expect(recipient.site?.evidence).toEqual(donor.site?.evidence);
+        expect(recipient.site?.evidence?.flatMap(value => value.spans)).toEqual([{ ...range, text: token }]);
+        expect(range.end).toBeLessThanOrEqual(recipient.span!.start);
+        expect(source.slice(recipient.span!.start, recipient.span!.end)).toBe(recipient.rawText);
+      }
+    } else expect(clauses).toHaveLength(2);
     expect(explicitSites).toHaveLength(2);
     for (const [index, token] of ["OD", "OS"].entries()) {
       const range = explicitSites[index].site!.range!;
