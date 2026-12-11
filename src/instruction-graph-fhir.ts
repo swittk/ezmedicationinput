@@ -1118,27 +1118,30 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
   return condition;
 }
 
-/** Preserve exact wire agreement. A decoded leaf can also interleave
- * translations with its named fields. Never reorder repeated children,
- * logical operands, or fields carrying retained annotations. */
+/** A singleton may move around repeated children. Keep occurrence order
+ * within each group and never promote retained annotations to modeled data. */
 export function isModeledConditionExtension(extension: FhirExtension): boolean {
   const condition = parseConditionExtension(extension);
   if (!condition) return false;
   const rebuilt = buildConditionExtension(condition);
   if (equalStructuredValues(extension, { ...rebuilt, url: extension.url })) return true;
   const fields = extension.extension, modeled = rebuilt.extension;
-  if (!fields || !modeled || fields.length !== modeled.length || "operator" in condition ||
-      condition.sourceExtensions?.length || condition.components?.some(part => part.sourceExtensions?.length) ||
+  if (!fields || !modeled) return false;
+  if (!("operator" in condition) && (condition.sourceExtensions?.length ||
+      condition.components?.some(part => part.sourceExtensions?.length) ||
       condition.quantity?.fieldMetadata || condition.quantity?.comparatorElement ||
-      condition.quantity?.comparatorExtensions?.length) return false;
+      condition.quantity?.comparatorExtensions?.length)) return false;
   const annotated = (field: FhirExtension): boolean => {
     if (field.extension !== undefined)
       return !Array.isArray(field.extension) || hasFieldMetadata(field, "extension") || field.extension.some(annotated);
     const value = Object.keys(field).find(key => key.startsWith("value"));
     return !value || hasFieldMetadata(field, value) || hasCodingMetadata(field.valueCoding);
   };
-  if (annotated(extension)) return false;
+  return !annotated(extension) && sameModeledConditionFields(fields, modeled);
+}
 
+function sameModeledConditionFields(fields: readonly FhirExtension[], modeled: readonly FhirExtension[]): boolean {
+  if (fields.length !== modeled.length) return false;
   const byName = new Map<string, FhirExtension[]>();
   for (const field of modeled) {
     const group = byName.get(field.url);
@@ -1147,7 +1150,11 @@ export function isModeledConditionExtension(extension: FhirExtension): boolean {
   }
   for (let index = fields.length - 1; index >= 0; index--) {
     const field = fields[index];
-    if (!equalStructuredValues(field, byName.get(field.url)?.pop())) return false;
+    const expected = byName.get(field.url)?.pop();
+    if (!expected) return false;
+    if ((field.url === "condition" || field.url === "measurement") && field.extension && expected.extension) {
+      if (!sameModeledConditionFields(field.extension, expected.extension)) return false;
+    } else if (!equalStructuredValues(field, expected)) return false;
   }
   return true;
 }

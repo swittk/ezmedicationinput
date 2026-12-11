@@ -341,6 +341,25 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
   });
 }
 
+/** A selected state label can omit an independent qualifier in the
+ * observation. Compare the typed cutoff before considering label agreement. */
+function sameStateDetail(
+  a: Extract<MedicationCondition, { kind: "state" }>, b: typeof a,
+  state: ComparisonState | undefined, path: string
+): boolean {
+  if ((a.wording?.measurement || b.wording?.measurement) &&
+      !sameCondition(a.wording?.measurement, b.wording?.measurement, state,
+        comparisonPath(state, path, "wording.measurement"))) return false;
+  if (state?.policy.unknownContent !== "indeterminate" || a.text === b.text) return true;
+  const names = (x: typeof a, value: string | undefined) => {
+    if (!value || value === x.name || value === x.wording?.text) return true;
+    const labels = x.wording?.i18n;
+    return labels && Object.keys(labels).some(key => labels[key] === value);
+  };
+  return (!a.wording || names(a, a.text)) && (!b.wording || names(b, b.text)) ||
+    names(a, b.text) && names(b, a.text) || uncertain(state, path, a, b, "uncompared-modifier");
+}
+
 function sameCondition(left: MedicationCondition | undefined, right: MedicationCondition | undefined,
   state?: ComparisonState, path = "condition"): boolean {
   return equivalent(left, right, (a, b) => {
@@ -372,14 +391,16 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           const wording = a.finding ? b.wording : a.wording;
           const coding = wording?.coding;
           if (!coding?.code || codedIdentity(finding) !== codedIdentity(coding)) return false;
-          return state?.policy.unknownContent !== "exact" ||
-            Object.keys(finding).every(key => equalStructuredValues(
+          if (state?.policy.unknownContent === "exact")
+            return Object.keys(finding).every(key => equalStructuredValues(
               finding[key as keyof typeof finding], coding[key as keyof typeof coding]));
+          return sameStateDetail(a, b, state, path);
         }
         if (state?.policy.unknownContent === "exact" && !equalStructuredValues(a.finding, b.finding)) return false;
-        return a.finding || b.finding
+        const sameKey = a.finding || b.finding
           ? equivalent(a.finding, b.finding, (first, second) => codedIdentity(first) === codedIdentity(second))
           : a.name === b.name;
+        return sameKey && sameStateDetail(a, b, state, path);
       }
       case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, comparisonPath(state, path, "not"));
       case "all":

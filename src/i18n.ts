@@ -1680,8 +1680,14 @@ function formatSiteThai(
     ownership.administrationActionIndex === undefined;
   const renderedMeaning: ThaiRenderedSiteMeaning | undefined = wording ??
     ((directPreparation || count !== undefined && count > 1) && clause.site?.spatialRelation ? {} : undefined);
-  const authoredTranslation = localizedValue(clause.site?.i18n, wordingLocale) ??
-    localizedValue(clause.site?.coding?.i18n, wordingLocale);
+  // A regional coding label describes its own anatomy. Only a translation
+  // of the whole concept can replace independently qualified site text.
+  const wholeSite = localizedValue(clause.site?.i18n, wordingLocale);
+  const authoredTranslation = wholeSite ?? (!text || text === clause.site?.coding?.display?.trim() ||
+    resolvedSite?.coding?.code && resolvedSite.coding.code === codingCode &&
+    codingSystemWithSnomedDefault(resolvedSite.coding) === codingSystemWithSnomedDefault(clause.site?.coding) &&
+    !resolvedSite.features.qualifier && !resolvedSite.spatialRelation && !resolvedSite.nominalModifiers?.length
+    ? localizedValue(clause.site?.coding?.i18n, wordingLocale) : undefined);
   const selectedLaterality = text ? splitBodySiteLaterality(resolvedSite?.canonical ?? normalizeBodySiteKey(text)) : undefined;
   const baseTranslation = selectedLaterality
     ? THAI_SITE_DEFINITION_TRANSLATIONS[selectedLaterality.baseText] ?? THAI_SITE_TRANSLATIONS[selectedLaterality.baseText]
