@@ -8,7 +8,7 @@ import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
-  rateRangePreview, formatDoseLimits } from "./canonical/format-course";
+  rateRangePreview, formatDoseLimits, independentTimingDisplay } from "./canonical/format-course";
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
@@ -173,7 +173,7 @@ import {
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { canonicalWithholdingOccurrence } from "./instruction-graph";
-import { preferredTimingCoding } from "./timing-summary";
+import { preferredPreviewTimingCoding, preferredTimingCoding } from "./timing-summary";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
 import { resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
@@ -1054,6 +1054,10 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
     if (event !== null && /^\d{4}(?:-\d{2})?$/u.test(event)) return true;
   // The native schedule owns independent Timing.code text. Keep that label
   // visible without promoting arbitrary prose into the compact lexical code.
+  // The compact R5 preview cannot carry an independently qualified
+  // frequency label. Share the native display check with R6.
+  if (dosage.timing?.code?.coding?.length && !dosage.timing.code.text?.trim() &&
+      independentTimingDisplay(preferredPreviewTimingCoding(dosage.timing))) return true;
   const timingLabel = dosage.timing?.code?.text;
   if (timingLabel && independentTimingText(timingLabel, dosage.timing?.repeat) &&
       !preferredTimingCoding(dosage.timing!)?.code) return true;

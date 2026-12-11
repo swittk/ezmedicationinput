@@ -791,7 +791,7 @@ function realizeGeneratedPrnReasonEnglish(
   const wording = resolveLocatedPrnWording(reason, localizedText);
   let composed = localizedText;
   if (wording?.symptom && localizedText && inferMedicationLocale(localizedText, "en") !== "en" &&
-      !localizedValue(reason.i18n, locale) && !localizedValue(getPrnReasonTextFallbackI18n(reason), locale)) {
+      !localizedValue(reason.i18n, locale) && !localizedValue(getPrnReasonTextFallbackI18n(reason, locale), locale)) {
     const head = wording.symptom.i18n?.en ?? wording.symptom.text ?? wording.symptom.coding?.display;
     const site = wording.spatialRelation
       ? renderSpatialSiteEnglish(wording.spatialRelation, DEFAULT_ROUTE_GRAMMAR, locale)?.text
@@ -1492,9 +1492,11 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const hasOnset = clause.prn?.reasons?.length
       ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
       : clause.prn?.reason?.triggerPhase === "onset";
-    const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, locale, undefined,
+    // Keep regional wording separate from the base renderer's language.
+    const wordingLocale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? locale;
+    const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, wordingLocale, undefined,
       (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
-          item, text, locale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
+          item, text, wordingLocale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
     const asNeededPart = clause.prn?.enabled
       ? hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed"
       : undefined;
