@@ -1,5 +1,5 @@
 import { timingCodeForDailyFrequency } from "./timing-lexicon";
-import { dailyClockCountConflict } from "../timing-summary";
+import { dailyClockCountConflict, conflictingDailyCadence } from "../timing-summary";
 import { getAdviceRelationRealizations } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
@@ -792,6 +792,11 @@ export function projectHpsgSignToState(
   } else if (schedule && schedule.attachmentClass !== "procedure") {
     applySchedule(state, schedule, deps);
     const temporal = sign.synsem.valence.temporal;
+    if (temporal?.recurrenceRanges?.length === 2 && conflictingDailyCadence(schedule.timingCode, schedule)) {
+      const [start, end] = temporal.recurrenceRanges;
+      state.primaryClause.schedule!.timingText = state.input.slice(start.start, end.end);
+      state.warnings.push("Unresolved schedule: conflicting administration frequencies. Confirm the intended frequency.");
+    }
     if (schedule.timeOfDay && temporal?.independentFrequency && !temporal.dailyFrequencyDefault &&
         !schedule.calendarEvents?.length && !schedule.eventAlternatives?.length) {
       // A counted word can carry its frequency directly, without a shorthand.

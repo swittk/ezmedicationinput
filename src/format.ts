@@ -23,7 +23,7 @@ import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCo
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
-import { dailyClockCountConflict, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
+import { dailyClockCountConflict, conflictingDailyCadence, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { usesExplicitPairedSiteWording } from "./body-site-target";
@@ -1002,6 +1002,22 @@ export function formatNativeCanonicalClause(
       authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note, displayedWarnings);
   }
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
+  // Keep both incompatible declarations in the review note, rather than
+  // presenting either as an executable cadence. The independent code and
+  // repeat prove the conflict; the label contributes wording only.
+  const timing = clause.schedule;
+  if (timing?.timingCode && timing.frequency && timing.period && timing.periodUnit &&
+      !timing.when?.length && !timing.timeOfDay?.length && !timing.calendarEvents?.length &&
+      conflictingDailyCadence(timing.timingCode, timing) && !timingPreviewDescriptor(timing.timingCode)?.when?.length) {
+    const period = timing.period + " " + (words.timeUnit(timing.periodUnit, timing.period) ?? timing.periodUnit);
+    const wording = [timing.timingCode, words.administrations(String(timing.frequency), period)];
+    if (timing.timingText && timing.timingText !== timing.timingCode) wording.push(timing.timingText);
+    const note = words.reviewTiming(wording.join(", "));
+    administrationTimingNote = administrationTimingNote ? administrationTimingNote + "; " + note : note;
+    clause = { ...clause, schedule: { ...timing,
+      frequency: undefined, period: undefined, periodUnit: undefined,
+      timingCode: undefined, timingText: undefined } };
+  }
   // With invalid source projection, preparation and use must share the
   // generated view of the current Amount and selected sequence. Mixing a
   // source preparation with a generated administration loses that relation.

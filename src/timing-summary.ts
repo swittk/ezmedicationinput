@@ -165,6 +165,19 @@ export function matchesDailyCodeCadence(
   return !!seconds && daily * repeat.period! * seconds === repeat.frequency! * 86400;
 }
 
+/** Two independently specified exact cadences can be proven disjoint
+ * without resolving clinical clocks, calendar months or variable bounds. */
+export function conflictingDailyCadence(
+  code: string | undefined,
+  repeat: Pick<CanonicalRecurrence, "frequency" | "period" | "periodUnit" | "frequencyMax" | "periodMax">
+): boolean {
+  const daily = code && TIMING_CODE_DAILY_FREQUENCIES[code.toUpperCase()];
+  return Boolean(daily && repeat.frequency && repeat.frequency > 0 && Number.isFinite(repeat.frequency) &&
+    repeat.period && repeat.period > 0 && Number.isFinite(repeat.period) && repeat.periodUnit &&
+    FIXED_TIMING_PERIOD_SECONDS[repeat.periodUnit] && repeat.frequencyMax === undefined &&
+    repeat.periodMax === undefined && !matchesDailyCodeCadence(daily, repeat));
+}
+
 /** Whether a known daily cadence fits an authored frequency/period range.
  * Execution retains validation and clock selection; preview uses this same
  * intersection without resolving or replacing either authored endpoint. */

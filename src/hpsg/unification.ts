@@ -28,6 +28,7 @@ import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, realizeBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
+import { conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence } from "../timing-summary";
 import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
@@ -4333,6 +4334,46 @@ function alternatingWeekdayPositions(
   return true;
 }
 
+/** Adjacent independent cadence complements on a single measured dose
+ * can have an empty intersection. Keep the selected code and the complete
+ * repeat on that dose for review. Neither may replace the other. */
+function conflictingMeasuredCadence(
+  left: HpsgSynsem, right: HpsgSynsem, code: HpsgScheduleFeature, repeat: HpsgScheduleFeature,
+  context: HpsgUnificationContext
+): HpsgScheduleFeature | undefined {
+  const dose = left.head.dose, a = left.valence.temporal, b = right.valence.temporal;
+  if (!dose?.unit || dose.defaulted ||
+      dose.attachmentClass === "procedure" || right.head.dose || right.head.method || right.head.route ||
+      !code.timingCode || !context.sourceTokens ||
+      !a?.independentCadence || !b?.independentCadence ||
+      a.recurrenceRanges?.length !== 1 || b.recurrenceRanges?.length !== 1 ||
+      left.valence.site || right.valence.site || left.head.route || hasConditionDaughters(left, right) ||
+      left.valence.instructionActions?.length || right.valence.instructionActions?.length) return undefined;
+  const daily = TIMING_CODE_DAILY_FREQUENCIES[code.timingCode], frequency = repeat.frequency ?? 1;
+  if (!daily || !matchesDailyCodeCadence(daily, code) ||
+      !conflictingDailyCadence(code.timingCode, { ...repeat, frequency })) return undefined;
+  for (const value of [code, repeat]) {
+    if (value.attachmentClass === "procedure" ||
+        Object.keys(value).some(key => value[key as keyof HpsgScheduleFeature] !== undefined &&
+          key !== "timingCode" && key !== "sourceRanges" && key !== "attachmentClass" &&
+          key !== "frequency" && key !== "period" && key !== "periodUnit" &&
+          key !== "duration" && key !== "durationUnit")) return undefined;
+  }
+  const x = a.recurrenceRanges[0], y = b.recurrenceRanges[0];
+  // The code must be the actual selected abbreviation. Its registered
+  // anatomical sense is incompatible with this measured owner. A separate
+  // route, unambiguous code or independently linked repeat stays distinct.
+  const index = context.sourceTokens.findIndex(token => token.sourceStart === x.start && token.sourceEnd === x.end);
+  if (index < 0 || context.sourceTokens[index + 1]?.sourceStart !== y.start) return undefined;
+  const lexical = context.sourceTokens[index].annotations;
+  if (lexical?.timingAbbreviation?.code !== code.timingCode ||
+      !lexical.siteCandidates?.some(site => site.source === "abbreviation" &&
+        !selectedSiteAcceptsDose({ source: site.source, routeHint: site.route, range: x }, dose, left.head.route)))
+    return undefined;
+  return mergeSchedule({ ...code, frequency: undefined, period: undefined, periodUnit: undefined },
+    { ...repeat, timingCode: undefined, frequency });
+}
+
 function unifySelectedScheduleAndRelative(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -4444,7 +4485,10 @@ function unifySelectedScheduleAndRelative(
       (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0) > 1 &&
       alternatingWeekdayPositions({ constraints, clocks, eventAnchors }, left, right,
         dose ? undefined : instructionActions)) return undefined;
-  if (schedule === undefined && leftSchedule && rightSchedule) return undefined;
+  if (schedule === undefined && leftSchedule && rightSchedule) {
+    schedule = conflictingMeasuredCadence(left, right, leftSchedule, rightSchedule, context);
+    if (!schedule) return undefined;
+  }
   // The selected method, scalar Amount and elapsed daughter form one quantity
   // here. An intervening route does not remove their dimensional relation.
   if (leftDurationSchedule !== left.head.schedule || rightDurationSchedule !== right.head.schedule) {
