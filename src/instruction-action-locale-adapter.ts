@@ -130,6 +130,8 @@ export interface InstructionActionLocaleAdapter {
   affirmativeAlternativePrefix?: string;
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
+  /** The end of a Time interval can take a different governor from a predicate. */
+  untilPoint?: Readonly<{ clock: string; event: string }>;
   /** Return undefined to retain an explicit relation for an unrecognized Time. */
   directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string | undefined;
   /** Wording for a typed meal qualification beside an authored clock. */
@@ -907,6 +909,18 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       ]);
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
       return complete;
+    }
+  }
+  // A stock point names a time, whereas a complete translated predicate
+  // or supplied phrase retains the wording selected by its own provider.
+  if (relation === AdviceRelation.Until && selected?.role === AdviceArgumentRole.Time &&
+      selected.normalized && !selected.quantity && !localizedValue(selected.i18n, c.locale)) {
+    const point = getInstructionActionLocaleAdapter(c.locale).untilPoint;
+    const prefix = point && (CLOCK_ARGUMENT.test(selected.normalized) ? point.clock
+      : localizedTimeArgument(selected.normalized, c.locale) ? point.event : undefined);
+    if (prefix) {
+      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      return joinLocalizedTokens(c.locale, [prefix, c.time]);
     }
   }
   const direct = !relation || relationHasGrammarFeature(relation, "directTimeRealization");
@@ -1947,6 +1961,7 @@ export function selectedSiteWording(adapter: InstructionActionLocaleAdapter): Si
 
 const TH_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "th",
+  untilPoint: { clock: "จนถึงเวลา ", event: "จนถึง" },
   bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
   materialQualifier: { position: "after", compose: (head, modifier) => head + modifier },
   composeAttributiveSite: (head, qualifiers) => `${head}ที่${qualifiers.join("และ")}`,

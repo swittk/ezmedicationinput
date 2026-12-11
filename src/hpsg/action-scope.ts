@@ -10,7 +10,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { selectsCompleteSite, isMaterialQuantity, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A Time or elapsed Duration alone does not turn Repeat into a selecting Dose head. */
@@ -566,6 +566,54 @@ export function scopeScheduleConstraints(
   selected.sourceRanges = ranges?.length ? ranges : undefined;
   return Object.keys(selected).some(key => ["sourceRanges", "attachmentClass", "timingCode"].indexOf(key) < 0 &&
     selected[key as keyof HpsgScheduleFeature] !== undefined) ? selected : undefined;
+}
+
+/** A terminal Until governs a point, not another occurrence of the
+ * independently scheduled dose. Discharge the actual marker and retain
+ * the lexical Clock or bare Event on the same selected Action. */
+export function selectTerminalTimeArgument(
+  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  sourceText?: (start: number, end: number) => string, tokens?: HpsgSign["tokens"]
+): HpsgSynsem {
+  const links = synsem.cont.instructionRelationMarkers, marker = links?.[0];
+  const { method, dose } = left.synsem.head, binding = dose?.actionBinding;
+  const actions = synsem.valence.instructionActions, temporal = synsem.valence.temporal;
+  if (!marker || links!.length !== 1 || marker.kind !== AdviceRelation.Until || marker.implicit ||
+      !sourceText || !tokens || left.span.end !== right.span.start || right.span.end !== tokens.length ||
+      !left.synsem.valence.temporal?.independentCadence || !method || !binding || binding.preparation ||
+      actions?.length !== 1 || !temporal || right.synsem.head.dose || right.synsem.head.method ||
+      right.synsem.cont.eventSelections?.length) return synsem;
+  const owner = actions[0], end = tokens.length - 1;
+  if (owner.relation || owner.span.end > marker.sourceRange.start ||
+      selectedActionOrigin(owner) !== selectedActionOrigin(binding.frame) ||
+      owner.args.indexOf(binding.argument) < 0 || !selectedActionOwnsMethod(owner, method) ||
+      selectedActionAttachment(owner, dose, method) !== "administration") return synsem;
+  const clock = temporal.clocks?.length === 1 ? temporal.clocks[0] : undefined;
+  const anchor = temporal.eventAnchors?.length === 1 ? temporal.eventAnchors[0] : undefined;
+  const point = clock ?? anchor, range = point?.sourceRange;
+  if (!point || !range || point.owner || point.relation || clock && anchor ||
+      tokens[right.span.start - 1]?.sourceStart !== marker.sourceRange.start ||
+      tokens[right.span.start - 1].sourceEnd !== marker.sourceRange.end ||
+      range.start !== tokens[right.span.start].sourceStart || range.end !== tokens[end].sourceEnd ||
+      !right.synsem.head.schedule?.sourceRanges?.every(value => sameRange(value, range))) return synsem;
+  const nominal = clock?.arguments?.length === 1 ? clock.arguments[0] :
+    anchor?.bare && anchor.nominalEvent === anchor.event ? anchor.lexicalArgument ?? {
+      role: AdviceArgumentRole.Time, text: sourceText(range.start, range.end), normalized: anchor.event, span: range
+    } : undefined;
+  if (nominal?.role !== AdviceArgumentRole.Time || nominal.relation || !nominal.span ||
+      !sameRange(nominal.span, range)) return synsem;
+  const argument = { ...nominal, relation: marker.kind };
+  const span = { start: owner.span.start, end: range.end };
+  const frame = preserveSelectedActionOrigin(owner, { ...owner, relation: marker.kind,
+    args: owner.args.concat(argument), sourceText: sourceText(span.start, span.end), span });
+  const scoped = clock ? { ...temporal, clocks: [{ ...clock, owner: frame, arguments: [argument],
+    relation: marker.kind, selectedScope: "procedure" as const }] } :
+    { ...temporal, eventAnchors: [{ ...anchor!, owner: frame, lexicalArgument: argument,
+      selectedScope: "procedure" as const }] };
+  return publishSelectedActionOccurrences({ ...synsem,
+    head: { ...synsem.head, schedule: left.synsem.head.schedule },
+    valence: { ...synsem.valence, temporal: scoped },
+    cont: { ...synsem.cont, instructionRelationMarkers: undefined } }, method, [frame]);
 }
 
 /** A relative Clock discharges the unique selected head's Time valence.

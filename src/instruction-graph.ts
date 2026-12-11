@@ -288,7 +288,9 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
   if (frame.args.some(argument => (argument.relation || argument.role === AdviceArgumentRole.Material) &&
       (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.MealState ||
        argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Destination ||
-       argument.role === AdviceArgumentRole.Container || argument.role === AdviceArgumentRole.Result) &&
+       argument.role === AdviceArgumentRole.Container || argument.role === AdviceArgumentRole.Result ||
+       // The recurring schedule does not carry a selected Until point.
+       argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.Until) &&
       !clause.additionalInstructions?.some(row => row.attachment === "administration" && row.frames?.some(owner =>
         selectedActionOrigin(owner) === selectedActionOrigin(frame) && owner.args.some(candidate =>
           candidate.span?.start === argument.span?.start && candidate.span?.end === argument.span?.end &&
