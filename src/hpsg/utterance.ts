@@ -4420,7 +4420,7 @@ function eventCalendarTargetMatches(
 ): boolean {
   if (adjunct?.cont.eventSelections?.some(event => directionalTargetEvent(target, adjunct, event))) return false;
   const dose = member.synsem.head.dose, site = member.synsem.valence.site;
-  if (!dose || !schedule || target.hasUnconsumedSource || target.allocationUnresolved) return false;
+  if (!dose || target.hasUnconsumedSource || target.allocationUnresolved) return false;
   if (target.site && (!site || !selectsAnatomicalSite(target.site, site))) return false;
   if (target.dose) {
     const sameDose = sameScalarTargetDose(target.dose, dose);
@@ -4430,6 +4430,13 @@ function eventCalendarTargetMatches(
         target.dose.value !== undefined && target.dose.value !== dose.value ||
         target.dose.range && !equalStructuredValues(target.dose.range, dose.range))) return false;
   }
+  // A general clinical hold can select an actual Amount before a cadence
+  // is known. Time-qualified targets still require matching positions.
+  if (!schedule) return Boolean(adjunct && pendingConditionalTarget(adjunct) &&
+    !target.durationBounded && !target.condition && !target.members && target.quantifier !== "both" &&
+    !target.excludedWeekdays?.length && !target.excludedDates?.length &&
+    !target.timeOfDay?.length && !target.clockRanges?.length && !target.when?.length &&
+    target.offset === undefined && target.offsetMin === undefined && target.offsetMax === undefined);
   if (target.quantifier === "both") return pair;
   if (target.timeOfDay?.length) return Boolean(schedule.timeOfDay?.length &&
     schedule.timeOfDay.every(clock => targetSelectsClock(target, clock)));
