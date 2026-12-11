@@ -848,15 +848,16 @@ describe("selected Should delimiter ownership", () => {
       expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["rinse_mouth", "contact"]);
       expect(graph.actions[1]).toMatchObject({ modality: "should",
         sourceText: "you should contact the clinic", span: { start: 41, end: 70 } });
-      expect(graph.relations).toHaveLength(2);
+      // The full stop or semicolon separates two instructions. Neither
+      // requires completing the rinse before contacting the clinic. The
+      // comma case selects contact as the consequent instead.
+      expect(graph.relations).toHaveLength(1);
       expect(graph.relations?.[0]).toMatchObject({
         kind: AdviceRelation.If, toActionIndex: 0, span: { start: 17, end: 39 },
         condition: { text: "irritation persists", coding: { code: "257553007" }, aspect: "persists" }
       });
-      expect(graph.relations?.[1]).toMatchObject({
-        kind: AdviceRelation.Then, implicit: true, fromActionIndex: 0, toActionIndex: 1,
-        text: delimiter, span: { start: 39, end: 40 }
-      });
+      expect(graph.actions[0].span).toEqual({ start: 0, end: 16 });
+      expect(graph.relations?.[0].fromActionIndex).toBeUndefined();
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Rinse mouth if irritation persists; should contact the clinic.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
@@ -864,6 +865,24 @@ describe("selected Should delimiter ownership", () => {
       expect(nextDueDoses(input, {
         from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
       })).toEqual([]);
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("preserves an overt sequence after the same postfix guard", () => {
+    const source = "Rinse your mouth if irritation persists then you should contact the clinic";
+    for (const { input, before, member, graph } of views(source)) {
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["rinse_mouth", "contact"]);
+      expect(graph.actions[1].modality).toBe("should");
+      expect(graph.relations).toHaveLength(2);
+      expect(graph.relations?.[0]).toMatchObject({ kind: AdviceRelation.If, toActionIndex: 0,
+        condition: { text: "irritation persists", coding: { code: "257553007" }, aspect: "persists" } });
+      expect(graph.relations?.[1]).toMatchObject({ kind: AdviceRelation.Then,
+        fromActionIndex: 0, toActionIndex: 1, text: "then", span: { start: 40, end: 44 } });
+      expect(graph.relations?.[1].implicit).toBeFalsy();
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
