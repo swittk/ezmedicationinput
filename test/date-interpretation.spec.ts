@@ -1728,7 +1728,8 @@ describe("round34 positional clock primitive annotations", () => {
   it.each(["R5", "R6"] as const)("keeps metadata-only slots out of clinical clocks through %s", boundary => {
     for (const mixed of [false, true]) {
       const timing = { repeat: {
-        frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+        // Only the two populated primitive values and any independent morning event count.
+        frequency: mixed ? 3 : 2, period: 1, periodUnit: FhirPeriodUnit.Day,
         ...(mixed ? { when: [EventTiming.Morning], extension: clocks.map((clock, index) => ({
           url: TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,
           ...(clock !== null ? { valueTime: clock } : {}), _valueTime: notes[index]
@@ -1745,6 +1746,7 @@ describe("round34 positional clock primitive annotations", () => {
         const rows = persist(toFhirR5Dosages(wire));
         for (const candidate of [wire, rows]) {
           const native = importCanonicalCourse(candidate);
+          expect(native.stages[0].administrations[0].schedule?.recurrence?.frequency).toBe(mixed ? 3 : 2);
           expect(native.stages[0].administrations[0].schedule?.recurrence?.clocks)
             .toEqual(["09:00:00", "17:00:00"]);
           expect(formatSig(candidate, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/0?9:00/u);

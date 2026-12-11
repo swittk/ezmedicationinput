@@ -11,7 +11,7 @@ import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./h
 export function dailyClockConflict(member: CanonicalAdministration | undefined): string | undefined {
   const timing = member?.schedule, repeat = timing?.recurrence;
   if (!repeat?.clocks || !repeat.frequency || repeat.clocks.length <= repeat.frequency ||
-      repeat.period !== 1 || repeat.periodUnit !== "d" || repeat.anchors?.length ||
+      repeat.period !== 1 || repeat.periodUnit !== "d" ||
       repeat.periodMax !== undefined || repeat.frequencyMax !== undefined ||
       member?.asNeeded || timing?.explicitEvents?.length) return undefined;
   const times = new Set<string>();

@@ -164,6 +164,13 @@ describe("selected temporal boundaries and independent clock ownership", () => {
         expect(input).toStrictEqual(before);
       }
     }
+    // A morning event cannot reconcile two distinct clocks with one daily dose.
+    const extra: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+      amounts: [{ quantity: { value: 1, unit: "tab" } }], schedule: { recurrence: {
+        frequency: 1, period: 1, periodUnit: "d", anchors: ["MORN"], clocks: ["09:00:00", "17:00:00"]
+      } }
+    }] }] };
+    expect(() => nextDueDoses(extra, query)).toThrowError(expect.objectContaining({ code: "frequency-clock-count-conflict" }));
     for (const interval of ["every day", "every 1 day"]) {
       const parsed = parseSig("Instill 1 drop right eye " + interval + " at 08:00 and 20:00");
       for (const input of views(parsed)) {
