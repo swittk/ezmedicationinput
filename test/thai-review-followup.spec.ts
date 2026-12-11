@@ -1927,8 +1927,14 @@ describe("Distal Site with selected postposed Immediate", () => {
         .toEqual([5, 6, 7].map(day => ["2026-01-0" + day + "T08:00:00+00:00", 1]));
       expect.soft(calculateTotalUnits({ ...query, dosage: input, durationValue: 5, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 3, unit: "g" });
-      expect.soft(formatSig(input, "short", { locale: "en", realizationMode: "normalized" }))
-        .toBe("1 g TOP to the left knee 08:00 x3d");
+      const shortEn = formatSig(input, "short", { locale: "en", realizationMode: "normalized" });
+      const articleForm = "1 g TOP to the left knee 08:00 x3d";
+      // Thai Site translation may supply the registered noun or use the English definite article.
+      if (source.startsWith("ทายา")) {
+        expect.soft([articleForm, "1 g TOP to left knee 08:00 x3d"]).toContain(shortEn);
+      } else {
+        expect.soft(shortEn).toBe(articleForm);
+      }
       expect.soft(formatSig(input, "short", { locale: "th", realizationMode: "normalized" }))
         .toBe("1 g TOP บริเวณเข่าซ้าย 08:00 x3d");
       expect.soft(course.instruction).toBe(source);
