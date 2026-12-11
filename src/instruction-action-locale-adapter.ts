@@ -236,18 +236,19 @@ export function localizedTemporalInstruction(
   if (concept?.role !== AdviceArgumentRole.Time) return undefined;
   const selectedWording = localizedValue(instruction.i18n, locale) ??
     temporalDisplayWording(instruction.text, coding, locale, concept)?.text;
+  const suppliedText = instruction.text ?? coding.display;
   // A concept identifies the time head, not every authored qualification.
   // Keep complete supplied wording when exact registered wording does not cover it.
   if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) {
     // An already governed head is complete wording only when the source has
     // no further qualification; keep its governor without realizing it twice.
     const selectedHead = isRegisteredTemporalInstructionText(selectedWording, concept);
-    if (instruction.text && selectedHead && !isRegisteredTemporalInstructionText(instruction.text, concept))
-      return { text: instruction.text, placement: "independent" };
+    if (suppliedText && selectedHead && !isRegisteredTemporalInstructionText(suppliedText, concept))
+      return { text: suppliedText, placement: "independent" };
     return { text: selectedWording, placement: selectedHead ? "inline" : "independent" };
   }
-  if (instruction.text && !isRegisteredTemporalInstructionText(instruction.text, concept))
-    return { text: instruction.text, placement: "independent" };
+  if (suppliedText && !isRegisteredTemporalInstructionText(suppliedText, concept))
+    return { text: suppliedText, placement: "independent" };
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
   const text = time && (isGovernedTemporalInstructionText(time, concept) ? time
