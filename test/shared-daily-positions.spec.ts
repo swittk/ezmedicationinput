@@ -66,3 +66,45 @@ it("does not turn a repeated clock or incomplete daily list into a complete supp
     }
   }
 });
+
+it("allocates morning and bedtime once each under one daily count in either language", () => {
+  for (const source of [
+    "Take 1 tablet BID in the morning except Saturday and at bedtime except Sunday for 2 days",
+    "รับประทาน 1 เม็ด วันละ 2 ครั้ง ตอนเช้า ยกเว้นวันเสาร์ และก่อนนอน ยกเว้นวันอาทิตย์ เป็นเวลา 2 วัน"
+  ]) {
+    for (const dosage of forms(source)) {
+      const saved = JSON.stringify(dosage);
+      const members = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(members.map(m => m.schedule?.recurrence?.frequency)).toEqual([1, 1]);
+      expect(members.map(m => m.excludedWeekdays)).toEqual([["sat"], ["sun"]]);
+      expect(nextDueDoses(dosage, query)).toEqual([
+        "2026-12-05T22:00:00+07:00", "2026-12-06T08:00:00+07:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/in the morning.*except Saturday.*at bedtime.*except Sunday/);
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/เช้า.*ยกเว้นวันเสาร์.*ก่อนนอน.*ยกเว้นวันอาทิตย์/);
+      expect(JSON.stringify(dosage)).toBe(saved);
+    }
+  }
+});
+
+it("uses the selected Thai morning beside a clock with its own calendar", () => {
+  positions("รับประทาน 1 เม็ด วันละ 2 ครั้ง ตอนเช้า ยกเว้นวันเสาร์ และเวลา 18:30 น. ยกเว้นวันอาทิตย์ เป็นเวลา 2 วัน", "08:00");
+});
+
+it("keeps repeated or incomplete named positions insufficient for scheduled supply", () => {
+  for (const source of [
+    "Take 1 tablet BID in the morning except Saturday and in the morning except Sunday for 2 days",
+    "Take 1 tablet three times daily in the morning except Saturday and at bedtime except Sunday for 2 days",
+    "รับประทาน 1 เม็ด วันละ 3 ครั้ง ตอนเช้า ยกเว้นวันเสาร์ และก่อนนอน ยกเว้นวันอาทิตย์ เป็นเวลา 2 วัน",
+    "รับประทาน 1 เม็ด วันละ 2 ครั้ง ตอนเช้า ยกเว้นวันเสาร์ และตอนเช้า ยกเว้นวันอาทิตย์ เป็นเวลา 2 วัน"
+  ]) {
+    for (const dosage of forms(source)) {
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+});
