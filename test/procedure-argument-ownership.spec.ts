@@ -24,6 +24,29 @@ describe("procedural arguments and their source", () => {
     }
   });
 
+  it("keeps the container and governed time on the preparation before dosing", () => {
+    const source = "Shake bottle well before each use, measure 2.5 mL with oral syringe, take by mouth twice daily, rinse oral syringe after each use";
+    const parsed = parseSig(source);
+    const graph = parsed.meta.canonical.course!.stages[0].administrations[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["shake", "measure", "take", "rinse"]);
+    const [shake, measure, , rinse] = graph.actions;
+    expect(shake.args).toMatchObject([
+      { role: "container", text: "bottle" }, { role: "manner", text: "well" },
+      { role: "time", relation: "before", text: "each use" }
+    ]);
+    expect(measure.args).toMatchObject([{ role: "amount", quantity: { value: 2.5, unit: "mL" } },
+      { role: "material", text: "oral syringe" }]);
+    expect(rinse.args).toMatchObject([{ role: "object", text: "oral syringe" },
+      { role: "time", relation: "after", text: "each use" }]);
+    for (const arg of [...shake.args, ...measure.args, ...rinse.args])
+      expect(source.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
+    for (const dosage of [parsed.fhir[0], parsed.fhirNext.step![0].component[0]]) {
+      expect(dosage.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2.5, unit: "mL" });
+      expect(dosage.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(dosage.route?.text).toBe("by mouth");
+    }
+  });
+
   it("retains unfamiliar wording within an activity", () => {
     const source = "Clean wound before shake mystery bottle";
     const parsed = parseSig(source);
