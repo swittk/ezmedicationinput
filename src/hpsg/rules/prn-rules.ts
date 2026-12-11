@@ -1,5 +1,5 @@
 import { isRepeatTime } from "../cadence-argument";
-import { prepareInstructionCandidates } from "../procedural-context";
+import { licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
 import { medicationAmountAt, quantityTokenAvailable } from "../quantity-lexicon";
 import { eventOffsetQuantityAt } from "../event-lexicon";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, hasNeedRecipient, isElapsedRepeatReference,
@@ -38,6 +38,7 @@ import {
   mapIntervalUnit
 } from "../timing-lexicon";
 import {
+  ACTION_COORDINATION_CONNECTORS,
   ACTION_DIRECTIVE_PREFIXES,
   AS_NEEDED_LEAD_PHRASES,
   CLOCK_LEAD_TOKENS,
@@ -291,6 +292,17 @@ function prnTimeAt(context: HpsgClauseContext, cursor: number, lower: string, ha
       isPunctuation(normalizeTokenLower(context.tokens[cursor + 1])))) return true;
   return EVENT_PREPOSITIONS.has(lower) && eventTimingPhraseRule().match(context, cursor)
     .some(sign => sign.synsem.head.schedule?.when?.length && sign.synsem.head.schedule.attachmentClass !== "procedure");
+}
+
+/** A local anatomical argument can complete a registered administration
+ * without a numbered dose. The chart still owns the coordination itself. */
+function markedSiteAdministration(context: HpsgClauseContext, start: number): boolean {
+  if (start >= context.limit || !quantityTokenAvailable(context, start)) return false;
+  const head = context.tokens[start];
+  const action = selectedActionValenceAt(context, head.sourceStart, head.sourceEnd);
+  return !!action && action.attachmentClass === "administration" &&
+    action.frame.span.start === head.sourceStart && action.frame.polarity !== AdvicePolarity.Negate &&
+    licensesAdministrationSite(action.frame, action.definition);
 }
 
 /** The ordinary reason boundary is shared with bounded selected-extent lookup. */
@@ -1072,8 +1084,10 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         (!hasConditionalReasonLead || tokens.length > 1 &&
           resolveMedicationInstructionConcept(tokens[tokens.length - 1].original, context.options)?.code === "needed")) {
       const next = normalizeTokenLower(context.tokens[cursor]);
-      closedNeed = ACTION_SEQUENCE_MARKERS.has(next)
-        ? endsPrnReasonAt(context, cursor, true) && selectedPrnReasonEnd(context, [], cursor, true) === undefined
+      const coordinator = ACTION_COORDINATION_CONNECTORS.has(next) && PRN_REASON_COORDINATORS.has(next);
+      closedNeed = ACTION_SEQUENCE_MARKERS.has(next) || coordinator
+        ? (endsPrnReasonAt(context, cursor, true) || coordinator && markedSiteAdministration(context, cursor + 1)) &&
+          selectedPrnReasonEnd(context, [], cursor, true) === undefined
         : needConsequentAt(context, cursor);
     }
     while (!closedNeed && cursor < context.limit) {
