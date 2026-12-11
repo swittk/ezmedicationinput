@@ -620,9 +620,10 @@ function pairedWeekdayPositions(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const a = left.head.schedule, b = right.head.schedule;
   if (!left.head.dose || !(a?.when?.length || a?.timeOfDay?.length) ||
       !(b?.when?.length || b?.timeOfDay?.length)) return false;
-  // Separate calendar adjuncts establish distinct local attachments
-  // even when the two restrictions happen to name the same day.
-  return hasCalendarRestriction(left) && hasCalendarRestriction(right) ||
+  // A restriction on the first completed position precedes the
+  // coordination. The following position can supply its own calendar
+  // or remain unrestricted. A sole trailing adjunct can still be shared.
+  return hasCalendarRestriction(left) ||
     Boolean(a.dayOfWeek?.length && b.dayOfWeek?.length && !equalStructuredValues(a.dayOfWeek, b.dayOfWeek));
 }
 
