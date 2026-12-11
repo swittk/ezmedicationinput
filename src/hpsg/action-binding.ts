@@ -2622,18 +2622,25 @@ export function eventHeadDaughters(
   // A procedure may begin with its own Activity, with the delimiter
   // before the Activity instead of between the Activity and its head.
   // An earlier undelimited dose can still select a trailing Activity.
+  const cleansing = headSide === "right" && event?.kind === "complement" &&
+    event.representation === "instruction" && !event.condition && event.daughters.length === 1 &&
+    event.daughters[0].nominal.actionSynsem?.valence.instructionDirectives?.length === 1 &&
+    args?.[0]?.role === AdviceArgumentRole.Activity && !args[0].quantity &&
+    actions.length === 1 && actions[0].predicate.semanticClass === "cleanse" &&
+    (!head.head.method || head.head.method.procedureHead && selectedActionOwnsMethod(actions[0], head.head.method));
   const fronted = headSide === "right" && event && !event.owner && !adjunct.head.dose && !adjunct.head.method &&
     !adjunct.cont.coordinationMarker && !links?.length &&
     event.source.start === adjunctSign.tokens[0]?.sourceStart &&
     event.source.end === adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceEnd &&
     args?.[0]?.role === AdviceArgumentRole.Activity && !event.administration &&
-    (adjunctSign.span.start === 0 || /^[,;.!?]$/u.test(sourceTokens?.[adjunctSign.span.start - 1]?.original ?? ""));
+    (adjunctSign.span.start === 0 || /^[,;.!?]$/u.test(sourceTokens?.[adjunctSign.span.start - 1]?.original ?? "") ||
+      cleansing && intrinsicActionDirective(actions[0])?.explicit);
   const advice = event && (marked && event.initialActivity || fronted) && actions.length === 1 &&
-    (actions[0].predicate.semanticClass === "medical_advice" || actions[0].predicate.semanticClass === "communicate") &&
+    (cleansing || actions[0].predicate.semanticClass === "medical_advice" || actions[0].predicate.semanticClass === "communicate") &&
     (!fronted || !actions[0].polarity && !actions[0].modality && event.representation === "instruction") &&
     actions[0].span.start === headSign.tokens[0]?.sourceStart &&
     actions[0].span.end === headSign.tokens[headSign.tokens.length - 1]?.sourceEnd &&
-    !head.head.dose && !head.head.method && !head.head.schedule && !event.inheritedAdministration &&
+    !head.head.dose && (!head.head.method || cleansing) && !head.head.schedule && !event.inheritedAdministration &&
     event.daughters.length === 1 && !event.daughters[0].quantity && !event.daughters[0].nominal.action &&
     args?.length === 1 && (args[0].role === AdviceArgumentRole.Activity ||
       args[0].role === AdviceArgumentRole.Time && event.daughters[0].nominal.event && !args[0].quantity) &&

@@ -735,6 +735,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     COORDINATION: { valueType: "string" }, REPRESENTATION: { valueType: "string" },
     ADMINISTRATION_START: { valueType: "number" }, ADMINISTRATION_END: { valueType: "number" },
     INHERITED_ADMINISTRATION: { valueType: "boolean" },
+    INITIAL_ACTIVITY: { valueType: "boolean" },
     REFINES_START: { valueType: "number" }, REFINES_END: { valueType: "number" }
   } },
   { name: "event-selection-list", parents: ["top"] },
