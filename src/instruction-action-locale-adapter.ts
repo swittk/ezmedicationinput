@@ -452,8 +452,11 @@ function siteRelationObject(input: InstructionActionRealizationInput): string | 
     return joinLocalizedTokens(input.locale, [object,
       localizeAdviceRelation(selectedContainer.relation, input.locale) ?? selectedContainer.relation, container]);
   }
-  if (input.theme && site)
-    return joinLocalizedTokens(input.locale, [input.theme, instructionSiteRelation(input), site]);
+  // A locative Site modifies the direct Container of an object-duration
+  // head. It cannot replace that object or absorb its location.
+  if (site && (input.theme || container && !selectedContainer?.relation &&
+      input.definition?.realizer === "object-duration"))
+    return joinLocalizedTokens(input.locale, [input.theme ?? container, instructionSiteRelation(input), site]);
   const object = site ?? input.theme ?? container;
   const target = site === undefined && input.theme === undefined ? selectedContainer : undefined;
   return object ? joinLocalizedTokens(input.locale, [instructionSiteRelation(input, target), object]) : undefined;
@@ -1430,7 +1433,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return time ? `${qualified} ${time}` : qualified;
     }
     case "object-duration": {
-      const object = c.site ? siteRelationObject(c) : c.theme;
+      const object = c.site || c.container ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
       return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${renderEnglishAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }
@@ -1625,7 +1628,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return time ? `${qualified}${time}` : qualified;
     }
     case "object-duration": {
-      const object = c.site ? siteRelationObject(c) : c.theme;
+      const object = c.site || c.container ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
       const delay = c.duration && c.frame.args.find(isElapsedRepeatReference);
       const duration = delay ? (localizeAdviceRelation(delay.relation!, c.locale, "duration") ?? delay.relation) +
@@ -1821,11 +1824,20 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return `${word} ${head}`;
   },
   selectLexicalRealization(input) {
+    // Object-duration frames retain a Container as their direct noun.
+    // Keep an authored article only when it selects that exact label.
+    if (input.definition?.realizer === "object-duration" && input.container) {
+      const target = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Container);
+      if (target && !target.relation &&
+          articleSelectsInstructionObject("en", target.text, input.frame.predicate.lemma, input.container))
+        input = { ...input, container: target.text };
+    }
     const finiteLabel = input.frame.modality === undefined && input.frame.polarity !== AdvicePolarity.Negate &&
       localizedValue(input.frame.predicate.i18n, input.locale) === undefined
       ? medicationInstructionActionLocaleRealizerConfig(input.realizerConfig, input.locale)?.finiteUnmodalLabel
       : undefined;
-    const transitiveWithhold = (input.theme || input.site || input.amount) &&
+    const transitiveWithhold = (input.theme || input.site || input.amount ||
+      input.container && input.frame.args.some(arg => arg.role === AdviceArgumentRole.Container && !arg.relation)) &&
       input.frame.predicate.lemma === "withhold-administration" &&
       localizedValue(input.frame.predicate.i18n, input.locale) === undefined &&
       input.label === getMedicationInstructionAction("withhold-administration")?.display
@@ -2088,6 +2100,15 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
           : nominal === "medication-capsule" ? "cap" : undefined;
       classifier = solidUnit && INSTRUCTION_QUANTITY_UNIT_LABELS.get(solidUnit)?.locales?.th?.one;
     }
+    // The selected physical grasp sense has its own contextual coding.
+    // Breath retention, medication holds and custom labels stay distinct.
+    if (input.frame.predicate.semanticClass === "retain" && input.definition?.code === "hold" &&
+        !hasSelectedActionWording(input.frame, input.locale) &&
+        input.frame.predicate.codings?.some(coding => coding.system === "https://en-word.net/" &&
+          coding.code === "oewn-01219234-v") &&
+        input.frame.args.some(arg => !arg.relation &&
+          (arg.role === AdviceArgumentRole.Container || arg.role === AdviceArgumentRole.Object)))
+      return { ...input, label: "ถือ" };
     // The stock Thai withholding verb already names the administration.
     // Only its bare stock dose is incorporated. A particular dose slot,
     // a quantity or a supplied label must still realize its own object.

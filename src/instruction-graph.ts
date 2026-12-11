@@ -2112,6 +2112,10 @@ function realizeAction(
   const realized = negated ? adapter.renderNegated(input, genericText ??
       (realizerKey === "mix-substance" || realizerKey === "amount-duration" || realizerKey === "site-relation" ||
         realizerKey === "object-amount-material" ||
+        // Negate the complete selected container phrase together with its
+        // local duration. A registered renderer retains its own context.
+        realizerKey === "object-duration" && input.container &&
+          !registeredWording && !hasRegisteredInstructionActionWording(locale, true) ||
         realizerKey === "relation-duration" && frame.args.some(arg =>
           arg.role === AdviceArgumentRole.Substance &&
           relationHasSemanticClass(arg.relation ?? frame.relation, "accompaniment")) ||
