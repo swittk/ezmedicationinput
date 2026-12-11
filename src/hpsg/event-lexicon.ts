@@ -140,6 +140,13 @@ export type EventOffsetQuantity = {
   minutes?: number;
 };
 
+/** An unmarked whole number of days after an event measures the
+ * course. A bound or a fractional day can still qualify the event. */
+export function licensesTrailingEventOffset(quantity: EventOffsetQuantity): boolean {
+  return !!quantity.bound || quantity.unit !== FhirPeriodUnit.Day ||
+    !Number.isInteger(quantity.value) || quantity.value < 1;
+}
+
 export function eventOffsetQuantityAt(
   context: QuantityLexicalContext,
   start: number

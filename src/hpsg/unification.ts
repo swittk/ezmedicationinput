@@ -53,6 +53,7 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { selectHpsgConstruction } from "./constructions";
+import { eventOffsetQuantityAt, licensesTrailingEventOffset } from "./event-lexicon";
 import { AdviceForce, AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode, TextRange } from "../types";
 
 export interface HpsgUnificationContext {
@@ -4420,6 +4421,27 @@ function hasClinicalOperand(source: HpsgSynsem): boolean {
     valence.instructionSupports?.length);
 }
 
+/** A directional Event takes its own adjacent measure before it
+ * can borrow an earlier offset. Only an unheaded Duration whose whole
+ * nominal is a licensed offset competes for that position. */
+function localEventMeasure(
+  left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext
+): boolean {
+  const tokens = context.sourceTokens, duration = right.valence.temporal?.durations?.[0];
+  if (!tokens || !duration || duration.kind !== "duration" || duration.introducer ||
+      duration.selectedScope || !left.cont.eventSelections) return false;
+  for (const event of left.cont.eventSelections) {
+    if (!event.timing || tokens[event.end]?.sourceStart !== duration.sourceRange.start) continue;
+    const last = event.daughters[event.daughters.length - 1];
+    if (!last.nominal.event || last.bare || last.quantity && last.quantity.next > last.start ||
+        last.relation !== "before" && last.relation !== "after") continue;
+    const local = eventOffsetQuantityAt({ tokens, options: context.options }, event.end);
+    if (local && tokens[local.next - 1].sourceEnd === duration.sourceRange.end &&
+        licensesTrailingEventOffset(local)) return true;
+  }
+  return false;
+}
+
 export function unifySynsem(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -4427,6 +4449,8 @@ export function unifySynsem(
   pendingConditionTargets?: readonly AdviceFrame[]
 ): HpsgSynsem | undefined {
   if (left.cont.utterance || right.cont.utterance) return undefined;
+  if (left.cont.eventSelections && right.valence.temporal?.durations && localEventMeasure(left, right, context))
+    return undefined;
   let instructionCondition: HpsgSynsem["valence"]["instructionCondition"];
   let instructionConditionAntecedents: HpsgSynsem["valence"]["instructionConditionAntecedents"];
   let instructionWithholding: HpsgSynsem["valence"]["instructionWithholding"];

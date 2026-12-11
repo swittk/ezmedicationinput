@@ -33,10 +33,12 @@ export function bindAuthoredInstructionOccurrences(clause: CanonicalSigClause, s
   }
 }
 
-/** Registered withholding may retain sequence force. Its selected authored
- * occurrence is still the same advisory action across recipient views. */
+/** A selected cessation or withholding can retain sequence force.
+ * Splitting an administration by recipient or event still inherits one
+ * authored directive. A separately written directive has its own ID. */
 export function authoredWarningOccurrence(action: AdviceFrame): string | undefined {
-  return action.force === AdviceForce.Warning || action.predicate.semanticClass === "withhold-administration"
+  return action.force === AdviceForce.Warning || action.predicate.semanticClass === "withhold-administration" ||
+    action.predicate.semanticClass === "stop"
     ? action.authoredOccurrenceId : undefined;
 }
 

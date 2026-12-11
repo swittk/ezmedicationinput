@@ -35,7 +35,7 @@ import {
   coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
-  eventExpressionPartsAt, eventOffsetQuantityAt, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation,
+  eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation,
   type EventOffsetQuantity
 } from "./event-lexicon";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
@@ -1664,8 +1664,7 @@ function combineEventNonHeadNominal(
     if (l.kind === "phrase" && r.kind === "measure" &&
         !l.selection.daughters.some(daughter => daughter.quantity) &&
         l.selection.daughters.every(daughter => daughter.relation === "before" || daughter.relation === "after") &&
-        (r.quantity.bound || r.quantity.unit !== FhirPeriodUnit.Day ||
-          !Number.isInteger(r.quantity.value) || r.quantity.value < 1)) {
+        licensesTrailingEventOffset(r.quantity)) {
       const daughters = l.selection.daughters.map((daughter, index) => ({ ...daughter,
         ...(index === l.selection.daughters.length - 1 ? { end: right.span.end } : {}), quantity: r.quantity }));
       return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
@@ -1955,8 +1954,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     if (l.kind === "modifier" && r.kind !== "nominal") return undefined;
     if (l.kind === "nominal" && r.kind !== "nominal" && r.kind !== "phrase") return undefined;
     if (l.kind === "phrase" && r.kind === "measure" &&
-        !r.quantity.bound && r.quantity.unit === FhirPeriodUnit.Day &&
-        Number.isInteger(r.quantity.value) && r.quantity.value >= 1) {
+        !licensesTrailingEventOffset(r.quantity)) {
       return undefined;
     }
     return combineEventNonHeadNominal(context, left, right, l, r, acceptMother);

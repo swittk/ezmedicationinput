@@ -23,7 +23,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unfilledModalAdministration, unifySynsem } from "./unification";
-import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -2945,6 +2945,23 @@ function completeConjunctiveEventHeads(
       [...before[0].daughters, ...after[0].daughters].some(daughter => !daughter.nominal.event)) return undefined;
   const firstSign = memberSigns.get(left)!, secondSign = memberSigns.get(right)!;
   const tokens = [...firstSign.tokens, ...secondSign.tokens];
+  // A provisional Time may run through an independently selected
+  // Course or coded instruction. It is safe to release only the exact
+  // contiguous range that remains on the same recipient.
+  const coversTail = (event: HpsgEventSelection, end: number): boolean => {
+    if (end <= event.source.end) return end === event.source.end;
+    const local = event === before[0] ? first : second;
+    const next = context.tokens[event.end]?.sourceStart;
+    const course = selectedEventCourseRange(local, event);
+    if (course && next === course.start && end === course.end) return true;
+    for (const instruction of local.valence.instructions ?? []) {
+      if (!instruction.coding?.code || instruction.frames?.length) continue;
+      for (const proof of instruction.evidence ?? []) for (const span of proof.spans ?? []) {
+        if (span.start === next && span.end === end) return true;
+      }
+    }
+    return false;
+  };
   const ownsTime = (event: HpsgEventSelection, argument: AdviceArgument): boolean => {
     if (event.timing!.arguments.indexOf(argument) >= 0) return true;
     const span = argument.span;
@@ -2955,7 +2972,9 @@ function completeConjunctiveEventHeads(
     return event.daughters.some(daughter => {
       const start = tokens.find(token => token.index === daughter.nominal.start);
       const end = tokens.find(token => token.index === daughter.nominal.end - 1);
-      return start?.sourceStart === span.start && end?.sourceEnd === span.end &&
+      const whole = event.end === daughter.end && (daughter.end === daughter.nominal.end ||
+        daughter.quantity?.next === daughter.end) && coversTail(event, span.end);
+      return start?.sourceStart === span.start && (end?.sourceEnd === span.end || whole) &&
           argumentEventTiming(argument) === daughter.nominal.event!.timing &&
           (!argument.relation || argument.relation === daughter.relation) ||
         daughter.quantity?.minutes === 0 && daughter.immediateSource?.start === span.start &&
