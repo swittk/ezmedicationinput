@@ -1,7 +1,7 @@
 import { isRepeatTime } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
+import { isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -313,14 +313,6 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, nat
   return result;
 }
 
-/** A non-command modal Repeat owns its own timing, independently
- * of a standing schedule on the preceding measured dose. */
-export function modalRepeat(frame: AdviceFrame): boolean {
-  return Boolean(frame.modality && frame.predicate.semanticClass === "repeat" &&
-    (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction) &&
-    frame.polarity !== AdvicePolarity.Negate);
-}
-
 /** Repeat can select an earlier measured administration without restating
  * its Amount. A direct reference on a single member remains open.
  * Never copy the Dose into the action's argument list or schedule. */
@@ -359,6 +351,14 @@ export function selectedReviewOnlyFollowUp(
     const argument = action.args[action.args.length - 1];
     if (!argument || !selectsRepeatDose(action, !!scope?.head.dose) ||
         !(isElapsedRepeatReference(argument) || (modal || scope) && isRepeatTime(argument))) continue;
+    // A local modal Repeat selects its antecedent without requiring
+    // a sequencing relation. Its Amount and timing remain conditional.
+    if (modal && synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+        actions.length === (primary ? 2 : 1) && actions[actions.length - 1] === action &&
+        !synsem.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction")) {
+      const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
+      if (prior && prior.end <= action.span.start) return true;
+    }
     // An independent sequence already has a second measured member.
     // A local repeat on this same administration has no separate point,
     // whether a guard is present or the Amount reference stayed open.

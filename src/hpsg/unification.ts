@@ -13,9 +13,9 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
-import { hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
+import { hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { unmeasuredRepeat, modalRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { intrinsicActionDirective, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -2350,8 +2350,9 @@ function localRepeatTime(target: HpsgSynsem, condition: HpsgConditionFeature): A
 function selectedRepeatAmount(
   frame: AdviceFrame, target: HpsgSign, context: HpsgUnificationContext
 ): AdviceFrame | undefined {
-  if (frame.predicate.semanticClass !== "repeat" || frame.args.length !== 2 || frame.modality ||
-      frame.polarity === AdvicePolarity.Negate || frame.force !== AdviceForce.Sequence) return;
+  if (frame.predicate.semanticClass !== "repeat" || frame.args.length !== 2 ||
+      frame.polarity === AdvicePolarity.Negate ||
+      (frame.modality || frame.force !== AdviceForce.Sequence) && !modalRepeat(frame)) return;
   const nominal = frame.args[0], span = nominal.span, time = frame.args[1];
   if (!span || nominal.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(nominal) ||
       !(isElapsedRepeatReference(time) || isRepeatTime(time)) ||
@@ -2579,7 +2580,8 @@ function scopeSynsem(
       unmeasuredRepeat(condition.frames[condition.frames.length - 1]) &&
       !target.valence.instructionCoordinations?.some(edge => !edge.implicit)) return undefined;
   let timed = localRepeatTime(target, condition);
-  if (condition.frames.length === 1 && condition.sourceEnd <= condition.targetStart)
+  if (condition.frames.length === 1 && (condition.sourceEnd <= condition.targetStart ||
+      modalRepeat(condition.frames[0]) && target.valence.instructionActions?.length === 1))
     timed = selectedRepeatAmount(timed ?? condition.frames[0], targetSign, context) ?? timed;
   if (timed) {
     target = publishSelectedActionOccurrences(target, target.head.method, [timed]);
@@ -6696,6 +6698,25 @@ function completeSelectedProcedureCoordination(
     (current.args[0]?.role === AdviceArgumentRole.Amount && !!current.args[0].quantity ||
       current.args[0]?.role === AdviceArgumentRole.Object && current.args[0] === frame.args[0] &&
       current.args[0].span && current.args[1]?.span && current.args[0].span.end <= current.args[1].span.start));
+  // A comma can introduce a separate modal warning after an
+  // immediate dose. Its selected action supplies the second conjunct
+  // without asserting another administration or ordering the advice.
+  if (anonymous && marker!.implicit && administration === left && frame?.modality &&
+      !dose.defaulted && dose.attachmentClass !== "procedure" && ranges?.length === 1 &&
+      a.head.schedule?.when?.[0] === EventTiming.Immediate && synsem.head.dose === dose &&
+      ranges[0].end <= boundary.start && boundary.end <= frame.span.start) {
+    // Only a completed time complement can discharge Repeat here.
+    // A partial nominal may still be waiting for its own cadence.
+    const licensed = frame.predicate.semanticClass === "repeat"
+      ? repeat || frame === current && frame.args.length === 1 && isCadenceArgument(frame.args[0])
+      : frame === current && (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction) &&
+        !b.head.dose && !b.head.schedule && !b.valence.prn && !b.cont.guard && !b.cont.condition &&
+        !b.cont.clinicalAdjunct && !b.cont.scopedAdministrations?.length &&
+        !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount) &&
+        selectedActionAttachment(frame, dose, synsem.head.method) === "procedure";
+    if (licensed)
+      return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
+  }
   const pause = b.cont.clinicalAdjunct?.treatmentPause;
   if (anonymous && marker!.implicit && administration === left &&
       !dose.defaulted && dose.attachmentClass !== "procedure" && ranges?.length === 1 &&

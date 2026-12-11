@@ -74,12 +74,21 @@ export function isMeasuredFollowUpAdministration(action: AdviceFrame): boolean {
   return amount && reference;
 }
 
+/** A non-command modal Repeat owns its own timing, independently
+ * of a standing schedule on the preceding measured dose. */
+export function modalRepeat(frame: AdviceFrame): boolean {
+  return Boolean(frame.modality && frame.predicate.semanticClass === "repeat" &&
+    (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction) &&
+    frame.polarity !== AdvicePolarity.Negate);
+}
+
 /** The Amount and the elapsed complement exhaust this Repeat's
  * valence. A measured Object or another activity stays independent. */
 export function isDirectElapsedRepeat(action: AdviceFrame): boolean {
-  return action.predicate.semanticClass === "repeat" && !action.modality && action.args.length === 2 &&
+  return action.predicate.semanticClass === "repeat" && action.args.length === 2 &&
+    (action.modality ? modalRepeat(action) : action.force === AdviceForce.Sequence && action.polarity !== AdvicePolarity.Negate) &&
     action.args[0].role === AdviceArgumentRole.Amount && !!action.args[0].quantity?.unit &&
-    isElapsedRepeatReference(action.args[1]) && isMeasuredFollowUpAdministration(action);
+    isElapsedRepeatReference(action.args[1]);
 }
 
 /** A reference to use of a prepared dose must retain the registered
