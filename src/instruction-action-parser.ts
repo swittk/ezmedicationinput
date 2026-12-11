@@ -4427,12 +4427,18 @@ function analyzeFrameRelations(
       nextRelationIndex = following;
     }
   }
-  const nextRelation = nextRelationIndex >= 0
+  const marker = nextRelationIndex >= 0
     ? actionArgumentRelation(
         key(parts[nextRelationIndex]),
         definition.preferredRelationSemanticClasses
       )
     : undefined;
+  // Two adjacent heads can introduce one Clock complement. An
+  // immediate clock marker under UNTIL does not start a separate
+  // Time. A prior nominal or result leaves the next relation intact.
+  const nextRelation = rawRelation === AdviceRelation.Until && marker === AdviceRelation.On &&
+      nextRelationIndex === relIndex + 1 && parseClockAt(parts, nextRelationIndex + 1, argumentLimit)
+    ? rawRelation : marker;
   // A condition starts its own daughter after any number of complements.
   // Select that boundary before a quantity or temporal argument can absorb it.
   let semanticEnd = argumentLimit;

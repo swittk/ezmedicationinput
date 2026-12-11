@@ -430,6 +430,15 @@ function withholdingDirectionalTargetScope(
   let calendarAdviceOnly = false;
   for (const argument of frame.args) {
     const relation = argument.relation;
+    // An endpoint bounds the warning. It does not name the dose to
+    // suppress, even when its own clock has a local AT relation.
+    // A complete weekday retains the local calendar use of HOLD.
+    if (relation === AdviceRelation.Until || frame.relation === AdviceRelation.Until &&
+        (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Result)) {
+      if (!isCompleteWithholdingWeekdayArgument(context, frame, argument)) return "advice";
+      calendarAdviceOnly = true;
+      continue;
+    }
     if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) continue;
     const eventTiming = argumentEventTiming(argument);
     if (!eventTiming) {

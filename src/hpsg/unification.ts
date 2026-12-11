@@ -2735,7 +2735,24 @@ function scopeSynsem(
       cont: { ...conditionSign.synsem.cont, clinicalAdjunct: combined } } };
   }
   if (predicateDaughter?.clinicalCondition && target.valence.instructionWithholding?.length) {
-    const selected = target.valence.instructionWithholding
+    const readings = target.valence.instructionWithholding;
+    // The selected withholding daughter also supplies the medication
+    // sense when its directional complement keeps it as advice. Its
+    // predicate closes locally without a clinical dose restriction.
+    const actions = target.valence.instructionActions;
+    if (actions && readings.some(member => member.adviceOnly && !member.requiresNegation &&
+        member.frame.predicate.semanticClass === "withhold-administration")) {
+      const refined = actions.map(action => {
+        if (action.predicate.semanticClass === "withhold-administration" ||
+            !condition!.frames.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(action))) return action;
+        return readings.find(member => member.adviceOnly && !member.requiresNegation &&
+          member.frame.predicate.semanticClass === "withhold-administration" &&
+          selectedActionPredecessor(member.frame) === action)?.frame ?? action;
+      });
+      if (refined.some((action, index) => action !== actions[index]))
+        target = publishSelectedActionOccurrences(target, target.head.method, refined);
+    }
+    const selected = readings
       .map(member => selectWithholdingTarget(member, condition!.frames))
       .filter((value): value is HpsgInstructionWithholdingDaughter => Boolean(value));
     if (selected.length) {

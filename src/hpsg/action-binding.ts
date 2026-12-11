@@ -2730,11 +2730,9 @@ export function selectedDurationAcceptsDose(
       !sources?.length || dose.value === undefined && !dose.range) return true;
   return !actions.some(action => action.args.some(argument => {
     if (!argument.span) return false;
-    // The hour of a selected relative Clock cannot simultaneously fill
-    // an unbound medication Amount, even through a headless Event nominal.
-    if (!argument.quantity && !dose.unit && !dose.range &&
-        (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After) &&
-        isClockTimeArgument(argument))
+    // A selected Clock owns its hour, including the endpoint of a
+    // warning. That numeral cannot supply a second unbound Amount.
+    if (!argument.quantity && !dose.unit && !dose.range && isClockTimeArgument(argument))
       return sources.some(source => source.start === argument.span!.start && source.end < argument.span!.end);
     if (!argument.quantity) return false;
     // A measured material or the preparation's own licensed Theme owns

@@ -831,7 +831,11 @@ function scopedSafetyInstruction(sign: HpsgSign): boolean {
       cont.guard || cont.condition || cont.utterance || cont.clinicalAdjunct) return false;
   const range = sourceRange(sign);
   for (const { condition, head: target } of scopes) {
-    if (!condition.safety || target.dose || target.method || !condition.frames.length ||
+    // An affirmative withholding directive may close its own guard
+    // without selecting an executable administration to suppress.
+    if (!(condition.safety || condition.frames.every(frame =>
+          frame.predicate.semanticClass === "withhold-administration")) ||
+        target.dose || target.method || !condition.frames.length ||
         condition.sourceStart < range.start || condition.sourceEnd > range.end ||
         condition.targetStart < range.start || condition.targetEnd > range.end ||
         condition.frames.some(frame => actions.indexOf(frame) < 0)) return false;
