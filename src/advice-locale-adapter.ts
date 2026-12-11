@@ -454,9 +454,14 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
   siteArgument(text) { return /^บริเวณ/u.test(text) ? text : `บริเวณ${text}`; },
   joinArguments(texts) {
     if (!texts.length) return undefined;
-    if (texts.length === 1) return texts[0];
-    if (texts.length === 2) return `${texts[0]} และ ${texts[1]}`;
-    return `${texts.slice(0, -1).join(", ")} และ ${texts[texts.length - 1]}`;
+    let joined = texts[0];
+    for (let i = 1; i < texts.length; i++) {
+      // A direct clock can already carry the space that joins it to a head.
+      joined += i === texts.length - 1 ? " และ" : ",";
+      if (!texts[i].startsWith(" ")) joined += " ";
+      joined += texts[i];
+    }
+    return joined;
   },
   realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
     if (typedText !== undefined) return typedText;
