@@ -147,3 +147,32 @@ describe("elapsed duration before a measured infusion", () => {
       }
     });
 });
+
+describe("scalar duration of an inherited administration", () => {
+  it.each(["over 2 hours, 200 mL", "200 mL in 2 hours", "200 mL over 2 hours"])(
+    "keeps the measured method available to the next occurrence after %s", middle => {
+      const source = "Infuse 100 mL over 30 minutes, then " + middle + ", then 100 mL over 30 minutes";
+      const p = parseSig(source);
+      const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
+        timeZone: "UTC", limit: 4, durationValue: 6, durationUnit: "h" as const };
+      expect(p.meta.canonical.clauses[1].clinicalQuantity).toMatchObject({
+        representation: "dose-with-rate-ratio", status: "resolved",
+        numerator: { value: 200, unit: "mL", dimension: "volume" },
+        denominators: [{ value: 2, unit: "h", dimension: "time" }]
+      });
+      for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+        const input = JSON.parse(JSON.stringify(view)), before = JSON.stringify(input);
+        const stages = importCanonicalCourse(input).stages;
+        expect(stages.map(stage => stage.administrations.map(m => m.method?.coding?.[0].code)))
+          .toEqual([["764794000"], ["764794000"], ["764794000"]]);
+        const amount = stages[1].administrations[0].amounts?.[0];
+        expect(amount?.rateRatio).toMatchObject({
+          numerator: { value: 200, unit: "mL" }, denominator: { value: 2, unit: "h" }
+        });
+        expect(nextDueDoses(input, query)).toEqual(["2026-12-01T00:00:00+00:00",
+          "2026-12-01T00:30:00+00:00", "2026-12-01T02:30:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 400, unit: "mL" });
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+});
