@@ -1089,6 +1089,11 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   if (!primary && !dosage.method && dosage.text?.trim() && options?.realizationMode !== "roundtrip") return true;
   if (primary?.extension?.some(extension => extension.url === R5_EXPRESSION_SLOT_SOURCE_URL)) return true;
   if ((dosage.doseAndRate?.length ?? 0) > 1 || hasAmountRole(primary?.type)) return true;
+  // The compact clause has no slot for a supplied primary role translation.
+  if (primary?.type?._text) {
+    const locale = options?.i18n?.locale ?? options?.locale ?? resolveSigLocalization(undefined, options?.i18n)?.locale ?? "en";
+    if (getPrimitiveTranslation(primary.type._text, locale)) return true;
+  }
   if ((primary?.rateQuantity || primary?.rateRatio || primary?.rateRange || primary?.doseExpression || primary?.rateExpression) &&
       !dosage.text?.trim()) return true;
   // Normalization is the default, including when no mode is supplied.

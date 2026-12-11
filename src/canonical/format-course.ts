@@ -1132,7 +1132,8 @@ function formatCanonicalBaseNative(
   authored?: AuthoredDirectionsState,
   deferredDirections?: { text?: string; current?: string; postInstructions?: string[] },
   sharedCountAlreadyDisplayed = false,
-  displayedWarnings?: Set<string>
+  displayedWarnings?: Set<string>,
+  primaryRateLabelled = false
 ): string {
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
@@ -1256,6 +1257,12 @@ function formatCanonicalBaseNative(
           resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? text));
       }
     }
+  }
+  // A primary dose can carry its only role wording on a primitive.
+  // A rate, expression or rich endpoint label already includes that wording.
+  if (primaryRole && !orderedRole && !primaryRateLabelled && !ranges.length) {
+    const wording = suppliedAmountRoleWording(primaryRole, env.locale);
+    if (wording) ranges.push(wording);
   }
   let primaryDirections = deferredDirections?.current || deferredDirections?.postInstructions ? deferredDirections
     : authoredPrimary && hasPrimaryQualifiers ? deferredDirections ?? {} : undefined;
@@ -1828,8 +1835,10 @@ export function formatCanonicalCourse(
               expressions.push(words.endsWithinPeriod(offset, periodContext));
             }
           }
+          let primaryRateLabelled = false;
           for (let amountIndex = 0; amountIndex < (component.amounts?.length ?? 0); amountIndex++) {
             const amount = component.amounts![amountIndex];
+            const beforeRate = expressions.length;
             // A selected primary amount's role is already in its primary directions.
             const roleAlreadyCovered = amountIndex === 0 && primaryAdministrationAmount(component) === amount;
             // Native R6 Quantity comparators are absent from R5 SimpleQuantity.
@@ -1884,6 +1893,7 @@ export function formatCanonicalCourse(
             if (amount.rateExpression)
               expressions.push(amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered, true) +
                 unevaluatedExpressionText(amount.rateExpression, "rate", words, environment.locale));
+            if (roleAlreadyCovered && expressions.length > beforeRate) primaryRateLabelled = true;
           }
           if (component.carrierVolume) {
             const carrier = component.carrierVolume, unit = measureUnitTranslation(carrier, environment.locale) ?? carrier.unit ?? carrier.code;
@@ -1912,7 +1922,8 @@ export function formatCanonicalCourse(
             authored,
             deferredDirections,
             (sharedLabel !== undefined || sharedCountAlreadyDisplayed) && !customFormatter,
-            displayedWarnings
+            displayedWarnings,
+            primaryRateLabelled
           );
           let body = joinGeneratedClauses([recognized, ...expressions].filter(Boolean));
           if (deferredDirections?.text)
