@@ -706,12 +706,14 @@ function selectedOccurrenceCount(sign: HpsgSign): boolean {
   return false;
 }
 
-/** Occurrence counts and Course durations range over the administrations
- * of one phase. Keep this domain in both associations of the sequence. */
+/** Occurrence counts, Course durations and coordinated Time positions
+ * belong to their phase. A successor can select the whole Time by reference
+ * after its local adjuncts close. Never distribute one position separately. */
 function phaseLocalScheduleAdjunct(sign: HpsgSign): boolean {
   if (selectedOccurrenceCount(sign)) return true;
-  if (sign.type !== "utterance-adjunct-phrase" || sign.synsem.head.schedule?.duration === undefined ||
-      !scheduleAdjunct(sign)) return false;
+  if (sign.type !== "utterance-adjunct-phrase" || !scheduleAdjunct(sign)) return false;
+  if (hasScheduleKeys(sign.synsem.head.schedule, CONTINUATION_TIME)) return true;
+  if (sign.synsem.head.schedule?.duration === undefined) return false;
   return !!sign.synsem.valence.temporal?.durations?.some(duration =>
     duration.kind === "duration" && !duration.selectedScope && !duration.treatmentOrigin);
 }
@@ -6391,20 +6393,51 @@ function clockSequenceWithinPhase(left: HpsgUtteranceMember, right: HpsgUtteranc
   return !hasBoundary(a) && !hasBoundary(b) &&
     a.timeOfDay.every(before => b.timeOfDay!.every(after => before < after));
 }
-/** Selected routine Event daughters recur within the same ordinary day. A
- * count, course or authored onset instead supplies a distinct phase boundary. */
-function routineEventDay(item: HpsgUtteranceMember): boolean {
+/** A count, course or authored onset supplies a distinct phase boundary. */
+function routineDay(item: HpsgUtteranceMember): boolean {
   const schedule = item.synsem.head.schedule, temporal = item.synsem.valence.temporal;
-  return Boolean(schedule?.when?.length && !schedule.timeOfDay?.length &&
-    schedule.when.every(event => event !== EventTiming.Immediate &&
-      temporal?.eventAnchors?.some(anchor => anchor.event === event && !anchor.onset)) &&
-    !hasScheduleKeys(schedule, COURSE) && schedule.count === undefined && schedule.countMax === undefined &&
+  return Boolean(schedule && !hasScheduleKeys(schedule, COURSE) && schedule.count === undefined && schedule.countMax === undefined &&
     schedule.administrationOffsetMinutes === undefined && schedule.relativeAdministrationInterval === undefined &&
     schedule.phaseStartReference === undefined && schedule.treatmentStartOffsetDays === undefined &&
     !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length && !schedule.calendarEvents?.length &&
     !schedule.repeatCycle && !temporal?.dayOnset && !temporal?.independentPhaseOrigin &&
     !temporal?.singleDayOnset && !item.synsem.valence.relativeInterval && !item.synsem.cont.regimenAdjustment);
 }
+function routineEventDay(item: HpsgUtteranceMember): boolean {
+  const schedule = item.synsem.head.schedule, temporal = item.synsem.valence.temporal;
+  return Boolean(schedule?.when?.length && !schedule.timeOfDay?.length &&
+    schedule.when.every(event => event !== EventTiming.Immediate &&
+      temporal?.eventAnchors?.some(anchor => anchor.event === event && !anchor.onset)) && routineDay(item));
+}
+/** A Clock and a daypart form one ordinary day only if their entire
+ * declared domains are ordered. No default execution clock can prove
+ * order within a daypart, across midnight, or for a relative Event. */
+function orderedClockAndDaypart(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
+  const forward = !!left.synsem.head.schedule?.timeOfDay?.length;
+  const point = forward ? left : right, daypart = forward ? right : left;
+  const clocks = point.synsem.head.schedule?.timeOfDay, events = daypart.synsem.head.schedule?.when;
+  if (!clocks?.length || !events?.length || point.synsem.head.schedule?.when?.length ||
+      !routineEventDay(daypart) || !routineDay(point)) return false;
+  for (const item of [point, daypart]) {
+    const { head, valence, cont } = item.synsem, time = head.schedule!;
+    if (!head.dose || item.choice || valence.prn || cont.condition || !cadenceDomainClosed(item) ||
+        hasScheduleKeys(time, CADENCE) || time.attachmentClass === "procedure" ||
+        time.eventAlternatives?.length || time.clockWindow || time.eventWindow || time.activityTiming?.length ||
+        time.offset !== undefined || time.offsetMin !== undefined || time.offsetMax !== undefined) return false;
+  }
+  for (const clock of clocks) {
+    if (!point.synsem.valence.temporal?.clocks?.some(daughter =>
+        daughter.selectedScope === "administration" && daughter.values.indexOf(clock) >= 0)) return false;
+    const hour = Number(clock.slice(0, 2));
+    for (const event of events) {
+      const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+      if (!range || range.startHour >= range.endHour ||
+          !(forward ? hour < range.startHour : hour >= range.endHour)) return false;
+    }
+  }
+  return true;
+}
+
 /** The first two consecutive header daughters license the weekly construction.
  * Scope follows coordinated administrations until another selected header or
  * an independent boundary. No lone ordinal implies a one-week course. */
@@ -6471,14 +6504,18 @@ function closeLabelledWeeks(value: HpsgUtterance, context: HpsgClauseContext): H
  * present. The THEN daughter remains selected; no event clock is invented. */
 function closeRoutineEventTransitions(value: HpsgUtterance): HpsgUtterance {
   if (value.pending || !value.links.some(link => link.kind === "sequence" && link.phaseBoundary &&
-      routineEventDay(value.members[link.from]) && routineEventDay(value.members[link.to]))) return value;
+      (routineEventDay(value.members[link.from]) && routineEventDay(value.members[link.to]) ||
+       orderedClockAndDaypart(value.members[link.from], value.members[link.to])))) return value;
   const phases = new Map(value.members.map(item => [item.phase, item.phase]));
   let changed = false;
   for (const link of value.links) {
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const from = phases.get(value.members[link.from].phase)!, to = phases.get(value.members[link.to].phase)!;
-    if (from === to || !value.members.every(item =>
-      phases.get(item.phase) !== from && phases.get(item.phase) !== to || routineEventDay(item))) continue;
+    if (from === to) continue;
+    const mixed = orderedClockAndDaypart(value.members[link.from], value.members[link.to]);
+    if (!value.members.every((item, index) =>
+      phases.get(item.phase) !== from && phases.get(item.phase) !== to ||
+      (mixed ? index === link.from || index === link.to : routineEventDay(item)))) continue;
     for (const [phase, selected] of phases) if (selected === to) phases.set(phase, from);
     changed = true;
   }
@@ -7717,7 +7754,10 @@ function join(
   }
   const leftMembers = a.members.slice();
   leftMembers[leftMembers.length - 1] = predecessor;
-  if (sequential && separate && hasAnchors(successor.synsem.head.schedule)) {
+  // Leave a possible ordinary day open until both daughters have all
+  // their adjuncts. A late boundary still closes the Clock at utterance end.
+  if (sequential && separate && hasAnchors(successor.synsem.head.schedule) &&
+      !orderedClockAndDaypart(predecessor, successor)) {
     const count = orderedPointCount(predecessor, successor);
     if (count !== undefined)
       leftMembers[leftMembers.length - 1] = selectOrderedPoints(predecessor, count, connective, context);
