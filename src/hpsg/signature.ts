@@ -370,6 +370,9 @@ export interface HpsgInstructionDirective {
     /** Marked elapsed complement inside this opaque row. Preserve the
      * complete row until a scoped owner actually selects its arguments. */
     duration?: AdviceArgument;
+    /** Source of the governing directive for the opaque row's renderer.
+     * Its extent is independent of the understood Action and later adjuncts. */
+    wordingScope?: Pick<AdviceFrame, "span" | "sourceText">;
     /** This unresolved body already contains its own prohibitive prefix. */
     explicitProhibition?: true;
     /** The exact opaque row produced by this completed constituent. */

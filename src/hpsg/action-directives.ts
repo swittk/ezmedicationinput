@@ -16,7 +16,8 @@ import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstruction
  * scope through ordinary additional-instruction export, including fresh wires. */
 export function scopeOpaqueDirectiveInstruction(
   instruction: CanonicalAdditionalInstructionExpr, owner: AdviceFrame, argument: AdviceArgument,
-  conditions?: readonly HpsgConditionFeature[], explicitProhibition?: boolean
+  conditions?: readonly HpsgConditionFeature[], explicitProhibition?: boolean,
+  scope?: Pick<AdviceFrame, "span" | "sourceText">
 ): CanonicalAdditionalInstructionExpr {
   if (owner.polarity !== AdvicePolarity.Negate && !owner.modality && !conditions?.length) return instruction;
   const selectedConditions = conditions?.map(condition => ({
@@ -26,9 +27,10 @@ export function scopeOpaqueDirectiveInstruction(
     ...(condition.predicateTiming ? { conditionTiming: condition.predicateTiming } : {})
   }));
   let i18n: Record<string, string> | undefined;
+  const wordingOwner = scope ? { ...owner, ...scope } : owner;
   for (const adapter of registeredInstructionActionLocaleAdapters()) {
     const body = localizedValue(argument.i18n, adapter.locale) ?? argument.text;
-    const text = realizeSelectedOpaqueDirective(owner, body, adapter.locale, selectedConditions, explicitProhibition);
+    const text = realizeSelectedOpaqueDirective(wordingOwner, body, adapter.locale, selectedConditions, explicitProhibition);
     if (instruction.i18n?.[adapter.locale] !== text) {
       if (!i18n) i18n = { ...instruction.i18n };
       i18n[adapter.locale] = text;
@@ -830,7 +832,7 @@ function scopeDirectiveSynsem(
             const owner = occurrences.current(directive.frame);
             if (!owner || owner.polarity === directive.frame.polarity &&
                 owner.modality === directive.frame.modality) continue;
-            currentRow = scopeOpaqueDirectiveInstruction(row, owner, tail.argument, undefined, tail.explicitProhibition);
+            currentRow = scopeOpaqueDirectiveInstruction(row, owner, tail.argument, undefined, tail.explicitProhibition, tail.wordingScope);
             if (currentRow !== row) {
               if (!scopedDirectives) scopedDirectives = origDirectives.slice();
               scopedDirectives[j] = { ...directive,

@@ -52,6 +52,8 @@ import {
 
 export interface InstructionActionRealizationInput {
   frame: AdviceFrame;
+  /** The complete supplied body already carries its own prohibition. */
+  completeActionNegated?: true;
   locale: string;
   label: string;
   modalityText?: string;
@@ -1765,6 +1767,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   },
   render: renderEnglish,
   renderNegated(c: InstructionActionRealizationInput & SelectedTimeInput, completeAction) {
+    if (c.completeActionNegated && completeAction) return completeAction;
     let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
     const prefix = c.modalityText ? c.modalityText + " not " :
@@ -2020,6 +2023,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   },
   render: renderThai,
   renderNegated(c: InstructionActionRealizationInput & SelectedTimeInput, completeAction) {
+    if (c.completeActionNegated && completeAction) return completeAction;
     let object = c.site ?? c.theme ?? c.substance ?? c.material;
     const relationTarget = c.activity ?? c.time;
     const prefix = c.modalityText

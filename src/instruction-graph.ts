@@ -2260,14 +2260,13 @@ export function realizeSelectedOpaqueDirective(
   const modalityText = hasRegisteredAdviceWording(locale, "realizeModality")
     ? getAdviceLocaleAdapter(locale).realizeModality(frame.modality) : undefined;
   let text: string;
-  if (explicitProhibition) {
-    text = body;
-  } else if (frame.polarity !== AdvicePolarity.Negate) {
+  if (frame.polarity !== AdvicePolarity.Negate) {
     text = adapter.applyPositiveModality(body, frame, modalityText);
   } else {
     const definition = frameActionDefinition(frame);
     text = adapter.renderNegated({
       frame, locale, label: actionLabel(frame, locale, definition), definition, modalityText,
+      ...(explicitProhibition ? { completeActionNegated: true as const } : {}),
       translateArgumentConcept: argument => translatedArgumentConcept(argument, locale),
       translateQuantity: quantity => translatedQuantity(quantity, locale)
     }, body);

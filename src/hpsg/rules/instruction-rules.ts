@@ -1,5 +1,3 @@
-import { hasRegisteredAdviceCallbacks } from "../../advice-locale-adapter";
-import { hasRegisteredInstructionActionCallbacks } from "../../instruction-action-locale-adapter";
 import { recurringEventLabels } from "../../locale-realization";
 import { canPlanNativeUnification, nativeDependencyOptions } from "../native-unification-context";
 import { selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
@@ -409,21 +407,22 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
   const object = directive.directObjectCoordinations?.find(value =>
     value.right === argument && value.coordination === coordination &&
     original.args.indexOf(value.left) >= 0 && value.argument.span?.end === argument.span!.end);
-  // Retain the original owner passed to registered wording callbacks.
-  // For native opaque coordinates only the unframed row owns this
-  // source. Extending both the Action and the row renders it twice.
-  const native = !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks();
-  const frame = object || directive.explicit && !native ? preserveSelectedActionOrigin(original, { ...original,
-    ...(object ? { args: original.args.map(value => value === object.left ? object.argument : value) } : {}),
-    span: { start: original.span.start, end: tail.sourceRange.end },
-    sourceText: context.state.input.slice(original.span.start, tail.sourceRange.end)
+  // Only a selected coordinated Object extends the Action. The explicit
+  // directive can still scope a separate opaque row. Keep the complete
+  // directive source for its wording without claiming that row as understood.
+  const span = { start: original.span.start, end: tail.sourceRange.end };
+  const scope = object || directive.explicit ? {
+    span, sourceText: context.state.input.slice(span.start, span.end)
+  } : undefined;
+  const frame = object ? preserveSelectedActionOrigin(original, { ...original, ...scope,
+    args: original.args.map(value => value === object.left ? object.argument : value)
   }) : original;
   const selected = frame === original ? head.synsem
     : publishSelectedActionOccurrences(head.synsem, head.synsem.head.method, [frame]);
   let instructions = selected.valence.instructions;
   // The unknown predicate remains opaque. Its own overt prohibition
   // already carries the force that a bare operand would have inherited.
-  const explicitProhibition = native && !object && ACTION_COORDINATED_DIRECTIVE_PREFIXES.some(prefix =>
+  const explicitProhibition = !object && ACTION_COORDINATED_DIRECTIVE_PREFIXES.some(prefix =>
     !prefix.complement && prefix.polarity === AdvicePolarity.Negate && prefix.parts.length < tokens.length &&
     prefix.parts.every((part, index) => normalizeTokenLower(tokens[index]) === part));
   // The marker and its nominal can select an overt elapsed complement.
@@ -440,7 +439,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
     }
   }
   const scopedInstruction = object ? undefined :
-    scopeOpaqueDirectiveInstruction(instruction, frame, argument, undefined, explicitProhibition);
+    scopeOpaqueDirectiveInstruction(instruction, frame, argument, undefined, explicitProhibition, scope);
   if (object) {
     // Replace only this constructor's own lexical row. The unknown nominal
     // stays in the Action argument; it has no independent directive wording.
@@ -453,7 +452,7 @@ function opaqueCoordinationTail(context: HpsgClauseContext, head: HpsgSign): Hps
         ? { ...value, unresolvedCoordinationTail: { ...tail, closed: true,
           ...(duration ? { duration } : {}),
           ...(explicitProhibition ? { explicitProhibition: true as const } : {}),
-          ...(scopedInstruction ? { instruction: scopedInstruction } : {}) } } : value),
+          ...(scopedInstruction ? { instruction: scopedInstruction, ...(scope ? { wordingScope: scope } : {}) } : {}) } } : value),
     ...(instructions ? { instructions } : {})
   } };
   const fs = combineSignFeatureStructures(markedFs, nominal.fs, "coordination-phrase", "left", synsem);
