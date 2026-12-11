@@ -995,18 +995,22 @@ function administrationTechniqueWordingThai(kind: CanonicalSigClause["administra
 function resolveThaiMethodVerb(
   clause: CanonicalSigClause,
   grammar: ThaiRouteGrammar,
-  resolvedMethod?: MedicationInstructionActionDefinition
+  resolvedMethod?: MedicationInstructionActionDefinition,
+  requestedLocale = "th"
 ): string {
   // An explicitly configured method may override wording. Resolving a
   // built-in through an empty map does not erase an authored translation.
   if (resolvedMethod && resolvedMethod !== getMedicationInstructionAction(resolvedMethod.code))
     return localizedValue(resolvedMethod.i18n, "th") ?? resolvedMethod.display;
-  const translatedText = getPrimitiveTranslation(clause.method?._text, "th");
+  const translatedText = getPrimitiveTranslation(clause.method?._text, requestedLocale) ??
+    getPrimitiveTranslation(clause.method?._text, "th");
   if (translatedText) {
     return translatedText;
   }
 
   const translatedDisplay =
+    localizedValue(clause.method?.coding?.i18n, requestedLocale) ??
+    getPrimitiveTranslation(clause.method?.coding?._display, requestedLocale) ??
     clause.method?.coding?.i18n?.th ??
     getPrimitiveTranslation(clause.method?.coding?._display, "th");
   const manner = registeredMethodManner(clause.method, resolvedMethod);
@@ -2301,7 +2305,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
     parts.push(asNeeded);
   }
   if (!parts.length && clause.method)
-    parts.push(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), resolvedMethod));
+    parts.push(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), resolvedMethod, requestedLocale));
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
 
@@ -2384,7 +2388,8 @@ function formatLongThai(
     methodDefinition?.realizerConfig,
     "th"
   );
-  const baseVerb = resolveThaiMethodVerb(clause, grammar, resolvedMethod);
+  const methodLocale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
+  const baseVerb = resolveThaiMethodVerb(clause, grammar, resolvedMethod, methodLocale);
   const integratedQualifiers = new Map<
     NonNullable<CanonicalSigClause["additionalInstructions"]>[number],
     string
