@@ -481,7 +481,9 @@ export function nativeDoseEndpointLabel(
   measure: CanonicalMeasure | undefined, localization: SigLocalization | undefined
 ) {
   const unit = measure?.unit?.trim();
-  if (!unit) return undefined;
+  // An explicit comparison keeps its authored bound and unit together.
+  // A supplied translation still takes precedence in the range preview.
+  if (!unit || getQuantityComparator(measure)) return undefined;
   const native = resolveNativeClauseRendering(localization);
   const label = native.doseUnitLabels?.[unit.toLowerCase()];
   return label?.short.trim() && label.long.trim() && isDiscreteUnit(unit) &&
