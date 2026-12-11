@@ -408,7 +408,7 @@ export function actionMatchAt(
           const materialHead = (nominalQuantity ||
             relationHasSemanticClass(governingRelation, "accompaniment")) &&
             (nominal?.role === AdviceArgumentRole.Substance || definition.argumentParser !== "mix-substance")
-            ? internalArgument(key(next), next.original, options) ??
+            ? directNominalArgument(key(next), next.original, options) ??
               resolveAdviceNominalArgument(key(next), next.original) : undefined;
           // A configured Material can take the same registered modifier as
           // a Substance in the selected accompaniment. Bare imperatives
@@ -852,6 +852,16 @@ function knownResolutionResult(text: string, options?: ParseOptions): AdviceArgu
   };
 }
 
+/** Both a complete nominal and the head of a modified nominal look
+ * up the supplied surface before the lexical token normalization. */
+function directNominalArgument(
+  canonical: string, text: string, options?: ParseOptions
+): AdviceArgument | undefined {
+  return text === canonical
+    ? internalArgument(canonical, text, options)
+    : internalArgument(text, text, options) ?? internalArgument(canonical, text, options);
+}
+
 function argumentFromParts(
   parts: Lexeme[],
   start: number,
@@ -882,9 +892,7 @@ function argumentFromParts(
     parts, start, endExclusive, input, options
   );
   if (qualifiedSite) return qualifiedSite;
-  const direct = text === canonical
-    ? internalArgument(canonical, text, options)
-    : internalArgument(text, text, options) ?? internalArgument(canonical, text, options);
+  const direct = directNominalArgument(canonical, text, options);
   if (direct) {
     // A terminology entry's typed role is stronger evidence than a
     // constructional fallback. The fallback is only for opaque/free text.
@@ -3157,7 +3165,7 @@ function modifiedMaterial(
   const modifier = resolveMedicationInstructionAction(word.original, options) ??
     resolveMedicationInstructionAction(key(word), options);
   if (!modifier?.materialModifier) return undefined;
-  const nominal = internalArgument(key(head), head.original, options) ??
+  const nominal = directNominalArgument(key(head), head.original, options) ??
     resolveAdviceNominalArgument(key(head), head.original);
   if (!nominal || nominal.role !== AdviceArgumentRole.Substance && !nativeDeclaredMaterial(nominal)) return undefined;
   const labels = { en: modifier.display, ...modifier.i18n };
@@ -3870,6 +3878,29 @@ export function administrationSiteHead(part: Lexeme, options?: ParseOptions): bo
   return head?.role === AdviceArgumentRole.Site && !!head.administrationSiteReference;
 }
 
+/** A single registered head can incorporate the medium's governor.
+ * Its adjacent nominal has the same WITH valence as an overt complement. */
+function incorporatesMedium(
+  definition: ActionDefinition, parts: Lexeme[], action: number, nominal: number
+): boolean {
+  const alias = definition.argumentParserConfig?.incorporatedMaterialAlias;
+  return !!alias && action + 1 === nominal && parts[action].lower === alias;
+}
+
+function incorporatedMedium(
+  c: ActionArgumentParseContext, end: number, selected: AdviceArgument | undefined
+): AdviceArgument | undefined {
+  if (!incorporatesMedium(c.definition, c.parts, c.actionIndex, c.argumentStart)) return undefined;
+  const medium = selected?.conceptId || selected?.coding || selected?.components?.length
+    ? selected : modifiedMaterial(c.parts, c.argumentStart, end, c.input, c.options) ?? selected;
+  if (!medium || medium.role !== AdviceArgumentRole.Substance && !nativeDeclaredMaterial(medium)) return undefined;
+  // A composed modifier already carries its language. For a direct noun
+  // retain the source only where the caller supplied no preferred label.
+  const source = medium === selected ? withMedicationSourceI18n(medium.text, undefined) : undefined;
+  const argument = source ? { ...medium, i18n: { ...source, ...medium.i18n } } : medium;
+  return governedActionComplement(argument, AdviceRelation.With, rangeFor(c.parts, c.argumentStart, end, c.offset));
+}
+
 const LOCATIVE_RELATION_CLASS = ["locative"] as const;
 const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, options, relIndex, relation } = c;
@@ -3895,7 +3926,9 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   } else if (relIndex > argumentStart && relIndex < semanticEnd) {
     const localTarget = argumentFromParts(
       parts, argumentStart, nominalEnd, input, AdviceArgumentRole.Site, options);
-    if (localTarget?.coding?.code || localTarget?.conceptId) pushArgument(args, localTarget);
+    const medium = incorporatedMedium(c, nominalEnd, localTarget);
+    if (medium) pushArgument(args, medium);
+    else if (localTarget?.coding?.code || localTarget?.conceptId) pushArgument(args, localTarget);
     else {
       const nominal = argumentFromParts(parts, argumentStart, nominalEnd, input, undefined, options);
       // The selected Amount owns this exact untyped nominal; complete provider
@@ -3932,8 +3965,8 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // An incorporated material governor selects its own adjacent noun.
     // A declared administration Site head can start a second nominal, but
     // cannot split a complete registered or otherwise qualified material.
-    const incorporated = c.definition.argumentParserConfig?.incorporatedMaterialAlias;
-    if (incorporated && parts[c.actionIndex].lower === incorporated && c.actionIndex + 1 === argumentStart &&
+    nominal = incorporatedMedium(c, directEnd, nominal) ?? nominal;
+    if (incorporatesMedium(c.definition, parts, c.actionIndex, argumentStart) &&
         c.polarity !== AdvicePolarity.Negate &&
         !c.amount && !c.duration && !resultTail && nominal && nominal.role === AdviceArgumentRole.Object &&
         !hasAdviceArgumentFacts(nominal)) {
@@ -6335,7 +6368,8 @@ export function instructionActionLexicalCandidates(
     const governingRelation = !measured && start > 0 ? actionArgumentRelation(key(parts[start - 1])) : undefined;
     let activityRelationStart: number | undefined;
     let accompanimentRelationStart: number | undefined;
-    let mediumStart: number | undefined;
+    let mediumStart = incorporatesMedium(definition, parts, actionStart, argumentStart)
+      ? argumentStart : undefined;
     let quantifiedActivity: ReturnType<typeof quantifiedWorkflowActivityAt>;
     let negativeAlternativeStarts: number[] | undefined;
     let coordinatedNominalStarts: number[] | undefined;
@@ -6564,7 +6598,7 @@ export function instructionActionLexicalCandidates(
         !localTime && !quantifiedActivityOwnsHead && governedList?.role !== AdviceArgumentRole.Substance;
       let materialModifier = false;
       if (competingHead && !nextHead.prefix && nextHead.match.definition.materialModifier &&
-          definition.argumentParser === "mix-substance" && mediumStart !== undefined) {
+          mediumStart !== undefined) {
         const order = getInstructionActionLocaleAdapter(inferMedicationLocale(parts[index].original)).materialQualifier;
         const after = order?.position === "after";
         const first = after ? index - 1 : index;
@@ -6572,7 +6606,7 @@ export function instructionActionLexicalCandidates(
         if (order && first >= mediumStart && last <= end && (!after || parts[first].sourceEnd === parts[index].sourceStart)) {
           if (first === mediumStart) {
             const noun = parts[after ? first : nextHead.argumentStart];
-            const nominal = internalArgument(key(noun), noun.original, options) ??
+            const nominal = directNominalArgument(key(noun), noun.original, options) ??
               resolveAdviceNominalArgument(key(noun), noun.original);
             materialModifier = nominal?.role === AdviceArgumentRole.Substance || nativeDeclaredMaterial(nominal);
           } else if (coordinationConnectorKind(key(parts[first - 1])) === "disjunction") {
