@@ -1,3 +1,4 @@
+import { directiveDomains } from "./directive-domains";
 import type { PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
 import { admittedSelectedProcedure, recordSelectedProcedure, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
@@ -2311,6 +2312,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   lexicalRoot(context, starts) {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
     return scalarCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
+  },
+  directiveDomains(context, starts) {
+    if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
+        !nativeDependencyOptions(context)) return;
+    return directiveDomains(context, starts);
   },
   ...lexicalSubstanceClosure,
   exclusiveDaughters(context, signs) {

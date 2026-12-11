@@ -33,6 +33,9 @@ interface LiveDaughter {
 export interface HpsgLexicalClosure<TContext> {
   /** Best-only normal form over the admitted lexical daughters. */
   lexicalRoot?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): HpsgSign | undefined;
+  /** Complete local readings of independently governed source members. */
+  directiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
+    { admits(start: number, end: number): boolean; owns(root: HpsgSign): boolean } | undefined;
   /** Certify concatenation in the absence of gaps and lexical requests. */
   adjacentSpans?(context: TContext, grammar: HpsgGrammar<TContext>): boolean;
   /** A single-valued feature whose distinct local values cannot combine. */
@@ -1011,6 +1014,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   }[]>();
 
   let paths: ReturnType<typeof completeSpanPaths> | undefined;
+  let domains: ReturnType<NonNullable<HpsgLexicalClosure<TContext>["directiveDomains"]>>;
   let outside: Map<HpsgPhraseRule<TContext>, (left: HpsgSign, right: HpsgSign) => boolean> | undefined;
   let replaced: Map<number, { entry: ChartEntry; sign: HpsgSign }> | undefined;
   let turnStart = 0, resume: { turn: number; length: number } | undefined;
@@ -1070,7 +1074,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     // structure and complete derivation have actually been materialized.
     if (replacement >= 0) {
       const existing = bucket![replacement];
-      if (outside || paths) (replaced ??= new Map()).set(agenda.length, { entry: existing, sign: existing.sign! });
+      if (domains || outside || paths) (replaced ??= new Map()).set(agenda.length, { entry: existing, sign: existing.sign! });
       existing.slot = -1;
       existing.sign = undefined;
     }
@@ -1165,6 +1169,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // holds no second meaning index and is discarded if materialization fails.
   let pendingAdmission: ChartAdmission | undefined;
   const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
+  const lexicalDomains = options.bestOnly && resolve && projectRootRanks
+    ? lexicalClosure?.directiveDomains?.(context, byStart) : undefined;
   const makeAcceptance = (): HpsgMotherAcceptance => {
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
       pendingAdmission = prepareEnqueue(type, start, end, synsem, consumed, score, evidence, relations);
@@ -1176,7 +1182,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   let acceptMother = makeAcceptance();
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
     if (!canCombine(rule, left, right)) return;
-    if (paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end]) ||
+    if (domains && left.span.end === right.span.start && !domains.admits(left.span.start, right.span.end) ||
+        paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end]) ||
         rule.outside && outside?.get(rule)?.(left, right) === false) {
       resume ??= { turn: agendaCursor - 1, length: turnStart };
       return;
@@ -1247,6 +1254,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     applyChartLexicalClosure(context, modifiers ?? [], lexicalClosure, daughterRetrievals, agenda, byStart, byEnd, combineRule);
   }
 
+  // Lexical requests run in their original order. Only ordinary agenda
+  // turns have a reversible suffix from which to retry the full chart.
+  domains = lexicalDomains;
+
   // Adjacent mothers concatenate lexical paths, so both exterior
   // boundaries must connect even before the first feature equation.
   // Keep every lexical entry live for selection and local binding.
@@ -1277,7 +1288,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   let resolving = resolve;
   while (agendaCursor < agenda.length || resolving || paths && resume) {
     if (agendaCursor === agenda.length) {
-      const undo = resume, staged = paths;
+      const undo = resume, staged = paths, sections = domains;
+      domains = undefined;
       paths = undefined;
       outside = undefined;
       if (staged && !requestedDaughters.size) {
@@ -1286,7 +1298,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         const result = selectBest();
         if (result.best && closedRoot(result.best, limit)) return result;
       }
-      if (undo && (staged || requestedDaughters.size || !hasClosedRoot(byStart[0], limit))) {
+      const winner = sections && undo && !requestedDaughters.size ? selectBest().best : undefined;
+      if (undo && (staged || requestedDaughters.size || (sections
+          ? !winner || !closedRoot(winner, limit) || !sections.owns(winner)
+          : !hasClosedRoot(byStart[0], limit)))) {
         // An early weaker derivation can license a daughter use before
         // replacement. Replaying only the skipped pairs would lose it.
         // Retain lexical closure and every agenda turn before this one.
@@ -1308,7 +1323,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
     const current = agenda[agendaCursor++], currentSign = current.sign;
     if (current.slot < 0 || !currentSign) continue;
-    if (outside || paths) turnStart = agenda.length;
+    if (domains || outside || paths) turnStart = agenda.length;
     processing = currentSign; processingPhase = 0; processingSerial = 0;
 
     // A selected head requests an exact daughter span once. Later daughters
