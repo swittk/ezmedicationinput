@@ -9714,6 +9714,17 @@ function extend(
 function terminalInstruction(sign: HpsgSign): boolean {
   return negativeAdjunct(sign) && closed(sign) && selectedDirectiveClosure(sign).closed;
 }
+
+/** A procedure can own a measured quantity without prescribing it.
+ * An implicit utterance boundary closes that sign with its daughter
+ * bindings intact. It does not introduce an administration or a link. */
+function closedTerminalInstruction(sign: HpsgSign): boolean {
+  if (terminalInstruction(sign)) return true;
+  const { head, valence } = sign.synsem;
+  return head.dose?.attachmentClass === "procedure" &&
+    (!head.schedule || head.schedule.attachmentClass === "procedure") &&
+    !!valence.instructionActions?.length && closed(sign) && selectedDirectiveClosure(sign).closed;
+}
 /** The selected terminal delimiter closes the last authored constituent's source. */
 function closeTerminalSource(
   members: readonly HpsgUtteranceMember[], terminal: HpsgSign
@@ -10564,7 +10575,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
       independentlyTimedAmount: independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) || qualifiedMeasuredDirective(sign), connective,
-      terminalBody: isAdministration || terminalInstruction(sign),
+      terminalBody: isAdministration || closedTerminalInstruction(sign),
       acceptsMarker: (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) ? 8 : 0) |
         (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
@@ -10697,7 +10708,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     { right: sign => Boolean(sign.synsem.cont.utterance) },
     { left: administrationDaughter, right: administrationDaughter },
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
-    { left: terminalInstruction, right: sign => sign.type === "connector-sign" },
+    { left: closedTerminalInstruction, right: sign => sign.type === "connector-sign" },
     { left: independentInstructionBody, right: markedInstructionWarning },
     { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" ||
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) }
@@ -10705,7 +10716,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
   restricted: restrictedUtteranceProduction,
   combine(context, left, right, acceptMother) {
     if (exclusivelyAdjunct(left, right)) return undefined;
-    if ((left.synsem.cont.utterance || administration(left) || terminalInstruction(left)) &&
+    if ((left.synsem.cont.utterance || administration(left) || closedTerminalInstruction(left)) &&
         right.type === "connector-sign" && right.span.end === context.limit &&
         (right.synsem.cont.coordinationMarker?.implicit ||
           right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit))) {
