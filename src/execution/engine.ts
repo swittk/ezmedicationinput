@@ -3527,7 +3527,8 @@ function firstExplicitOpening(
  * on a predecessor or a distinct calendar qualification. Keep a negative
  * offset in the floor; the event reader owns any positive delay. */
 function independentAppointmentOpening(
-  member: CanonicalAdministration, zone: string, clippedAt?: Date, options?: NextDueDoseOptions
+  member: CanonicalAdministration, zone: string, scope: "stage" | "visit",
+  clippedAt?: Date, options?: NextDueDoseOptions
 ): Date | null {
   const events = member.schedule?.explicitEvents;
   if (!events?.length || member.calendarPredicate || member.phaseStart || isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
@@ -3545,10 +3546,17 @@ function independentAppointmentOpening(
   // instant. The query floor alone does not supply a time of day.
   if (isolated && !displacement && repeat?.anchors?.length && !repeat.calendarWindow &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
-      !repeat.activityTiming?.length && resolvedEventOffsetMinutes(repeat) !== null &&
+      !repeat.activityTiming?.length &&
       // Use the event reader for both kinds of complete dates. A
       // timestamp keeps its own instant even alongside a meal visit.
       events.some(event => event.length === 10) && events.every(event => event.length >= 10)) {
+    // Only an isolated uncounted visit can use the admission floor.
+    // The event reader keeps exact timestamps and checks the offset
+    // range against the supply horizon. No stage starts at that floor.
+    if (resolvedEventOffsetMinutes(repeat) === null) {
+      if (scope !== "visit" || !visitFloor) return null;
+      return events.some(event => event.length > 10) ? visitFloor : null;
+    }
     const visit = exactTimingEventOccurrences(member.schedule!, repeat,
       resolveExecutionConfig(options ?? {}, zone), isolated, null, null, zone, 1, 0, false, false,
       { possible: false, requireClock: true })?.[0];
@@ -3940,7 +3948,7 @@ function treatmentStepWindow(
       let opening: Date | null = null;
       for (const successor of nextStage.administrations) {
         const completeDates = floor && successor.schedule?.explicitEvents?.every(event => event.length >= 10);
-        const first = independentAppointmentOpening(successor, timeZone, completeDates ? floor : undefined, options);
+        const first = independentAppointmentOpening(successor, timeZone, "stage", completeDates ? floor : undefined, options);
         if (!first) { opening = null; break; }
         opening = earlierDate(opening, first);
       }
@@ -4110,8 +4118,16 @@ function nextTreatmentStepRepetition(
 function independentVisitFloor(
   window: Pick<TreatmentStepWindow, "administrations" | "dependencies">, next: CanonicalStage
 ): Date | undefined {
-  if (!next || next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1 ||
-      window.dependencies?.pending) return;
+  if (!next || next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1) return;
+  return clippedAdmissionEnd(window);
+}
+
+/** A closed admission window can precede a new treatment-relative stage.
+ * It does not establish completion for an intervening dependent stage. */
+function clippedAdmissionEnd(
+  window: Pick<TreatmentStepWindow, "administrations" | "dependencies">
+): Date | undefined {
+  if (window.dependencies?.pending) return;
   let closed: Date | undefined, clipped = false;
   for (const prior of window.administrations) {
     if (!prior.endExclusive) return;
@@ -4138,7 +4154,7 @@ function* independentAppointments(
     if (next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1) continue;
     for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
       const member = next.administrations[sourceIndex];
-      const opening = independentAppointmentOpening(member, timeZone, closed, options);
+      const opening = independentAppointmentOpening(member, timeZone, "visit", closed, options);
       if (!opening || opening < closed) continue;
       // An isolated visit can use the eligibility floor to read exact events.
       // Neither the floor nor the visit proves a predecessor's endpoint.
@@ -4216,7 +4232,7 @@ function* treatmentStepWindows(
         // Only an independently located stage may restart the course.
         // Earlier isolated visits do not establish an end for their siblings.
         if (nextStageIndex >= stopBeforeStage || options?.orderedAt === undefined ||
-            !independentVisitFloor(window, course.stages[nextStageIndex])) return;
+            !clippedAdmissionEnd(window)) return;
         // A chain of dependent starts supplies no clinical completion.
         // Resume only when a stage locates itself against the treatment.
         while (++nextStageIndex < stopBeforeStage) {
