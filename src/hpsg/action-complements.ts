@@ -26,3 +26,10 @@ export function frameRelationNamesTemporalArgument(frame: AdviceFrame, argument:
   return frame.relation !== undefined && argument.relation === frame.relation &&
     (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Activity);
 }
+
+/** A clock keeps its type under a relative governor, even when it cannot
+ * realize a direct dosing point. */
+export function isClockTimeArgument(arg: AdviceArgument): arg is AdviceArgument & { normalized: string } {
+  return arg.role === AdviceArgumentRole.Time && !!arg.normalized &&
+    /^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized);
+}

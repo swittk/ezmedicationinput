@@ -2,7 +2,7 @@ import { parseClauseSign, projectInstructionActions } from "./parser";
 import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import type { HpsgInstructionDirective } from "./hpsg/signature";
-import { governedActionComplement } from "./hpsg/action-complements";
+import { governedActionComplement, isClockTimeArgument } from "./hpsg/action-complements";
 import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import { parseMedicationDateListAt } from "./date-interpretation";
@@ -3395,10 +3395,11 @@ function trailingTimeArgument(
   end: number,
   input: string,
   options?: ParseOptions, governorIndex = -1, governingRelation?: AdviceRelation, offset = 0
-): { start: number; argument: AdviceArgument } | undefined {
+): { start: number; argument: AdviceArgument; coordinatedClock?: boolean } | undefined {
   const bounds = semanticArgumentBounds(parts, start, end);
   start = bounds.start;
   end = bounds.endExclusive;
+  let relativeStart: number | undefined;
   for (let index = start; index < end; index += 1) {
     const canonical = parts.slice(index, end).map((part) => key(part));
     const declared = internalArgument(
@@ -3427,9 +3428,11 @@ function trailingTimeArgument(
       const clocks = referenceClocksAt(parts, index, input, offset, options, end);
       if (clocks?.extent === end && clocks.args.length === 1)
         return { start: index, argument: clocks.args[0] };
+      if (relationHasGrammarFeature(governor, "activityFallback")) relativeStart = clocks?.relativeStart;
     }
     const time = timeArgumentFromParts(parts, index, end, input, true, options, true, governor);
-    if (time) return { start: index, argument: time.quantity
+    if (time) return { start: index, coordinatedClock: index === relativeStart && isClockTimeArgument(time),
+      argument: time.quantity
       ? { ...time, span: rangeFor(parts, index, end, offset) } : time };
   }
   return undefined;
@@ -3486,11 +3489,16 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const timeRelation = time && c.relIndex >= c.argumentStart && c.relIndex < time.start &&
     relationHasGrammarFeature(c.relation, "timeComplement") &&
     c.parts.slice(c.relIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part)));
+  // Independently governed Clock daughters close on the selected Action.
+  // Their connector and governors cannot be absorbed by its direct Object.
+  const pending = time?.coordinatedClock && c.relIndex > c.argumentStart && !c.duration && !c.amount;
   const objectEnd = Math.min(c.separableParticleIndex ?? c.segmentEnd,
-    timeRelation || terminalDuration ? c.relIndex : time?.start ?? c.segmentEnd);
+    timeRelation || terminalDuration || pending ? c.relIndex : time?.start ?? c.segmentEnd);
   const object = objectEnd > c.argumentStart
     ? argumentFromParts(c.parts, c.argumentStart, objectEnd, c.input, AdviceArgumentRole.Object, c.options)
     : undefined;
+  if (pending && object)
+    return { args: [object], semanticEnd: c.relIndex, ownsFrameRelation: true, tailRelationIndex: -1 };
   // The selected Amount owns this whole nominal. Keep complete registered
   // objects and any additional target wording; only its untyped copy is empty.
   const amountOnly = object?.role === AdviceArgumentRole.Object && !object.conceptId &&
@@ -5938,7 +5946,7 @@ export function referenceClockNominal(
 function referenceClocksAt(
   parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions,
   governedTimeEnd?: number
-): { args: AdviceArgument[]; end: number; extent: number; alternative: boolean } | undefined {
+): { args: AdviceArgument[]; end: number; extent: number; alternative: boolean; relativeStart?: number } | undefined {
   let args: AdviceArgument[] | undefined;
   let next = start, end = start, extent = start;
   let relation: AdviceRelation | undefined;
@@ -5975,7 +5983,11 @@ function referenceClocksAt(
     args = [{ ...complete, role: AdviceArgumentRole.Time, relation: args[0].relation,
       span: rangeFor(parts, firstClockStart, extent, offset) }];
   }
-  return args && { args, end, extent, alternative };
+  // The list reached another relative governor instead of a bare
+  // Clock. Preserve its argument slot for the existing suffix reader.
+  const relativeStart = args && governedTimeEnd !== undefined && next > end && next < governedTimeEnd &&
+    resolveActionRelationSurfaceByGrammarFeature(key(parts[next]), "activityFallback") ? next + 1 : undefined;
+  return args && { args, end, extent, alternative, relativeStart };
 }
 
 /** A quantified action can supply the temporal event for a measured

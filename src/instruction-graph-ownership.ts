@@ -1,5 +1,5 @@
 import { LETTER_OR_NUMBER } from "./unicode-patterns";
-import { selectedActionSiteRelation, frameRelationNamesTemporalArgument } from "./hpsg/action-complements";
+import { selectedActionSiteRelation, frameRelationNamesTemporalArgument, isClockTimeArgument } from "./hpsg/action-complements";
 import { equalStructuredValues } from "./stable-structure";
 import { recurringEventLabels } from "./locale-realization";
 import { selectedActionOrigin } from "./hpsg/action-binding";
@@ -827,12 +827,7 @@ function normalizedClockValue(time: string): string {
   return time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "");
 }
 
-/** A clock keeps its type under a relative governor, even when it cannot
- * realize a direct dosing point. */
-export function isClockTimeArgument(arg: AdviceArgument): arg is AdviceArgument & { normalized: string } {
-  return arg.role === AdviceArgumentRole.Time && !!arg.normalized &&
-    /^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized);
-}
+export { isClockTimeArgument } from "./hpsg/action-complements";
 
 export function selectedDirectClock(frame: AdviceFrame, arg: AdviceArgument): string | undefined {
   if (!isClockTimeArgument(arg)) return undefined;
