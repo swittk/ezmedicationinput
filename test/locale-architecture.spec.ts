@@ -1042,14 +1042,18 @@ describe("registered calendar cue semantics", () => {
   it.each(["iu", "giu", "iyu", "giyu"])("keeps a single-search calendar claim with cue flags %s", flags => {
     const original = getAdviceLocaleAdapter("en");
     const source = "Take 1 tablet daily except Mondays and Fridays";
-    const expected = planBoundaries(source).claims.filter(claim => claim.kind === "calendar-exclusion");
+    // The selected adjunct now owns the source span and the weekday set.
+    const selectedExclusions = () => planBoundaries(source).selectedHpsgSign?.synsem.cont
+      .clinicalAdjunct?.evidence?.filter(item => item.kind === "calendar-exclusion");
+    const expected = selectedExclusions();
     expect(expected).toHaveLength(1);
+    expect(expected![0].ranges).toEqual([{ start: source.indexOf("except"), end: source.length }]);
     const cue = new RegExp("\\bexcept\\b", flags);
     try {
       registerAdviceLocaleAdapter({ ...original, medicationConditions: { ...original.medicationConditions!,
         calendar: { ...original.medicationConditions!.calendar, cue } } });
       for (let attempt = 0; attempt < 2; attempt++) {
-        expect(planBoundaries(source).claims.filter(claim => claim.kind === "calendar-exclusion")).toEqual(expected);
+        expect(selectedExclusions()).toEqual(expected);
         const parsed = parseSig(source);
         expect(parsed.fhir).toHaveLength(1);
         expect(parsed.meta.canonical.clauses[0].clinicalAdjuncts?.excludedWeekdays).toEqual(["mon", "fri"]);
@@ -1244,8 +1248,12 @@ describe("selected lexer provider fallback", () => {
     const plan = planBoundaries(source, { locale });
     expect(plan.metrics.lexicalPasses).toBe(1);
     expect(plan.segments).toHaveLength(1);
-    expect(plan.claims.filter(claim => claim.kind === "clock-list").map(claim => source.slice(claim.start, claim.end)))
-      .toEqual(["08:00/20:00"]);
+    const selected = plan.selectedHpsgSign?.synsem.valence.temporal?.clocks;
+    expect(selected).toHaveLength(1);
+    expect(selected![0].values).toEqual(clocks);
+    const times = selected![0].arguments;
+    expect(times?.map(time => time.span)).toEqual([{ start: 20, end: 25 }, { start: 26, end: 31 }]);
+    expect(source.slice(times![0].span!.start, times![1].span!.end)).toBe("08:00/20:00");
   });
 
   it("threads selected recognition into raw HPSG and projected clause entry points", () => {
