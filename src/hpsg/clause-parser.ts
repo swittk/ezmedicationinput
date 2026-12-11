@@ -1253,7 +1253,8 @@ function bindActivityMethod(
  * lexical path at the next position selects the same overt Action.
  * A marker with another reading, a free modifier or a dependent head
  * can still extend the preceding nominal. */
-function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign): AdviceFrame | undefined {
+function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign,
+  alignedSequence = false): AdviceFrame | undefined {
   // A nominal reading of the same verbal head needs an Event
   // selector to its left. A unique sequence edge cannot supply one.
   let nominal: HpsgSign | undefined, method: HpsgSign | undefined;
@@ -1264,7 +1265,7 @@ function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign): Advice
     if (sign.type === "event-nominal-sign") {
       if (nominal || cont.eventSyntax?.kind !== "nominal" || cont.eventSyntax.nominal.kind !== "activity" ||
           valence.instructionActions || sign.synsem.head.method || sign.synsem.head.dose ||
-          soleSequenceLink(starts[link.span.start]) !== link) return;
+          !alignedSequence && soleSequenceLink(starts[link.span.start]) !== link) return;
       nominal = sign;
       continue;
     }
@@ -1311,7 +1312,11 @@ function bindArgumentExtent(context: HpsgClauseContext, sign: HpsgSign,
   for (const { sign: edge } of starts[end] ?? []) {
     if (edge && edge !== link && soleSequenceLink(starts[edge.span.end])?.span.end !== link.span.end) return;
   }
-  const next = independentSuccessor(starts, link);
+  // A shorter Event coordinator can precede the same overt sequence
+  // marker. Its nominal reading is relevant only with an Event head.
+  const indication = context.clinicalCache.indicationSuccessor;
+  const direct = independentSuccessor(starts, link);
+  const next = direct ?? (indication && independentSuccessor(starts, link, true));
   if (!next || selectedActionOrigin(next) === selectedActionOrigin(frame)) return;
   for (const { sign: part } of starts[start] ?? []) {
     if (!part || part.synsem.valence.instructionActions?.length !== 1 ||
@@ -1349,30 +1354,22 @@ function bindArgumentExtent(context: HpsgClauseContext, sign: HpsgSign,
   // The first procedure is already selected on every entrance to
   // this edge. A separately built second procedure keeps that same
   // predecessor, even before it has combined with the first one.
-  const indication = context.clinicalCache.indicationSuccessor;
   if (indication && !link.synsem.cont.instructionRelationMarkers![0].implicit &&
       next.span.end < indication.range.start && sameProcedureSite(frame, next)) {
     for (const { sign: reading } of starts[link.span.end] ?? []) {
-      if (reading?.type !== "instruction-sign" || !closedProcedure(context, reading) ||
-          reading.synsem.valence.instructionActions![0] !== next) continue;
-      for (const { sign: cadence } of starts[reading.span.end] ?? []) {
-        const time = cadence?.synsem.valence.temporal;
-        if (cadence?.type !== "schedule-sign" || !time?.independentCadence ||
-            time.recurrenceRanges?.length !== 1 || cadence.span.end !== indication.start) continue;
-        // Another overt Action, Time or source extending across this
-        // gap leaves the cadence's local governor undecided.
-        let open = false;
-        for (let i = reading.span.end; i < indication.start; i++) {
-          for (const { sign: part } of starts[i] ?? []) {
-            if (!part || part.span.end > indication.start || part.type !== "event-modifier-sign" &&
-                (part.type !== "schedule-sign" || part.span.end !== indication.start ||
-                 i === reading.span.end && part !== cadence)) open = true;
-          }
-        }
-        if (!open) indication.procedure = selectedActionOrigin(next);
+      if (reading?.type !== "instruction-sign" || reading.synsem.valence.instructionActions?.[0] !== next) continue;
+      const cut = closedProcedure(context, reading) ? reading.span.end :
+        selectedSiteEnd(context, reading, next, starts, ends, false);
+      if (cut === undefined) continue;
+      // A separate Count and its period can realize the same complete
+      // recurrence. All of its lexical entrances must still be local.
+      for (const { sign: cadence } of starts[cut] ?? []) {
+        if (cadence?.type === "schedule-sign" && cadence.span.end === indication.start &&
+            completeCadence(cadence, starts)) indication.procedure = selectedActionOrigin(next);
       }
     }
   }
+  if (!direct) return;
   if (dependent && start === 0 && link.synsem.cont.instructionRelationMarkers![0].implicit &&
       frame.force === AdviceForce.Sequence && !frame.modality && !frame.polarity &&
       frameActionDefinition(frame, context.options)?.procedural)
@@ -1410,7 +1407,80 @@ function bindPrecedingDirective(context: HpsgClauseContext, starts: LexicalBound
   const manner = dependent.synsem.valence.instructionManners![0];
   let seen = roots.length;
   const witnesses = new Map<number, { sign?: HpsgSign }[]>();
+  // Match each live directive with its identical projection across
+  // the delimiter. Recheck the entries on replacement. A different
+  // bound Manner or other local reading needs its own continuation.
+  let scanned = 0;
+  const fronts: { sign?: HpsgSign }[] = [];
+  const paired = new Map<HpsgSign, { entry: { sign?: HpsgSign }; sign: HpsgSign }>();
+  function selectedFronts(): boolean {
+    for (; scanned < roots.length; scanned++) {
+      const entry = roots[scanned];
+      if (entry.sign?.span.end === head || entry.sign?.span.end === link.span.start) fronts.push(entry);
+    }
+    let intrinsic = false, explicit = false;
+    for (const { sign } of fronts) {
+      if (!sign) return false;
+      if (sign.span.end !== link.span.start) continue;
+      const v = sign.synsem.valence;
+      if (v.instructionActions?.length !== 1 || v.instructionActions[0] !== previous ||
+          sign.synsem.head.dose || sign.synsem.head.schedule || sign.synsem.head.method || v.prn ||
+          sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length || v.instructionCondition ||
+          v.instructionReferences || sign.synsem.cont.utterance || sign.synsem.cont.instructionRelationMarkers ||
+          sign.consumedTokenIndices.length !== link.span.start) return false;
+      const selected = v.instructionManners;
+      if (!selected) intrinsic = true;
+      else if (selected.length === 1 && selected[0].frame === previous && selected[0].argument === manner.argument)
+        explicit = true;
+      else return false;
+      const match = paired.get(sign);
+      if (match && match.entry.sign === match.sign) continue;
+      let found = false;
+      for (const entry of fronts) {
+        const marked = entry.sign;
+        if (marked?.span.end !== head || marked.type !== "head-marker-phrase" || marked.warnings?.length ||
+            marked.consumedTokenIndices.length !== head || marked.score !== sign.score + link.score + 1 ||
+            marked.evidence.length !== sign.evidence.length + link.evidence.length + 1 ||
+            marked.synsem.cont.instructionRelationMarkers?.[0] !== incoming ||
+            marked.synsem.valence.instructionActions?.[0] !== previous ||
+            !equalStructuredValues(marked.synsem.nonlocal ?? {}, sign.synsem.nonlocal ?? {}) ||
+            !equalStructuredValues(marked.synsem.head, sign.synsem.head) ||
+            !equalStructuredValues(marked.synsem.valence, sign.synsem.valence) ||
+            !equalStructuredValues(marked.synsem.cont,
+              { ...sign.synsem.cont, instructionRelationMarkers: [incoming] })) continue;
+        paired.set(sign, { entry, sign: marked });
+        found = true;
+        break;
+      }
+      if (!found) return false;
+    }
+    return intrinsic && explicit;
+  }
   context.clinicalCache.coveredTransfer = (left, right) => {
+    // A leading delimiter can also enter on its governing directive.
+    // The right daughter must already carry the selected preparation
+    // and actual outgoing dependency. Any uncertain edge stays open.
+    if (left === link) {
+      const body = right.synsem.cont.utterance, first = body?.members[0];
+      if (!body || body.pending || body.mealPattern || !first || first.choice || first.allowance ||
+          first.phase || first.daughters || first.sourceRange.start !== next.span.start ||
+          right.warnings?.length || right.synsem.nonlocal?.scopeRequirements?.length) return false;
+      const s = first.synsem, actions = s.valence.instructionActions, edge = s.cont.instructionRelations?.[0];
+      if (!actions || actions[0] !== next || s.valence.instructionCondition || s.valence.instructionReferences ||
+          s.nonlocal?.scopeRequirements?.length || s.cont.instructionRelationMarkers?.length) return false;
+      let measured = false;
+      for (const item of s.valence.instructionAmounts ?? []) if (item.dose.actionBinding === amount) {
+        measured = true;
+        break;
+      }
+      if (!measured) return false;
+      if (actions.length > 1) {
+        if (actions[1] !== following || !edge?.implicit || edge.from.action !== next || edge.to.action !== following ||
+            !equalStructuredValues(edge.sourceRange, boundary.sourceRange)) return false;
+      } else if (s.head.dose?.actionBinding !== amount || body.members[1]?.synsem.valence.instructionActions?.[0] !== following ||
+          !equalStructuredValues(body.links[0]?.sourceRange, boundary.sourceRange)) return false;
+      return selectedFronts();
+    }
     const localAmount = left.span.start === head;
     if (!localAmount && left.span.start !== 0 || left.synsem.cont.utterance ||
         left.warnings?.length || right.warnings?.length) return false;
@@ -1507,24 +1577,16 @@ function bindPrecedingDirective(context: HpsgClauseContext, starts: LexicalBound
   };
 }
 
-/** A lexical instruction can stop short of its required Site even
- * when there is no full instruction sibling. Require the same Method
- * and Action at every verbal entrance and the same Site throughout. */
-function bindOpenSiteExtent(context: HpsgClauseContext, head: HpsgSign,
-  starts: LexicalBoundaries, ends: LexicalBoundaries): void {
-  const { start, end } = head.span;
-  const action = head.synsem.valence.instructionActions?.[0], arg = action?.args[0];
-  if (!action || action.args.length !== 1 || arg?.role !== AdviceArgumentRole.Site ||
+/** Every nominal projection must retain the coded argument of this
+ * exact Action. For a detached Site, require its own entrance at the
+ * first token. An overt head can already own the nominal modifiers. */
+function selectedSiteEnd(context: HpsgClauseContext, head: HpsgSign, action: AdviceFrame,
+  starts: LexicalBoundaries, ends: LexicalBoundaries, initial: boolean): number | undefined {
+  const { start, end } = head.span, arg = action.args[0];
+  if (action.args.length !== 1 || arg.role !== AdviceArgumentRole.Site ||
       !arg.coding?.code || !arg.span || arg.span.start !== context.tokens[end]?.sourceStart ||
-      arg.span.end !== action.span.end || !start || head.synsem.head.method || head.synsem.head.dose ||
+      arg.span.end !== action.span.end || head.synsem.head.method || head.synsem.head.dose ||
       action.force !== AdviceForce.Sequence || action.polarity || action.modality) return;
-  const incoming = soleSequenceLink(ends[start]);
-  if (!incoming || soleSequenceLink(starts[incoming.span.start]) !== incoming ||
-      independentSuccessor(starts, incoming) !== action) return;
-  for (const { sign } of starts[start] ?? []) {
-    if (!sign || sign.span.end !== end || sign.synsem.head.dose || sign.synsem.head.schedule ||
-        sign.synsem.valence.prn || sign.synsem.valence.site) return;
-  }
   let complete = false, cut = end;
   while (cut < context.limit && context.tokens[cut].sourceEnd <= action.span.end) cut++;
   if (cut === end || context.tokens[cut - 1].sourceEnd !== action.span.end) return;
@@ -1539,11 +1601,31 @@ function bindOpenSiteExtent(context: HpsgClauseContext, head: HpsgSign,
           site.treatmentLocus || site.coordination || site.restrictions?.length || site.locativeGovernor ||
           site.coding?.code !== arg.coding.code || site.coding.system !== arg.coding.system ||
           site.range?.end !== arg.span.end || site.range.start !== sign.tokens[0].sourceStart) return;
-      if (i === end) complete = true;
+      if (!initial || i === end) complete = true;
     }
   }
+  return complete ? cut : undefined;
+}
+
+/** A lexical instruction can stop short of its required Site even
+ * when there is no full instruction sibling. Require the same Method
+ * and Action at every verbal entrance and the same Site throughout. */
+function bindOpenSiteExtent(context: HpsgClauseContext, head: HpsgSign,
+  starts: LexicalBoundaries, ends: LexicalBoundaries): void {
+  const { start, end } = head.span;
+  const action = head.synsem.valence.instructionActions?.[0];
+  if (!action || !start || action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Site) return;
+  const incoming = soleSequenceLink(ends[start]);
+  if (!incoming || soleSequenceLink(starts[incoming.span.start]) !== incoming ||
+      independentSuccessor(starts, incoming) !== action) return;
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign || sign.span.end !== end || sign.synsem.head.dose || sign.synsem.head.schedule ||
+        sign.synsem.valence.prn || sign.synsem.valence.site) return;
+  }
+  const cut = selectedSiteEnd(context, head, action, starts, ends, true);
+  if (cut === undefined) return;
   const link = soleSequenceLink(starts[cut]);
-  if (!complete || !link) return;
+  if (!link) return;
   const next = independentSuccessor(starts, link);
   if (!next || selectedActionOrigin(next) === selectedActionOrigin(action)) return;
   const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
@@ -5041,6 +5123,7 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   // lifetime in projection or a later chart on the same lexical context.
   if (context.clinicalCache.indicationSuccessor) context.clinicalCache.indicationSuccessor = undefined;
   if (context.clinicalCache.coveredTransfer) context.clinicalCache.coveredTransfer = undefined;
+  if (context.clinicalCache.measuredJoins) context.clinicalCache.measuredJoins = undefined;
   if (context.clinicalCache.measuredOpening) context.clinicalCache.measuredOpening = undefined;
   if (context.clinicalCache.measuredLocatives) context.clinicalCache.measuredLocatives = undefined;
   if (context.clinicalCache.eventDaughters) context.clinicalCache.eventDaughters = undefined;

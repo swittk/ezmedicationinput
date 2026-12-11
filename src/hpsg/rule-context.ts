@@ -130,6 +130,11 @@ export interface HpsgClauseContext {
     anchoredSiteLookahead?: Map<number, HpsgSign[]>;
     /** Actual admitted procedure chains within this chart only. */
     selectedProcedureRuns?: import("./procedure-spans").SelectedProcedureRuns;
+    /** Current native join requests, keyed by actual measured daughter. */
+    measuredJoins?: {
+      accept: import("./signature").HpsgMotherAcceptance;
+      byDose: Map<HpsgDoseFeature, { sign: HpsgSign; right: HpsgSign; projection?: HpsgSign }[]>;
+    };
     procedureSpans?: import("./procedure-spans").ProcedureSpans;
     procedureInterior?: (left: HpsgSign, right: HpsgSign) => boolean;
     scheduleConstituents?: import("./schedule-constituents").ScheduleConstituents;

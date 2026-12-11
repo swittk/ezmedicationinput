@@ -1534,6 +1534,82 @@ function singleRecipient(value: HpsgUtterance): HpsgSign | undefined {
   return simpleMember(value.members[0]);
 }
 
+function argumentEvidence(proof: HpsgSign["evidence"][number]): boolean {
+  return !!(proof.lexicalCategory || proof.scheduleFields || proof.scheduleDefault ||
+    proof.routeLexeme || proof.configuredRoute || proof.coordination);
+}
+
+/** Join reads the actual member in either projection. Require the
+ * same typed arguments, lexical owners and source coverage. Exterior
+ * modifiers, conditional scopes and multi-member readings stay local. */
+function sameMeasuredRecipient(sign: HpsgSign, projection: HpsgSign): boolean {
+  const value = projection.synsem.cont.utterance!;
+  if (value.kind || value.pending || value.adjuncts || sign.synsem.cont.utterance ||
+      sign.warnings?.length || projection.warnings?.length || sign.score !== projection.score ||
+      sign.evidence.length !== projection.evidence.length || sign.span.start !== projection.span.start ||
+      sign.span.end !== projection.span.end) return false;
+  const inner = singleRecipient(value);
+  if (!inner || inner.type !== sign.type || inner.warnings?.length || inner.score !== sign.score ||
+      inner.evidence.length !== sign.evidence.length || inner.span.start !== sign.span.start ||
+      inner.span.end !== sign.span.end || sign.synsem.head.method || sign.synsem.head.schedule ||
+      sign.synsem.valence.prn || sign.synsem.valence.instructionCondition || sign.synsem.valence.instructionReferences ||
+      sign.synsem.nonlocal?.scopeRequirements?.length || sign.synsem.cont.eventSelections ||
+      !equalStructuredValues(sign.consumedTokenIndices, projection.consumedTokenIndices) ||
+      !equalStructuredValues(sign.consumedTokenIndices, inner.consumedTokenIndices)) return false;
+  const actions = sign.synsem.valence.instructionActions, other = inner.synsem.valence.instructionActions;
+  if (!actions || actions.length !== other?.length) return false;
+  for (let i = 0; i < actions.length; i++) if (actions[i] !== other[i]) return false;
+  for (let i = 0; i < sign.tokens.length; i++)
+    if (sign.tokens[i] !== inner.tokens[i] || sign.tokens[i] !== projection.tokens[i]) return false;
+  if (sign.tokens.length !== inner.tokens.length || sign.tokens.length !== projection.tokens.length) return false;
+  // Structural steps can differ, but the lexical and schedule
+  // evidence consumed by later arguments must be identical.
+  let cursor = 0;
+  for (const proof of sign.evidence) {
+    if (!argumentEvidence(proof)) continue;
+    while (cursor < inner.evidence.length && !argumentEvidence(inner.evidence[cursor])) cursor++;
+    if (!equalStructuredValues(proof, inner.evidence[cursor++])) return false;
+  }
+  while (cursor < inner.evidence.length) if (argumentEvidence(inner.evidence[cursor++])) return false;
+  return equalStructuredValues(utterance(sign), value);
+}
+
+/** The independent join consumes a single member, whether the chart
+ * supplied the ordinary phrase or its one-member utterance. Retain
+ * both sources and issue a common request only when the ordinary one
+ * already entered this very join. Agenda order and the first proof
+ * stay unchanged. A later or different right daughter is new work. */
+function issuedMeasuredJoin(context: HpsgClauseContext, accept: HpsgMotherAcceptance,
+  left: HpsgSign, right: HpsgSign): boolean {
+  const dose = left.synsem.head.dose!;
+  let active = context.clinicalCache.measuredJoins;
+  if (active?.accept !== accept) {
+    if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return false;
+    active = context.clinicalCache.measuredJoins = { accept, byDose: new Map() };
+  }
+  const sources = active.byDose.get(dose);
+  if (!left.synsem.cont.utterance) {
+    if (!sources) active.byDose.set(dose, [{ sign: left, right }]);
+    else {
+      for (const source of sources) if (source.sign === left) {
+        source.right = right;
+        return false;
+      }
+      sources.push({ sign: left, right });
+    }
+  } else if (sources) {
+    for (const source of sources) {
+      if (source.right !== right) continue;
+      if (source.projection === left) return true;
+      if (sameMeasuredRecipient(source.sign, left)) {
+        source.projection = left;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function admittedRecipient(context: HpsgClauseContext, phrase: HpsgSign, adjunct: HpsgSign,
   accept: HpsgMotherAcceptance, joined?: HpsgUtterance): boolean {
   const table = context.clinicalCache.procedureSpans;
@@ -11913,6 +11989,9 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     }
     const pending = right.synsem.cont.utterance?.pending;
     if (pending && administration(left)) {
+      if (pending.implicit && pending.kind === "independent" && !pending.condition &&
+          left.synsem.head.dose?.actionBinding?.preparation && acceptMother?.sharedDaughterDemand &&
+          issuedMeasuredJoin(context, acceptMother, left, right)) return undefined;
       const value = join(left, right, pending, context);
       if (value && acceptMother && left.synsem.head.dose?.actionBinding?.preparation &&
           admittedRecipient(context, left, right, acceptMother, value)) return undefined;
