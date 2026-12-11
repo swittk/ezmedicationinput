@@ -2068,6 +2068,19 @@ function qualifiedInstructionObject(c: ActionArgumentParseContext, start: number
   return { object, manner };
 }
 
+function determinedObjectNominal(text: string, actionHead: string, options?: ParseOptions) {
+  let language = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
+  let qualifier = language.qualifiedObjectNominal?.(text, actionHead);
+  if (!qualifier && options?.locale) {
+    const configured = getInstructionActionLocaleAdapter(options.locale);
+    if (configured !== language) {
+      language = configured;
+      qualifier = language.qualifiedObjectNominal?.(text, actionHead);
+    }
+  }
+  return { language, qualifier };
+}
+
 /** The bounded object valence owns the selected referent and its determiner
  * before the graph or a target language realizes the action. */
 function selectDeterminedAdviceObject(
@@ -2076,15 +2089,7 @@ function selectDeterminedAdviceObject(
 ): AdviceArgument {
   const { parts, input, offset, options, actionIndex, argumentStart } = c;
   const actionHead = sourceFor(parts, actionIndex, argumentStart, input);
-  let language = getInstructionActionLocaleAdapter(inferMedicationLocale(object.text));
-  let qualifier = language.qualifiedObjectNominal?.(object.text, actionHead);
-  if (!qualifier && options?.locale) {
-    const configured = getInstructionActionLocaleAdapter(options.locale);
-    if (configured !== language) {
-      language = configured;
-      qualifier = language.qualifiedObjectNominal?.(object.text, actionHead);
-    }
-  }
+  const { language, qualifier } = determinedObjectNominal(object.text, actionHead, options);
   if (!qualifier) return object;
   if (qualifier.productReference && qualifier.incorporatedHeadLength) {
     // Some registered administration verbs already contain the medication
@@ -4941,8 +4946,26 @@ function actionCandidateIsNominalComplement(
   options?: ParseOptions,
   argumentStart = index,
   input?: string,
-  end = parts.length
+  end = parts.length,
+  actionStart?: number
 ): boolean {
+  // The direct nominal's article needs a head. A word that also names
+  // a procedure can fill this slot before a boundary or a governed
+  // relation. A fresh directive or a head taking its own amount cannot.
+  if (input !== undefined && actionStart !== undefined && governor?.acceptsAmount && index === argumentStart + 1) {
+    const following = key(parts[index + 1]);
+    if (index + 1 === end || isPunctuation(following) || ACTION_COORDINATION_CONNECTORS.has(following) ||
+        ACTION_SEQUENCE_MARKERS.has(following) || actionArgumentRelation(following)) {
+      const determined = INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[argumentStart])) ||
+        determinedObjectNominal(sourceFor(parts, argumentStart, index + 1, input),
+          sourceFor(parts, actionStart, argumentStart, input), options).qualifier?.head === parts[index].original;
+      if (determined) {
+        const nominal = argumentFromParts(parts, argumentStart, index + 1, input, AdviceArgumentRole.Object, options);
+        if (nominal?.role === AdviceArgumentRole.Object || nominal?.role === AdviceArgumentRole.Substance ||
+            nominal?.role === AdviceArgumentRole.Material || nominal?.role === AdviceArgumentRole.Theme) return true;
+      }
+    }
+  }
   if (governor?.semanticClass !== "avoidance" || governor.argumentParser !== "object-duration") return false;
   const previous = parts[index - 1];
   // A direct Activity may select its own measure. At a list boundary only
@@ -6713,7 +6736,7 @@ export function instructionActionLexicalCandidates(
           actionArgumentRelation(key(parts[nextHead.argumentStart])) === AdviceRelation.In) &&
         durationArgumentAt(parts, nextHead.argumentStart + 1, end, sourceText, 0)?.quantity;
       const nominalHead = repeatedTask || directActivity || materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
-        options, argumentStart, nextHead.prefix ? undefined : sourceText, end);
+        options, argumentStart, nextHead.prefix ? undefined : sourceText, end, actionStart);
       if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
         (coordinatedNominalStarts ??= []).push(index);
       }
