@@ -11696,9 +11696,12 @@ function resolveExplicitClockEntries(
     clocks = repeat.clocks ?? [];
   if (when.some(code => code !== TimingEvent.Immediate) && resolvedEventOffsetMinutes(repeat) === null &&
       (purpose !== "query" || !clocks.length)) unresolvedEventOffset();
-  // A named meal or measured event offset retains its existing event clock.
+  // A single daily bedtime names the same event with or without a weekday filter.
   // Coarse dayparts without an offset keep the ordinary frequency-round policy.
-  const allowFallback = !clocks.length && (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
+  const dailyBedtime = when.length === 1 && when[0] === TimingEvent["Before Sleep"] &&
+    repeat.frequency === 1 && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
+    (repeat.frequencyMax ?? 1) === 1 && (repeat.periodMax ?? 1) === 1;
+  const allowFallback = !clocks.length && (dayFiltered || dailyBedtime || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
   const entries = expandRecurrenceClocks(repeat, config, allowFallback, capture, derived, purpose === "supply");
   if (clocks.length) entries.sort((a, b) => a.dayShift - b.dayShift || a.time.localeCompare(b.time));
