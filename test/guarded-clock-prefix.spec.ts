@@ -91,3 +91,36 @@ it("applies exclusions before the evaluation and keeps a late eligible evening a
   expect(due).toEqual([at("11"), at("13"), at("18"), at("18", "22")]);
   expect(seen).toEqual([at("11", "22"), at("18", "22")]);
 });
+
+it.each([true, false])("stops after accepted observations fill the confirmed prefix, guard first %s", first => {
+  const morning = member("08"), bedtime = member("22", pulse);
+  for (const input of views(first ? course(bedtime, morning) : course(morning, bedtime))) {
+    const seen: string[] = [];
+    const evaluateCondition = (_: MedicationCondition, time: string) => {
+      seen.push(time);
+      if (time > at("06", "22")) throw new Error("irrelevant later observation");
+      return true;
+    };
+    const expected = [at("04"), at("04", "22"), at("06"), at("06", "22")];
+    expect(nextDueDoses(input, { ...query, evaluateCondition })).toEqual(expected);
+    expect(seen).toEqual([at("04", "22"), at("06", "22")]);
+    seen.length = 0;
+    expect(nextDueDosesDetailed(input, { ...query, evaluateCondition }).map(d => d.time)).toEqual(expected);
+    expect(seen).toEqual([at("04", "22"), at("06", "22")]);
+  }
+});
+
+it("still evaluates a coincident dose at the reduced inclusive endpoint", () => {
+  const input = course(member("08"), member("08", pulse));
+  const seen: string[] = [];
+  const result = nextDueDosesDetailed(input, { ...query, limit: 3,
+    evaluateCondition: (_, time) => { seen.push(time); return true; } });
+  expect(seen).toEqual([at("04"), at("06")]);
+  expect(result.map(d => d.time)).toEqual([at("04"), at("04"), at("06")]);
+  expect(result.map(d => d.source?.administrationIndex)).toEqual([0, 1, 0]);
+  const error = new Error("observation at a tie");
+  expect(() => nextDueDoses(input, { ...query, limit: 3, evaluateCondition: (_, time) => {
+    if (time === at("06")) throw error;
+    return true;
+  } })).toThrow(error);
+});
