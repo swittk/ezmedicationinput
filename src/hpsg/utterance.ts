@@ -20,7 +20,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unfilledModalAdministration, unifySynsem } from "./unification";
+import { combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unfilledModalAdministration, unifySynsem } from "./unification";
 import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -3471,20 +3471,6 @@ function anatomicalCalendarTargetMatches(target: SelectedCalendarTarget, recipie
 
 type SelectedCalendarTarget = NonNullable<NonNullable<HpsgSynsem["cont"]["clinicalAdjunct"]>["conditionTarget"]>;
 
-/** A complete whole-medication nominal owns an empty target selector. Its
- * selected withholding daughter and current Action retain the calendar source. */
-function wholeMedicationCalendarTarget(target: SelectedCalendarTarget, synsem: HpsgSynsem): boolean {
-  if (target.site || target.dose || target.quantifier || target.when?.length ||
-      target.timeOfDay?.length || target.clockRanges?.length || target.offset !== undefined ||
-      target.offsetMin !== undefined || target.offsetMax !== undefined) return false;
-  return Boolean(synsem.valence.instructionWithholding?.some(daughter =>
-    !daughter.adviceOnly && Object.keys(daughter.target).length === 0 &&
-    synsem.valence.instructionActions?.some(action =>
-      selectedActionOrigin(action) === selectedActionOrigin(daughter.frame) &&
-      target.sourceActionRanges?.some(range =>
-        range.start === action.span.start && range.end === action.span.end))));
-}
-
 /** Complete selected event/quantifier nominals refine calendar members, not source text. */
 function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[] | undefined {
   const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
@@ -3495,7 +3481,7 @@ function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[]
     (value.excludedWeekdays?.length || value.excludedDates?.length) &&
     (value.quantifier === "both" && !value.when?.length && !value.timeOfDay?.length && !value.clockRanges?.length ||
       !value.quantifier && (value.when?.length || value.timeOfDay?.length || value.clockRanges?.length ||
-        wholeMedicationCalendarTarget(value, sign.synsem))))
+        selectedMedicationCalendarTarget(value, sign.synsem))))
     ? targets : undefined;
 }
 
@@ -4278,6 +4264,8 @@ function eventCalendarTargetMatches(
   if (target.site && (!site || !selectsAnatomicalSite(target.site, site))) return false;
   if (target.dose) {
     const sameDose = sameScalarTargetDose(target.dose, dose);
+    if (sameDose === undefined && adjunct && (target.excludedWeekdays?.length || target.excludedDates?.length) &&
+        selectedMedicationCalendarTarget(target, adjunct)) return false;
     if (sameDose === false || sameDose === undefined && (target.dose.unit && target.dose.unit !== dose.unit ||
         target.dose.value !== undefined && target.dose.value !== dose.value ||
         target.dose.range && !equalStructuredValues(target.dose.range, dose.range))) return false;
@@ -8440,7 +8428,16 @@ function extend(
   const anatomical = anatomicalCalendarTargets(adjunct), eventTargets = eventCalendarTargets(adjunct);
   const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;
   const conditionalTargets = target && selectedClockTargetDomains(value, target);
-  const targets = conditionalTargets ?? eventTargets;
+  let targets = conditionalTargets ?? eventTargets;
+  // A bare Amount selects one actual Dose owner with all of its Times.
+  // Keep ambiguous references as advice, never as an occurrence count
+  // or a decrement to each unrelated administration.
+  if (!conditionalTargets && eventTargets?.length === 1 && eventTargets[0].dose &&
+      selectedMedicationCalendarTarget(eventTargets[0], adjunct.synsem)) {
+    const item = value.members[0], dose = item.synsem.head.dose;
+    if (value.members.length !== 1 || item.choice || item.allowance || item.daughters?.length ||
+        !dose?.actionBinding || dose.attachmentClass === "procedure") targets = [];
+  }
   // A complete selected conditional Site distinguishes recipients through the
   // same per-target anatomy as a calendar restriction, before target matching.
   const anatomicalTargets = conditionalTargets

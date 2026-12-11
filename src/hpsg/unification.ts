@@ -5445,25 +5445,44 @@ export function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosu
   return result;
 }
 
-/** A closed withholding reference still awaits its selected administration. */
-/** A complete whole-medication calendar reference still selects its actual
- * administration; generic Action sequencing cannot discharge that target. */
-function pendingWholeMedicationCalendarTarget(synsem: HpsgSynsem): boolean {
-  const clinical = synsem.cont.clinicalAdjunct, target = clinical?.conditionTarget;
-  if (synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
-      synsem.valence.instructionCondition || synsem.nonlocal?.scopeRequirements?.length ||
-      !target || target.members || target.hasUnconsumedSource || target.durationBounded ||
-      target.allocationUnresolved || target.condition || target.site || target.dose || target.quantifier ||
-      target.when?.length || target.timeOfDay?.length || target.clockRanges?.length ||
-      target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
-      !(target.excludedWeekdays?.length || target.excludedDates?.length) ||
-      clinical.condition || clinical.calendarDayCondition || clinical.unresolved) return false;
+/** Whole-medication and measured nominals have no independent Time or
+ * Site selector. A measured target must be the selected withholding
+ * daughter's own scalar; matching a recipient still requires its Dose. */
+export function selectedMedicationCalendarTarget(
+  target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>, synsem: HpsgSynsem
+): boolean {
+  if (target.site || target.quantifier || target.when?.length || target.timeOfDay?.length ||
+      target.clockRanges?.length || target.offset !== undefined || target.offsetMin !== undefined ||
+      target.offsetMax !== undefined) return false;
+  const dose = target.dose;
+  if (dose) {
+    const actions = synsem.valence.instructionActions;
+    return dose.value !== undefined && !!dose.unit && !dose.range && !dose.comparator && !dose.defaulted &&
+      target === synsem.cont.clinicalAdjunct?.conditionTarget && !target.members &&
+      actions?.length === 1 && Boolean(target.sourceActionRanges?.some(range =>
+        range.start === actions[0].span.start && range.end === actions[0].span.end)) &&
+      Boolean(synsem.valence.instructionWithholding?.some(daughter => !daughter.adviceOnly &&
+        daughter.frame === actions[0] && daughter.target.dose === dose && Object.keys(daughter.target).length === 1));
+  }
   return Boolean(synsem.valence.instructionWithholding?.some(daughter =>
     !daughter.adviceOnly && Object.keys(daughter.target).length === 0 &&
     synsem.valence.instructionActions?.some(action =>
       selectedActionOrigin(action) === selectedActionOrigin(daughter.frame) &&
       target.sourceActionRanges?.some(range =>
         range.start === action.span.start && range.end === action.span.end))));
+}
+
+/** A complete calendar still selects its actual administration.
+ * Generic Action sequencing cannot discharge that target. */
+function pendingMedicationCalendarTarget(synsem: HpsgSynsem): boolean {
+  const clinical = synsem.cont.clinicalAdjunct, target = clinical?.conditionTarget;
+  if (synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
+      synsem.valence.instructionCondition || synsem.nonlocal?.scopeRequirements?.length ||
+      !target || target.members || target.hasUnconsumedSource || target.durationBounded ||
+      target.allocationUnresolved || target.condition ||
+      !(target.excludedWeekdays?.length || target.excludedDates?.length) ||
+      clinical.condition || clinical.calendarDayCondition || clinical.unresolved) return false;
+  return selectedMedicationCalendarTarget(target, synsem);
 }
 
 /** An open alternative may still take its following consequent. Its
@@ -6159,9 +6178,9 @@ function preselectCombineDaughters(
   right: HpsgSign,
   context: HpsgUnificationContext
 ): PreselectedCombineDaughters | undefined {
-  if ((pendingConditionalTarget(left.synsem) || pendingWholeMedicationCalendarTarget(left.synsem)) &&
+  if ((pendingConditionalTarget(left.synsem) || pendingMedicationCalendarTarget(left.synsem)) &&
       right.synsem.head.dose && right.synsem.head.dose.attachmentClass !== "procedure" ||
-      (pendingConditionalTarget(right.synsem, true) || pendingWholeMedicationCalendarTarget(right.synsem)) &&
+      (pendingConditionalTarget(right.synsem, true) || pendingMedicationCalendarTarget(right.synsem)) &&
       left.synsem.head.dose && left.synsem.head.dose.attachmentClass !== "procedure") return undefined;
   // An independent clause boundary selects an utterance daughter. It cannot be
   // discharged as an ordinary modifier of an administration or safety command.
