@@ -3618,6 +3618,15 @@ describe("FULL6296828592 appointment and clock ownership", () => {
     }
   });
 
+  it("locates one before-lunch dose at its authored clock", () => {
+    for (const input of projected({ kind: "course", stages: [
+      { administrations: [{ ...tab(1), schedule: { recurrence: {
+        ...daily, clocks: ["11:30:00"], anchors: [Q628Event["Before Lunch"]]
+      } } }] }
+    ] })) verify(input, { ...utc, limit: 2 },
+      [["2027-01-02T11:30:00+00:00", 1], ["2027-01-03T11:30:00+00:00", 1]], 2, 2);
+  });
+
   it("preserves independent dinner and wall-clock doses with default, moved and coincident dinner", () => {
     const anchor = { kind: "anchor", code: "CV" }, clock = { kind: "clock", clock: "22:00:00" };
     for (const source of ["Take 1 tablet with dinner and at 22:00", "Take 1 tablet twice daily with dinner and at 22:00"]) {
@@ -3629,6 +3638,9 @@ describe("FULL6296828592 appointment and clock ownership", () => {
           expect(verify(input, options, expected, 1, expected.length))
             .toEqual(dinner === "22:00" ? [[anchor, clock]] : [[anchor], [clock]]);
           if (dinner === "22:00") {
+            const supply = calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: day });
+            if (source.includes("twice daily")) expect(supply.explanation).toContain("Review the clocks");
+            else expect(supply.explanation ?? "").not.toContain("Review the clocks");
             expect(verify(input, { ...options, limit: 2 },
               [["2027-01-02T22:00:00+00:00", 1], ["2027-01-03T22:00:00+00:00", 1]], 1, 1))
               .toEqual([[anchor, clock], [anchor, clock]]);

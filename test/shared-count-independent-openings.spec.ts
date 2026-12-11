@@ -20,7 +20,7 @@ const once = (amount: number, hour: number): Member => ({
   schedule: { recurrence: { ...daily, clocks: [hour + ":00:00"], count: 1 } }
 });
 
-function check(course: CanonicalCourse, from: number, days: number, points: [string, number][], unresolved: boolean) {
+function check(course: CanonicalCourse, from: number, days: number, points: [string, number][], unresolved: boolean | "waiting") {
   const original = structuredClone(course);
   const projected = projectCanonicalCourse(course);
   const options = { orderedAt, from: `2027-01-0${from}T00:00:00Z`, timeZone: "UTC", limit: 10 };
@@ -31,7 +31,11 @@ function check(course: CanonicalCourse, from: number, days: number, points: [str
       [item.time, item.administration.amounts?.[0].quantity?.value])).toEqual(points);
     const total = calculateTotalUnits({ dosage: input, ...options, durationValue: days, durationUnit: day });
     expect(total).toMatchObject({ totalUnits: points.reduce((sum, [, quantity]) => sum + quantity, 0), unit: "tab" });
-    if (unresolved) expect(total.explanation).toContain("were not counted");
+    if (unresolved === "waiting") expect(total.explanation).toContain("waiting for its predecessor");
+    else if (unresolved) {
+      expect(total.explanation).toContain("independently dated appointments");
+      expect(total.explanation).toContain("depend on an uncertain course end were not counted");
+    }
     else expect(total.explanation ?? "").not.toContain("were not counted");
     expect(input).toStrictEqual(before);
   }
@@ -73,4 +77,41 @@ it("retains a later visit after an explicit next-day dependency", () => {
     { start: { anchor: "previous-phase-next-day" }, administrations: [once(4, 20)] },
     { administrations: [appointment(5)] }
   ] }, 5, 1, [["2027-01-05T09:00:00+00:00", 2]], true);
+});
+
+it("resolves a date at its own clock and leaves a separate timestamp intact", () => {
+  check({ kind: "course", stages: [
+    { administrations: [induction(2)] },
+    { administrations: [{ ...appointment(4), schedule: {
+      explicitEvents: ["2027-01-04", "2027-01-05T10:00:00Z"], recurrence: { clocks: ["09:00:00"] }
+    } }, once(4, 17)] }
+  ] }, 4, 2, [["2027-01-04T09:00:00+00:00", 2], ["2027-01-05T10:00:00+00:00", 2]], true);
+});
+
+it("admits an independent visit while a same-stage successor is still waiting", () => {
+  check({ kind: "course", stages: [
+    { administrations: [{ ...induction(2), sourceMember: 0 },
+      { ...once(3, 20), sourceMember: 1, phasePredecessors: [0] }] },
+    { administrations: [appointment(4), once(4, 17)] }
+  ] }, 4, 1, [["2027-01-04T09:00:00+00:00", 2]], "waiting");
+});
+
+it("keeps earlier records in rolling limits without spending a delayed phase's two doses", () => {
+  const course: CanonicalCourse = { kind: "course", stages: [
+    { administrations: [{ kind: "administration", amounts: amounts(1), delayMinutes: 30,
+      schedule: { recurrence: { count: 2 } },
+      limits: [{ scope: "period", amount: { value: 2, unit: "tab" }, period: { value: 24, unit: "h" } }] }] },
+    { administrations: [once(4, 20)] }
+  ], cycleInterval: { value: 7, unit: "d" }, cycleCount: 2 };
+  const projected = projectCanonicalCourse(course);
+  for (const input of [course, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+    for (const times of [["08:20"], ["08:15", "08:20"]]) {
+      const options = { orderedAt: "2027-01-02T08:00:00Z", from: "2027-01-02T08:25:00Z", timeZone: "UTC",
+        priorDoseTimes: times.map(time => "2027-01-02T" + time + ":00Z"), limit: 5 };
+      const expected = ["2027-01-09T08:30:00+00:00"];
+      if (times.length === 1) expected.unshift("2027-01-02T08:30:00+00:00");
+      expect(nextDueDoses(input, options)).toEqual(expected);
+      expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(expected);
+    }
+  }
 });

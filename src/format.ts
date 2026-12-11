@@ -206,7 +206,8 @@ export function frequencyDisplay(
       else if (frequency === undefined && ((schedule?.timeOfDay?.length ?? 0) + (schedule?.when?.length ?? 0) > 1 ||
           periodUnit === FhirPeriodUnit.Month && (schedule?.dayOfWeek?.length ?? 0) > 1)) mode = "period";
       else if (frequency === undefined && (
-        periodUnit === FhirPeriodUnit.Week && (schedule?.dayOfWeek?.length ?? 0) > 1 ||
+        periodUnit === FhirPeriodUnit.Week && (schedule?.dayOfWeek?.length ?? 0) > 1 &&
+          !schedule?.timeOfDay?.length && !schedule?.when?.length ||
         periodUnit === FhirPeriodUnit.Month && (schedule?.dayOfMonth?.length ?? 0) > 1
       )) return undefined;
       else mode = "calendar-count";
