@@ -929,3 +929,48 @@ describe("FULL621260 negative measured Time ownership", () => {
     expect(row).toEqual(saved);
   });
 });
+
+describe("an overt sequence after a postfix guard with a modified modal action", () => {
+  it.each([
+    ["Rinse your mouth if irritation persists", "immediately"],
+    ["บ้วนปากถ้ายังระคายเคือง", "immediately"],
+    ["Rinse your mouth if irritation persists", "statim"]
+  ])("keeps the selected condition on %s and %s on contact", (lead, modifier) => {
+    const source = lead + " then you should " + modifier + " contact the clinic";
+    const options: ParseOptions | undefined = modifier === "immediately" ? undefined : {
+      instructionConceptMap: { statim: { role: AdviceArgumentRole.Time, code: "immediacy",
+        display: "Immediately", i18n: { en: "immediately", th: "ทันที" } } }
+    };
+    const p = parseSig(source, options);
+    for (const input of [p.meta.canonical.course!, fresh(toFhirR5Dosages(p.fhir, p.course)), fresh(p.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toBeUndefined();
+      expect(members[0].schedule).toBeUndefined();
+      const graph = members[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(a => a.predicate.lemma)).toEqual(["rinse_mouth", "contact"]);
+      const [first, second] = graph.actions;
+      expect(first.args.some(a => a.role === AdviceArgumentRole.Time)).toBe(false);
+      expect(second.modality).toBe("should");
+      expect(second.sourceText).toBe("you should " + modifier + " contact the clinic");
+      const time = second.args.filter(a => a.role === AdviceArgumentRole.Time);
+      expect(time).toHaveLength(1);
+      expect(time[0]).toMatchObject({ text: modifier, conceptId: "immediacy" });
+      expect(source.slice(time[0].span!.start, time[0].span!.end)).toBe(modifier);
+      expect(graph.relations).toHaveLength(2);
+      expect(graph.relations?.[0]).toMatchObject({ kind: AdviceRelation.If, toActionIndex: 0,
+        condition: { coding: { code: "257553007" }, aspect: "persists" } });
+      expect(graph.relations?.[1]).toMatchObject({ kind: AdviceRelation.Then, text: "then",
+        fromActionIndex: 0, toActionIndex: 1 });
+      expect(graph.relations?.[1].implicit).toBeFalsy();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Rinse mouth if irritation persists. Should contact the clinic immediately.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("บ้วนปากถ้ายังระคายเคือง. ควรติดต่อคลินิกทันที.");
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", limit: 2 })).toEqual([]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
