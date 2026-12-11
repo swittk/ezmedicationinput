@@ -308,6 +308,30 @@ function isAdministrationRate(quantity: CanonicalSigClause["clinicalQuantity"]):
       quantity.denominators.some(term => term.dimension === "time"));
 }
 
+// Continuations retain the original administration's local lint coverage.
+// Only the new phase can supply an executable end or an unresolved one.
+function isCourseEndEvidence(item: CanonicalEvidence): boolean {
+  return item.rule === "hpsg.lex.instruction.eventCourseEnd" ||
+    item.rule === "hpsg.lex.instruction.relativeCourseEnd";
+}
+
+function setContinuationEnd(
+  clause: CanonicalSigClause, target: CanonicalSigClause, targetStart: number, clauseStart: number
+): void {
+  const prior = clause.clinicalAdjuncts;
+  if (prior?.courseEnd) delete prior.courseEnd;
+  if (prior?.evidence?.some(isCourseEndEvidence))
+    prior.evidence = prior.evidence.filter(item => !isCourseEndEvidence(item));
+
+  const current = target.clinicalAdjuncts;
+  if (current?.courseEnd)
+    (clause.clinicalAdjuncts ??= {}).courseEnd = cloneStructuredValue(current.courseEnd);
+  for (const item of current?.evidence ?? []) if (isCourseEndEvidence(item)) {
+    const adjuncts: NonNullable<CanonicalSigClause["clinicalAdjuncts"]> = clause.clinicalAdjuncts ??= {};
+    appendEvidence(adjuncts.evidence ??= [], shiftEvidence(item, targetStart, clauseStart));
+  }
+}
+
 /** Inherit a source administration before selective target/clock partitioning. */
 export function scopeDelayedTargetAdministrations(
   states: readonly ParserState[], segments: readonly HpsgSigSegment[], graph: RegimenGraph
@@ -329,9 +353,21 @@ export function scopeDelayedTargetAdministrations(
         donorStart, recipientStart),
       administrationOffsetMinutes: (donor.schedule.administrationOffsetMinutes ?? 0) + dependency.delayMinutes
     };
-    // Delayed targets share the selected occurrence, not an independently
-    // authored choice. Keep its immutable daughters while owning the array.
-    if (alternatives) recipient.schedule.eventAlternatives = [...alternatives];
+    // A NEXT option carries a generated allowance and civil-day fence.
+    // A target with its own allowance inherits the onset and choice only.
+    // Leave local options and independently authored windows intact.
+    if (alternatives && !localSchedule?.eventAlternatives?.length &&
+        (authoredCount || localSchedule?.countMax !== undefined || localSchedule?.sharedCount) &&
+        alternatives.some(option => option.count !== undefined)) {
+      recipient.schedule.eventAlternatives = alternatives.map(({ count: _count, ...option }) => option);
+      states[dependency.to].eventAlternativeSource = states[dependency.from].eventAlternativeSource ?? alternatives[0];
+      if (donor.schedule.duration === 1 && donor.schedule.durationUnit === FhirPeriodUnit.Day &&
+          donor.schedule.evidence?.some(item => isNextDayScheduleRule(item.rule)) &&
+          !donor.schedule.evidence.some(item => (item.scheduleFields?.indexOf("duration") ?? -1) >= 0)) {
+        delete recipient.schedule.duration;
+        delete recipient.schedule.durationUnit;
+      }
+    } else if (alternatives) recipient.schedule.eventAlternatives = [...alternatives];
     if (localSchedule) {
       // The selected recipient keeps its local features; the donor supplies
       // missing schedule semantics. Undefined/default fields own no feature.
@@ -1372,6 +1408,8 @@ export function expandRegimenAdjustmentPhases(
             clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
             clone.warnings = [...donor.warnings];
             delete clone.primaryClause.regimenAdjustment;
+            setContinuationEnd(clone.primaryClause, target, segments[adjustments[0]]?.start ?? 0,
+              outputSegments[donorIndex]?.start ?? 0);
             const schedule = clone.primaryClause.schedule;
             if (schedule && replacedClock && target.regimenAdjustment === "replace-target") {
               const oldClocks = schedule.timeOfDay ?? [];

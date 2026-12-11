@@ -210,6 +210,18 @@ function sameCompleteTemporalInstructionLabel(text: string, display: string): bo
   return Boolean(selected) && selected === display.trim().replace(/[.!?。]+$/u, "").trim();
 }
 
+/** A primitive-only direction may be the only available clinical wording. */
+export function retainedInstructionWording(instruction: CanonicalAdditionalInstructionExpr): string | undefined {
+  const labels = instruction.i18n;
+  if (labels && !instruction.text?.trim() && !instruction.coding && !instruction.frames?.length) {
+    for (const locale of Object.keys(labels)) {
+      const text = labels[locale]?.trim();
+      if (text) return text;
+    }
+  }
+  return undefined;
+}
+
 /** A registered Time qualifier joins the administration's existing timing
  * phrase. Unknown authored instructions retain their separate source row. */
 export function localizedTemporalInstruction(
@@ -720,18 +732,19 @@ function suppliedTimeDurationMatches(
       upper === elapsedDurationInUnit(duration.maximum, duration.unit, unit));
 }
 
+function suppliedDurationOnly(selected: AdviceArgument, wording: string, locale: string) {
+  const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? locale);
+  const duration = clinicalDurationAt(context, 0, true);
+  return duration && duration.end === context.limit && selected.quantity &&
+    suppliedTimeDurationMatches(duration, selected.quantity);
+}
+
 /** Retained source wording is shared by measured-Time realization and audit. */
 function completeAuthoredTime(
   selected: AdviceArgument, requested: string | undefined, locale: string
 ): string | undefined {
-  const durationOnly = (wording: string) => {
-    const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? locale);
-    const duration = clinicalDurationAt(context, 0, true);
-    return duration && duration.end === context.limit && selected.quantity &&
-      suppliedTimeDurationMatches(duration, selected.quantity);
-  };
-  if (requested && !durationOnly(requested)) return requested;
-  return durationOnly(selected.text) ? undefined : selected.text;
+  if (requested && !suppliedDurationOnly(selected, requested, locale)) return requested;
+  return suppliedDurationOnly(selected, selected.text, locale) ? undefined : selected.text;
 }
 
 export function retainedTimeArgumentWording(
@@ -830,14 +843,14 @@ function selectedTimeAnchorEnd(
 function qualifiedMeasuredSource(selected: AdviceArgument, supplied: string, locale: string): string | undefined {
   if (!selected.quantity || !selected.normalized || !supplied || !selected.text || selected.text === supplied ||
       (selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After)) return undefined;
+  let partialAnchor: boolean;
   if (CLOCK_ARGUMENT.test(selected.normalized)) {
-    if (suppliedTimeAnchor(supplied, selected.normalized, locale, undefined, selected.relation) === undefined)
-      return undefined;
+    partialAnchor = suppliedTimeAnchor(supplied, selected.normalized, locale, undefined, selected.relation) !== undefined;
   } else {
     const point = suppliedTimeContext(supplied, locale);
-    if (!point.limit || selectedTimeAnchorEnd(point, supplied, 0, selected, locale, false) !== point.limit)
-      return undefined;
+    partialAnchor = point.limit > 0 && selectedTimeAnchorEnd(point, supplied, 0, selected, locale, false) === point.limit;
   }
+  if (!partialAnchor && !suppliedDurationOnly(selected, supplied, locale)) return undefined;
   const source = selected.text.trim();
   const sourceLocale = inferMedicationLocale(source) ?? locale;
   const context = suppliedTimeContext(source, sourceLocale);

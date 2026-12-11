@@ -377,8 +377,8 @@ export function describeAdministrationDuration(
     const endpoint = (quantity: NonNullable<typeof range.low>): string => {
       const unit = quantity.code ?? quantity.unit ?? "";
       const recognizedUnit = short ? undefined : getQuantityDurationUnit(quantity);
-      const label = short ? measureUnitTranslation(quantity, locale) ?? quantity.unit ?? unit :
-        (recognizedUnit && words.timeUnit(recognizedUnit, quantity.value)) || quantity.unit || unit;
+      const label = measureUnitTranslation(quantity, locale) ?? (short ? quantity.unit ?? unit :
+        (recognizedUnit && words.timeUnit(recognizedUnit, quantity.value)) || quantity.unit || unit);
       return (short ? quantity.comparator ?? "" : quantityComparatorText(quantity.comparator, text.locale)) +
         (quantity.value === undefined ? "" : stripTrailingZero(quantity.value)) + (short ? "" : " ") + label;
     };

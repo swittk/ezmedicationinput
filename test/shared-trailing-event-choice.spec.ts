@@ -907,13 +907,13 @@ describe("FULL622901 complete timing and successor owners", () => {
           expect(option).toMatch(locale === "en"
             ? /\bInstill\s+1\s+drop\b[^.;\n]*\bleft eye\b/iu : /หยอดตาซ้าย\s*ครั้งละ\s*1\s*หยด/u);
           expect(option).not.toMatch(locale === "en"
-            ? /\b(?:unless|if|except|omit|skip|withhold)\b[^.;\n]*\bleft eye\b/iu
-            : /(?:เว้นแต่|ถ้า|หาก|งด)[^.;\n]*ตาซ้าย/u);
+            ? /\b(?:unless|if|except|omit|skip|withhold|not|don['’]t|never)\b[^.;\n]*\bleft eye\b/iu
+            : /(?:เว้นแต่|ถ้า|หาก|งด|ห้าม|ไม่|อย่า\s*หยอด)[^.;\n]*ตาซ้าย/u);
           expect(option.match(locale === "en" ? /\bunless\b/giu : /เว้นแต่/gu)).toHaveLength(1);
           const left = option.match(locale === "en"
             ? /left eye(?:(?!right eye|[.;\n]).)*/iu : /ตาซ้าย(?:(?!ตาขวา|[.;\n]).)*/u)?.[0];
-          expect(left).not.toMatch(locale === "en" ? /\b(?:unless|if|except|omit|skip|pain)\b/iu
-            : /เว้นแต่|ถ้า|หาก|งด|ปวดตา/u);
+          expect(left).not.toMatch(locale === "en" ? /\b(?:unless|if|except|omit|skip|withhold|pain|not|don['’]t|never)\b/iu
+            : /เว้นแต่|ถ้า|หาก|งด|ห้าม|ไม่|อย่า\s*หยอด|ปวดตา/u);
           expectRightEyeException(option, locale);
         }
       }
@@ -1175,6 +1175,10 @@ describe("Guarded action choices and bounded treatment courses", () => {
           expect(en.match(/dizz/gi)).toHaveLength(1);
           const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
           expect(th).toContain("หรือ");
+          const guarded = th.match(/(?:^|[.;]\s*)ถ้าเวียนศีรษะ\s*ให้\s*([^.;\n]+)/u)?.[1];
+          const skip = expect.stringMatching(/^(?:skip this dose|(?:งด|ข้าม)(?:การให้)?ยา(?:มื้อ|ครั้ง)นี้)$/iu);
+          const call = "โทรติดต่อคลินิก";
+          expect(guarded?.trim().split(/\s*หรือ\s*/u)).toEqual(reversed ? [call, skip] : [skip, call]);
           expect(th.match(/เวียนศีรษะ/g)).toHaveLength(1);
           expect(th).not.toContain("เว้นแต่");
         } else expect(en).toMatch(/unless dizziness.*if dizzy, call the clinic/i);
@@ -1243,5 +1247,74 @@ describe("Guarded action choices and bounded treatment courses", () => {
         }
       }
     }
+  });
+});
+
+describe("FULL6293349824 local occurrence and endpoint ownership", () => {
+  it("keeps the delayed eye count and the selected NEXT breakfast option", () => {
+    for (const count of [1, 3]) {
+      const source = "Apply 1 drop right eye the next day 30 minutes before or 1 hour after breakfast, " +
+        "wait 5 minutes, then apply 1 drop in the left eye" + (count === 3 ? " for 3 doses" : "");
+      const parsed = parseSig(source);
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
+        fresh(parsed.fhirNext)]) {
+        const before = structuredClone(input);
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(4);
+        expect(new Set(members.map(m => m.choice?.groupId)).size).toBe(1);
+        for (const [index, [right, left]] of [["07:30", "07:35"], ["09:00", "09:05"]].entries()) {
+          const branch = members.filter(m => m.choice?.branchId === "branch-" + (index + 1));
+          expect(branch.map(m => [m.target?.coding?.[0]?.code, m.schedule?.recurrence?.count]))
+            .toEqual([["1290032005", 1], ["1290031003", count]]);
+          const selected = branch[0].choice!;
+          const options = { ...query, limit: 8, alternativeChoices: { [selected.groupId]: selected.branchId } };
+          expect(nextDueDosesDetailed(input, options).map(dose => [
+            dose.time, dose.administration.target?.coding?.[0]?.code, dose.administration.amounts?.[0].quantity?.value
+          ])).toEqual([
+            ["2027-01-02T" + right + ":00+00:00", "1290032005", 1],
+            ...["02", "03", "04"].slice(0, count).map(day =>
+              ["2027-01-" + day + "T" + left + ":00+00:00", "1290031003", 1])
+          ]);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 5, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: 1 + count, unit: "drop" });
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("ends the first phase without cutting off the continuing dose in the ADD phase", () => {
+    const options = { instructionConceptMap: { "postoperative physiotherapy": {
+      code: "postoperative-physiotherapy", role: AdviceArgumentRole.Activity as const, display: "postoperative physiotherapy",
+      coding: { system: "urn:clinic:activity", code: "postoperative-physiotherapy" }
+    } } };
+    const saved = structuredClone(options);
+    const event = "until postoperative physiotherapy", relative = "until the next morning";
+    for (const [first, last] of [[event, ""], [relative, ""], [relative, event]]) {
+      const source = "Take 1 tablet every 6 hours " + first + ", then add 1 tablet at bedtime" +
+        (last ? " " + last : "");
+      const parsed = parseSig(source, options);
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
+        fresh(parsed.fhirNext)]) {
+        const before = structuredClone(input);
+        const course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(2);
+        expect(course.stages[0].administrations[0].phaseEnd).toMatchObject({
+          anchor: first === event ? "coded-event" : "unresolved", description: first
+        });
+        const continued = course.stages[1].administrations;
+        expect(continued.map(m => m.amounts[0].quantity?.value)).toEqual([1, 1]);
+        expect(continued[0].schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+        expect(continued[1].schedule?.recurrence?.anchors).toEqual(["HS"]);
+        for (const member of continued) {
+          if (last) expect(member.phaseEnd).toMatchObject({
+            anchor: "coded-event", description: event, contextCode: { text: "postoperative physiotherapy" }
+          });
+          else expect(member.phaseEnd).toBeUndefined();
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+    expect(options).toStrictEqual(saved);
   });
 });

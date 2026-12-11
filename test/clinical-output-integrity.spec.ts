@@ -516,6 +516,7 @@ describe("FULL625273 rinse nominal and elapsed duration", () => {
         expect([...text.matchAll(/(?<![\d.])(-?\d+(?:\.\d+)?)\s*(?:mL|มิลลิลิตร|มล\.)/giu)]
           .map(match => Number(match[1]))).toEqual([5]);
         if (style === "long") {
+          expect(text).toMatch(locale === "en" ? /^Rinse\s+5\s*mL\b/iu : /^ล้าง\s*5\s*มิลลิลิตร/u);
           expect(text).toContain("saline");
           expect(text).toMatch(locale === "en" ? /(?<![\d.])30\s+seconds/iu : /(?<![\d.])30\s*วินาที/u);
         }

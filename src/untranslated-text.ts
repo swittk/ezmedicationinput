@@ -13,7 +13,7 @@ import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructi
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, retainedRouteQualification, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
@@ -87,14 +87,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const codedRoute = routeCodeFromCodings(value.coding);
     const route = codedRoute ?? registered?.code;
     // Check the complete selected route wording before the native-code exit.
-    if (!text && coding?._display?.extension?.length && !localizedValue(coding.i18n, locale) &&
-        !getPrimitiveTranslation(coding._display, locale) &&
-        firstTranslationContent(coding._display, content => {
-          if (!route) return true;
-          const candidate = normalizeLoosePhraseKey(content), alias = DEFAULT_ROUTE_SYNONYMS[candidate];
-          return !(alias?.code === route && alias.text === ROUTE_TEXT[route] ||
-            candidate === ROUTE_TEXT[route]?.toLowerCase() || candidate === ROUTE_SNOMED[route].display.toLowerCase());
-        })) return true;
+    if (!text && !localizedValue(coding?.i18n, locale) && !getPrimitiveTranslation(coding?._display, locale) &&
+        retainedRouteQualification(value.coding, route, locale)) return true;
     complete = Boolean(route && (!label ||
       registered && registered.text === ROUTE_TEXT[registered.code] ||
       key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase()));
@@ -129,7 +123,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   // A display translation belongs to the complete display, never to an added qualifier.
   if (displaySelected && (!text || text === coding?.display) &&
       suppliedTranslation(locale, coding?._display, coding?.i18n)) return false;
-  return Boolean(text || coding?.display?.trim() || kind === "route" && complete);
+  return Boolean(text || coding?.display?.trim() || kind === "route" && complete ||
+    missingCompanionWording(value._text, locale));
 }
 
 function registeredDoseUnitLabel(text: string,
@@ -220,6 +215,16 @@ function untranslatedDurationEndpoint(measure: CanonicalMeasure | undefined, loc
   const primitive = (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit;
   if (compatibleLocale(getPrimitiveLanguage(primitive), locale)) return false;
   return untranslatedVerbatimUnitLabel(label.trim(), locale);
+}
+
+/** A recognized course unit is rendered through the period vocabulary.
+ * Only the literal fallback needs an independent wording check. */
+function untranslatedCourseUnit(measure: CanonicalMeasure | undefined, locale: string): boolean {
+  if (measure?.value === undefined || getQuantityDurationUnit(measure)) return false;
+  const label = (measure.unit ?? measure.code)?.trim();
+  if (!label) return false;
+  const primitive = (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit;
+  return !compatibleLocale(getPrimitiveLanguage(primitive), locale) && untranslatedVerbatimUnitLabel(label, locale);
 }
 
 function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
@@ -552,14 +557,20 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (timing) {
     const coding = (preferredPreviewTimingCoding({ code: timing }) ??
       timing.coding?.find(item => item.display?.trim())) as FhirCoding | undefined;
-    const selected = independentTimingDisplay(coding, locale, !timing.text?.trim() ? timing._text : undefined);
+    const selected = independentTimingDisplay(coding, locale, timing);
     if (selected?.retained) return true;
-    const stock = coding && isPreviewTimingCoding(coding) && !selected &&
-      (!timing.text?.trim() || timing.text === coding.code || timing.text === coding.display);
-    if (!stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
+    if (selected?.scalarDisplay && coding &&
+        untranslatedWording({ coding: [coding] }, locale, "concept", undefined, sourceLocale)) return true;
+    const stock = coding && isPreviewTimingCoding(coding) &&
+      (!timing.text?.trim() || timing.text.trim().toUpperCase() === coding.code?.toUpperCase() || timing.text === coding.display);
+    if (!selected && !stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
         locale, "concept", undefined, sourceLocale)) return true;
   }
-  const occurrenceDuration = a.schedule?.recurrence?.occurrenceDurationRange;
+  const repeat = a.schedule?.recurrence;
+  const length = repeat?.courseLength ?? a.anchoredLength?.quantity;
+  const range = repeat?.courseLengthRange ?? a.anchoredLength?.range;
+  if (untranslatedCourseUnit(length ?? range?.low, locale) || untranslatedCourseUnit(range?.high, locale)) return true;
+  const occurrenceDuration = repeat?.occurrenceDurationRange;
   if (untranslatedVerbatimMeasure(occurrenceDuration?.low, locale) ||
       untranslatedVerbatimMeasure(occurrenceDuration?.high, locale)) return true;
   for (const placement of a.schedule?.recurrence?.activityTiming ?? []) {

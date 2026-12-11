@@ -4956,12 +4956,13 @@ function measuredTemporalReferenceAt(
   // timing or a following independent action.
   if (!actionActivityForm(parts, start, start + action.length, action.definition, options)) return undefined;
   const context = { tokens: parts, options };
-  const leadingCadenceEnd = cadenceNominalEnd(context, doseEnd);
+  const cadenceEnd = (at: number) => cadenceNominalEnd(context, at) ?? weekdayNominalAt(context, at)?.end;
+  const leadingCadenceEnd = cadenceEnd(doseEnd);
   const clocks = referenceClocksAt(parts, leadingCadenceEnd ?? doseEnd, input, offset, options);
   const trailingCadenceStart = clocks
     ? clocks.end + (parts[clocks.end]?.original === "," ? 1 : 0) : undefined;
   const trailingCadenceEnd = trailingCadenceStart !== undefined && leadingCadenceEnd === undefined
-    ? cadenceNominalEnd(context, trailingCadenceStart) : undefined;
+    ? cadenceEnd(trailingCadenceStart) : undefined;
   let end = trailingCadenceEnd ?? clocks?.end ?? leadingCadenceEnd;
   if (end === undefined) {
     const timeStart = EVENT_PREPOSITIONS.has(key(tail)) ? doseEnd + 1 : doseEnd;

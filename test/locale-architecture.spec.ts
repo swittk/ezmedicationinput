@@ -12273,6 +12273,17 @@ describe("FULL6290763737 independent actions and condition fields", () => {
     }
   }
 
+  it("FULL6293349824 I09 keeps dialysis days beside the duration-only translation", () => {
+    const source = "15 minutes before 08:00 on dialysis days";
+    for (const label of ["15 minutes", "08:00", source]) {
+      graphViews([call(group("argument", ...clock(label, "08:00", source)))], preview => {
+        expect(preview).toContain("Call the clinic " + source);
+        expect(preview.match(/15 minutes/gu)).toHaveLength(1);
+        expect(preview.match(/08:00/gu)).toHaveLength(1);
+      });
+    }
+  });
+
   it("I07 retains a measured lead on a complete frequency adverb", () => {
     for (const [normalized, anchor] of [["08:00", "08:00 daily"], ["CM", "breakfast daily"]]) {
       const complete = "15 minutes before " + anchor;
@@ -12375,7 +12386,8 @@ describe("FULL6290763737 independent actions and condition fields", () => {
     graphViews([call(), guard(str("text", "If " + text), group("condition", code("role", "condition"), str("text", text),
       group("measurement", str("name", "sbp"), code("operation", "lt"), { url: "value", valueDecimal: 90 },
         str("unit", "mmHg"), str("text", "SBP < 90 mmHg"))))], (preview, graph) => {
-      expect(graph.relations?.[0].condition).toMatchObject({ measurement: { value: 90, unit: "mmHg" } });
+      expect(graph.relations?.[0].condition).toMatchObject({ measurement: { operation: "lt", value: 90, unit: "mmHg" } });
+      expect(preview).toMatch(/(?:^|[.;]\s*)Call the clinic if SBP\s*<\s*90\s*mmHg,\s*measured while standing\b/iu);
       expect(preview).toContain("measured while standing");
       expect(preview.match(/90\s*mmHg/g)).toHaveLength(1);
     });

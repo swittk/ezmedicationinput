@@ -814,6 +814,7 @@ const GUARD_NEGATED_PREDICATE: HpsgPhraseRule<GuardConstituentContext> = {
     return guardMother(left, right, "guard-negation-phrase", {
       head: {}, valence: {}, cont: { guard: {
         expression: { kind: "negation", operand: predicate.expression },
+        ...(predicate.observationDuration ? { observationDuration: true as const } : {}),
         ...(predicate.licensesBareIf ? { licensesBareIf: true as const } : {})
       } }
     }, this.id, "left");
@@ -832,6 +833,8 @@ function coordinateGuardPredicates(left: HpsgSign, right: HpsgSign,
     head: {}, valence: {}, cont: { guard: {
       expression: { kind: "coordination", operator, parts },
       ...(first.marker && first.marker === tail.marker ? { marker: first.marker } : {}),
+      // Only the final observation can border a following prospective course.
+      ...(tail.observationDuration ? { observationDuration: true as const } : {}),
       ...(first.licensesBareIf || tail.licensesBareIf ? { licensesBareIf: true as const } : {})
     } }
   }, rule);

@@ -438,7 +438,8 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
             return codes;
           };
           const before = findings(a), after = findings(b);
-          if (!sameSet(before, after)) return uncertain(state, path, a, b, "uncompared-modifier");
+          if (!sameSet(before, after)) return state?.policy.unknownContent === "exact"
+            ? false : uncertain(state, path, a, b, "uncompared-modifier");
           if (!a.finding && !b.finding && before.length)
             return sameSelectedStateWording(a, b, state, path);
         }

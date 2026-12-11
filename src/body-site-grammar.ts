@@ -180,7 +180,11 @@ export function resolveBodySiteTokenNominal(
   if (!resolved?.coding && !resolved?.definition) {
     const selected = parts.map(part => isBodySiteNominalModifier(normalizeTokenLower(part))
       ? normalizeTokenLower(part) : part.original).join(" ");
-    if (selected !== authored) resolved = resolveBodySiteLexeme(selected, customSiteMap, context);
+    if (selected !== authored) {
+      const retry = resolveBodySiteLexeme(selected, customSiteMap, context);
+      if (retry) resolved = retry.spatialRelation
+        ? { ...retry, spatialRelation: { ...retry.spatialRelation, sourceText: authored } } : retry;
+    }
   }
   return resolved;
 }

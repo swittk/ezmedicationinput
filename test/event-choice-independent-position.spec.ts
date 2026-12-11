@@ -1603,6 +1603,11 @@ describe("FULL6277018727 complete daily choice positions", () => {
             const earlyClocks = index === 0 && dizzy ? ["20:00"] : clocks;
             expect(q626717.nextDueDoses(input, phaseOne).filter(time => time.startsWith("2027-01-01T")))
               .toEqual(earlyClocks.map(clock => "2027-01-01T" + clock + ":00+00:00"));
+            const firstWeek = ["01", "02", "03", "04", "05", "06", "07"].flatMap(day =>
+              earlyClocks.map(clock => "2027-01-" + day + "T" + clock + ":00+00:00"));
+            // Include the next phase's first dose so an extra late dose on day seven cannot hide at the limit.
+            expect(q626717.nextDueDoses(input, { ...phaseOne, limit: firstWeek.length + 1 }))
+              .toStrictEqual([...firstWeek, times[0]]);
             expect(calculateTotalUnits({ dosage: input, ...phaseOne, durationValue: 1, durationUnit: "d" }))
               .toMatchObject({ totalUnits: earlyClocks.length, unit: "tab" });
           }

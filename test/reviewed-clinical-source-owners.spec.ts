@@ -1407,6 +1407,9 @@ describe("FULL6274849664 Review clinical owners", () => {
         expect(members[0].choice).toBeUndefined();
         expect(members[0].schedule?.recurrence).toMatchObject(daily);
         expect(members[0].schedule?.recurrence?.anchors?.length ?? 0).toBe(0);
+        // Both separate source orders may use the registered neutral wording “With or after food”.
+        expect(review627484Api.formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/(?:^|[.;]\s*)with or after (?:food|meals)\b/iu);
         return;
       }
       expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
@@ -2723,6 +2726,147 @@ describe("Selected amount and header translation coverage", () => {
       expect(formatSig(input, "long", th)).toBe(site);
       expect(api.hasUntranslatedText(input, "th")).toBe(false);
       expect(input).toStrictEqual(before);
+    }
+  });
+});
+
+import * as review629334 from "../src";
+
+describe("FULL6293349824 registered wording and timing evidence", () => {
+  const api = review629334;
+  const daily = { frequency: 1, period: 1, periodUnit: api.FhirPeriodUnit.Day };
+  const tablet = () => [{ doseQuantity: { value: 1, unit: "tab" } }];
+
+  it("B03 reads a Thai hour before a registered suffix joined to the slash", () => {
+    const previous = api.getMedicationLexerLocalePack("th")!;
+    api.registerMedicationLexerLocalePack({
+      ...previous, clockSuffixSequences: [...(previous.clockSuffixSequences ?? []), ["hours-local"]],
+      apply(tokens, source) {
+        const base = previous.apply(tokens, source);
+        return base.map((token, index) => token.lower === "hours-local" && base[index - 1]?.kind === "NUMBER"
+          ? { ...token, clockSuffixLength: 1 } : token);
+      }
+    });
+    try {
+      for (const separator of ["/", " / "]) {
+        const source = "Take 1 tablet at ๘ hours-local" + separator + "20 hours-local";
+        for (const input of views(parseSig(source, { locale: "th" }))) {
+          const before = structuredClone(input);
+          const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+          expect(members).toHaveLength(1);
+          expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+          expect(nextDueDoses(input, query)).toEqual([
+            "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+            "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+          ]);
+          expect(input).toStrictEqual(before);
+        }
+      }
+      const other = lex628220("label hours-local/20 hours-local", { locale: "th" });
+      expect(other.map(token => token.original)).not.toContain("/");
+    } finally { api.registerMedicationLexerLocalePack(previous); }
+  });
+
+  it("B04 requires exact comparison to distinguish retained left and right eye pain codes", () => {
+    const exact = { mode: "custom", policy: { unknownContent: "exact" } } as const;
+    const codings = (side: string) => ["eye-pain", side + "-eye-pain"].map(code =>
+      ({ system: "urn:clinic:observations", code }));
+    const eye = (side: string): review629334.FhirR6DosageInstruction => fresh({
+      step: [{ component: [{ doseAndRate: tablet(), timing: { repeat: daily },
+        condition: [{ text: "eye pain", extension: [{
+          url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+          extension: [{ url: "predicate", extension: [
+            { url: "kind", valueCode: "state" }, { url: "name", valueString: "eye pain" },
+            { url: "text", valueString: "eye pain" }, { url: "expected", valueBoolean: true },
+            { url: "wording", extension: [
+              { url: "role", valueCode: "condition" }, { url: "text", valueString: "eye pain" },
+              ...codings(side).map(valueCoding => ({ url: "argumentCoding", valueCoding }))
+            ] }
+          ] }]
+        }] }]
+      }] }]
+    });
+    const left = eye("left"), right = eye("right"), before = structuredClone([left, right]);
+    for (const [x, y] of [[left, right], [right, left]]) {
+      const member = importCanonicalCourse(x).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "state", name: "eye pain", expected: true,
+        wording: { text: "eye pain", codings: codings(x === left ? "left" : "right") } });
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(api.compareDosages(x, fresh(x), exact).status).toBe("equivalent");
+      expect(api.compareDosages(x, y, { mode: "clinical" }).status).toBe("indeterminate");
+      expect(api.compareDosages(x, y, exact).status).toBe("different");
+      expect(api.areDosagesEquivalent(x, y, exact)).toBe(false);
+    }
+    expect([left, right]).toStrictEqual(before);
+  });
+
+  it("B06 keeps the Until result once when a registered article is omitted from the advice label", () => {
+    const previous = api.getMedicationLexerLocalePack("en")!;
+    api.registerMedicationLexerLocalePack({
+      ...previous,
+      apply(tokens, source) {
+        return previous.apply(tokens, source).map(token =>
+          token.lower === "el" ? { ...token, canonical: "the" } : token);
+      }
+    });
+    try {
+      for (const article of ["the", "el"]) {
+        const result = article + " rash resolves";
+        for (const input of views(parseSig("Take one tablet until " + result, { locale: "en" }))) {
+          const before = structuredClone(input);
+          const member = importCanonicalCourse(input).stages[0].administrations[0];
+          expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+          expect(member.syntax?.instructionGraph?.actions[0].args).toContainEqual(expect.objectContaining({
+            role: AdviceArgumentRole.Result, relation: AdviceRelation.Until, text: result
+          }));
+          expect(member.additionalInstructions?.[0].text).toBe("Until rash resolves");
+          const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+          expect(en).toContain("Take 1 tablet until ");
+          expect(en.match(/rash resolves/gi)).toHaveLength(1);
+          expect(th.match(/จนกว่า/g)).toHaveLength(1);
+          expect(input).toStrictEqual(before);
+        }
+      }
+    } finally { api.registerMedicationLexerLocalePack(previous); }
+  });
+
+  it("B14 joins one daily bedtime qualifier to 22:00 while retaining independent timing labels", () => {
+    const system = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+    for (const kind of ["explicit", "HS", "BED", "opaque", "label"] as const) {
+      const coding = kind === "BED" ? { system, code: "BED" } :
+        kind === "opaque" ? { system: "urn:clinic:round", code: "HS" } :
+        kind === "label" ? { code: "HS", display: "Evening ward round" } : { code: "HS" };
+      const row = {
+        method: { text: "Take" }, doseAndRate: tablet(),
+        timing: {
+          ...(kind === "explicit" ? {} : { code: { coding: [coding] } }),
+          repeat: { ...daily, timeOfDay: ["22:00:00"],
+            ...(kind === "explicit" ? { when: [api.EventTiming["Before Sleep"]] } : {}) }
+        },
+        additionalInstruction: [{ coding: [{
+          system: "http://snomed.info/sct", code: "21029003", display: "At bedtime"
+        }] }]
+      };
+      for (const input of [importCanonicalCourse(fresh([row])), fresh([row]), fresh({ step: [{ component: [row] }] })]) {
+        const before = structuredClone(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence).toMatchObject({ ...daily, clocks: ["22:00:00"] });
+        if (kind !== "explicit") expect(member.schedule?.code?.coding).toEqual([coding]);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        if (kind === "opaque" || kind === "label") {
+          for (const text of [en, th]) expect(text).toContain(kind === "opaque" ? "HS" : "Evening ward round");
+          expect(en).toContain("at 10:00 pm");
+          expect(th).toContain("เวลา 22:00");
+        } else {
+          expect(en).toBe("Take 1 tablet once daily at bedtime at 10:00 pm.");
+          expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง ก่อนนอน เวลา 22:00.");
+        }
+        expect(input).toStrictEqual(before);
+      }
     }
   });
 });

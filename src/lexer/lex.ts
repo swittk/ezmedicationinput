@@ -1053,15 +1053,23 @@ function tryNumericSlashToken(
           // its clock head by the same inventory as the forward probe.
           const limit = clockSuffixLimit(locale);
           const first = Math.max(0, preceding.length - limit);
-          while (headIndex > first && preceding[headIndex].kind !== LexKind.Number &&
-              preceding[headIndex].kind !== LexKind.TimeLike) headIndex--;
-          const head = preceding[headIndex];
-          if (head.kind === LexKind.Number || head.kind === LexKind.TimeLike) {
+          for (; headIndex >= first; headIndex--) {
+            const head = preceding[headIndex];
             const start = head.surfaceIndices[head.surfaceIndices.length - 1] + 1;
-            const joined = start <= index && index - start < limit
-              ? clockWithFollowingSuffix(head, 0, surfaces, start, input, locale, limit) : undefined;
-            if (joined && joined.tokens[joined.tokens.length - 1].sourceEnd === token.sourceEnd)
+            if (start > index || index - start >= limit) continue;
+            if (head.kind === LexKind.Word) {
+              // A locale can assign the hour's numeric value on its first pass.
+              // Probe a raw word only beside a declared, complete suffix.
+              const pack = getMedicationLexerLocalePack(locale) ?? getMedicationLexerLocalePack("en");
+              if (!pack?.clockSuffixSequences?.some(words => words.length === index - start + 1 &&
+                  words.every((word, i) => word === (start + i === index ? token.lower : surfaces[start + i].lower)))) continue;
+            } else if (head.kind !== LexKind.Number && head.kind !== LexKind.TimeLike) continue;
+            const joined = clockWithFollowingSuffix(head, 0, surfaces, start, input, locale, limit);
+            if (joined && joined.tokens[joined.tokens.length - 1].sourceEnd === token.sourceEnd) {
               precedingClock = joined;
+              break;
+            }
+            if (head.kind !== LexKind.Word) break;
           }
         }
         if (precedingClock && precedingClock.tokens.length > 1) {

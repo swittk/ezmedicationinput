@@ -5503,7 +5503,9 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
         expect(member.schedule!.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
         expect(member.schedule!.recurrence!.courseLength).toBeUndefined();
         expect(text("en")).toMatch(/\bGargle\b[^.;]*(?<![\d.,])30\s+seconds\b/iu);
-        expect(text("th")).toMatch(/^กลั้วคอ\s*10\s*มิลลิลิตร[^.;]*(?<![\d.,])30\s*วินาที/u);
+        const th = text("th");
+        expect(th).toMatch(/^กลั้วคอ\s*10\s*มิลลิลิตร[^.;]*(?<![\d.,])30\s*วินาที/u);
+        expect(th).toMatch(/^กลั้วคอ[^.;\n]*วันละ\s*2\s*ครั้ง/u);
         if (fixture.lead === "unless") {
           expect(text("en")).toMatch(/\bGargle\b[^.;]*(?<![\d.,])30\s+seconds\b[^.;]*\bunless\b[^.;]*\bpain\b/iu);
           expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?<![\d.,])30\s*วินาที[^.;]*เว้นแต่[^.;]*pain/iu);
@@ -16081,6 +16083,70 @@ describe("FULL6288888445 selected action and condition wording", () => {
         expect(preview).toContain("คลินิก");
         expect(preview.replace(/\s+/gu, "")).toContain("เวียนศีรษะหลังอาหารเช้า");
         expect(preview.match(/อาหารเช้า/gu)).toHaveLength(1);
+      });
+    }
+  });
+});
+
+describe("FULL6293349824 direct and measured call guards", () => {
+  function callGraph(sourceText: string): CanonicalInstructionGraph {
+    const start = sourceText.indexOf("call");
+    return { sourceText, sourceLocale: "en", actions: [{
+      force: AdviceForce.Instruction, sourceText: sourceText.slice(start), span: { start, end: sourceText.length },
+      predicate: { lemma: "call", display: "Call", semanticClass: "communication", i18n: { th: "โทร" } },
+      args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { th: "คลินิก" } }]
+    }] };
+  }
+
+  function checkCall(row: FhirDosage, locale: string, check: (preview: string) => void) {
+    const source = copy([row]), before = structuredClone(source);
+    const native = importCanonicalCourse(source);
+    for (const input of [native, copy(source), copy(projectCanonicalCourse(native).fhirNext)]) {
+      const saved = structuredClone(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, clocks: ["08:00:00"] });
+      check(formatSig(input, "long", { locale, realizationMode: "normalized" }));
+      expect(input).toStrictEqual(saved);
+    }
+    expect(source).toStrictEqual(before);
+  }
+
+  it("I10 keeps a code-only dizziness guard beside a broader row and avoids repeating a named guard", () => {
+    const source = "If symptoms occur, call the clinic";
+    for (const selected of [source, "If dizziness, call the clinic", "If symptoms occur, call the dizziness clinic"]) {
+      const graph = callGraph(source);
+      graph.relations = [{ kind: AdviceRelation.If, toActionIndex: 0, span: { start: 0, end: source.indexOf(",") },
+        condition: { role: AdviceArgumentRole.Condition, text: "",
+          coding: { system: "http://snomed.info/sct", code: "404640003" } } }];
+      const row = doseRow(graph);
+      row.additionalInstruction = [{ text: source, _text: translation("en", selected) }];
+      checkCall(row, "en", preview => {
+        expect(preview.toLowerCase()).toContain(selected.toLowerCase());
+        expect(preview.match(/\bcall the\b/giu)).toHaveLength(1);
+        expect(preview.match(/\bif dizziness\b/giu)).toHaveLength(1);
+      });
+    }
+  });
+
+  it("B05 retains one standing systolic cutoff in complete and qualitative Thai wording with UCUM mm[Hg]", () => {
+    for (const complete of [true, false]) {
+      const predicate = complete ? "SBP < 90 mm[Hg] while standing" : "low blood pressure while standing";
+      const selected = complete ? "ความดันตัวบนต่ำกว่า 90 มม.ปรอทขณะยืน" : "ความดันต่ำขณะยืน";
+      const source = "If " + predicate + ", call the clinic";
+      const graph = callGraph(source);
+      graph.relations = [{ kind: AdviceRelation.If, toActionIndex: 0,
+        span: { start: 0, end: source.indexOf(",") }, text: "If " + predicate,
+        condition: { role: AdviceArgumentRole.Condition, text: predicate, normalized: "sbp",
+          i18n: { th: selected }, measurement: {
+            kind: "measurement", name: "sbp", operation: "lt", value: 90, unit: "mm[Hg]", text: predicate
+          } } }];
+      checkCall(doseRow(graph), "th", preview => {
+        expect(preview).toContain(selected);
+        expect(preview.match(/90/gu)).toHaveLength(1);
+        expect(preview).toMatch(/(?:ต่ำกว่า|น้อยกว่า|<)\s*90/u);
+        expect(preview).toContain("โทร");
+        expect(preview).toContain("คลินิก");
       });
     }
   });

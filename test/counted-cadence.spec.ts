@@ -933,6 +933,10 @@ describe("FULL6267172150 complete numeric course ownership", () => {
         for (const locale of ["en", "th"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(text).toContain("38");
+          // The Thai provider retains the source name when no localized observation is registered.
+          expect(text).toMatch(locale === "en"
+            ? /\bonly if temperature\s*>\s*38\s*C\b/iu
+            : /เฉพาะเมื่อ\s*(?:temperature|อุณหภูมิ)\s*>\s*38\s*C\b/iu);
           expect(text).toContain(sourceIndex === 2 ? "1" : "1.5");
           expect(text).toContain(locale === "th"
             ? sourceIndex === 2 ? "เป็นเวลา 1 สัปดาห์" : "เป็นเวลา 1.5 วัน"

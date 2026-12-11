@@ -847,6 +847,9 @@ describe("FULL6274849664 Release selected role safety boundary and locale", () =
         for (const part of fixture.expected.once ?? []) expect(text.split(part).length - 1).toBe(1);
         if (fixture.id === "B07-later-translation-source-order" || fixture.id === "B07-later-translation-reversed") {
           expect(text).toMatch(/(?:หลังการถอดสายสวน\s*(?<![\d.])2\s*ชั่วโมง|(?<![\d.])2\s*ชั่วโมง\s*หลังการถอดสายสวน)/u);
+          expect(text).toMatch(/(?<![\d.,-])1\s*เม็ด\s+วันละครั้ง\s+(?:เวลา\s+)?08:00(?!\d)/u);
+          expect(text.match(/เม็ด/gu)).toHaveLength(1);
+          expect(text.match(/\b\d{1,2}:\d{2}\b/gu)).toEqual(["08:00"]);
         }
         if (fixture.kind === "role" && fixture.expected.quantities?.length === 1) {
           // A primary dose owns its adjacent qualifier. A labelled dose carries the role in its label.

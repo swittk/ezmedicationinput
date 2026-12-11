@@ -17,6 +17,8 @@ function views(course: CanonicalCourse) {
 const preview = (input: Parameters<typeof formatSig>[0], locale: string) =>
   formatSig(input, "long", { locale, realizationMode: "normalized" });
 
+const twiceDailyGargle = /^(?:ปัจจุบัน:\s*)?กลั้วคอ\s*10\s*มิลลิลิตร[^.;\n]*วันละ\s*2\s*ครั้ง/u;
+
 describe("FULL621388 selected conditions and rendered audit ownership", () => {
   it.each(["unless", "if"] as const)("keeps the measured procedure's selected %s polarity", lead => {
     const source = "Gargle 10 mL BID for 30 seconds " + lead + " pain";
@@ -34,14 +36,18 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
         expect(members[0].syntax?.prn?.reason?.coding)
           .toMatchObject({ system: "http://snomed.info/sct", code: "22253000" });
         expect(preview(input, "en")).toMatch(/\bpain\b/iu);
-        expect(preview(input, "th")).toMatch(/ปวด|pain/iu);
+        const th = preview(input, "th");
+        expect(th).toMatch(twiceDailyGargle);
+        expect(th).toMatch(/ปวด|pain/iu);
       }
       if (lead === "unless") {
         expect(members[0].predicate).toMatchObject({
           kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" }
         });
         expect(preview(input, "en")).toMatch(/unless[^.]*pain/iu);
-        expect(preview(input, "th")).toMatch(/เว้นแต่[^.]*pain/iu);
+        const th = preview(input, "th");
+        expect(th).toMatch(twiceDailyGargle);
+        expect(th).toMatch(/เว้นแต่[^.]*pain/iu);
         expect(hasUntranslatedText(input, "th")).toBe(true);
         for (const pain of [false, true]) {
           const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
@@ -652,6 +658,7 @@ describe("FULL6252731992 Thai selected pain polarity", () => {
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day });
       expect(Boolean(member.asNeeded)).toBe(lead === "if");
       const th = preview(input, "th");
+      expect(th).toMatch(twiceDailyGargle);
       if (lead === "if") {
         expect(member.syntax?.prn?.reason?.coding).toMatchObject({ system: "http://snomed.info/sct", code: "22253000" });
         const affirmative = /(?:^|\s)ใช้เมื่อปวด(?=[.;]|$)/u;

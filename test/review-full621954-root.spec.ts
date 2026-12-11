@@ -5417,6 +5417,12 @@ describe("FULL6288888445 course directions and branch scope", () => {
         const choices = branches.map(([parent, child]) => "(" + child + ")" + conditional + "(" + parent + ")");
         expect(text).toContain(prefix + choices.join(locale === "en" ? " or " : " หรือ ") + ".");
         expect(text.split(conditional)).toHaveLength(3);
+        const clocks = branches.map(([parent, child]) => {
+          const option = text.split("(" + parent + ") (" + child + ")")[1].split(/[.;(\n]/u)[0];
+          return option.match(/\b\d{1,2}:\d{2}(?: (?:am|pm))?\b/gu) ?? [];
+        });
+        expect(clocks).toEqual(locale === "en" && style === "long"
+          ? [["10:00 am"], ["4:00 pm"]] : [["10:00"], ["16:00"]]);
       }
       for (const [slot, time] of [
         ["early", "2027-01-01T10:00:00+00:00"], ["late", "2027-01-02T16:00:00+00:00"]
@@ -5567,6 +5573,53 @@ describe("FULL6292439675 known doses across a clipped transition", () => {
       expect(() => supply(input, "2027-01-02T15:00:00Z", 24, frequencyDefaults)).toThrowError(unresolved);
       expect(supply(input, start, 24, frequencyDefaults)).toMatchObject({ totalUnits: 5, unit: "tab" });
       expect(input).toStrictEqual(saved);
+    }
+  });
+
+  it("FULL6293349824 retains known doses while a same-stage NEXT member waits on a clipped count", () => {
+    const jan3 = "2027-01-03T00:00:00Z";
+    for (const shared of [false, true]) {
+      const first = induction(shared);
+      first.sourceMember = 0;
+      first.schedule!.recurrence!.count = 2;
+      const next: Member = { ...later(), sourceMember: 1, phasePredecessors: [0],
+        phaseStart: { anchor: "previous-phase-next-day" } };
+      const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [first, next] }] };
+      for (const input of views(course)) {
+        const saved = structuredClone(input);
+        due(input, start, [["2027-01-02T08:00:00+00:00", 1]]);
+        expect(supply(input, start, 48)).toMatchObject({ totalUnits: 1, unit: "tab" });
+        expect(supply(input, noon, 12).totalUnits).toBe(0);
+        expect(() => supply(input, jan3)).toThrowError(unresolved);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("FULL6293349824 counts the fixed visit separately from an uncertain infusion handoff", () => {
+    const volume = (value: number) => [{ quantity: { value, unit: "mL" } }];
+    const infusion: Member = { kind: "administration", amounts: volume(250),
+      schedule: { explicitEvents: ["2027-01-02T08:00:00Z"], recurrence: {
+        occurrenceDurationRange: { low: { value: 12, unit: "h" }, high: { value: 24, unit: "h" } },
+        courseLength: { value: 1, unit: "d", comparator: "~" }
+      } } };
+    const appointment: Member = { kind: "administration", amounts: volume(500),
+      schedule: { explicitEvents: ["2027-01-04T09:00:00Z"] } };
+    const dependent: Member = { kind: "administration", amounts: volume(100),
+      schedule: { recurrence: { count: 1 } } };
+    for (const group of [[appointment, dependent], [dependent, appointment]]) {
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [infusion] }, { administrations: group }
+      ] };
+      for (const input of views(course)) {
+        const saved = structuredClone(input);
+        expect(nextDueDosesDetailed(input, { ...utc, from: jan4 })
+          .map(dose => [dose.time, dose.administration.amounts?.[0].quantity?.value]))
+          .toEqual([["2027-01-04T09:00:00+00:00", 500]]);
+        expect(supply(input, jan4)).toMatchObject({ totalUnits: 500, unit: "mL" });
+        expect(() => supply(input, noon)).toThrowError(unresolved);
+        expect(input).toStrictEqual(saved);
+      }
     }
   });
 });

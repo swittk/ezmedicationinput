@@ -2666,7 +2666,7 @@ function realizeAction(
   const cadence = timeArg?.coding?.code && selectedProhibitionCadence(frame);
   const stockCadence = cadence && stockProhibitionWording(locale);
   const time = timeArg && cadence && stockCadence
-    ? localizedValue(timeArg.i18n, locale) ?? stockActionFrequencyText(cadence, locale) ?? timeArg.text
+    ? localizedValue(timeArg.i18n, locale) ?? stockActionFrequencyText(cadence, locale, timeArg.text) ?? timeArg.text
     : timeArg ? argumentText(timeArg, timeArg.relation ?? inheritedTimeRelation) : undefined;
   const duration = first(AdviceArgumentRole.Duration);
   const material = objectArg?.role === AdviceArgumentRole.Material ? objectText : first(AdviceArgumentRole.Material);
@@ -3733,9 +3733,29 @@ function directGuardTail(wording: string, guard: string, separator: string) {
 function coveredConditionSupplement(
   relation: CanonicalInstructionRelation, target: AdviceFrame,
   sourceLocale: string, targetLocale: string, wordingLocale: string,
-  terminal: boolean, body: string | undefined
+  terminal: boolean, body: string | undefined, codedRow?: string
 ): string | null | undefined {
   const timing = relation.conditionTiming;
+  if (codedRow !== undefined) {
+    // A translated action can keep the source span while broadening its
+    // trigger. Compare the actual guard, never a word anywhere in the action.
+    const guard = instructionGraphCondition(relation, target, sourceLocale, targetLocale)?.text;
+    if (!guard) return null;
+    const row = codedRow.trim().toLowerCase(), expected = guard.trim().toLowerCase();
+    const first = row.slice(0, medicationGuardClauseBoundary(row)).trim();
+    if (first === expected ||
+        directGuardTail(row, expected, localeRealizationProfile(targetLocale).tokenSeparator)?.text === expected)
+      return undefined;
+    const selected = relation.condition;
+    if (!timing && selected && !("operator" in selected) && !selected.aspect) {
+      // A complete alias with the same relation and Coding also suffices.
+      const predicate = conditionRelationBody(first, relation.kind);
+      const finding = predicate && predicate !== first && resolveWholePrnSymptom(predicate);
+      const coding = selected.coding ?? selected.codings?.[0];
+      if (finding && coding && codingEquivalent(finding.coding, coding)) return undefined;
+    }
+    return "(" + guard + ")";
+  }
   const needsTiming = timing && (!body || !conditionWordingCoversTime(body, timing, wordingLocale)) ? timing : undefined;
   if (needsTiming && (!terminal || !body)) {
     let guard = instructionGraphCondition(
@@ -4004,8 +4024,7 @@ function completeInstructionAdviceWordingBinding(
               (argument.relation ?? action.relation) !== AdviceRelation.Until || !argument.span ||
               graph.sourceText.slice(argument.span.start, argument.span.end) !== argument.text) continue;
           const articleEnd = argument.text.indexOf(" ");
-          if (articleEnd < 0 || !EVENT_ARTICLE_TOKENS.has(
-              argument.text.slice(0, articleEnd).toLocaleLowerCase("en"))) continue;
+          if (articleEnd <= 0) continue;
           const resultText = argument.text.slice(articleEnd + 1);
           const relationEnd = rowText.length - resultText.length;
           if (relationEnd <= 0 || rowText.slice(relationEnd).toLocaleLowerCase("en") !==
@@ -4014,6 +4033,14 @@ function completeInstructionAdviceWordingBinding(
           if (resolveActionRelationSurface(relationText) !== AdviceRelation.Until) continue;
           const ownedRange = instructionSourceRange(graph, relationText + " " + argument.text, source);
           if (ownedRange && ownedRange.start < argument.span.start && ownedRange.end === argument.span.end) {
+            // Only the exact source-bound Until result can need a registered
+            // spelling of the article omitted by the normalized row.
+            const article = argument.text.slice(0, articleEnd);
+            if (!EVENT_ARTICLE_TOKENS.has(article.toLocaleLowerCase("en"))) {
+              const parts = lexInput(article, { locale: graph.sourceLocale });
+              if (parts.length !== 1 || parts[0].sourceStart !== 0 || parts[0].sourceEnd !== article.length ||
+                  !EVENT_ARTICLE_TOKENS.has(key(parts[0]))) continue;
+            }
             range = ownedRange;
             break;
           }
@@ -4872,13 +4899,16 @@ function realizeInstructionGraphInternal(
     const directBinding = rowByAction?.[relation.toActionIndex]?.find(binding => directRowCoversRelation!(binding, relation));
     if (directBinding) {
       const measured = relation.condition && instructionConditionHasMeasurement(relation.condition);
-      // A covered source span alone proves neither a live comparison nor a
-      // separately supplied time. A multi-action row cannot assign either
-      // to a single daughter, so keep the targeted relation path below.
-      const directNode = (measured || relation.conditionTiming) && directBinding.actionIndices.length === 1
+      const condition = relation.condition;
+      const coded = !relation.text?.trim() && condition && !("operator" in condition) &&
+        !condition.text.trim() && !measured && codedInstructionConditionDefinition(condition);
+      // A source span alone cannot prove a comparison, named finding or
+      // separate Time. Multi-action rows retain the targeted relation path.
+      const needsGuard = measured || relation.conditionTiming || coded;
+      const directNode = needsGuard && directBinding.actionIndices.length === 1
         ? nodes.find(node => node.rowIndex === directBinding.rowIndex && node.actionIndex === relation.toActionIndex)
         : undefined;
-      if (!measured && !relation.conditionTiming || directNode) {
+      if (!needsGuard || directNode) {
         if (directNode) {
           const span = relation.span!;
           let body = retainedGuardBody(relation, target, directNode.text,
@@ -4911,7 +4941,7 @@ function realizeInstructionGraphInternal(
             }
           }
           const text = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
-            terminal, body);
+            terminal, body, coded ? directNode.text : undefined);
           if (text === null) continue;
           if (text) nodes.push({
             start: directNode.end, end: directNode.end,

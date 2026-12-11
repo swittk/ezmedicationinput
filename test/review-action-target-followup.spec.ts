@@ -375,7 +375,10 @@ describe("registered progressive state and preparation restrictions", () => {
         expect(en).toContain("with breakfast");
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(th).toContain(material);
-        if (relation === AdviceRelation.Without) expect(th).toMatch(/without|โดยไม่/iu);
+        if (relation === AdviceRelation.Without) {
+          expect(th).toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*added sugar\b/iu);
+          expect(th).not.toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*applesauce\b/iu);
+        } else expect(th).not.toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*a little water\b/iu);
         expect(graph.sourceText).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
       }
@@ -1332,6 +1335,25 @@ describe("FULL625815 clock-only withholding target", () => {
 
 
 describe("FULL626347 elapsed procedure clock ownership", () => {
+  it("FULL6293349824 I14 preserves procedure limits separately from configurable BID reminders", () => {
+    const source = "Rinse 10 mL for 30 seconds twice daily before 8 am and before 8 pm";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      for (const clocks of [["07:30", "19:30"], ["09:00", "21:00"]]) {
+        const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+          limit: 2, frequencyDefaults: { byCode: { BID: clocks }, byFrequency: { "freq:2/d": clocks } } };
+        expect(nextDueDosesDetailed(input, query).map(dose => dose.time))
+          .toEqual(clocks.map(clock => "2027-01-01T" + clock + ":00+00:00"));
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 20, unit: "mL" });
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/before 08:00.*before 20:00/iu);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
   it("I06 retains every relative rinse clock without converting it to an absolute administration time", () => {
     const rows = [
       { source: "Rinse 10 mL for 30 seconds twice daily before 8 am and before 8 pm",
@@ -1465,6 +1487,108 @@ describe("Incremental6286757495 registered script boundaries", () => {
       expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
       expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+describe("FULL6293349824 administration and observation boundaries", () => {
+  it("I06 splits the prospective course from the final coordinated observation", () => {
+    const condition = "if pulse is over 100 bpm or temperature is over 38 C for 2 hours";
+    for (const bounded of [true, false]) {
+      const source = "Give 5 mL every 6 hours " + condition + (bounded ? " for the next 2 days" : "");
+      const parsed = parseSig(source);
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const before = structuredClone(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        const schedule = member.schedule?.recurrence;
+        expect(schedule).toMatchObject({ period: 6, periodUnit: "h" });
+        if (bounded) {
+          expect(schedule?.courseLength?.value).toBe(2);
+          expect(schedule?.courseLength?.code ?? schedule?.courseLength?.unit).toBe("d");
+        } else expect(schedule?.courseLength).toBeUndefined();
+        expect(member.predicate).toMatchObject({ kind: "any", conditions: [
+          { kind: "measurement", name: "pulse", operation: "gt", value: 100, unit: "bpm" },
+          { text: "temperature is over 38 C for 2 hours" }
+        ] });
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(text).toContain("38 C for 2 hours");
+          expect(text.match(locale === "en" ? /for 2 days/gu : /2\s*วัน/gu) ?? []).toHaveLength(bounded ? 1 : 0);
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("I07 keeps the rinse onset distinct from the polite call's own trigger", () => {
+    const source = "Rinse 10 mL twice daily for 30 seconds when pain starts, please call your doctor if bleeding continues.";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      expect(member.asNeeded).toBe(true);
+      expect(member.syntax?.prn?.reason).toMatchObject({ triggerPhase: "onset", coding: { code: "22253000" } });
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["rinse", "call"]);
+      expect(graph.relations?.filter(edge => edge.kind === AdviceRelation.If || edge.kind === AdviceRelation.When))
+        .toMatchObject([{ kind: AdviceRelation.If, toActionIndex: 1, condition: { text: "bleeding continues" } }]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/rinse 10 mL.*30 seconds.*twice daily.*onset of pain.*call your doctor.*if bleeding continues/iu);
+      expect(en.match(/pain/giu)).toHaveLength(1);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toMatch(/30\s*วินาที.*เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด.*โทร.*(?:bleeding continues|เลือด)/u);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("B01 retains the original spatial phrase when the target uses a normalized modifier", () => {
+    const parsed = parseSig("Apply cream around WHOLE knee twice daily");
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.siteSpatialRelation).toMatchObject({
+        sourceText: "around WHOLE knee", relationCoding: { code: "355648006" }, targetText: "whole knee"
+      });
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("B02 keeps the weekday tablet inside the swish reference", () => {
+    const source = "Swish 5 mL daily for 30 seconds after taking 1 tablet every Monday at 8 am, then spit out";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const before = structuredClone(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.dayOfWeek).toBeUndefined();
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["swish", "take", "spit"]);
+      expect(graph.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.After, fromActionIndex: 0, toActionIndex: 1 }),
+        expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 2 })
+      ]));
+      expect(graph.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time).map(arg => arg.text))
+        .toEqual(["every Monday", "8 am"]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/1 tablet.*Monday.*(?:08:00|8 am).*swish 5 mL.*30 seconds.*daily.*spit out/iu);
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("B07 keeps the event advice neutral for the buccal route on both alternatives", () => {
+    const parsed = parseSig("Take 1 tablet buccally with or after meals");
+    const rows = fresh(toFhirR5Dosages(parsed.fhir, parsed.course));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.route?.coding?.[0].code).toBe("54471007");
+      expect(row.additionalInstruction?.[0]).toMatchObject({ text: "With or after food", coding: [{ code: "311504000" }] });
+      expect(JSON.stringify(row.additionalInstruction)).toContain("พร้อมหรือหลังอาหาร");
+      expect(JSON.stringify(row.additionalInstruction)).not.toMatch(/รับประทานพร้อมหรือหลังอาหาร|Take with or after food/iu);
     }
   });
 });

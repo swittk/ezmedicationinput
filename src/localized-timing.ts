@@ -5,6 +5,7 @@ import { getMedicationInstructionConcept } from "./instruction-concept-terminolo
 import {
   getMealTimingGroup,
   inferDailyOccurrenceCount,
+  timingPreviewDescriptor,
   type MealTimingGroup,
   type TimingSummaryOptions
 } from "./timing-summary";
@@ -208,13 +209,18 @@ export function appendLocalizedClockAndQualifiers(
 ): void {
   // One supplied clock can be only one part of a multi-dose day. Join
   // only an unshifted qualifier for the sole daily position.
-  if (clock && schedule.timeOfDay?.length === 1 && !timingText && !events.length && qualifiers?.size === 1 &&
+  const bareBedtime = schedule.timingTextIsLiteral && schedule.timingCode === EventTiming["Before Sleep"] &&
+    timingText === schedule.timingCode;
+  if (clock && schedule.timeOfDay?.length === 1 && (!timingText || bareBedtime) && !events.length && qualifiers?.size === 1 &&
       schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
       schedule.frequencyMax === undefined && inferExplicitDailyFrequency(schedule) === 1) {
     const [instruction, phrase] = qualifiers.entries().next().value!;
     const position = temporalInstructionPosition(instruction);
-    if (position && positionQualifiesClock(position, schedule.timeOfDay[0],
-      schedule.when?.length === 1 ? schedule.when[0] : undefined)) {
+    const when = schedule.when?.length ? schedule.when : schedule.timingCode && !bareBedtime
+      ? timingPreviewDescriptor(schedule.timingCode)?.when : undefined;
+    const anchor = when?.length === 1 ? when[0] : bareBedtime && !when?.length ? EventTiming["Before Sleep"] : undefined;
+    if (position && (!bareBedtime || position === EventTiming["Before Sleep"]) &&
+        positionQualifiesClock(position, schedule.timeOfDay[0], anchor)) {
       events.push(phrase + " " + clock);
       return;
     }
