@@ -1,4 +1,5 @@
 import { canPlanNativeUnification, nativeDependencyOptions } from "./native-unification-context";
+import { countFrequencyNominalAt } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { opaqueWorkflowArgument } from "./action-binding";
 import type { HpsgLexicalClosure } from "./chart";
@@ -419,6 +420,16 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       // An unresolved nominal is a lexical fallback. An exact registered or
       // already typed nominal at this span supplies its own reading.
       if (result.some(nominal => nominal.end === end + 1)) continue;
+      // A complete accompaniment already ends at this cut. Its open
+      // fallback cannot absorb the count of an adjacent recurrence and
+      // leave only its period. Longer registered nouns were added above.
+      if (end > start && (priorRelation === AdviceRelation.With || priorRelation === AdviceRelation.Without) &&
+          !context.clinicalCache.maximumRangeTokenIndices?.has(context.tokens[end].index)) {
+        const count = countFrequencyNominalAt(context, end);
+        if (count && count.end > end + 1 && count.end <= context.limit && !count.unresolved &&
+            count.eventStart === undefined && !count.schedule.when && count.schedule.frequency &&
+            count.schedule.period && count.schedule.periodUnit) break;
+      }
       result.push({ start, end: end + 1, kind: "opaque", lead, specificity: 0 });
     }
   }
