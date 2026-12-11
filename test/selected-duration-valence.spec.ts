@@ -89,3 +89,61 @@ describe("selected duration valence before canonical projection", () => {
     }
   });
 });
+
+describe("elapsed duration before a measured infusion", () => {
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC",
+    limit: 3, durationValue: 6, durationUnit: "h" as const };
+  const pump = (licenses: string[]): ParseOptions => ({ instructionActionMap: { pump: {
+    ...getMedicationInstructionAction("infuse")!, code: "pump", display: "Pump", aliases: ["pump"],
+    i18n: {}, administrationDurationIntroducers: licenses
+  } } });
+  it.each([
+    "Infuse 100 mL over 30 minutes, then over 2 hours, infuse 200 mL",
+    "Drip 100 mL over 30 minutes; then over 2 hours, 200 mL",
+    "Infuse 100 mL over 30 minutes แล้ว over 2 ชั่วโมง, 200 mL",
+    "Pump 100 mL in 30 minutes, then over 2 hours, 200 mL"
+  ])("licenses the local or inherited duration of %s", source => {
+    const options = pump(["over", "in"]);
+    const p = parseSig(source, options);
+    expect(p.meta.leftoverText).toBeUndefined();
+    for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(view)), before = JSON.stringify(input);
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      const second = stages[1].administrations[0];
+      expect(second.amounts?.[0].quantity).toMatchObject({ value: 200, unit: "mL" });
+      expect(second.schedule?.recurrence).toMatchObject({ count: 1, occurrenceDuration: 2, occurrenceDurationUnit: "h" });
+      expect(second.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(second.delayMinutes).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-01T00:00:00+00:00", "2026-12-01T00:30:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 300, unit: "mL" });
+      expect(formatSig(input, "long", { ...options, locale: "th", realizationMode: "normalized" })).toContain("2 ชั่วโมง");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it("keeps a duration range intact without inferring a point rate", () => {
+    const p = parseSig("Infuse 100 mL over 30 minutes, then over 30 to 60 minutes, 200 mL");
+    for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+      const m = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[1].administrations[0];
+      expect(m.schedule?.recurrence?.occurrenceDurationRange).toMatchObject({
+        low: { value: 30, unit: "min" }, high: { value: 60, unit: "min" }
+      });
+      expect(m.amounts?.[0].rateRatio).toBeUndefined();
+    }
+  });
+  it.each(["Pump 100 mL in 30 minutes, then over 2 hours, 200 mL",
+    "Infuse 100 mL over 30 minutes, then over 2 hours, take 1 tablet"])(
+    "requires a licensed duration head in %s", source => {
+      const p = parseSig(source, pump(["in"]));
+      for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+        const input = JSON.parse(JSON.stringify(view));
+        const all = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(all).toHaveLength(2);
+        expect(all[1].schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+        expect(all[1].schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(nextDueDoses(input, query)).toEqual(["2026-12-01T00:00:00+00:00"]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query }))
+          .toThrow(expect.objectContaining({ code: "timing-required" }));
+      }
+    });
+});

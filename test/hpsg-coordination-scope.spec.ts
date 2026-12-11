@@ -3194,7 +3194,10 @@ describe("sequential temporal ownership", () => {
     const parsed = parsePublicSig(source);
     const before = JSON.stringify(parsed);
     expect(parsed.meta.canonical.clauses[1].schedule?.administrationOffsetMinutes).toBe(delayed ? 120 : undefined);
-    expect(parsed.meta.canonical.clauses[1].schedule?.administrationDuration).toBe(delayed ? undefined : 120);
+    // A start delay is represented in minutes. Runtime keeps its authored
+    // quantity and unit through the selected schedule and both wire views.
+    expect(parsed.meta.canonical.clauses[1].schedule?.administrationDuration).toBe(delayed ? undefined : 2);
+    expect(parsed.meta.canonical.clauses[1].schedule?.administrationDurationUnit).toBe(delayed ? undefined : "h");
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const stages = importCanonicalCourse(input).stages;
@@ -3205,7 +3208,9 @@ describe("sequential temporal ownership", () => {
       expect(first.schedule?.recurrence).toMatchObject({ occurrenceDuration: 30, occurrenceDurationUnit: "min" });
       expect(second.amounts?.[0].quantity).toMatchObject({ value: 200, unit: "mL" });
       expect(second.delayMinutes).toBe(delayed ? 120 : undefined);
-      expect(second.schedule?.recurrence?.occurrenceDuration).toBe(delayed ? undefined : 120);
+      expect(second.schedule?.recurrence?.occurrenceDuration).toBe(delayed ? undefined : 2);
+      expect(second.schedule?.recurrence?.occurrenceDurationUnit).toBe(delayed ? undefined : "h");
+      expect(second.schedule?.recurrence?.count).toBe(1);
       expect(nextDueDoses(input, query)).toEqual([
         "2026-12-01T00:00:00+00:00",
         delayed ? "2026-12-01T02:30:00+00:00" : "2026-12-01T00:30:00+00:00"
