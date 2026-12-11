@@ -1071,7 +1071,16 @@ describe("external review: FHIR R5/R6 and medication correctness", () => {
       make("1 tab PO BID x1mo"),
       make("1 tab PO QID")
     ];
-    const graph = buildRegimenGraph(plan, expanded);
+    // This unit fixture supplies projected members directly. Boundary metadata alone
+    // cannot author a sequence in the absence of a selected utterance.
+    expect(buildRegimenGraph(plan, expanded).sequences).toEqual([]);
+    const graph = {
+      phases: [[0, 1, 2], [3], [4], [5]].map((members, id) => ({ id, members })),
+      sequences: [
+        { from: 0, to: 1, relation: plan.relations[0] },
+        { from: 2, to: 3, relation: plan.relations[2] }
+      ]
+    };
     const regimen = buildCanonicalParallelRegimen(values.map(state => state.primaryClause), expanded, plan, graph);
     expect(regimen.kind).toBe("resolved");
     if (regimen.kind === "resolved") {
@@ -1081,6 +1090,32 @@ describe("external review: FHIR R5/R6 and medication correctness", () => {
       expect(projection.step[0].component).toHaveLength(4);
       expect(projection.step.map(step => step.end?.offsetDuration?.value))
         .toEqual([7, 1, undefined]);
+    }
+
+    // Exercise the real producer with three different amounts so that each
+    // meal projects separately, followed by a second independent course.
+    const source = "1-2-3 PO PC x7d then 1 tab PO QID; 1 tab PO BID x1mo then 1 tab PO QID";
+    const parsed = parseSig(source, { context: { dosageForm: "tablet" }, enableMealDashSyntax: true });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    expect(parsed.meta.segments.map(segment => segment.range.start)).toEqual([0, 0, 0, 21, 35, 58]);
+    const steps = parsed.fhirNext.step;
+    expect(steps.map(step => step.component.length)).toEqual([4, 2, 2]);
+    expect(steps.map(step => step.end?.offsetDuration?.value)).toEqual([7, 1, undefined]);
+    expect(steps.map(step => step.end?.offsetDuration?.code)).toEqual(["d", "mo", undefined]);
+    const at = "2027-01-04T00:00:00Z";
+    for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(dosage);
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(stage => stage.administrations.length)).toEqual([4, 2, 2]);
+      const first = stages[0].administrations;
+      expect(first.map(member => member.amounts[0].quantity?.value)).toEqual([1, 2, 3, 1]);
+      expect(first.slice(0, 3).map(member => member.schedule?.recurrence?.anchors))
+        .toEqual([["PCM"], ["PCD"], ["PCV"]]);
+      expect(first[3].schedule?.recurrence?.frequency).toBe(2);
+      expect(calculateTotalUnits({ dosage, from: at, orderedAt: at, timeZone: "UTC",
+        durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 56, unit: "tab" });
+      expect(JSON.stringify(dosage)).toBe(before);
     }
   });
 });
