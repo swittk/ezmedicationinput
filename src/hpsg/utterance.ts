@@ -2466,12 +2466,12 @@ function selectInheritedHeadAtAdjunction(
     valence: donatedSite ? { ...synsem.valence, site: undefined } : synsem.valence };
 }
 function inheritHead(
-  target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, eventEllipsis = false
+  target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, headEllipsis = false
 ): HpsgUtteranceMember {
   const source = antecedent.synsem, targetSynsem = target.synsem;
   if (targetSynsem.head.dose?.unresolvedAmount || source.head.dose?.unresolvedAmount ||
-      targetSynsem.head.method || !source.head.method && !eventEllipsis ||
-      !targetSynsem.head.dose && !eventEllipsis) return target;
+      targetSynsem.head.method || !source.head.method && !headEllipsis ||
+      !targetSynsem.head.dose && !headEllipsis) return target;
   // A selected Amount with its own Action owner is not an omitted head of
   // a different administration. Preserve that actual head and its local target.
   const binding = targetSynsem.head.dose?.actionBinding;
@@ -5843,6 +5843,24 @@ function composeUtteranceDaughters(
     }
     if (completeSource && link?.kind === "coordination" && members.length) {
       const previous = members[members.length - 1], site = previous.synsem.valence.site;
+      // A Route can head two timed Amounts without an overt Method. Wait
+      // for both conjuncts to close so a local Route or Site always wins.
+      const a = previous.synsem, b = current.synsem, route = a.head.route;
+      const left = a.head.dose, right = b.head.dose;
+      if (!a.head.method && !b.head.method && route?.code && route.sourceRange &&
+          route.attachmentClass !== "procedure" && !b.valence.site &&
+          (!b.head.route || site && b.head.route.code === route.code) &&
+          (!site || site.routeHint === route.code && !site.actionOwner && !site.coordination &&
+            site.attachmentClass !== "procedure") &&
+          left?.unit && left.unit === right?.unit && !left.defaulted && !right.defaulted &&
+          !left.actionBinding && !right.actionBinding && left.attachmentClass !== "procedure" &&
+          right.attachmentClass !== "procedure" && !selectedAdministrationRate(a) && !selectedAdministrationRate(b) &&
+          previous.phase === current.phase && !previous.choice && !current.choice &&
+          unqualifiedRecipient(a) && unqualifiedRecipient(b) &&
+          independentlyTimedAmount(memberSigns.get(previous)!) && independentlyTimedAmount(memberSigns.get(current)!)) {
+        const selected = inheritHead(current, previous, true);
+        if (selected !== current) { current = selected; refined = true; }
+      }
       // The selected anatomical argument cannot cross a boundary which
       // purports to introduce that argument's tail as a second regimen.
       if (site?.actionOwner && site.range && !site.coordination && !current.synsem.head.dose &&
