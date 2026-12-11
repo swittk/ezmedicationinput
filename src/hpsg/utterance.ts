@@ -3112,6 +3112,28 @@ function independentlyTimed(sign: HpsgSign): boolean {
 function doseSource(sign: HpsgSign): TextRange | undefined {
   return sign.synsem.head.dose?.actionBinding?.argument.span ?? sign.synsem.valence.temporal?.doseRanges?.[0];
 }
+/** A measured weekday can identify one timed administration within
+ * a single coordination. Independent commands and uncertain measurements
+ * do not prove a unique recipient. */
+function uniqueTimedCalendarAmount(value: HpsgUtterance, amount: NonNullable<SelectedCalendarTarget["dose"]>): boolean {
+  const first = value.members[0];
+  if (value.members.length < 2 || value.links.length !== value.members.length - 1 ||
+      !selectedCalendarAmount(first)) return false;
+  for (const link of value.links) if (link.kind !== "coordination" || link.phaseBoundary) return false;
+  let found = false;
+  for (const item of value.members) {
+    const { head, valence, cont } = item.synsem, dose = head.dose;
+    if (item.phase !== first.phase || item.choice || item.allowance || item.daughters?.length ||
+        !dose || dose.attachmentClass === "procedure" || dose.comparator || valence.site || valence.prn ||
+        cont.guard || cont.condition || cont.clinicalAdjunct || !independentlyTimedAmount(memberSigns.get(item)!))
+      return false;
+    const same = sameScalarTargetDose(amount, dose);
+    if (same === undefined || same && found) return false;
+    if (same) found = true;
+  }
+  return found;
+}
+
 /** The same measured recipient can consume its registered unit period.
  * Its selected Method still owns the Amount ending just before that period. */
 function selectedCalendarAmount(member: HpsgUtteranceMember): boolean {
@@ -9623,14 +9645,17 @@ function extend(
   const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;
   const conditionalTargets = target && selectedClockTargetDomains(value, target);
   let targets = conditionalTargets ?? eventTargets;
+  let linkedAmount = false;
   // A bare Amount selects one actual Dose owner with all of its Times.
   // Keep ambiguous references as advice, never as an occurrence count
   // or a decrement to each unrelated administration.
   if (!conditionalTargets && eventTargets?.length === 1 && eventTargets[0].dose &&
       selectedMedicationCalendarTarget(eventTargets[0], adjunct.synsem)) {
     const item = value.members[0];
-    if (value.members.length !== 1 || item.choice || item.allowance || item.daughters?.length ||
-        !selectedCalendarAmount(item)) targets = [];
+    if (value.members.length !== 1) {
+      linkedAmount = headSide === "right" && uniqueTimedCalendarAmount(value, eventTargets[0].dose);
+      if (!linkedAmount) targets = [];
+    } else if (item.choice || item.allowance || item.daughters?.length || !selectedCalendarAmount(item)) targets = [];
   }
   // A complete selected conditional Site distinguishes recipients through the
   // same per-target anatomy as a calendar restriction, before target matching.
@@ -9903,7 +9928,7 @@ function extend(
       canPlanNativeUnification(context.deps) && nativeDependencyOptions(context) &&
       negativeAdjunct(adjunct) && administration(original) ? "administration" : undefined;
     const selected = index === edge && completedCourseEdge ? completedCourseEdge
-      : anatomical && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
+      : (anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
           !!continuation, index !== edge, requiredHead);
