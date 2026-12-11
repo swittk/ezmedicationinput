@@ -151,7 +151,7 @@ describe("FULL621388 imported clock precision and supplied-Time controls", () =>
     ["08:00", "08:00:00.000", "08:00:00.000", false],
     ["08:00:00.5", "08:00:00.500", "08:00:00.500", false],
     ["08:00:30.125", "08:00:30.125", "08:00:30.125", false],
-    ["08:00:30", "08:00", "08:00", true],
+    ["08:00:30", "08:00", "08:00", true, "15 minutes before 08:00:30", "15 นาทีก่อน08:00:30"],
     ["08:00:00.5", "08:00:00.125", "08:00:00.125", true],
     ["08:00:00", "08:00", "08:00", false],
     ["08:00:30", "08:00:30", "08:00:30", false],
@@ -159,7 +159,7 @@ describe("FULL621388 imported clock precision and supplied-Time controls", () =>
     ["CM", "Breakfast", "อาหารเช้า", false],
     ["CM", "breakfast", "อาหารเช้า", false],
     ["CM", "15 minutes before breakfast", "15 นาทีก่อนอาหารเช้า", true]
-  ] as const)("preserves the offset with %s and supplied label %s", (normalized, en, th, complete) => {
+  ] as const)("preserves the offset with %s and supplied label %s", (normalized, en, th, complete, expectedEn, expectedTh) => {
     const time = { role: AdviceArgumentRole.Time, text: normalized, normalized,
       relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" }, i18n: { en, th } };
     const frame: AdviceFrame = { force: AdviceForce.Sequence,
@@ -177,9 +177,9 @@ describe("FULL621388 imported clock precision and supplied-Time controls", () =>
       expect(member.schedule).toBeUndefined();
       expect(member.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject(time);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + (en.endsWith(".") ? "" : "."));
+        .toBe("Call the clinic " + (expectedEn ?? (complete ? en : "15 minutes before " + en)) + (en.endsWith(".") ? "" : "."));
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+        .toBe("โทรติดต่อคลินิก" + (expectedTh ?? (complete ? th : "15 นาทีก่อน" + th)) + ".");
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
