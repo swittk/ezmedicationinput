@@ -5,13 +5,15 @@ import type { HpsgUtterance } from "./utterance-model";
 import { selectedReviewOnlyFollowUp } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
-import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOccurrences } from "./action-binding";
+import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOccurrences,
+  unannotatedCoordinatedArgument } from "./action-binding";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
 import { sameInstructionSourceOccurrence } from "./unification";
 import { ParserState, Token } from "../parser-state";
 import {
+  AdviceArgumentRole,
   AdviceRelation,
   EventTiming,
   FhirDayOfWeek,
@@ -563,6 +565,42 @@ function projectScopedAdministrationsToState(sign: HpsgSign, state: ParserState)
       }
     }
   }
+}
+
+/** Project the same selected nominal as the scheduled alternative. The
+ * whole disjunction remains on the native Action and in the source text. */
+export function projectEventAlternativeClause(
+  state: ParserState, clause: CanonicalSigClause, index: number | undefined
+): CanonicalSigClause {
+  const graph = clause.instructionGraph, dose = graph?.primaryOwnership?.dose;
+  const binding = state.selectedInstructionDoseBinding, alternatives = clause.schedule?.eventAlternatives;
+  if (index === undefined || !graph || !dose || !binding || !alternatives || !state.eventAlternativeSource) return clause;
+  const event = state.selectedEventConstituents?.find(value =>
+    value.daughters === state.eventAlternativeSource && value.representation === "schedule" &&
+    value.owner === binding.frame && value.timing?.schedule.eventAlternatives === alternatives);
+  if (!event?.timing || event.coordination !== "disjunction" || event.alternativeDaughters ||
+      event.timing.arguments.length !== 1 || event.daughters.length !== alternatives.length) return clause;
+  const time = event.timing.arguments[0], anchor = event.timing.anchors?.[index];
+  const span = time.span;
+  if (time.role !== AdviceArgumentRole.Time || !span || time.authoredPhrase ||
+      !anchor?.nominalEvent || anchor.event !== alternatives[index].when?.[0] ||
+      anchor.relation !== time.relation) return clause;
+  const action = graph.actions[dose.actionIndex];
+  if (action.args[dose.argumentIndex] !== binding.argument) return clause;
+  const at = action.args.findIndex(arg => arg.role === AdviceArgumentRole.Time &&
+    arg.span?.start === span.start && arg.span.end === span.end && arg.relation === time.relation &&
+    binding.frame.args.indexOf(arg) >= 0 && !arg.quantity && unannotatedCoordinatedArgument(arg) &&
+    (!arg.normalized || arg.normalized === arg.text));
+  if (at < 0) return clause;
+  const nominal = event.daughters[index].nominal;
+  const start = findTokenByIndex(state.tokens, nominal.start)?.sourceStart;
+  const end = findTokenByIndex(state.tokens, nominal.end - 1)?.sourceEnd;
+  if (start === undefined || end === undefined || start < span.start || end > span.end ||
+      start < anchor.sourceRange.start || end !== anchor.sourceRange.end) return clause;
+  const actions = graph.actions.slice(), args = action.args.slice();
+  args[at] = { ...args[at], span: { start, end }, text: state.input.slice(start, end), normalized: anchor.nominalEvent };
+  actions[dose.actionIndex] = { ...action, args };
+  return { ...clause, instructionGraph: { ...graph, actions } };
 }
 
 export function projectHpsgSignToState(

@@ -169,7 +169,7 @@ import {
 import {
   administrationTargetProjections, selectedAdministrationTargetIndex,
   cloneSiteRestrictions, projectSequenceEvidence, sequenceEvidenceOwners,
-  projectAdministrationTargetClauses
+  projectAdministrationTargetClauses, projectEventAlternativeClause
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { canonicalWithholdingOccurrence } from "./instruction-graph";
@@ -726,7 +726,8 @@ function projectCanonicalMembers(
     const membership = choice && eventChoice
       ? { ...choice, nested: eventChoice } : eventChoice ?? choice;
     const clauses = alternative ? state.clauses.map(clause => clause.schedule?.eventAlternatives
-      ? { ...clause, schedule: { ...clause.schedule, ...alternative.schedule,
+      ? { ...projectEventAlternativeClause(state, clause, alternativeIndex),
+        schedule: { ...clause.schedule, ...alternative.schedule,
         count: alternative.schedule.count, countMax: alternative.schedule.countMax } }
       : clause) : state.clauses;
     for (const target of targets) {
