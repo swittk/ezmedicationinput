@@ -1190,17 +1190,7 @@ export function formatSig(
     }
     const clause = canonicalFromFhir(dosage, options);
     const localization = resolveSigLocalization(options?.locale, options?.i18n);
-    let displayed = provisionalFhirDisplay(dosage, clause, style, localization, options, false);
-    if (displayCondition && style !== "long") {
-      displayed = appendMedicationConditionText(displayed, displayCondition, options);
-    }
-    if (style !== "long" && displayExcludedDates.length) {
-      displayed = appendMedicationExcludedDatesText(displayed, displayExcludedDates, options);
-    }
-    if (style !== "long" && displayExcludedWeekdays.length) {
-      displayed = appendMedicationExcludedWeekdaysText(displayed, displayExcludedWeekdays, options);
-    }
-    return displayed;
+    return provisionalFhirDisplay(dosage, clause, style, localization, options, false);
   }
   const quantity = dosage.doseAndRate?.[0];
   // Retain source wording for weight-based amounts whose projected dose
@@ -1222,18 +1212,8 @@ export function formatSig(
   // Other format modes need that proof only when the live dose was removed.
   markOriginalGraphSource(dosage,clause,options);
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
-  const nativeDefault = displayCondition || displayExcludedDates.length || displayExcludedWeekdays.length
-    ? (target: "short" | "long") => {
-      let body = formatNativeCanonicalClause(clause, target, localization, options);
-      if (target === "short") {
-        if (displayCondition) body = appendMedicationConditionText(body, displayCondition, options);
-        if (displayExcludedDates.length)
-          body = appendMedicationExcludedDatesText(body, displayExcludedDates, options);
-        if (displayExcludedWeekdays.length)
-          body = appendMedicationExcludedWeekdaysText(body, displayExcludedWeekdays, options);
-      }
-      return body;
-    } : undefined;
+  const nativeDefault = clause.clinicalAdjuncts
+    ? (target: "short" | "long") => r5ClauseDefault(clause, target, localization, options) : undefined;
   return formatCanonicalClause(clause, style, localization, options, nativeDefault);
 }
 
@@ -1424,6 +1404,24 @@ export function fromFhir(
   return result;
 }
 
+/** Short labels qualify the selected administration just as long labels do.
+ * Build the requested default before joining limits or invoking the caller. */
+function r5ClauseDefault(
+  clause: CanonicalSigClause, target: "short" | "long",
+  localization: ReturnType<typeof resolveSigLocalization>, options?: FormatOptions
+): string {
+  let body = formatNativeCanonicalClause(clause, target, localization, options);
+  const adjuncts = clause.clinicalAdjuncts;
+  if (target === "short" && adjuncts) {
+    if (adjuncts.condition) body = appendMedicationConditionText(body, adjuncts.condition, options);
+    if (adjuncts.excludedDates?.length)
+      body = appendMedicationExcludedDatesText(body, adjuncts.excludedDates, options);
+    if (adjuncts.excludedWeekdays?.length)
+      body = appendMedicationExcludedWeekdaysText(body, adjuncts.excludedWeekdays, options);
+  }
+  return body;
+}
+
 /**
  * An import can display facts it understands even when no safe *complete*
  * SIG can be generated. The label is deliberately non-prescriptive and is
@@ -1461,7 +1459,7 @@ function provisionalFhirDisplay(
       maximums.push(unevaluatedExpressionText(amount.rateExpression, "rate",words,locale));
   }
   const nativeDefault = (target: "short" | "long") => {
-    const recognized = formatNativeCanonicalClause(clause, target, localization, options).trim();
+    const recognized = r5ClauseDefault(clause, target, localization, options).trim();
     const limitText = limits.length ? formatDoseLimits(limits, target, { localization, words, locale }) : "";
     const body = joinGeneratedClauses([recognized, limitText, ...maximums].filter(Boolean));
     if (!showIncompleteLabel) return body || words.retainedStructure;
@@ -1518,31 +1516,21 @@ function fromFhirDosageInternal(
   const authored = typeof edit === "object" && options?.realizationMode === "roundtrip" ? edit.authored : undefined;
   const shortAuthored = authored ? { text: authored, rendered: false } : undefined;
   const longAuthored = authored ? { text: authored, rendered: false } : undefined;
+  const nativeDefault = !nativeCourse && !exactSource && !suppressMaximumDisplay && clause.clinicalAdjuncts
+    ? (target: "short" | "long") => r5ClauseDefault(clause, target, localization, options) : undefined;
   let shortText = replacementText ?? (nativeDisplayCourse
     ? formatCanonicalCourse(nativeDisplayCourse, "short", options, compiled, shortAuthored)
     : native ? formatNativeAdministration(native, "short", options, compiled, shortAuthored, nativeStage?.safety)
     : nativeCourse ? formatCanonicalCourse(nativeCourse, "short", options, undefined, shortAuthored) : suppressMaximumDisplay
     ? provisionalFhirDisplay(dosage, clause, "short", localization, options, false)
-    : exactSource ?? formatCanonicalClause(clause, "short", localization, options));
+    : exactSource ?? formatCanonicalClause(clause, "short", localization, options, nativeDefault));
   let computedLong = replacementText ?? (nativeDisplayCourse
     ? formatCanonicalCourse(nativeDisplayCourse, "long", options, compiled, longAuthored)
     : native ? formatNativeAdministration(native, "long", options, compiled, longAuthored, nativeStage?.safety)
     : nativeCourse ? formatCanonicalCourse(nativeCourse, "long", options, undefined, longAuthored) : suppressMaximumDisplay
     ? provisionalFhirDisplay(dosage, clause, "long", localization, options, false)
-    : exactSource ?? formatCanonicalClause(clause, "long", localization, options));
+    : exactSource ?? formatCanonicalClause(clause, "long", localization, options, nativeDefault));
   if (!exactSource && !nativeCourse) {
-    const condition = getDosageCondition(dosage);
-    const exclusions = getDosageExcludedDates(dosage);
-    const excludedWeekdays = getDosageExcludedWeekdays(dosage);
-    if (condition) {
-      shortText = appendMedicationConditionText(shortText, condition, options);
-    }
-    if (exclusions.length) {
-      shortText = appendMedicationExcludedDatesText(shortText, exclusions, options);
-    }
-    if (excludedWeekdays.length) {
-      shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
-    }
     const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
     shortText = appendSourceLessRateRanges(shortText, dosage, words, localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
     computedLong = appendSourceLessRateRanges(computedLong, dosage, words, localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
