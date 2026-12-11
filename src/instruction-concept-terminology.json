@@ -1083,6 +1083,14 @@
       ]
     },
     {
+      "code": "together",
+      "role": "manner",
+      "display": "together",
+      "i18n": { "th": "เข้าด้วยกัน" },
+      "aliases": ["together", "เข้าด้วยกัน"],
+      "localeAliases": { "th": ["เข้า ด้วย กัน"] }
+    },
+    {
       "code": "gently",
       "coding": {"system": "http://snomed.info/sct", "code": "418449005", "display": "Gently"},
       "role": "manner",

@@ -3898,6 +3898,7 @@ const RESULT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     }
     return argument;
   };
+  let direct: AdviceArgument | undefined;
   if (resultIndex < 0 && definition.applicationVerb) {
     // A licensed application predicate can select a Manner and Site instead
     // of a Result. The same action family still selects an explicit Result
@@ -3941,11 +3942,37 @@ const RESULT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       }
       return { args };
     }
+    // The direct anatomical nominal can have a final Manner of its own.
+    // An independent Until or elapsed complement starts after that nominal.
+    const durationStart = c.duration?.span &&
+      partIndexForAbsoluteSourceStart(parts, c.duration.span.start, c.offset);
+    const end = governedResult ? c.relIndex : durationStart ?? segmentEnd;
+    if (end > argumentStart) {
+      direct = argumentFromParts(parts, argumentStart, end, input, AdviceArgumentRole.Result, options);
+      if (direct?.role === AdviceArgumentRole.Site) {
+        args.push({ ...direct, span: rangeFor(parts, argumentStart, end, c.offset) });
+      } else if (direct && !hasAdviceArgumentFacts(direct)) {
+        // Preserve complete terminology entries ahead of a shorter analysis.
+        const manner = terminalMannerArgument(parts, argumentStart + 1, end, input, c.offset, options);
+        if (manner) {
+          const site = argumentFromParts(parts, argumentStart, manner.start, input, undefined, options);
+          if (site?.role === AdviceArgumentRole.Site)
+            args.push({ ...site, span: rangeFor(parts, argumentStart, manner.start, c.offset) }, manner.argument);
+        }
+      }
+      if (args.length) {
+        if (governedResult) pushArgument(args, retainResultGovernor(argumentFromParts(
+          parts, resultStart, resultEnd, input, AdviceArgumentRole.Result, options)));
+        else if (c.duration?.quantity) args.push(c.duration);
+        return { args };
+      }
+      if (end !== segmentEnd) direct = undefined;
+    }
   }
   if (resultIndex < 0) {
     // A quantified Duration and an explicit medication target are separate
     // valence daughters; neither is an opaque procedural Result.
-    const args = c.duration?.quantity ? [c.duration] : parsedArgs(retainResultGovernor(argumentFromParts(
+    const args = c.duration?.quantity ? [c.duration] : parsedArgs(retainResultGovernor(direct ?? argumentFromParts(
       parts, resultStart, resultEnd, input, AdviceArgumentRole.Result, options
     )));
     if (definition.semanticClass === "course" && c.duration?.span) {

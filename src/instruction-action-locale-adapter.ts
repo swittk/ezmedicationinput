@@ -1,4 +1,5 @@
-import { isElapsedRepeatReference } from "./instruction-concept-terminology";
+import { SNOMED_SYSTEM } from "./snomed";
+import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
 import { nativeCallbackFieldsMatch } from "./native-callbacks";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
@@ -77,6 +78,7 @@ export interface InstructionActionRealizationInput {
   duration?: string;
   material?: string;
   manner?: string;
+  selectedManner?: AdviceArgument;
   realizerConfig?: MedicationInstructionActionDefinition["realizerConfig"];
   definition?: MedicationInstructionActionDefinition;
   translateArgumentConcept: (arg: AdviceArgument) => string;
@@ -1948,6 +1950,20 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return `${word} ${head}`;
   },
   selectLexicalRealization(input) {
+    // A reciprocal Manner takes plural agreement for a direct, unqualified
+    // anatomical noun. Only the registered plural of the same Coding can
+    // replace its bare stock form. There is no dose or laterality change.
+    if (input.site && input.selectedManner && isReciprocalManner(input.selectedManner)) {
+      const direct = input.frame.args[0];
+      const stock = direct?.role === AdviceArgumentRole.Site && !direct.relation &&
+        direct.coding?.system === SNOMED_SYSTEM && DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(direct.text)];
+      if (stock && stock.text && stock.coding?.code === direct.coding?.code &&
+          (input.site === stock.text || input.site === "the " + stock.text)) {
+        const plural = pluralizeBodySiteText(stock.text);
+        if (DEFAULT_BODY_SITE_SNOMED[plural]?.coding?.code === direct.coding?.code)
+          input = { ...input, site: plural };
+      }
+    }
     // Keep an authored article only when it selects the same direct noun.
     const realizer = input.frame.predicate.realizer ?? input.definition?.realizer ?? "default";
     if (input.container && (realizer === "object-duration" || realizer === "default")) {

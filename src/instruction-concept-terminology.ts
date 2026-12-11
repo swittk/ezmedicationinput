@@ -18,6 +18,12 @@ import {
 
 export const MEDICATION_INSTRUCTION_CONCEPT_SYSTEM = source.system;
 
+/** Reciprocal Manner belongs to the registered concept, regardless of the surface language. */
+export function isReciprocalManner(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Manner && !argument.relation &&
+    argument.coding?.system === MEDICATION_INSTRUCTION_CONCEPT_SYSTEM && argument.coding.code === "together";
+}
+
 export function isAuthoredMeasuredTime(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.After &&
     argument.quantity !== undefined && argument.conceptId === undefined &&

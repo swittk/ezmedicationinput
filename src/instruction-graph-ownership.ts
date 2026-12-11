@@ -48,6 +48,7 @@ import {
 } from "./types";
 import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
 import { resolveBodySitePhrase } from "./body-site-grammar";
+import { bodySiteCodingTargetCount } from "./body-site-target";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
@@ -586,8 +587,20 @@ function mannerCoveredBySelectedInstruction(
 /** Counted or qualified sites use the canonical site's complete dose scope. */
 export function canonicalSiteOwnsPrimaryPhrase(clause: CanonicalSigClause): boolean {
   const site = clause.site;
-  return Boolean(site?.spatialRelation || site?.restrictions?.length ||
-    site?.administrationTargetCount !== undefined && site.administrationTargetCount > 1);
+  if (site?.spatialRelation || site?.restrictions?.length) return true;
+  if (site?.administrationTargetCount === undefined || site.administrationTargetCount <= 1) return false;
+  // An undosed procedure can address an intrinsically bilateral direct
+  // object. Its own Coding already expresses the complete target count.
+  if (!clause.dose && site.administrationTargetCount === bodySiteCodingTargetCount(site.coding)) {
+    const graph = clause.instructionGraph;
+    const primary = graph?.primaryOwnership?.administrationActionIndex;
+    const frame = primary !== undefined ? graph!.actions[primary] : undefined;
+    const direct = frame?.args[0];
+    if (frame?.predicate.semanticClass === "apply" && direct?.role === AdviceArgumentRole.Site &&
+        !direct.relation && codingEquivalent(direct.coding, site.coding) &&
+        frame.args[1]?.role === AdviceArgumentRole.Manner && !frame.args.some(arg => arg.quantity)) return false;
+  }
+  return true;
 }
 
 /** The canonical course owns only the complete matching duration quantity. */

@@ -1,3 +1,4 @@
+import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels } from "../locale-realization";
 import { defaultSymptomTextTranslations } from "../symptom-terminology";
 import { isCadenceArgument, selectedCadenceTimeArgument } from "./cadence-argument";
@@ -6,7 +7,7 @@ import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { defaultAccompanimentWording, realizeSelectedInstructionAction } from "../instruction-graph";
 import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
-import { getMedicationInstructionConcept, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
+import { getMedicationInstructionConcept, isReciprocalManner, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
@@ -745,6 +746,30 @@ export function selectRefiningActionTime(
   const result = actions.slice(); result[position] = selected; return result;
 }
 
+/** The intervening unmeasured process retains its own anatomical argument.
+ * Borrowing the preparation Amount requires a separate treatment target. */
+export function selectedReciprocalPreparation(
+  action: AdviceFrame, use: AdviceFrame | undefined, locus: HpsgSiteFeature | undefined, localDose?: HpsgDoseFeature
+): boolean {
+  if (!use || !locus?.treatmentLocus || locus.actionOwner !== use || action.args.length !== 2 ||
+      action.span.end > use.span.start || action.relation || action.predicate.semanticClass !== "apply" ||
+      action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate || action.modality)
+    return false;
+  const [site, manner] = action.args;
+  if (site.role !== AdviceArgumentRole.Site || site.relation || !site.coding?.code ||
+      site.quantity || manner.quantity || !isReciprocalManner(manner)) return false;
+  // A separately measured application keeps its own Amount even at the same site.
+  if (localDose && !localDose.defaulted && !localDose.unresolvedAmount &&
+      use.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) return true;
+  const recipient = use.args.find(argument => argument.role === AdviceArgumentRole.Site);
+  if (!recipient || locus.coordination || site.conceptId && site.conceptId === recipient.conceptId) return false;
+  // A bare anaphoric locus has neither an anatomical Coding nor a lexical
+  // route of its own. A treatment qualifier can supply the latter.
+  const target = locus.coding ?? recipient.coding;
+  return target?.code ? target.code !== site.coding.code ||
+    codingSystemWithSnomedDefault(target) !== codingSystemWithSnomedDefault(site.coding) : Boolean(locus.routeHint);
+}
+
 /** The preparation/use mother selects its actual consumable nominal and
  * adjacent consuming head. Unknown gaps and another measured administration
  * cannot supply this complement. */
@@ -777,7 +802,8 @@ export function preparationUseDaughters(
       // amount. Its result provides no independent application recipient.
       method?.applicationVerb && action.predicate.semanticClass === "apply" &&
         action.force === AdviceForce.Sequence && action.args.length > 0 &&
-        action.args.every(argument => argument.role === "result" && !argument.quantity) ||
+        (action.args.every(argument => argument.role === "result" && !argument.quantity) ||
+          selectedReciprocalPreparation(action, use, locus)) ||
       method?.supportVerb === true &&
       (action.predicate.semanticClass === "apply" || action.predicate.semanticClass === "cleanse") &&
       action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution) &&

@@ -1577,7 +1577,6 @@ function actionLabel(
 
 type ActionRealizationContext = InstructionActionRealizationInput & {
   selectedTime?: AdviceArgument;
-  selectedManner?: AdviceArgument;
   presentation?: "adjunct" | "dose";
 };
 
@@ -1770,8 +1769,12 @@ export function defaultAccompanimentWording(frame: AdviceFrame, locale: string):
 const RESULT_REALIZER: ActionRealizer = (c) => {
   const profile = localeRealizationProfile(c.locale);
   const head = c.amount ? c.label + profile.quantitySeparator + c.amount : c.label;
-  let text = joinLocalizedTokens(c.locale, [head, c.manner]);
-  if (c.site) {
+  const realizedSite = c.site ? c.frame.args.find(argument => argument.role === AdviceArgumentRole.Site) : undefined;
+  // Direct Sites have no locative. The Result governor belongs to its own daughter.
+  const direct = realizedSite && c.frame.args[0] === realizedSite && !realizedSite.relation &&
+    !relationHasSemanticClass(c.frame.relation, "locative");
+  let text = joinLocalizedTokens(c.locale, [head, direct ? c.site : undefined, c.manner]);
+  if (c.site && !direct) {
     const sourceSiteAlreadyHasLocative = stripBodySiteSourceLead(c.site) !== c.site;
     if (sourceSiteAlreadyHasLocative) {
       // Existing registered site-leading lexemes already express a locative.
@@ -1806,7 +1809,6 @@ const RESULT_REALIZER: ActionRealizer = (c) => {
   }
   // The selected Site is already realized above. Other nominal companions
   // retain their own relation, role and quantity through the shared owner.
-  const realizedSite = c.site ? c.frame.args.find(argument => argument.role === AdviceArgumentRole.Site) : undefined;
   for (const argument of c.frame.args) if (argument !== realizedSite)
     text = joinLocalizedTokens(c.locale, [text, defaultActionAccompaniment(c, argument)]);
   return joinLocalizedTokens(c.locale, [text, realizeTimeArgument(c)]);
