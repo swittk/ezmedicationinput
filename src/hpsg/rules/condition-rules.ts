@@ -1,4 +1,4 @@
-import { absorbsIndicationAndPredicate } from "./prn-rules";
+import { absorbsIndicationAndPredicate, prnAt } from "./prn-rules";
 import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
 import { intrinsicActionDirective, preserveSelectedActionOrigin } from "../action-binding";
 import { actionMatchAt } from "../../instruction-action-parser";
@@ -19,7 +19,7 @@ import {
 } from "../../date-interpretation";
 import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget, refineMedicationInstructionWithholdingSense } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
-import { conditionTokens, intrinsicConditionCandidatesAt, otherwiseConditionMarkerAt, guardHasMeasurement } from "../constructions";
+import { conditionTokens, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt, guardHasMeasurement } from "../constructions";
 import {
   relationHasGrammarFeature,
   relationHasSemanticClass,
@@ -41,6 +41,7 @@ import { siteLexicalRule } from "./site-rules";
 import { mapIntervalUnit, weekdayComplementNominalEnd } from "../timing-lexicon";
 import {
   HpsgClauseContext,
+  isMedicationGuardMarker,
   lexicalRule,
   tokensAvailable,
   rangeFromTokens,
@@ -1060,10 +1061,30 @@ function hasStrongBoundary(text: string): boolean { return /[.!?;]/u.test(text);
  * to the chart. Scope and any intervening opaque material remain unselected. */
 function absorbsGuardedRate(context: HpsgClauseContext, state: HpsgSign, readings: HpsgSign[]): boolean {
   const whole = state.synsem.valence.instructionCondition;
-  if (!whole || whole.clinicalGuard || whole.clinicalCondition?.kind !== "state") return false;
+  if (!whole?.clinicalCondition) return false;
+  // A restrictive marker or an earlier measured conjunct can license
+  // the whole phrase even when its final operand swallowed the command.
+  // Test just that operand for opacity. The shorter selected predicate
+  // retains the full original polarity and Boolean structure.
+  let atom = whole.clinicalCondition;
+  while (atom.kind === "not" || "conditions" in atom) {
+    if (atom.kind === "not") atom = atom.condition;
+    else {
+      if (!atom.conditions.length) return false;
+      atom = atom.conditions[atom.conditions.length - 1];
+    }
+  }
+  if (atom.kind !== "state" || atom.finding || atom.wording) return false;
+  // Only a fronted indication can select an otherwise unlinked
+  // administration on its right. A postfix indication may already
+  // belong to the preceding command. Test the entire registered
+  // marker so the inner IF of ONLY IF keeps the outer eligibility.
+  const fronted = state.span.start === 0 ||
+    (intrinsicConditionMarkerAt(context, 0)?.markerEnd ?? 0) > whole.sourceStart;
   for (const reading of readings) {
     const guard = reading.synsem.valence.instructionCondition;
-    if (!guard?.clinicalGuard || guard.sourceStart !== whole.sourceStart ||
+    if (!guard || !fronted && (!guard.clinicalGuard || whole.clinicalGuard || whole.clinicalCondition.kind !== "state") ||
+        guard.sourceStart !== whole.sourceStart ||
         guard.relation !== whole.relation || guard.sourceEnd >= whole.sourceEnd) continue;
     // Adjacency belongs to the selected tokens. Whitespace after the
     // predicate is outside both daughters. Do not cross an intervening
@@ -1080,8 +1101,17 @@ function absorbsGuardedRate(context: HpsgClauseContext, state: HpsgSign, reading
         if (context.tokens[i].sourceStart < head.head.end) continue;
         for (const sign of clinicalQuantityAt(context, i)) {
           const quantity = sign.synsem.head.dose?.clinicalQuantity;
-          if (sign.span.end === state.span.end && quantity?.representation === "rate-quantity" &&
-              quantity.status === "resolved") return true;
+          if (sign.span.end !== state.span.end || quantity?.representation !== "rate-quantity" ||
+              quantity.status !== "resolved") continue;
+          // Bare IF can introduce an indication. Require the same complete
+          // conditional PRN daughter at this boundary. It keeps its own
+          // interpretation when the chart attaches it to the administration.
+          // The inner marker of an explicit eligibility phrase shares
+          // its licensed predicate, only at that very same right edge.
+          if (guard.clinicalGuard || isMedicationGuardMarker(context, state.span.start, reading.span.end)) return true;
+          for (const prn of prnAt(context, state.span.start)) {
+            if (prn.span.end === reading.span.end && prn.synsem.valence.prn?.conditional) return true;
+          }
         }
       }
     }

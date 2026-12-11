@@ -185,7 +185,7 @@ export interface HpsgClauseContext {
 
 /** Actual clinical predicate candidates own only their registered marker tokens.
  * This also recognizes IF inside a complete ONLY IF marker before chart visitation. */
-function clinicalConditionMarkerOwners(context: HpsgClauseContext, start: number): number[] {
+function clinicalConditionMarkerOwners(context: HpsgClauseContext, start: number, end?: number): number[] {
   const token = context.tokens[start];
   if (!token || !medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input))
       .tokenCue.test(token.sourceText ?? token.original)) return [];
@@ -194,13 +194,13 @@ function clinicalConditionMarkerOwners(context: HpsgClauseContext, start: number
     const marker = intrinsicConditionMarkerAt(context, index);
     if (!marker || token.sourceStart >= marker.markerEnd) continue;
     if (intrinsicConditionCandidatesAt(context, index).some(sign =>
-        sign.synsem.valence.instructionCondition?.clinicalGuard)) owners.push(index);
+        (end === undefined || sign.span.end === end) && sign.synsem.valence.instructionCondition?.clinicalGuard)) owners.push(index);
   }
   return owners;
 }
 
-export function isMedicationGuardMarker(context: HpsgClauseContext, start: number): boolean {
-  return clinicalConditionMarkerOwners(context, start).length > 0;
+export function isMedicationGuardMarker(context: HpsgClauseContext, start: number, end?: number): boolean {
+  return clinicalConditionMarkerOwners(context, start, end).length > 0;
 }
 
 export function startsMedicationGuard(context: HpsgClauseContext, start: number): boolean {
