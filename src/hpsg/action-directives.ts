@@ -887,11 +887,21 @@ function scopeDirectiveSynsem(
     changedActions = true;
   }
   const occurrences = selected && actions?.length ? selectedActionOccurrences(actions) : undefined;
-  let negativeMethod = false;
+  let negativeMethod = false, localDirectiveHead = false;
   if (selected && synsem.head.method && actions) {
     for (let i = 0; i < actions.length; i++) {
       if (actions[i].polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(actions[i], synsem.head.method)) {
         negativeMethod = true;
+        // Both associations of a shared prohibition retain this Action in
+        // valence. Its own lexical Method and co-introduced default Route
+        // cannot fill the medication slots of the receiving administration.
+        const { method, route } = synsem.head, range = method.sourceRange;
+        localDirectiveHead = actions[i].polaritySource === "shared" && actions[i] !== original![i] &&
+          !!range && !method.sourceRanges && route?.sourceRange === range &&
+          !synsem.head.dose && !synsem.head.schedule && !synsem.valence.prn &&
+          !synsem.valence.instructionCondition && !synsem.cont.guard && !synsem.cont.condition &&
+          !!synsem.valence.instructionDirectives?.some(directive => directive.frame === original![i] &&
+            directive.head.start === range.start && directive.head.end === range.end);
         break;
       }
     }
@@ -981,9 +991,9 @@ function scopeDirectiveSynsem(
     }
   }
   const head = Object.assign({}, synsem.head, {
-    method: negativeMethod ? Object.assign({}, synsem.head.method!, { headClass: "procedure" as const, doseReference: undefined }) : synsem.head.method,
+    method: localDirectiveHead ? undefined : negativeMethod ? Object.assign({}, synsem.head.method!, { headClass: "procedure" as const, doseReference: undefined }) : synsem.head.method,
     dose: selected ? scopeDirectiveDose(selected, synsem.head.dose) : synsem.head.dose,
-    route: negativeMethod && synsem.head.route ? Object.assign({}, synsem.head.route, { attachmentClass: "procedure" as const }) : synsem.head.route
+    route: localDirectiveHead ? undefined : negativeMethod && synsem.head.route ? Object.assign({}, synsem.head.route, { attachmentClass: "procedure" as const }) : synsem.head.route
   });
   const valence = Object.assign({}, synsem.valence, {
     instructionActions: actions,

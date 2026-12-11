@@ -577,6 +577,8 @@ export function directActionNominalSign(
       return !argument.relation && !argument.quantity && complement.span &&
         (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
           argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material ||
+          // A simple Site reference is the head’s own nominal, not a new anatomical target.
+          argument.role === AdviceArgumentRole.Site && argument.administrationSiteReference && !argument.components?.length ||
           selectedAction.predicate.semanticClass === "course" && argument.role === AdviceArgumentRole.Activity &&
             argument.conceptId === "medication-administration") &&
         // The independently licensed Amount remains available to its head.
