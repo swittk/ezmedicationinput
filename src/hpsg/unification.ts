@@ -3734,10 +3734,10 @@ interface UnifiedScheduleState {
   relativeInterval: HpsgSynsem["valence"]["relativeInterval"];
 }
 
-/** A relative Duration selected by a later Repeat cannot displace
- * the preceding Dose. The Action keeps its local interval. A separate
- * sequence mother can license the repeat as a measured administration. */
-function repeatOwnsInterval(
+/** An elapsed complement selected by a subsequent Action times that
+ * Action. It cannot also displace a preceding, separately measured Dose.
+ * Its own Method spans the Dose and stays eligible for the interval. */
+function laterActionOwnsInterval(
   actions: readonly AdviceFrame[] | undefined, interval: NonNullable<HpsgSynsem["valence"]["relativeInterval"]>,
   dose: HpsgDoseFeature, temporal: HpsgSynsem["valence"]["temporal"]
 ): boolean {
@@ -3746,7 +3746,7 @@ function repeatOwnsInterval(
     (temporal?.doseRanges?.length === 1 ? temporal.doseRanges[0] : undefined);
   if (!amount || amount.end > interval.sourceRange.start) return false;
   for (const action of actions) {
-    if (action.predicate.semanticClass !== "repeat" || amount.end > action.span.start ||
+    if (amount.end > action.span.start ||
         action.span.start >= interval.sourceRange.start || action.span.end < interval.sourceRange.end) continue;
     for (const arg of action.args) {
       if (isElapsedRepeatReference(arg) && arg.relation === interval.relation &&
@@ -3891,14 +3891,14 @@ function unifySelectedScheduleAndRelative(
     ? mergeStructuredFeature(left.valence.relativeInterval, right.valence.relativeInterval)
     : left.valence.relativeInterval ?? right.valence.relativeInterval;
   if (!interval && left.valence.relativeInterval && right.valence.relativeInterval) return undefined;
-  const localRepeat = interval && dose && schedule?.relativeAdministrationInterval &&
-    repeatOwnsInterval(instructionActions, interval, dose, temporalContext);
-  if (localRepeat && schedule) {
+  const localActionInterval = interval && dose && schedule?.relativeAdministrationInterval &&
+    laterActionOwnsInterval(instructionActions, interval, dose, temporalContext);
+  if (localActionInterval && schedule) {
     schedule = { ...schedule };
     delete schedule.relativeAdministrationInterval;
     delete schedule.administrationOffsetMinutes;
   }
-  const relative = interval && !localRepeat ? composeRelativeInterval(interval, instructionActions, dose, method, schedule) : undefined;
+  const relative = interval && !localActionInterval ? composeRelativeInterval(interval, instructionActions, dose, method, schedule) : undefined;
   if (relative) instructionActions = relative.actions;
   if (dose?.divisionCount !== undefined || dose?.clinicalQuantity?.dividedDoseCount !== undefined) {
     const divided = applyDividedDoseAndSchedule(dose, schedule, left.head.dose, right.head.dose);
