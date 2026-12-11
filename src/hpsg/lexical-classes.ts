@@ -416,6 +416,7 @@ export const MAXIMUM_COUNT_LEAD_SEQUENCES = (source.maximumCountLeadSequences ??
 export const MAXIMUM_COUNT_LEAD_FIRST_TOKENS = new Set(
   MAXIMUM_COUNT_LEAD_SEQUENCES.map((parts) => parts[0]).filter(Boolean)
 );
+export const OBSERVATION_EPISODE_WORDS = setOf(source.observationEpisodeWords);
 export const OCCURRENCE_COUNT_WORDS = setOf(source.occurrenceCountWords ?? []);
 export const OCCURRENCE_COUNT_MODIFIERS = setOf(source.occurrenceCountModifiers);
 export const MAXIMUM_PERIOD_PREPOSITIONS = new Map<string, MaximumPeriodPreposition>(

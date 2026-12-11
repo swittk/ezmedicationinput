@@ -18,7 +18,7 @@ import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, 
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
@@ -779,7 +779,8 @@ function guardMother(
   const consumedTokenIndices = tokens.map(token => token.index);
   return { type, synsem, fs, tokens,
     span: { start: Math.min(left.span.start, right.span.start), end: Math.max(left.span.end, right.span.end) },
-    construction: { kind: type === "guard-predicate-phrase" ? "coordination" :
+    construction: { kind: type === "head-adjunct-phrase" ? "head-adjunct" :
+        type === "guard-predicate-phrase" ? "coordination" :
         type === "guard-coordination-tail" || type === "guard-negation-phrase" ? "head-complement" : "head-marker",
       operation: "unify", headSide, leftType: left.type, rightType: right.type },
     consumedTokenIndices,
@@ -1068,6 +1069,32 @@ function guardPredicateConstituent(
       const instruction = selected ?? selectInstructionCondition(text, context.options,
         guard.expression.value.kind === "state" ? guard.expression.value.name : undefined);
       if (instruction) guard.expression.instruction = instruction;
+    }
+    // A comparative number of episodes is a possible modifier of an
+    // observation window. It cannot supply a medication cap. Keep the
+    // complete selected observation opaque for both guard consumers.
+    if (!guard.licensesBareIf && guard.expression?.kind === "predicate" && !guard.expression.instruction) {
+      const lexical = { tokens: members, limit: members.length, options: context.options, observation: true as const };
+      for (let index = members.length - 1; index > 0; index--) {
+        if (!MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(members[index]))) continue;
+        const count = maximumConstituentAt(lexical, index);
+        if (count?.kind !== "occurrence" || count.occurrenceScope !== "generic" ||
+            count.headStart !== index || index + count.tokens.length !== members.length ||
+            isIndependentMaximum(lexical, index, count, "condition")) continue;
+        const before = members[index - 1];
+        if (conditionDelimiterSourceStart(before) !== undefined) continue;
+        const observation = atom(from, before.sourceEnd);
+        const head = observation?.synsem.cont.guard;
+        if (!observation || !head?.observationDuration) continue;
+        const adjunct = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.guard.episode-count",
+          tokens: count.tokens, synsem: { head: {}, valence: { maximumBound: {
+            sourceRange: { start: members[index].sourceStart, end: to }
+          } }, cont: {} } });
+        return guardMother(observation, adjunct, "head-adjunct-phrase", {
+          head: {}, valence: {}, cont: { guard: { ...head,
+            expression: { kind: "predicate", value: { kind: "text", text } } } }
+        }, "hpsg.cx.guard.counted-observation", "left");
+      }
     }
     // A reference can supply a subject or object, but cannot close a predicate
     // by itself. Preserve registered predicates and full propositions whose

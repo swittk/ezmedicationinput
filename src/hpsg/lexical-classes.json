@@ -1133,6 +1133,7 @@
     "consecutive",
     "any"
   ],
+  "observationEpisodeWords": ["episode", "episodes"],
   "occurrenceCountWords": [
     "dose",
     "doses",

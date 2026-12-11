@@ -50,7 +50,7 @@ import {
   MAXIMUM_PERIOD_PREPOSITIONS,
   MAXIMUM_PERIOD_MODIFIERS,
   OCCURRENCE_CAP_PERIOD_PHRASES,
-  OCCURRENCE_COUNT_WORDS,
+  OBSERVATION_EPISODE_WORDS, OCCURRENCE_COUNT_WORDS,
   parseClockAt,
   RELATIVE_TIME_END_LEADS,
   MEAL_RELATION_BY_TOKEN,
@@ -706,7 +706,7 @@ export type MaximumConstituent = {
 });
 
 export function maximumConstituentAt(
-  context: QuantityLexicalContext, start: number, maximumHead = maximumCountLeadAt(context, start)
+  context: QuantityLexicalContext & { observation?: true }, start: number, maximumHead = maximumCountLeadAt(context, start)
 ): MaximumConstituent | undefined {
   if (!maximumHead) return undefined;
   const { headStart, comparative } = maximumHead;
@@ -726,15 +726,18 @@ export function maximumConstituentAt(
     const count = fusedCount ?? exactCountCardinalValue(valueToken);
     const occurrenceSurface = occurrenceToken && normalizeTokenLower(occurrenceToken);
     const compact = occurrenceSurface ? compactMaximumPeriodAt(context, cursor + 1, occurrenceSurface) : undefined;
+    // Episode nouns belong only to observation modifiers. They cannot
+    // introduce a medication maximum in the ordinary schedule lexicon.
+    const episode = context.observation && occurrenceSurface && OBSERVATION_EPISODE_WORDS.has(occurrenceSurface);
     const explicitOccurrence = occurrenceToken && quantityTokenAvailable(context, cursor + 1) &&
-      OCCURRENCE_COUNT_WORDS.has(compact?.unitSurface ?? occurrenceSurface!);
+      (episode || OCCURRENCE_COUNT_WORDS.has(compact?.unitSurface ?? occurrenceSurface!));
     if (valueToken && quantityTokenAvailable(context, cursor) && count !== undefined &&
         (explicitOccurrence || fusedCount !== undefined)) {
       const countTokens = explicitOccurrence ? [valueToken, occurrenceToken] : [valueToken];
       const period = compact?.period ?? maximumDosePeriodAt(context, cursor + countTokens.length);
       return { kind: "occurrence", tokens: [...matched, ...countTokens, ...(period?.tokens ?? [])],
         headStart, count, comparative,
-        occurrenceScope: fusedCount !== undefined && !explicitOccurrence ||
+        occurrenceScope: episode || fusedCount !== undefined && !explicitOccurrence ||
           explicitOccurrence && FREQUENCY_TIMES_WORDS.has(compact?.unitSurface ?? occurrenceSurface!)
           ? "generic" : "medication",
         ...(period ? { period } : {}) };
