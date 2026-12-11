@@ -107,6 +107,8 @@ describe("explicit need predicate before a timed repeat", () => {
     ["1 tab PO STAT then PRN repeat every 6 hours", undefined, undefined],
     ["กิน 1 เม็ดทันที แล้ว PRN กินซ้ำหลัง 2 ชั่วโมง", undefined, undefined],
     ["กิน 1 เม็ดทันที แล้ว PRN กินซ้ำทุก 6 ชั่วโมง", undefined, undefined],
+    ["Take 1 tablet now, PRN retake after 2 hours", undefined, { instructionActionMap: { retake: action } }],
+    ["Take 1 tablet now PRN retake every 6 hours", undefined, { instructionActionMap: { retake: action } }],
     ["Take 1 tablet now then PRN retake after 2 hours", undefined, { instructionActionMap: { retake: action } }]
   ] as const)("keeps the immediate administration separate from %s", (source, cap, options) => {
     for (const input of views(source, options)) {
@@ -161,6 +163,17 @@ describe("explicit need predicate before a timed repeat", () => {
 
 describe("implicit boundary before a guarded Repeat reference", () => {
   it.each([
+    ["Take 1 tablet now, PRN repeat every 6 hours", true],
+    ["Take 1 tablet now, as needed repeat after 6 hours", true],
+    ["Take 1 tablet now if needed repeat twice daily", true],
+    ["Take 1 tablet now PRN repeat in 6 hours", true],
+    ["Take 1 tablet now if pain persists repeat after 2 hours", true],
+    ["Take 1 tablet now, PRN repeat dose after 6 hours", true],
+    ["Take 1 tablet now, PRN repeat blood test after 6 hours", false],
+    ["Take 1 tablet now if needed repeat blood test every 6 hours", false],
+    ["1 tab PO STAT, if needed repeat every 6 hours", true],
+    ["กิน 1 เม็ดทันที, ถ้าจำเป็นกินซ้ำทุก 6 ชั่วโมง", true],
+    ["กิน 1 เม็ดทันที ถ้ายังปวดให้กินซ้ำหลัง 2 ชั่วโมง", true],
     ["Take 1 tablet now. PRN repeat every 6 hours", true],
     ["Take 1 tablet now; as needed repeat after 6 hours", true],
     ["Take 1 tablet now. If pain persists repeat after 6 hours", true],
@@ -187,6 +200,45 @@ describe("implicit boundary before a guarded Repeat reference", () => {
         expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
       }
       expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+describe("guarded explicit repeat arguments", () => {
+  it.each([
+    ["Take 1 tablet now, PRN repeat 1 tablet every 6 hours", 1, "time"],
+    ["Take 1 tablet now PRN repeat 2 tablets every 6 hours", 2, "time"],
+    ["Take 1 tablet now then PRN repeat 2 tablets twice daily", 2, "time"],
+    ["Take 1 tablet now, if needed repeat 2 tablets after 6 hours", 2, "duration"]
+  ] as const)("keeps the second amount and interval under their own guard in %s", (source, value, role) => {
+    for (const input of views(source)) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(members[0].asNeeded).not.toBe(true);
+      const graph = members[0].syntax?.instructionGraph;
+      expect(graph?.actions).toMatchObject([{ predicate: { semanticClass: "repeat" },
+        args: [{ role: "amount", quantity: { value, unit: "tab" } }, { role }] }]);
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+      expect(members[0].unresolvedFollowUpDose).toBe(true);
+      expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrowError(
+        expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+  it("does not read the repeat's hours as tablets or advance the clock", () => {
+    for (const input of views("Take 1 tablet at 08:00, PRN repeat every 6 hours")) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.unresolvedFollowUpDose).toBe(true);
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+        "2026-10-21T08:00:00+00:00", "2026-10-22T08:00:00+00:00"
+      ]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrowError(
+        expect.objectContaining({ code: "timing-required" }));
     }
   });
 });
