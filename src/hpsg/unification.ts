@@ -5666,13 +5666,17 @@ function coordinatedConditionDependency(left: HpsgSign, first: HpsgSynsem, secon
       second.valence.instructionConditionAntecedents?.length || second.cont.scopedAdministrations?.length ||
       second.cont.clinicalAdjunct || conditionTargetIsAdministration(second, rightFrames) ||
       rightFrames.some(frame => frame.span.start < marker.sourceRange!.end)) return;
+  return frontedCoordinationScope(left, first, marker.sourceRange);
+}
+
+function frontedCoordinationScope(left: HpsgSign, first: HpsgSynsem, range: TextRange) {
   const scope = first.cont.scopedAdministrations?.find(value =>
     value.condition.sourceEnd <= value.condition.targetStart &&
-    value.condition.targetEnd <= marker.sourceRange!.start &&
+    value.condition.targetEnd <= range.start &&
     !first.valence.instructionActions?.some(frame =>
-      value.condition.targetEnd <= frame.span.start && frame.span.end <= marker.sourceRange!.start) &&
+      value.condition.targetEnd <= frame.span.start && frame.span.end <= range.start) &&
     !left.tokens.some(token => value.condition.targetEnd <= token.sourceStart &&
-      token.sourceEnd <= marker.sourceRange!.start && /^[;.!?]$/u.test(token.original)));
+      token.sourceEnd <= range.start && /^[;.!?]$/u.test(token.original)));
   if (!scope) return;
   const condition = scope.condition;
   const antecedent = first.valence.instructionConditionAntecedents?.find(value =>
@@ -5685,15 +5689,57 @@ function coordinatedConditionDependency(left: HpsgSign, first: HpsgSynsem, secon
   return { scope, antecedent, predicate };
 }
 
+/** An implicit comma selected between two overt prohibitions can
+ * coordinate the consequences of a fronted IF. Discharge that delimiter
+ * on the two selected directives before licensing an independent program.
+ * A second condition, a temporal linker or a sentence closes this domain. */
+export function guardedWarningCoordination(
+  left: HpsgSign, right: HpsgSign, first: HpsgSynsem, second: HpsgSynsem,
+  context: HpsgUnificationContext, tokens: HpsgSign["tokens"]
+) {
+  const boundary = second.cont.clinicalAdjunct?.programBoundary;
+  if (!boundary?.implicit || boundary.kind !== AdviceRelation.Then || !first.cont.scopedAdministrations?.length ||
+      second.valence.instructionCondition || second.valence.instructionConditionAntecedents?.length ||
+      second.cont.scopedAdministrations?.length || second.cont.coordinationMarker || first.cont.coordinationMarker ||
+      second.valence.instructionActions?.length !== 1) return;
+  const range = boundary.sourceRange, comma = right.tokens[0], after = second.valence.instructionActions[0];
+  if (comma?.kind !== LexKind.Separator || comma.original !== "," ||
+      comma.sourceStart !== range.start || comma.sourceEnd !== range.end || range.end > after.span.start ||
+      after.force !== AdviceForce.Warning || after.polarity !== AdvicePolarity.Negate ||
+      !second.valence.instructionDirectives?.some(d => d.explicit && !d.dependent && d.frame === after)) return;
+  const pending = frontedCoordinationScope(left, first, range);
+  const condition = pending?.scope.condition;
+  if (!pending || condition?.relation !== AdviceRelation.If ||
+      condition.targetEnd !== tokens[right.span.start - 1]?.sourceEnd) return;
+  // A late recipient retains its own constituent extent when it shares
+  // a predicate. Test the actual selected guard in the clause, including
+  // its boundary. An undelimited IF can still modify the previous dose.
+  let index = right.span.start - 1;
+  while (index > left.span.start && tokens[index].sourceStart > condition.sourceStart) index--;
+  if (tokens[index].sourceStart !== condition.sourceStart ||
+      index !== 0 && (index === left.span.start || !/^[;.!?]$/u.test(tokens[index - 1].original))) return;
+  for (const before of condition.frames) {
+    if (before.span.end !== condition.targetEnd || before.force !== AdviceForce.Warning ||
+        before.polarity !== AdvicePolarity.Negate ||
+        !first.valence.instructionDirectives?.some(d => d.explicit && !d.dependent && d.frame === before)) continue;
+    return { synsem: actionCoordinationSynsem(left, right, first, second, context, pending,
+      [{ left: before, right: after, coordination: "conjunction", implicit: true, sourceRange: range }]) };
+  }
+}
+
 function actionCoordinationSynsem(
-  left: HpsgSign, right: HpsgSign, first: HpsgSynsem, second: HpsgSynsem, context: HpsgUnificationContext
+  left: HpsgSign, right: HpsgSign, first: HpsgSynsem, second: HpsgSynsem, context: HpsgUnificationContext,
+  pending = coordinatedConditionDependency(left, first, second),
+  links?: HpsgSynsem["valence"]["instructionCoordinations"]
 ): HpsgSynsem | undefined {
   const complement = dischargeCoordinationMarker(second);
-  const pending = coordinatedConditionDependency(left, first, second);
   const combined = unifySynsem(dischargeCoordinationMarker(first), complement, context,
     pending ? second.valence.instructionActions : undefined);
   if (!combined || !pending) return combined;
   const { scope, antecedent, predicate } = pending;
+  const instructionCoordinations = links
+    ? mergeInstructionCoordinations(combined.valence.instructionCoordinations, links)
+    : combined.valence.instructionCoordinations;
   const condition = scope.condition;
   const selected = selectedInstructionCondition(predicate,
     { ...right, synsem: complement }, context.sourceText);
@@ -5713,7 +5759,7 @@ function actionCoordinationSynsem(
     patientInstruction: mergePatientInstruction(scope.patientInstruction, second.valence.patientInstruction) };
   const rows = scopedInstruction(expanded, combined, combined.valence.instructionActions,
     canPlanNativeUnification(context) ? selectedScope : undefined);
-  return { ...combined, valence: { ...combined.valence,
+  return { ...combined, valence: { ...combined.valence, instructionCoordinations,
     instructionConditionAntecedents: combined.valence.instructionConditionAntecedents?.map(value =>
       value === antecedent ? closed : value),
     instructions: rows,

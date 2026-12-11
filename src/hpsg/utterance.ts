@@ -22,7 +22,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unfilledModalAdministration, unifySynsem } from "./unification";
+import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -3709,15 +3709,18 @@ function composeAdjunct(
     const qualified = fixedClockEventAdjunctSynsem(head, adjunct, context.deps);
     if (qualified) targetDaughter = qualified.synsem;
   }
-  let unified = targetScope
-    ? unifySynsem(headSide === "left" ? head.synsem : targetDaughter,
-      headSide === "left" ? targetDaughter : head.synsem, context.deps) : undefined;
+  const first = headSide === "left" ? head.synsem : targetDaughter;
+  const second = headSide === "left" ? targetDaughter : head.synsem;
+  const list = second.cont.clinicalAdjunct?.programBoundary &&
+    guardedWarningCoordination(left, right, first, second, context.deps, context.tokens);
+  let unified = list ? list.synsem
+    : targetScope ? unifySynsem(first, second, context.deps) : undefined;
   if (unified && composingProgramBoundary) {
     const selectedAdjunct = Object.assign({}, adjunct, { synsem: targetDaughter });
     unified = composeInstructionRelations(headSide === "left" ? head : selectedAdjunct,
       headSide === "left" ? selectedAdjunct : head, unified, unified.cont);
   }
-  const selected = targetScope
+  const selected = targetScope || list
     ? unified && clauseMother(left, right, unified, "hpsg.utterance.selected-scope")
     : combineSigns(left, right, context.deps, "hpsg.utterance.shared-adjunct");
   if (conditional && selected) {
