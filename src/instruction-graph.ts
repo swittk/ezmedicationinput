@@ -27,6 +27,7 @@ import { lexInput } from "./lexer/lex";
 import { scanSurfaceTokens } from "./lexer/surface";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
+import { conditionFindingSelection } from "./prn";
 import { findSymptomDefinitionByCoding, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { withoutBodySiteNominalArticles } from "./body-site-grammar";
@@ -2566,15 +2567,39 @@ function selectedConditionCoversRelationSource(
   return false;
 }
 
+/** A registered nominal may be only the head of the authored state.
+ * Prefer the complete selected directive when it can express the state. */
+function withholdingNeedsStateWording(condition: MedicationCondition, language: string): boolean {
+  if (condition.kind !== "not" || condition.condition.kind !== "state") return false;
+  const state = condition.condition;
+  if (state.wording || !state.finding || !state.expected) return false;
+  const { system, code } = state.finding;
+  return conditionFindingSelection(system, code, state.name, language)?.predicateLanguage === language;
+}
+
+/** Only a complete, individually bound Hold can take over from a guard. */
+function explicitHoldRelation(
+  action: CanonicalInstructionGraph["actions"][number], withholding: CanonicalInstructionRelation[] | undefined
+): CanonicalInstructionRelation | undefined {
+  return action.predicate.semanticClass === "withhold-administration" && withholding?.length === 1 &&
+    withholding[0].targetBindingComplete ? withholding[0] : undefined;
+}
+
 /** Equal selected trees prove the shared predicate, not coverage of an
  * independently authored qualifier on its complete relation. */
 function primaryConditionOwnsRelation(
   condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean
 ): boolean {
   const selected = relation.condition;
-  // Timing and symptom aspect remain owned by the richer instruction relation;
-  // the medication predicate has no corresponding fields to prove their coverage.
-  if (relation.conditionTiming || selected && instructionConditionHasAspect(selected)) return false;
+  if (relation.conditionTiming) return false;
+  // A symptom aspect is covered only by the same complete selected
+  // wording. A bare state cannot subsume an independent persistence warning.
+  if (selected && instructionConditionHasAspect(selected))
+    return Boolean(relation.targetBindingComplete && negative && condition.kind === "not" &&
+      condition.condition.kind === "state" && condition.condition.expected &&
+      samePrimaryConditionOccurrence(condition, selected, negative, true) &&
+      equalStructuredValues(condition.condition.wording, selected) &&
+      selectedConditionCoversRelationSource(relation));
   if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative))
     return selectedConditionCoversRelationSource(relation);
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
@@ -3484,7 +3509,8 @@ function selectedGuardedRange(
 /** Repeated patient text has no unique row ID. Every occurrence must
  * be a complete guarded action. Coverage is still checked at emission. */
 function repeatedGuardedPatientRanges(
-  graph: CanonicalInstructionGraph, clause: CanonicalSigClause, source: string, text: string
+  graph: CanonicalInstructionGraph, clause: CanonicalSigClause, source: string, text: string,
+  preferExplicitHold: boolean
 ): TextRange[] | undefined {
   if (!graph.relations?.length) return undefined;
   const phrase = text.trim().toLocaleLowerCase("en");
@@ -3497,7 +3523,9 @@ function repeatedGuardedPatientRanges(
     if (!range) continue;
     // A single administration predicate can express several withholding
     // decisions. It does not itself emit each separately authored directive.
-    if (canonicalWithholdingOccurrence(graph, edge.toActionIndex, clause)) return undefined;
+    const withholding = canonicalWithholdingOccurrence(graph, edge.toActionIndex, clause);
+    if (withholding && !(preferExplicitHold &&
+        explicitHoldRelation(graph.actions[edge.toActionIndex], withholding) === edge)) return undefined;
     selected.set(range.start, range);
   }
   const ranges: TextRange[] = [];
@@ -4131,12 +4159,18 @@ function realizeInstructionGraphInternal(
   const standaloneGuard = !primary && preview?.clause.clinicalAdjuncts?.condition &&
     !canonicalClauseHasAdministrationSemantics(preview.clause)
     ? preview.clause.clinicalAdjuncts.condition : undefined;
+  // A shared warning is printed once. In a multi-dose course the
+  // eligibility predicate must remain beside every affected dose.
+  const preferExplicitHold = Boolean(!standaloneGuard && !options?.displayedWarnings &&
+    graph.sourceLocale && preview?.clause.clinicalAdjuncts?.condition && options?.omitCanonicalAdministration &&
+    withholdingNeedsStateWording(preview.clause.clinicalAdjuncts.condition, graph.sourceLocale));
+  let explicitHolds: Set<CanonicalInstructionRelation> | undefined;
   let patientRanges: TextRange[] | undefined;
   if (preview?.clause.patientInstruction) {
     const exact = instructionSourceRange(graph, preview.clause.patientInstruction, preview.source);
     if (exact) patientRanges = [exact];
     else if (!preview.clause.patientInstructionI18n)
-      patientRanges = repeatedGuardedPatientRanges(graph, preview.clause, preview.source, preview.clause.patientInstruction);
+      patientRanges = repeatedGuardedPatientRanges(graph, preview.clause, preview.source, preview.clause.patientInstruction, preferExplicitHold);
     if (!patientRanges) {
       // HPSG composes selected patient fragments with this existing separator.
       // Locate every complete fragment; no punctuation normalization or clinical
@@ -4146,6 +4180,11 @@ function realizeInstructionGraphInternal(
         const ranges = fragments.map(text => instructionSourceRange(graph, text, preview.source));
         if (ranges.every((range): range is TextRange => Boolean(range)) &&
             ranges.every((range, index) => index === 0 || ranges[index - 1].end <= range.start)) patientRanges = ranges;
+        else if (!preview.clause.patientInstructionI18n &&
+            fragments.every(fragment => fragment.toLowerCase() === fragments[0].toLowerCase())) {
+          const repeated = repeatedGuardedPatientRanges(graph, preview.clause, preview.source, fragments[0], preferExplicitHold);
+          if (repeated?.length === fragments.length) patientRanges = repeated;
+        }
       }
     }
   }
@@ -4267,7 +4306,10 @@ function realizeInstructionGraphInternal(
         sourceFrame === graph.actions[primaryAction] && options?.omitCanonicalAdministration)) continue;
     const withholding = !standaloneGuard && options?.omitCanonicalAdministration?.clinicalAdjuncts
       ? canonicalWithholdingOccurrence(graph, actionIndex, options.omitCanonicalAdministration) : undefined;
-    if (withholding) {
+    const explicit = preferExplicitHold && explicitHoldRelation(frame, withholding);
+    if (explicit) {
+      (explicitHolds ??= new Set()).add(explicit);
+    } else if (withholding) {
       // The guard represents the selected withholding decision, not extra
       // clinician wording supplied on an independently authored row.
       let withholdingRanges: TextRange[] | undefined;
@@ -5128,17 +5170,18 @@ function realizeInstructionGraphInternal(
       }
     }
     if (preview && node.scheduledClocks?.length) preview.result.renderedDoseClocks = node.scheduledClocks;
-    if (preview && standaloneGuard) {
+    if (preview && (standaloneGuard || explicitHolds)) {
       const guard = node.emittedGuard ?? (node.postposedCondition ? node.conditionRelation : undefined);
-      if (guard?.targetBindingComplete && guard.condition &&
+      const explicitGuard = standaloneGuard ?? (guard && explicitHolds?.has(guard) ? preview.clause.clinicalAdjuncts?.condition : undefined);
+      if (explicitGuard && guard?.targetBindingComplete && guard.condition &&
           (guard.kind === AdviceRelation.If || guard.kind === AdviceRelation.When || guard.kind === AdviceRelation.Unless)) {
         const action = graph.actions[guard.toActionIndex];
         if (action && (action.polarity === AdvicePolarity.Negate ||
             action.predicate.semanticClass === "withhold-administration")) {
           if (!emittedGuards || emittedGuards[0].toActionIndex !== guard.toActionIndex) emittedGuards = [];
           emittedGuards.push(guard);
-          if (emittedWithholdingMatches(standaloneGuard, emittedGuards))
-            preview.result.renderedWithholdingCondition = standaloneGuard;
+          if (emittedWithholdingMatches(explicitGuard, emittedGuards))
+            preview.result.renderedWithholdingCondition = explicitGuard;
         }
       }
     }

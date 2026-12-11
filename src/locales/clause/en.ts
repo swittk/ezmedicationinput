@@ -1317,7 +1317,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const locale = baseLanguageTag(requestedLocale) === baseLanguageTag(adapterLocale) ? requestedLocale : adapterLocale;
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : locale;
-  const condition = clause.clinicalAdjuncts?.condition;
+  let condition = clause.clinicalAdjuncts?.condition;
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
   const schedule = scheduleOf(clause);
@@ -1431,6 +1431,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       : formatPatientInstructionSentence(independent, false);
   },
     [...(integratedThinLayer ? [integratedThinLayer] : []), ...(temporalQualifiers?.keys() ?? [])]);
+  if (condition && instructionPreview.renderedWithholdingCondition === condition) condition = undefined;
   let body = "";
   let timingText: string | undefined;
   let richGraphAdministrationSentence: string | undefined;

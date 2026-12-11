@@ -118,7 +118,7 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
     case "state": {
       const finding = condition.finding;
       const definition = !condition.wording && finding && words.conditionFindingName &&
-        resolveConditionFindingWording(finding.system, finding.code, condition.name);
+        resolveConditionFindingWording(finding.system, finding.code, condition.name, locale);
       const findingName = definition
         ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text)
         : undefined;
@@ -2810,6 +2810,8 @@ function finalizeLongThaiComplex(
     return parts.join(" ").trim() || `${verb}.`;
   }
 
+  const condition = instructionPreview.renderedWithholdingCondition === clause.clinicalAdjuncts?.condition
+    ? undefined : clause.clinicalAdjuncts?.condition;
   const graphCanStandAlone = instructionGraphCanStandAlone(
     clause, timingText ?? administrationTimingNote, richPrimaryGraphAction,
     wholeGraphInstruction, primaryConditions
@@ -2817,19 +2819,19 @@ function finalizeLongThaiComplex(
   if (graphCanStandAlone && !authoredPrimary && !deferredDirections?.current) {
     const text = [graphInstructionText, fallbackPatientInstruction]
       .filter(Boolean).join(" ").trim();
-    return clause.clinicalAdjuncts?.condition
-      ? appendClinicalConditionText(text, clause.clinicalAdjuncts.condition, words, conditionLocale) : text;
+    return condition
+      ? appendClinicalConditionText(text, condition, words, conditionLocale) : text;
   }
 
   let administrationText = richGraphAdministrationText ??
     joinThaiVerbAndBody(verb, body, hasQualifierSuffix);
   administrationText = composeNativePrimaryDirections(administrationText, authoredPrimary,
-    clause.clinicalAdjuncts?.condition, words, deferredDirections, clause, conditionLocale);
+    condition, words, deferredDirections, clause, conditionLocale);
   // Current amount fragments retain punctuation supplied by their qualifiers.
   if (!deferredDirections?.current) administrationText = administrationText.replace(/[.!?]+$/u, "");
   // Independent graph conditions remain alongside the structured guard.
   if (primaryConditions?.length)
-    administrationText = attachInstructionGraphPrimaryConditions(administrationText, primaryConditions, "th", Boolean(clause.clinicalAdjuncts?.condition));
+    administrationText = attachInstructionGraphPrimaryConditions(administrationText, primaryConditions, "th", Boolean(condition));
   if (preFlowsIntoAdministration && preGraphInstruction) {
     const separator = instructionPreview.preAdministrationSeparator ?? ` ${sequenceSurface}`;
     administrationText = `${preGraphInstruction}${separator}${administrationText}`;

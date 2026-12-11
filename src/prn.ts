@@ -77,15 +77,29 @@ export function getPreferredCanonicalPrnReasonText(
   return coordinated ? joinCanonicalPrnReasonTexts(reasons, conjunction) : direct;
 }
 
-/** A selected coded finding can include a registered patient or state
- * expression. Prefer the complete name. Its remaining nominal must still
- * match the same coding in full, including any clinical qualifier. */
-export function resolveConditionFindingWording(system: string, code: string, name: string): Readonly<SymptomDefinition> | undefined {
+/** A registered finding can supply only the noun of a finite state.
+ * Keep that distinction when deciding which selected clause owns wording. */
+export function conditionFindingSelection(
+  system: string, code: string, name: string, sourceLanguage?: string
+): { definition: Readonly<SymptomDefinition>; predicateLanguage?: string } | undefined {
   const exact = defaultSymptomForWording(system, code, name);
-  if (exact || !name) return exact;
-  const nominal = normalizeMedicationConditionStateText(name,
-    medicationConditionLexicalFeatures(inferMedicationLocale(name, "en")), true);
-  return nominal && nominal !== name ? defaultSymptomForWording(system, code, nominal) : undefined;
+  if (exact) return { definition: exact };
+  if (!name) return undefined;
+  const language = sourceLanguage ?? inferMedicationLocale(name, "en");
+  const nominal = normalizeMedicationConditionStateText(name, medicationConditionLexicalFeatures(language), true);
+  if (!nominal || nominal === name) return undefined;
+  const definition = defaultSymptomForWording(system, code, nominal);
+  if (!definition) return undefined;
+  return name.startsWith(nominal) ? { definition, predicateLanguage: language } : { definition };
+}
+
+/** A term can translate the finding, but must not shorten a complete
+ * predicate in its own language when no other owner supplies it. */
+export function resolveConditionFindingWording(
+  system: string, code: string, name: string, locale?: string
+): Readonly<SymptomDefinition> | undefined {
+  const selected = conditionFindingSelection(system, code, name);
+  return locale && selected?.predicateLanguage === baseLanguageTag(locale) ? undefined : selected?.definition;
 }
 
 /** Match the complete registered symptom, allowing only its existing predicative state lead. */
