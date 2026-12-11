@@ -4518,6 +4518,20 @@ function unifyClinicalAdjunctsAndCoordination(
   let closedTemporalCoordination: HpsgSynsem["cont"]["coordinationMarker"];
   if (coordinationMarker && closesSelectedTemporalCoordination(
       left, right, coordinationMarker, clocks, eventAnchors, eventSelections, instructionActions)) {
+    // A weekday exclusion between the first Clock and the coordinating
+    // edge closes that position. Joining the clocks into one schedule here
+    // would distribute this local calendar to both. The ordinary weekday
+    // coordination can still select each position with its own calendar.
+    const edge = coordinationMarker.sourceRange;
+    if (edge && !coordinationMarker.implicit && coordinationMarker.coordination === "conjunction" &&
+        clinicalAdjunct?.excludedWeekdays?.length && clocks && clocks.length > 1 &&
+        clocks.some(clock => clock.selectedScope !== "procedure" && edge.end <= clock.sourceRange.start)) {
+      for (const calendar of clinicalAdjunct.evidence) {
+        if (calendar.kind !== "calendar-exclusion") continue;
+        for (const range of calendar.ranges) if (range.end <= edge.start && clocks.some(clock =>
+          clock.selectedScope !== "procedure" && clock.sourceRange.end <= range.start)) return undefined;
+      }
+    }
     closedTemporalCoordination = coordinationMarker;
     coordinationMarker = undefined;
   }

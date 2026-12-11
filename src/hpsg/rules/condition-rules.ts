@@ -30,7 +30,7 @@ import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
+import { coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
@@ -280,6 +280,8 @@ function calendarPrefixBeforeTime(
   context: HpsgClauseContext, exclusionLeadEnd: number, scopeEnd: number
 ): number | undefined {
   const first = context.tokens.findIndex(token => token.sourceStart >= exclusionLeadEnd);
+  const outer = first >= 0 ? coordinatedWeekdayTimeAt(context, first, scopeEnd) : undefined;
+  if (outer !== undefined) return outer;
   const nominal = first >= 0 ? weekdayNominalPrefixAt(context, first) : undefined;
   // The date lexer and the weekday nominal can each license a complete
   // prefix. A connector before another temporal head is not a list member.

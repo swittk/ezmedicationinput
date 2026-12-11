@@ -62,6 +62,7 @@ import {
   OPEN_ENDED_COURSE_END_CONDITIONS,
   OPEN_ENDED_COURSE_END_LEADS,
   ALTERNATE_EVENT_CADENCES,
+  CALENDAR_EXCLUSION_TOKENS,
   CLOCK_LEAD_TOKENS,
   COMPACT_LIST_SEPARATORS,
   DAY_RANGE_CONNECTORS,
@@ -1893,6 +1894,43 @@ export function weekdayNominalPrefixAt(context: QuantityLexicalContext, start: n
     }
   }
   return days.length ? { end, dayOfWeek: days, alternative, pendingMember } : undefined;
+}
+
+/** The conjunction after a closed weekday list can introduce a Clock
+ * or a named Event. Share its actual boundary with the action lexicon.
+ * A further alternative or open PRN needs its own larger constituent. */
+export function coordinatedWeekdayTimeAt(
+  context: QuantityLexicalContext, first: number, scopeEnd: number
+): number | undefined {
+  if (!quantityTokenAvailable(context, first)) return undefined;
+  const tokens = context.tokens, limit = context.limit ?? tokens.length;
+  const governed = resolveActionRelationSurface(normalizeTokenLower(tokens[first])) === AdviceRelation.On;
+  const weekday = weekdayNominalPrefixAt(context, governed ? first + 1 : first);
+  if (!weekday?.pendingMember || weekday.alternative || weekday.end + 1 >= limit) return undefined;
+  const connector = tokens[weekday.end], head = tokens[weekday.end + 1];
+  if (head.sourceStart >= scopeEnd || coordinationConnectorKind(normalizeTokenLower(connector)) !== "conjunction")
+    return undefined;
+  const word = normalizeTokenLower(head);
+  const clock = parseClockAt(tokens, weekday.end + (CLOCK_LEAD_TOKENS.has(word) ? 2 : 1), limit, context.state?.consumed);
+  if (clock) {
+    // A registered clock unit may supply the punctuation at the clause
+    // boundary. Only the complete Clock licenses that token.
+    const last = clock.tokens[clock.tokens.length - 1];
+    if (last.sourceEnd <= scopeEnd || last.sourceStart === scopeEnd &&
+        (last.kind === LexKind.Punctuation || last.kind === LexKind.Separator))
+      return connector.sourceStart;
+  }
+  const relation = mealRelationFromToken(word);
+  const start = weekday.end + (relation || EVENT_PREPOSITIONS.has(word) ? 2 : 1);
+  const time = eventExpressionPartsAt(context, start);
+  const named = relation ? relatedEventTimingExpression(time.parts, relation) : resolveEventTimingExpression(time.parts);
+  if (!named || time.members[named.length - 1].sourceEnd > scopeEnd) return undefined;
+  const next = start + named.length;
+  if (next >= limit || tokens[next].sourceStart >= scopeEnd) return connector.sourceStart;
+  const after = normalizeTokenLower(tokens[next]);
+  return CALENDAR_EXCLUSION_TOKENS.has(after) || resolveActionRelationSurface(after) === AdviceRelation.For ||
+    medicationConditionLexicalFeatures(context.options?.locale).calendar.startCue?.test(tokens[next].original)
+    ? connector.sourceStart : undefined;
 }
 
 export function weekdayNominalAt(context: QuantityLexicalContext, start: number) {

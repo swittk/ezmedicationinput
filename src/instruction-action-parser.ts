@@ -27,7 +27,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceTimeArgument } from "./hpsg/cadence-argument";
-import { cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -95,6 +95,7 @@ import {
   EVENT_OFFSET_FRACTIONS,
   INSTRUCTION_DURATION_APPROXIMATION_LEADS,
   INSTRUCTION_START_WORDS,
+  CALENDAR_EXCLUSION_TOKENS,
   INSTRUCTION_NOMINAL_ARTICLES,
   WORKFLOW_CONTINUATION_LICENSES,
   MEDICATION_OBJECT_FILLERS,
@@ -6717,6 +6718,8 @@ export function instructionActionLexicalCandidates(
        prefix?.polarity === AdvicePolarity.Negate && definitionCanRepresentPrimaryAdministration(definition))
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
       : undefined;
+    const calendarCue = primary && !wholeNominal && argumentStart + 4 < end
+      ? medicationConditionLexicalFeatures(options?.locale).calendar.startCue : undefined;
     let courseDurationEnd = argumentStart;
     let cadenceBoundary: number | undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
@@ -6735,6 +6738,18 @@ export function instructionActionLexicalCandidates(
             end = index;
             break;
           }
+        }
+      }
+      // A coordinated weekday exclusion is a calendar daughter of the
+      // preceding Time. Its lead must not become part of a provisional
+      // Object or Time argument of the administration itself.
+      if (primary && index > argumentStart && index + 3 < end &&
+          (CALENDAR_EXCLUSION_TOKENS.has(key(parts[index])) || calendarCue?.test(parts[index].original))) {
+        if ((eventTimingExpressionAt(parts, index - 1)?.length === 1 ||
+            parseClockAt(parts, index - 1, index)?.tokens.length === 1) &&
+            coordinatedWeekdayTimeAt({ tokens: parts, options, limit: end }, index + 1, parts[end - 1].sourceEnd) !== undefined) {
+          end = index;
+          break;
         }
       }
       if (withoutActivityRegimenTail(parts, start, actionStart, argumentStart, index, definition, options)) {
