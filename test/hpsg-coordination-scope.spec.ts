@@ -5456,7 +5456,20 @@ describe("reviewed explicit clock and canonical connector ownership", () => {
         target === "PM" ? [] : ["20:00:00"]);
       for (const member of members) {
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(member.schedule?.recurrence).toMatchObject({
+          frequency: target === "PM" ? 2 : 1, period: 1, periodUnit: "d"
+        });
+      }
+      if (target === "PM") {
+        // Both clocks are PM. Keep the warning without choosing a dose.
+        expect(members).toHaveLength(1);
+        expect(guarded).toHaveLength(0);
+        expect(members[0].schedule?.recurrence?.clocks).toEqual(["18:00:00", "20:00:00"]);
+        const graph = members[0].syntax?.instructionGraph;
+        expect(graph?.actions[0]).toMatchObject({
+          predicate: { lemma: "hold" }, args: [expect.objectContaining({ text: "the PM dose" })]
+        });
+        expect(graph?.relations?.[0]).toMatchObject({ kind: "if", toActionIndex: 0, condition: { text: "dizzy" } });
       }
       for (const member of guarded) expect(member.predicate).toMatchObject(
         { kind: "not", condition: { kind: "state", name: "dizzy", expected: true } });
