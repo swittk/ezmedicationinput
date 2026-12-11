@@ -1588,6 +1588,24 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           rightTargetCue: targetCue(rightStart, end),
           get left() { return leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite)); },
           get right() {
+            // A split clock loses its original governor when the right daughter
+            // is probed alone. Pass that context only from a selected left clock
+            // at this disjunction. A complete measured amount keeps its unit.
+            // Reuse the Activity ellipsis handoff to the selected segment.
+            if (!rightValue && !rightUnit && site.kind === 'coordination' &&
+                semanticConnectorKind(site) === 'disjunction' &&
+                tokens[site.rightIndex]?.kind === LexKind.Number && clockEnds?.has(site.rightIndex)) {
+              const left = leftValue ?? (leftValue = evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite));
+              if (left.complete && (left.hasDose || inheritedAdministration) && left.hasClocks &&
+                  left.clause.schedule?.evidence?.some(item => (item.scheduleFields?.indexOf('timeOfDay') ?? -1) >= 0 &&
+                    item.spans.some(span => left.start + span.end === left.end))) {
+                const contextual = evidence.probe(rightStart, end, true);
+                if (contextual.complete && contextual.hasClocks && !contextual.hasDose && !contextual.method) {
+                  inheritedActivityProbe = contextual;
+                  return rightValue = contextual;
+                }
+              }
+            }
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
             const selectedSite = right.clause.site;
             const mayInheritSite = !selectedSite?.coding && !selectedSite?.i18n && right.hasDose && !right.method &&

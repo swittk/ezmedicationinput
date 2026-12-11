@@ -35,6 +35,7 @@ import {
   BODY_SITE_PARTITIVE_CONNECTORS,
   BODY_SITE_PARTITIVE_HEADS,
   CLOCK_LEAD_TOKENS,
+  isClockListSeparator,
   EVENT_PREPOSITIONS,
   COMPOUND_DOSE_UNITS,
   CONNECTORS,
@@ -1622,6 +1623,10 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ];
     }
     const unit = unitAfter(context, start + 1);
+    // An introduced clock remains a clock after OR or an Oxford comma,
+    // even when the prepared amount belongs to an earlier action.
+    if (!unit && nextLower && isAmPmLower(nextLower) &&
+        governedMeridiemClock(context, start)) return [];
     // A complete mixed duration owns its whole number; it cannot also be an
     // omitted-unit dose beside a smaller offset starting at the fraction.
     if (!unit && nextLower && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(nextLower) &&
@@ -1645,6 +1650,37 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       })
     ];
   });
+}
+
+/** Only a complete clock list can carry its governor across a connector.
+ * Ungoverned AM/PM shorthand remains available to the ordinary dose rule. */
+function governedMeridiemClock(context: HpsgClauseContext, start: number): boolean {
+  const { tokens, clinicalCache } = context;
+  let end = start + 2;
+  while (end > 0) {
+    const last = tokens[end - 1];
+    if (!quantityTokenAvailable(context, end - 1)) return false;
+    const hasMeridiem = isAmPmLower(normalizeTokenLower(last));
+    const first = end - (hasMeridiem ? 2 : 1);
+    if (first < 0 || !quantityTokenAvailable(context, first) ||
+        clinicalCache.quantityTokenIndices?.has(tokens[first].index) ||
+        clinicalCache.unlicensedRateTokenIndices?.has(tokens[first].index) ||
+        (first !== start && hasMeridiem && unitAfter(context, first + 1))) return false;
+    const clock = parseClockToken(tokens[first], hasMeridiem ? last : undefined);
+    if (!clock || first + clock.tokens.length !== end) return false;
+    if (first === 0) return context.inheritedAdministration === true;
+    if (!quantityTokenAvailable(context, first - 1)) return false;
+    const lead = normalizeTokenLower(tokens[first - 1]);
+    if (CLOCK_LEAD_TOKENS.has(lead)) return true;
+    const coordination = coordinationConnectorKind(lead);
+    if (coordination === "unknown" && !isClockListSeparator(lead)) return false;
+    end = first - 1;
+    if (coordination !== "unknown" && tokens[end - 1]?.original === ",") {
+      if (!quantityTokenAvailable(context, end - 1)) return false;
+      end--;
+    }
+  }
+  return false;
 }
 
 function isClockDoseContext(

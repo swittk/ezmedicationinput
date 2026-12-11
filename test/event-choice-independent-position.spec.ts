@@ -1637,3 +1637,115 @@ describe("FULL6277018727 complete daily choice positions", () => {
     expect(parsed).toStrictEqual(original);
   });
 });
+
+describe("dose ownership across clocks and delayed repeats", () => {
+  const start = "2027-01-04T00:00:00Z";
+  const week = {
+    orderedAt: start, from: start, timeZone: "UTC", eventClock: { EVE: "18:00" },
+    durationValue: 7, durationUnit: "d" as const
+  };
+  const forms = (source: string) => {
+    const p = parseSig(source);
+    return [p.meta.canonical.course!, fresh(toFhirR5Dosages(p.fhir, p.course)), fresh(p.fhirNext)];
+  };
+
+  it("keeps each meridiem clock alternative on one dose", () => {
+    for (const [source, amount, unit] of [
+      ["Dissolve 1 tablet in water then drink at 7 AM or 9 PM.", 1, "tab"],
+      ["Take 2 capsules at 7 AM or 9 PM.", 2, "cap"]
+    ] as const) {
+      for (const input of forms(source)) {
+        const original = structuredClone(input);
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["07:00:00"], ["21:00:00"]]);
+        if (unit === "tab") {
+          for (const member of members) {
+            expect(member.syntax?.instructionGraph?.actions[0].predicate.semanticClass).toBe("prepare");
+          }
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })
+            .match(/dissolve 1 tablet in water/gi)).toHaveLength(2);
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })
+            .match(/ละลาย\s*1 เม็ดในน้ำ/g)).toHaveLength(2);
+        }
+        expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+        expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+        expect(() => calculateTotalUnits({ dosage: input, ...week })).toThrowError(
+          expect.objectContaining({ code: "alternative-choice-required" }));
+        for (const [index, member] of members.entries()) {
+          const choice = member.choice!;
+          const selected = { ...week, alternativeChoices: { [choice.groupId]: choice.branchId } };
+          const clock = index === 0 ? "07:00" : "21:00";
+          const due = nextDueDosesDetailed(input, { ...selected, limit: 7 });
+          expect(due.map(d => d.time)).toEqual(["04", "05", "06", "07", "08", "09", "10"].map(
+            day => "2027-01-" + day + "T" + clock + ":00+00:00"));
+          for (const d of due) expect(d.administration.amounts).toMatchObject([{ quantity: { value: amount, unit } }]);
+          expect(calculateTotalUnits({ dosage: input, ...selected })).toMatchObject({ totalUnits: 7 * amount, unit });
+        }
+        expect(input).toStrictEqual(original);
+      }
+    }
+  });
+
+  it("retains one prepared amount across serial daily clocks", () => {
+    for (const [list, clocks] of [
+      ["7 AM, 1 PM, and 9 PM", ["07:00", "13:00", "21:00"]],
+      ["7 AM and 9 PM", ["07:00", "21:00"]]
+    ] as const) {
+      for (const input of forms("Dissolve 1 tablet in water then drink daily at " + list + ".")) {
+        const original = structuredClone(input);
+        const due = nextDueDosesDetailed(input, { ...week, limit: clocks.length + 1 });
+        expect(due.map(d => d.time)).toEqual([
+          ...clocks.map(time => "2027-01-04T" + time + ":00+00:00"), "2027-01-05T07:00:00+00:00"
+        ]);
+        for (const d of due) expect(d.administration.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        expect(calculateTotalUnits({ dosage: input, ...week })).toMatchObject({ totalUnits: 7 * clocks.length, unit: "tab" });
+        expect(input).toStrictEqual(original);
+      }
+    }
+  });
+
+  it("keeps the first Thai dose immediate and the repeat delayed", () => {
+    for (const gap of ["", " "]) {
+      const source = "รับประทาน 5 มล." + gap + "ทันที รับประทานซ้ำ 5 มล." + gap + "หลัง 4 ชั่วโมง";
+      for (const input of forms(source)) {
+        const original = structuredClone(input);
+        const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        const actions = members[0].syntax?.instructionGraph?.actions.filter(a => a.predicate.lemma === "repeat");
+        expect(actions).toHaveLength(1);
+        expect(actions![0].args.filter(a => a.role === "amount")).toMatchObject([
+          { quantity: { value: 5, unit: "mL" } }
+        ]);
+        expect(actions![0].args.filter(a => a.role === "duration")).toMatchObject([
+          { quantity: { value: 4, unit: "h" } }
+        ]);
+        // A dependent repeat is not another independently scheduled administration.
+        const due = nextDueDosesDetailed(input, { ...week, limit: 3 });
+        expect(due.map(d => d.time)).toEqual(["2027-01-04T00:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...week })).toMatchObject({ totalUnits: 5, unit: "mL" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/5 mL.*immediately.*repeat 5 mL after 4 hours/i);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toMatch(/5 มิลลิลิตร.*ทันที.*ซ้ำ 5 มิลลิลิตร.*หลัง 4 ชั่วโมง/);
+        expect(input).toStrictEqual(original);
+      }
+
+      const named = "1 เม็ดทันที, กินซ้ำ ยาเอ 5 มล." + gap + "หลัง 4 ชั่วโมง";
+      for (const input of forms(named)) {
+        const before = structuredClone(input);
+        const action = importCanonicalCourse(input).stages[0].administrations[0].syntax
+          ?.instructionGraph?.actions.find(a => a.predicate.lemma === "repeat");
+        expect(action?.args.filter(a => a.role === "object")).toMatchObject([{ text: "ยาเอ" }]);
+        expect(action?.args.filter(a => a.role === "amount")).toMatchObject([
+          { quantity: { value: 5, unit: "mL" } }
+        ]);
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(th.match(/5\s*(?:มิลลิลิตร|มล)/g)).toHaveLength(1);
+        expect(th).toContain("ยาเอ");
+        expect(nextDueDosesDetailed(input, { ...week, limit: 3 }).map(d => d.time))
+          .toEqual(["2027-01-04T00:00:00+00:00"]);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+});

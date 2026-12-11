@@ -2189,6 +2189,25 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     (object.text === c.amount.text || c.amount.span &&
       c.amount.span.start === offset + parts[argumentStart]?.sourceStart &&
       c.amount.span.end === offset + parts[objectEnd - 1]?.sourceEnd);
+  // A measured repeat can name its target before its dose. Only a terminal
+  // selected Amount can leave a separate Object. Keep whole typed nominals.
+  if (c.definition.semanticClass === "repeat" && relation === AdviceRelation.After &&
+      duration?.quantity && c.amount?.quantity && c.amount.span && !amountOnly &&
+      object && unresolvedObjectArgument(object) && !object.components?.length) {
+    const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
+    // Semantic bounds trim punctuation. A registered unit period still
+    // belongs to the measured span, including when followed by a comma.
+    const end = bounds.endExclusive;
+    const amountEnd = end < objectEnd && dottedDoseUnitAt(parts, end - 1) ? end + 1 : end;
+    if (bounds.start < end && c.amount.span.end === offset + parts[amountEnd - 1].sourceEnd) {
+      const split = partIndexForAbsoluteSourceStart(parts, c.amount.span.start, offset);
+      if (split !== undefined && split > bounds.start && split < bounds.endExclusive) {
+        const target = argumentFromParts(parts, bounds.start, split, input, AdviceArgumentRole.Object, options);
+        if (target?.role === AdviceArgumentRole.Object)
+          object = { ...target, span: rangeFor(parts, bounds.start, split, offset) };
+      }
+    }
+  }
   const args = parsedArgs(amountOnly ? undefined : object, finalManner);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;
@@ -4136,6 +4155,19 @@ function actionCandidateIsNominalComplement(
     Boolean(actionArgumentRelation(key(next)));
 }
 
+/** A measured After complement can cross a registered unit period. A
+ * separate imperative after that period must still start its own clause. */
+function hasRepeatDelay(parts: Lexeme[], after: number, options?: ParseOptions): boolean {
+  if (resolveActionRelationSurface(key(parts[after])) !== AdviceRelation.After) return false;
+  const delay = clinicalDurationAt({ tokens: parts, options }, after + 1, true);
+  if (!delay) return false;
+  if (elapsedArgumentEndsAt(parts, delay.end, options)) return true;
+  if (!MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[delay.end]))) return false;
+  const context = { tokens: parts, options };
+  return maximumOccurrenceAt(context, delay.end)?.headStart === delay.end ||
+    maximumDosePerPeriodAt(context, delay.end)?.headStart === delay.end;
+}
+
 /** A selected local modifier can precede the same registered procedural head
  * with or without an overt directive. Whole action phrases retain priority. */
 function preposedActionModifierAt(parts: Lexeme[], index: number, options?: ParseOptions) {
@@ -4224,6 +4256,17 @@ function prefixedActionAt(
   // cannot absorb a preceding action's postposed Manner as a bare procedure.
   if (modifier && !NEGATIVE_ACTION_DIRECTIVE_LEADS.has(key(parts[index + 1]))) {
     const match = actionMatchAt(parts, index + 1, options);
+    // An adjacent medication dose owns Immediate when the following bare
+    // repeat supplies its own delay. Explicit directive prefixes stay above.
+    if (modifier.code === "immediacy" && match?.definition.procedural &&
+        match.definition.semanticClass === "repeat" && match.definition.acceptsAmount &&
+        index >= 2 && (dottedDoseUnitAt(parts, index - 2) ||
+          medicationAmountAt({ tokens: parts, options, limit: index }, index - 2)?.end === index)) {
+      const start = index + 1 + match.length;
+      const amount = medicationAmountAt({ tokens: parts, options }, start);
+      const end = amount?.unit ? amount.end : start;
+      if (hasRepeatDelay(parts, dottedDoseUnitAt(parts, end - 1) ? end + 1 : end, options)) return unresolved;
+    }
     if (match?.definition.procedural && !actionMatchAt(parts, index, options)) return {
       actionIndex: index + 1, match,
       preposedModifier: { index, argument: argumentFromConceptDefinition(modifier,
@@ -4798,7 +4841,8 @@ function actionTailIsRegimenModifier(
     const end = key(parts[index - 1]) === "," ? index - 1 : index;
     const context = { tokens: parts, options, limit: end };
     const amount = medicationAmountAt(context, argumentStart);
-    const after = amount?.unit ? amount.end : argumentStart;
+    const amountEnd = amount?.unit ? amount.end : argumentStart;
+    const after = dottedDoseUnitAt(parts, amountEnd - 1) ? amountEnd + 1 : amountEnd;
     if (after + 1 < end && resolveActionRelationSurface(key(parts[after])) === AdviceRelation.After) {
       const delay = clinicalDurationAt(context, after + 1, true);
       if (delay?.end === end) return true;
@@ -5476,6 +5520,8 @@ export function parseInstructionActionProgram(
         // punctuation. A new imperative has no such quantity connector.
         if (startingMatch?.definition.acceptsAmount && dottedDoseUnitAt(parts, index - 1)) {
           if (instructionQuantityNominalStart(parts, index, parts.length) > index + 1) continue;
+          if (!negative && startingMatch.definition.semanticClass === "repeat" &&
+              hasRepeatDelay(parts, index + 1, options)) continue;
           // The measured abbreviation also precedes an independent cadence
           // inside this valence. Require the full following elapsed daughter
           // before passing the period, as for an ordinary quantity continuation.

@@ -2798,6 +2798,22 @@ export function applyCoordinatedCadenceScopes(
           recipient.dose = cloneStructuredValue(donor.dose);
           copiedFields.push('dose');
         }
+        // A clock alternative selects the same prepared dose. Preserve the
+        // action that owns it, including its own source coordinates. The
+        // original timing belongs to the donor and cannot be replayed here.
+        const graph = donor.instructionGraph;
+        if (eventEllipsis && !additive && relation.connectorKind === 'disjunction' &&
+            donor.dose && !hasEvidence(recipient, 'dose') &&
+            graph?.primaryOwnership?.dose?.actionIndex === 0 && graph.actions.length === 1 &&
+            graph.actions[0].predicate.semanticClass === 'prepare' &&
+            !graph.opaqueSpans?.length && !recipient.instructionGraph &&
+            !recipient.patientInstruction && !hasEvidence(recipient, 'method')) {
+          recipient.instructionGraph = cloneStructuredValue(graph);
+          recipient.instructionGraph.sourceProjectionVerified = false;
+          recipient.sourceProjectionVerified = false;
+          recipient.patientInstruction = graph.actions[0].sourceText;
+          copiedFields.push('instructionGraph');
+        }
         if (donor.route && !recipient.route?.code && !recipient.route?.text) {
           recipient.route = cloneStructuredValue(donor.route);
           copiedFields.push('route');
