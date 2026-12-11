@@ -335,13 +335,20 @@ export function selectedReviewOnlyFollowUp(
   for (const action of actions) {
     if (action === primary || binding && action.args.indexOf(binding.argument) >= 0) continue;
     if (primary && isMeasuredFollowUpAdministration(action)) return true;
-    // A second administration with a local cadence and an unclassified
-    // product cannot be costed from the first administration's quantity.
+    // A meal adjunct on a medication reference and resumption at the
+    // usual regimen time after withholding do not select a new product.
+    // Keep the quantity open for an actual unknown object, even if modal.
     if (action.predicate.semanticClass === "administration" && action.force === AdviceForce.Sequence &&
         action.polarity !== AdvicePolarity.Negate && action.args[0]?.role === AdviceArgumentRole.Object &&
         action.args[1]?.role === AdviceArgumentRole.Time && !hasAdviceArgumentFacts(action.args[0])) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
-      if (prior && prior.end <= action.span.start) return true;
+      if (!prior || prior.end > action.span.start) continue;
+      const time = action.args[1];
+      if (time.relation === AdviceRelation.With && registeredMedicationMaterialReference(action.args[0])) continue;
+      if (time.conceptId === "usual-regimen-time" && actions.some(previous =>
+          previous.predicate.semanticClass === "withhold-administration" &&
+          selectedActionLink(synsem, previous, action)?.coordination === "conjunction")) continue;
+      return true;
     }
     // A PRN cadence with its own total count bounds the shared Amount.
     // A single immediate opportunity cannot account for a dependent
