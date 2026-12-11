@@ -28,7 +28,7 @@ import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, realizeBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -2686,6 +2686,22 @@ function scopeSynsem(
     cont: { ...target.cont, scopeClosed: true }
   };
   const administrationTarget = conditionTargetIsAdministration(target, condition.frames);
+  // A registered imperative prefix can also be an administration
+  // verb. A fronted condition selecting a procedure cannot consume
+  // the prefix as an independent Method without its own recipient.
+  const method = target.head.method;
+  if (!administrationTarget && !target.head.dose && predicateDaughter &&
+      condition.sourceEnd <= condition.targetStart && method?.headClass === "administration" &&
+      method.sourceRange?.start === condition.targetStart && condition.frames.length &&
+      method.sourceRange.end <= condition.frames[0].span.start) {
+    const tokens = targetSign.tokens, first = condition.frames[0].span.start;
+    const head = tokens.findIndex(token => token.sourceStart === first);
+    if (head > 0 && tokens[head - 1].sourceEnd === method.sourceRange.end) {
+      const lead = guardConsequentPrefixAt(tokens, head, condition.targetStart);
+      if (lead.explicitConsequent && lead.prefix && lead.start === head - lead.prefix.parts.length &&
+          tokens[lead.start].sourceStart === condition.targetStart) return undefined;
+    }
+  }
   let adjunct: HpsgClinicalAdjunctFeature | undefined;
   if (predicateDaughter?.clinicalGuard && predicateDaughter.clinicalCondition &&
       (administrationTarget || target.valence.instructionSupports?.length)) {
