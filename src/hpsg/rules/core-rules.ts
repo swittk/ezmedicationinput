@@ -2,7 +2,7 @@ import { parseClockAt } from "../lexical-classes";
 import { selectedRegimenEventNominal } from "../event-constituents";
 import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
-import { doseUnitIndexAfter, quantityTokenAvailable } from "../quantity-lexicon";
+import { doseUnitIndexAfter, hasPrecedingMedicationAmount, quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
@@ -1909,6 +1909,28 @@ function matchDoseRangeOrWordForm(
       const modifierLower = modifier && !context.state.consumed.has(modifier.index)
         ? normalizeTokenLower(modifier) : undefined;
       const previous = context.tokens[start - 1];
+      // A coordinated cardinal can select a distinct Time without
+      // repeating the medication unit. The left amount licenses a
+      // candidate only. Its actual unit is inherited at composition.
+      if (previous && modifierLower && !INSTRUCTION_NOMINAL_ARTICLES.has(lower) &&
+          quantityTokenAvailable(context, start - 1)) {
+        const link = normalizeTokenLower(previous);
+        if ((coordinationConnectorKind(link) === "conjunction" || LIST_SEPARATORS.has(link)) &&
+            hasPrecedingMedicationAmount(context, start - 1)) {
+          // A frequency cue or an elapsed interval alone cannot finish
+          // this dependency. Require a Clock or an actual Event reading.
+          const time = start + 1;
+          const clock = CLOCK_LEAD_TOKENS.has(modifierLower) ? time + 1 : time;
+          if (EVENT_TIMING_TOKENS[modifierLower] ||
+              parseClockAt(context.tokens, clock, context.limit, context.state.consumed) ||
+              eventTimingPhraseRule().match(context, time).some(sign => sign.synsem.head.schedule?.when?.length))
+            return [lexicalSign({
+              type: "dose-sign", rule: "hpsg.lex.dose.cardinalTimeEllipsis",
+              tokens, synsem: { head: { dose: { value: numerator } },
+                valence: {}, cont: { clauseKind: "administration" } }, score: 3
+            })];
+        }
+      }
       if (previous &&
           isMedicationAdministrationMethod(normalizeTokenLower(previous), context.options) &&
           modifierLower && SITE_ANCHORS.has(modifierLower)) {
