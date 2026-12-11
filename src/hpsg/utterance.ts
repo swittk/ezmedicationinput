@@ -3863,7 +3863,20 @@ function eventCalendarPair(value: Pick<HpsgUtterance, "members">, from: number, 
       }
       positions += alternatives ?? 0;
     }
-    positions *= sites;
+    // A single administration with a selected pair of Clocks visits all
+    // its sites at each position. The site multiplier still governs supply
+    // and can itself supply the pair when there is only one position.
+    if (sites > 1) {
+      const clocks = item.synsem.valence.temporal?.clocks;
+      const owner = dose?.actionBinding?.administration ?? dose?.actionBinding?.frame;
+      const pair = sites === 2 && positions === 2 && schedule?.timeOfDay?.length === 2 &&
+        schedule.timeOfDay[0] !== schedule.timeOfDay[1] && owner && site?.actionOwner === owner &&
+        clocks?.length === 1 && clocks[0].selectedScope === "administration" && clocks[0].owner === owner &&
+        clocks[0].values.length === 2 && schedule.timeOfDay.every(time =>
+          clocks[0].values.indexOf(time) >= 0 && clocks[0].arguments?.some(argument =>
+            argument.role === AdviceArgumentRole.Time && argument.normalized === time));
+      if (!pair) positions *= sites;
+    }
     if (!positions) return false;
     if (!item.choice) independent += positions;
     else {
