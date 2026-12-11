@@ -80,3 +80,33 @@ it("keeps both selected food readings on the actual guarded administration", () 
     probe.mockRestore();
   }
 });
+
+it("keeps each conditional indication on its own measured dose and route", () => {
+  const source = "If pain, give 1 tablet by mouth; if fever, give 2 tablets by mouth";
+  const original = chart.parseHpsgChart;
+  const probe = vi.spyOn(chart, "parseHpsgChart").mockImplementation((context, grammar, options, closure) =>
+    original(context, grammar, { limit: options?.limit }, closure));
+  try {
+    const p = parseSig(source, { locale: "en" });
+    for (const rows of [p.fhir, p.fhirNext.step.flatMap(step => step.component)]) {
+      expect(rows.map(row => row.asNeededFor?.map(reason => reason.text))).toEqual([["pain"], ["fever"]]);
+      expect(rows.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 2]);
+      expect(rows.map(row => row.route?.coding?.[0].code)).toEqual(["26643006", "26643006"]);
+    }
+    const roots = probe.mock.results.flatMap(r => r.type === "return" ? r.value.signs.filter(sign =>
+      !sign.span.start && sign.tokens[sign.tokens.length - 1].sourceEnd === source.length) : []);
+    expect(roots.length).toBeGreaterThan(0);
+    for (const root of roots) {
+      const members = root.synsem.cont.utterance?.members;
+      expect(members).toHaveLength(2);
+      for (const [i, member] of members!.entries()) {
+        const s = member.synsem, guard = s.valence.instructionConditionAntecedents![0];
+        expect(guard.frames).toContain(s.head.dose!.actionBinding!.frame);
+        expect(s.valence.prn?.reasonText).toBe(i ? "fever" : "pain");
+        expect(source.slice(guard.targetStart, guard.targetEnd)).toBe(i ? "give 2 tablets by mouth" : "give 1 tablet by mouth");
+      }
+    }
+  } finally {
+    probe.mockRestore();
+  }
+});
