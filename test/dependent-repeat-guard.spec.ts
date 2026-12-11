@@ -190,3 +190,25 @@ it.each([
     }
   }
 });
+
+it("keeps a modal repeat dependent when a separate instruction follows it", () => {
+  for (const input of views("1 tablet now, may repeat 2 tablets after 6 hours and call the clinic.")) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const m = members[0];
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.syntax?.instructionGraph?.actions).toMatchObject([
+      { modality: "may", predicate: { semanticClass: "repeat" }, args: [
+        { role: "amount", quantity: { value: 2, unit: "tab" } },
+        { role: "duration", quantity: { value: 6, unit: "h" } }
+      ] },
+      { predicate: { lemma: "call" } }
+    ]);
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual([start]);
+    expect(() => calculateTotalUnits({ dosage: input, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
