@@ -6917,8 +6917,10 @@ function selectedDailyPositions(
           return undefined;
         points.add(time);
       }
-    } else if (events?.length !== 1 || !event || event.representation !== "schedule" || !event.administration)
-      return undefined;
+    } else if (events?.length) {
+      if (events.length !== 1 || !event || event.representation !== "schedule" || !event.administration)
+        return undefined;
+    } else if (!explicit || !head.schedule?.when?.length || !temporal?.eventAnchors?.length) return undefined;
     // The same default weekday cadence yields here as in local unification.
     if (explicit && i !== first && temporal?.weeklySelectorFrequency) {
       const refined = refinedDefaultCadenceSynsem(memberSigns.get(item)!, memberSigns.get(donor)!);
@@ -6932,9 +6934,15 @@ function selectedDailyPositions(
         local.activityTiming?.length || local.eventAlternatives?.length || local.clockWindow || local.eventWindow ||
         explicit && !local.sourceRanges?.some(r => r.start === cadence!.start && r.end === cadence!.end) ||
         valence.instructions?.some(row => !row.frames?.length && !row.coding)) return undefined;
-    if (event) {
-      const anchors = event.timing?.anchors;
+    if (!times?.length) {
+      // A bare lexical anchor may discharge the same position without a
+      // prepositional phrase. It must belong to this administration.
+      const anchors = event ? event.timing?.anchors : temporal?.eventAnchors;
       if (!local.when?.length || anchors?.length !== local.when.length) return undefined;
+      if (!event && !temporal?.eventAnchors?.every(anchor =>
+          anchor.selectedScope === "administration" && anchor.bare && anchor.nominalEvent === anchor.event &&
+          item.sourceRange.start <= anchor.sourceRange.start && anchor.sourceRange.end <= item.sourceRange.end))
+        return undefined;
       for (const point of local.when) {
         const meal = closedMealEvent(point);
         // A directly selected named Time can supply one daily position
@@ -6946,7 +6954,7 @@ function selectedDailyPositions(
         if (!meal && (!explicit || point === EventTiming.Immediate || point === EventTiming.Meal ||
             point === EventTiming["Before Meal"] || point === EventTiming["After Meal"] ||
             !temporal?.eventAnchors?.some(anchor => anchor.event === point && anchor.nominalEvent === point &&
-              anchor.selectedScope !== "procedure" && anchor.administration &&
+              anchor.selectedScope !== "procedure" && (!event || anchor.administration) &&
               item.sourceRange.start <= anchor.sourceRange.start && anchor.sourceRange.end <= item.sourceRange.end)))
           return undefined;
         points.add(nominal);
