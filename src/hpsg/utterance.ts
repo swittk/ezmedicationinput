@@ -11954,7 +11954,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
   }
 }; }
 
-const enum ScalarField { Amount = 1, Cadence = 2, Duration = 4, Route = 8, Site = 16 }
+const enum ScalarField { Amount = 1, Cadence = 2, Duration = 4, Route = 8, Site = 16, Clock = 32 }
 
 /** A closed lexical daughter which introduces only independent scalar slots.
  * Other valences can distinguish bracketings and require chart competition. */
@@ -11963,7 +11963,7 @@ function scalarFields(sign: HpsgSign): number {
   if (sign.selectedScheduleDaughters || nonlocal?.scopeRequirements?.length ||
       !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(valence, ["site", "temporal"])) return 0;
   const temporal = valence.temporal;
-  if (sign.type === "dose-sign" && head.dose?.unit && onlyDefinedFields(head, ["dose"]) &&
+  if (sign.type === "dose-sign" && head.dose?.unit && !valence.site && onlyDefinedFields(head, ["dose"]) &&
       onlyDefinedFields(head.dose, ["unit", "value", "range", "comparator"]) &&
       onlyDefinedFields(temporal, ["doseRanges"])) return ScalarField.Amount;
   if (sign.type === "route-sign" && head.route && onlyDefinedFields(head, ["route"]) &&
@@ -11973,6 +11973,9 @@ function scalarFields(sign: HpsgSign): number {
         "administrationTargetCount", "lookupRequest"])) return ScalarField.Site | (head.route ? ScalarField.Route : 0);
   const time = head.schedule;
   if (sign.type !== "schedule-sign" || !time || !onlyDefinedFields(head, ["schedule"]) || valence.site) return 0;
+  if (time.timeOfDay?.length === 1 && onlyDefinedFields(time, ["timeOfDay", "sourceRanges"]) &&
+      temporal?.clocks?.length === 1 && !temporal.clocks[0].owner && !temporal.clocks[0].relation && !temporal.clocks[0].selectedScope &&
+      onlyDefinedFields(temporal, ["clocks"])) return ScalarField.Clock;
   if (time.period && onlyDefinedFields(time, ["frequency", "frequencyMax", "period", "periodMax", "periodUnit",
       "timingCode", "sourceRanges"]) && onlyDefinedFields(temporal, ["independentFrequency", "independentCadence",
       "countCadences", "recurrenceRanges", "dailyFrequencyDefault"])) return ScalarField.Cadence;
@@ -11982,16 +11985,45 @@ function scalarFields(sign: HpsgSign): number {
   return 0;
 }
 
+/** A selected affirmative Method and its adjacent Amount form one closed
+ * head when the very same lexical argument is the frame's only dependent. */
+function scalarMeasuredHead(headSign: HpsgSign, amount: HpsgSign): boolean {
+  const { head, valence, cont, nonlocal } = headSign.synsem;
+  const method = head.method, acts = valence.instructionActions, dose = amount.synsem.head.dose;
+  const binding = dose?.actionBinding;
+  if (headSign.type !== "method-sign" || amount.type !== "dose-sign" ||
+      !method?.sourceRange || method.headClass !== "administration" || method.procedureHead ||
+      method.doseReference || method.requiresPreparation || method.supportVerb ||
+      !dose?.unit || !binding || binding.preparation || binding.administration ||
+      !onlyDefinedFields(dose, ["value", "unit", "range", "comparator", "actionBinding"]) ||
+      acts?.length !== 1 || binding.frame !== acts[0] || !selectedActionOwnsMethod(acts[0], method) ||
+      acts[0].polarity === AdvicePolarity.Negate || acts[0].modality ||
+      acts[0].args.length !== 1 || acts[0].args[0] !== binding.argument ||
+      binding.argument.role !== AdviceArgumentRole.Amount || !binding.argument.span ||
+      binding.argument.span.start !== amount.tokens[0].sourceStart ||
+      binding.argument.span.end !== amount.tokens[amount.tokens.length - 1].sourceEnd ||
+      acts[0].span.start !== headSign.tokens[0].sourceStart || acts[0].span.end !== binding.argument.span.end)
+    return false;
+  return !nonlocal?.scopeRequirements?.length && !amount.synsem.nonlocal?.scopeRequirements?.length &&
+    !headSign.selectedScheduleDaughters && !amount.selectedScheduleDaughters &&
+    onlyDefinedFields(head, ["method", "route"]) && onlyDefinedFields(amount.synsem.head, ["dose"]) &&
+    onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(amount.synsem.cont, ["clauseKind"]) &&
+    onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructionWithholding"]) &&
+    (!valence.instructionWithholding || valence.instructionWithholding.every(d => d.requiresNegation)) &&
+    onlyDefinedFields(amount.synsem.valence, ["temporal"]) && onlyDefinedFields(amount.synsem.valence.temporal, ["doseRanges"]);
+}
+
 /** With a single contiguous lexical path and a single writer per field,
- * scalar attachments within one administration commute. Explicit Then
- * selects its own complete administration on each side. Use the registered
+ * scalar attachments within one administration commute. Each explicit
+ * linker selects complete, independently timed members. Use the registered
  * binary productions for each deduction; abandon this normal form on any
  * lexical ambiguity, outstanding operand, repeated slot, or failed join. */
 export function scalarCourseRoot(
   context: HpsgClauseContext, starts: readonly (readonly { sign?: HpsgSign }[] | undefined)[],
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>
 ): HpsgSign | undefined {
-  let fields = 0, phases = 0;
+  let fields = 0;
+  let series: "sequence" | "coordination" | "alternative" | undefined;
   for (let start = 0; start < context.limit;) {
     const entries = starts[start];
     const sign = entries?.length === 1 ? entries[0].sign : undefined;
@@ -11999,17 +12031,27 @@ export function scalarCourseRoot(
     start = sign.span.end;
     if (sign.type === "connector-sign") {
       const link = marker(sign);
-      if (link?.kind !== "sequence" || link.implicit || link.condition ||
-          !(fields & ScalarField.Amount) || !(fields & ScalarField.Cadence)) return;
+      if (!link || link.implicit || link.condition ||
+          link.kind !== "sequence" && link.kind !== "coordination" && link.kind !== "alternative" ||
+          series && series !== link.kind || !(fields & ScalarField.Amount) ||
+          !(fields & (link.kind === "sequence" ? ScalarField.Cadence | ScalarField.Clock : ScalarField.Clock))) return;
+      series = link.kind;
       fields = 0;
-      phases++;
+    } else if (sign.type === "method-sign") {
+      const following = starts[start];
+      const amount = following?.length === 1 ? following[0].sign : undefined;
+      if (fields || !amount || amount.consumedTokenIndices.length !== amount.span.end - start ||
+          !scalarMeasuredHead(sign, amount)) return;
+      fields = ScalarField.Amount | (sign.synsem.head.route ? ScalarField.Route : 0);
+      start = amount.span.end;
     } else {
       const introduced = scalarFields(sign);
       if (!introduced || (introduced & fields)) return;
       fields |= introduced;
     }
   }
-  if (!(fields & ScalarField.Amount) || phases && !(fields & ScalarField.Cadence)) return;
+  if (!(fields & ScalarField.Amount) || series && !(fields &
+      (series === "sequence" ? ScalarField.Cadence | ScalarField.Clock : ScalarField.Clock))) return;
   let course: HpsgSign | undefined, local: HpsgSign | undefined, connector: HpsgSign | undefined;
   for (let start = 0; start < context.limit;) {
     const sign = starts[start]![0].sign!;

@@ -1142,7 +1142,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   if (argumentsToBind) lexicalClosure!.bindArguments!(context, argumentsToBind, byStart, byEnd);
   if (options.bestOnly && lexicalClosure?.lexicalRoot) {
     const best = lexicalClosure.lexicalRoot(context, byStart);
-    if (best) return { best };
+    if (best && closedRoot(best, limit)) return { best };
   }
   // Staging serves a consumer that can stop under a declared rank bound.
   // When the lexical family already excludes that bound, execute the original
