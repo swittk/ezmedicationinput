@@ -6592,6 +6592,7 @@ function hasScheduleRefinementOperands(left: HpsgSynsem, right: HpsgSynsem): boo
 function hasActionAdjunctOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const a = left.valence, b = right.valence;
   return Boolean(a.prn || b.prn || a.temporal?.constraints?.length || b.temporal?.constraints?.length ||
+    a.instructionActions?.length && b.temporal?.independentCadence ||
     a.instructionReferences?.length && (b.temporal?.recurrenceRanges?.length || b.temporal?.durations?.length || b.temporal?.clocks?.length) ||
     b.instructionReferences?.length && (a.temporal?.recurrenceRanges?.length || a.temporal?.durations?.length || a.temporal?.clocks?.length));
 }

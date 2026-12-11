@@ -1354,7 +1354,8 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const base = `${c.label}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
       const body = relation && relationTarget ? `${base} ${relation} ${relationTarget}` : base;
       const time = realizeTimeArgument(c);
-      return time ? `${body} ${time}` : body;
+      const qualified = c.manner ? `${body} ${c.manner}` : body;
+      return time ? `${qualified} ${time}` : qualified;
     }
     case "object-duration": {
       const object = c.site ? siteRelationObject(c) : c.theme;
@@ -1547,7 +1548,8 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const base = `${c.label}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
       const body = relation && relationTarget ? `${base}${relation}${relationTarget}` : base;
       const time = realizeTimeArgument(c);
-      return time ? `${body}${time}` : body;
+      const qualified = c.manner ? `${body} ${c.manner}` : body;
+      return time ? `${qualified}${time}` : qualified;
     }
     case "object-duration": {
       const object = c.site ? siteRelationObject(c) : c.theme;

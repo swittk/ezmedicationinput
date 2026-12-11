@@ -6725,13 +6725,30 @@ export function instructionActionLexicalCandidates(
           relationHasGrammarFeature(argumentRelation, "accompanimentComplement"))
         accompanimentRelationStart = index;
       if (argumentRelation) quantifiedActivity = quantifiedWorkflowActivityAt(parts, index, end, options);
-      // The explicit PRN manner can select an unmeasured medication
-      // head. Its indication cannot also fill a product Object slot.
+      // An adjacent PRN selects the complete unmeasured head. Its
+      // indication cannot also fill the Object slot. Repeat can still
+      // select a medication reference instead of an independent task.
       if (index === argumentStart && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
-          definitionCanRepresentPrimaryAdministration(definition) &&
+          (definitionCanRepresentPrimaryAdministration(definition) ||
+            definition.procedural && definition.semanticClass !== "repeat") &&
           !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index)) {
         end = index;
         break;
+      }
+      // A contact instruction can also close on a registered recipient.
+      // Keep longer registered objects and opaque contact names intact.
+      if (definition.procedural && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          definition.argumentParserConfig?.directObjectCategory === "recipient" && index > argumentStart &&
+          !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index) &&
+          !resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options)) {
+        const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+          options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+        if (completed?.frame.args.some(argument => argument.role === AdviceArgumentRole.Object &&
+            argument.span?.end === parts[index - 1].sourceEnd && (argument.conceptId || argument.coding?.code))) {
+          completedValence = completed;
+          end = index;
+          break;
+        }
       }
       // A complete registered Time has closed this affirmative head's nominal.
       // The following PRN is an independent selected condition daughter, not

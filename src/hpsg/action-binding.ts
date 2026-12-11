@@ -210,7 +210,11 @@ export function selectedActionAdjunctDaughters(
     const clocks = references?.length && temporal?.clocks?.length === 1 &&
       !temporal.clocks[0].owner && !temporal.clocks[0].relation &&
       temporal.clocks[0].arguments?.length ? temporal.clocks[0] : undefined;
-    const cadences = references?.length && temporal?.independentCadence && schedule?.period !== undefined &&
+    // A procedure that selected a local PRN can also license its
+    // adjacent recurrence. Both daughters must share the actual owner.
+    const cadences = temporal?.independentCadence && schedule?.period !== undefined &&
+      (references?.length || prn?.instructionArguments?.length ||
+        target.valence.instructionActions?.some(action => bindings.get(action)?.localPrn)) &&
       schedule.periodUnit !== undefined && !schedule.when?.length && (!schedule.timeOfDay?.length || clocks)
       ? temporal.recurrenceRanges : undefined;
     const duration = temporal?.durations?.length === 1 ? temporal.durations[0] : undefined;
@@ -226,22 +230,7 @@ export function selectedActionAdjunctDaughters(
         adjunct.valence.site || adjunct.cont.condition) return undefined;
     const arguments_: AdviceArgument[] = [];
     for (const value of constraints ?? []) if (value.argument && !value.owner) arguments_.push(value.argument);
-    for (const argument of prn?.instructionArguments ?? []) {
-      // A PRN can be localized only when its entire reason is known.
-      // A single coded subphrase does not license removing the remainder.
-      if (references?.length && prn?.enabled && !prn.conditional && argument.role === AdviceArgumentRole.Manner) {
-        const component = argument.components?.length === 1 ? argument.components[0] : undefined;
-        const labels = !prn.reasonText && !component ? localAsNeededLabels()
-          : component?.coding && component.text === prn.reasonText && prn.reasons?.length === 1
-          ? defaultSymptomTextTranslations(component.coding.system, component.coding.code, component.text) : undefined;
-        if (labels) {
-          const { authoredPhrase, ...selected } = argument;
-          arguments_.push({ ...selected, i18n: component ? localAsNeededLabels(labels) : labels });
-          continue;
-        }
-      }
-      arguments_.push(argument);
-    }
+    for (const argument of prn?.instructionArguments ?? []) arguments_.push(argument);
     if (cadences?.length && schedule) {
       constraints = constraints?.slice() ?? [];
       for (const recurrence of cadences) {
@@ -274,6 +263,25 @@ export function selectedActionAdjunctDaughters(
     }
     if (!owner || selectedActionAttachment(owner, target.head.dose, target.head.method) !== "procedure")
       return undefined;
+    // A positive procedure may localize a selected indication. Preserve
+    // the full authored manner of warnings and modal instructions.
+    const localNeed = references?.length || (!owner.modality && owner.polarity !== AdvicePolarity.Negate &&
+      owner.predicate.semanticClass !== "repeat");
+    if (localNeed && prn?.enabled && !prn.conditional) for (let i = 0; i < arguments_.length; i++) {
+      const argument = arguments_[i];
+      // A PRN can be localized only when its entire reason is known.
+      // A single coded subphrase does not license removing the remainder.
+      if (argument.role === AdviceArgumentRole.Manner && (prn.instructionArguments?.indexOf(argument) ?? -1) >= 0) {
+        const component = argument.components?.length === 1 ? argument.components[0] : undefined;
+        const labels = !prn.reasonText && !component ? localAsNeededLabels()
+          : component?.coding && component.text === prn.reasonText && prn.reasons?.length === 1
+          ? defaultSymptomTextTranslations(component.coding.system, component.coding.code, component.text) : undefined;
+        if (labels) {
+          const { authoredPhrase, ...selected } = argument;
+          arguments_[i] = { ...selected, i18n: component ? localAsNeededLabels(labels) : labels };
+        }
+      }
+    }
     // A medication occurrence ceiling after a completed Repeat limits
     // the administered dose. It cannot be a second Time on the procedure.
     if (owner.predicate.semanticClass === "repeat" && owner.polarity !== AdvicePolarity.Negate &&
@@ -290,6 +298,12 @@ export function selectedActionAdjunctDaughters(
           selected = true;
           break;
         }
+      }
+      if (!selected && localNeed && cadences?.length && !bound && !clocks) {
+        const prior = bindings.get(owner)?.localPrn;
+        selected = Boolean(prior && prior.span?.end === owner.span.end && owner.args.indexOf(prior) >= 0 ||
+          prn?.instructionArguments?.some(arg => arg.role === AdviceArgumentRole.Manner && arg.span &&
+            arg.span.end <= cadences[0].start));
       }
       if (!selected) return undefined;
     } else if (adjunct.valence.instructionActions?.length) return undefined;
@@ -349,7 +363,7 @@ export function selectedActionAdjunctDaughters(
     const span = { start: owner.span.start, end };
     const frame = preserveSelectedActionOrigin(owner, { ...owner,
       args: [...owner.args, ...arguments_], span, sourceText: sourceText(span.start, span.end) });
-    if (references?.length && prn?.enabled && !prn.conditional && prn.instructionArguments?.length) {
+    if (localNeed && prn?.enabled && !prn.conditional && prn.instructionArguments?.length) {
       const manner = arguments_.find(argument => argument.role === AdviceArgumentRole.Manner);
       if (manner) bindings.get(frame)!.localPrn = manner;
     }
