@@ -3119,6 +3119,18 @@ function bindEvent(
   const selectedAmount = measuredComplementDose(frame, event)?.actionBinding?.argument;
   let insertion = frame.args.length;
   let dischargedRelation = false, retainedRelation = false;
+  // A governed Time may be expressed by the schedule alone. Its
+  // governor cannot qualify an earlier unmarked Time on the same head.
+  if (event.representation === "schedule" && frame.relation && event.timing &&
+      event.timing.arguments.length > 1 && frame.args.length === 1) {
+    const first = frame.args[0], time = event.timing.arguments[0];
+    if (first.role === AdviceArgumentRole.Time && !first.relation && first.span &&
+        time.role === AdviceArgumentRole.Time && !time.relation &&
+        time.span?.start === first.span.start && time.span.end === first.span.end &&
+        event.timing.arguments.some(t => t.role === AdviceArgumentRole.Time &&
+          t.relation === frame.relation && t.span && t.span.start >= first.span!.end))
+      dischargedRelation = true;
+  }
   const args: AdviceArgument[] = [];
   for (const argument of frame.args) {
     // A bare Activity candidate can extend past a coordinated meal into
@@ -3165,7 +3177,7 @@ function bindEvent(
       args.every((argument, index) => argument === frame.args[index])) return frame;
   // A canonical schedule with no changed action argument does not enlarge
   // that action's authored source or turn its temporal text into a local tail.
-  if (!selected.length && args.length === frame.args.length) return frame;
+  if (!selected.length && args.length === frame.args.length && !dischargedRelation) return frame;
   // Each selected complement owns its relation. A later event cannot impose
   // its governor on an unrelated Time. Only a registered choice that discharged
   // the sole owner of the provisional governor also clears that summary.
