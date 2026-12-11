@@ -31,6 +31,8 @@ interface LiveDaughter {
 }
 
 interface LocalChartDomains {
+  completeProduct?(inventory: readonly (readonly LiveDaughter[] | undefined)[],
+    uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined): HpsgSign | undefined;
   admits(start: number, end: number): boolean;
   owns(root: HpsgSign): boolean;
   /** Every subspan of this interval retains ordinary local competition. */
@@ -481,6 +483,32 @@ function preservesWholeActionProgram(direct: HpsgSign, fragmented: HpsgSign): bo
       selectedActionOrigin(links[i].left) !== selectedActionOrigin(actions[i]) ||
       selectedActionOrigin(links[i].right) !== selectedActionOrigin(actions[i + 1])) return false;
   return true;
+}
+
+/** Only the complete independent constructor contributes these member terms.
+ * Each term has to reach every bound at once. Incomparable or tied daughters
+ * leave the unrestricted complete-root comparison in charge. */
+function uniqueIndependentMaximum(readings: HpsgSign[]): HpsgSign | undefined {
+  let owned = 0, features = 0, score = -Infinity, evidence = Infinity;
+  const ranks = readings.map(sign => {
+    const ranges = ownedClinicalSourceRanges(sign);
+    if (ranges.some(r => r.start < sign.tokens[0].sourceStart || r.end > sign.tokens[sign.tokens.length - 1].sourceEnd)) return;
+    const width = sourceLength(ranges, sign.tokens), count = countSynsemFeatures(sign);
+    owned = Math.max(owned, width);
+    features = Math.max(features, count);
+    score = Math.max(score, sign.score);
+    evidence = Math.min(evidence, sign.evidence.length);
+    return { sign, width, count };
+  });
+  let witness: HpsgSign | undefined;
+  for (const rank of ranks) {
+    if (!rank) return;
+    if (rank.width !== owned || rank.count !== features || rank.sign.score !== score ||
+        rank.sign.evidence.length !== evidence) continue;
+    if (witness) return;
+    witness = rank.sign;
+  }
+  return witness;
 }
 
 function isBetterSign(
@@ -1452,7 +1480,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const hasSelectedRules = selectedRules.length > 0;
   const hasPriorGaps = beforeUnparsed.size > 0;
   const hasFollowingGaps = nextAfterUnparsed.size > 0;
-  let resolving = resolve;
+  let resolving = resolve, releasedProduct = false;
   while (agendaCursor < agenda.length || resolving || (paths || domains) && resume) {
     if (agendaCursor === agenda.length) {
       const undo = resume, staged = paths, sections = domains;
@@ -1481,6 +1509,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
           }
         }
       }
+      const product = !releasedProduct && sections?.completeProduct && !requestedDaughters.size &&
+        sections.completeProduct(byStart, uniqueIndependentMaximum);
+      if (product && closedRoot(product, limit) && sections.owns(product)) return { best: product };
       const winner = sections && undo && !external ? selectBest(sections).best : undefined;
       if (undo && (staged && !sections || external || (sections
           ? !winner || !closedRoot(winner, limit) || !sections.owns(winner)
@@ -1490,6 +1521,11 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         // Retain lexical closure and every agenda turn before this one.
         rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
           cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
+        if (sections?.completeProduct && !requestedDaughters.size && !releasedProduct) {
+          releasedProduct = true;
+          domains = sections;
+          paths = staged;
+        }
         if (recordingOrder) lastOrder = orders.get(agenda[agenda.length - 1].sign!)!.created;
         agendaCursor = undo.turn;
         resume = undefined;

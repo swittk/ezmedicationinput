@@ -2487,7 +2487,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         !canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
     const starts = rows();
     if (starts) return guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
-      guardedMemberDomains(context, starts);
+      guardedMemberDomains(context, starts, UTTERANCE_RULE);
   },
   lexicalRoot(context, starts) {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
@@ -2498,7 +2498,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const indicated = context.clinicalCache.indicationSuccessor;
     if (indicated?.procedure) return independentMeasuredMember(context, starts, indicated);
     if (starts[0]?.[0].sign?.type === "medication-guard-phrase" && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
-      return guardedMemberDomains(context, starts) ?? conditionalDirectives(context, starts);
+      return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts);
   },
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
