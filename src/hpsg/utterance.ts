@@ -511,13 +511,25 @@ function repeatsAdministration(source: HpsgSynsem, target: HpsgSynsem): boolean 
 
 /** The Amount reference is a native link obligation, closed only after the
  * actual full predecessor phase is present, in every admitted bracketing. */
-function closeSequenceAmounts(value: HpsgUtterance): HpsgUtterance {
+function closeSequenceAmounts(value: HpsgUtterance): HpsgUtterance | undefined {
   if (value.pending) return value;
   let members = value.members;
   for (const link of value.links) {
     const predecessor = members[link.from], target = members[link.to];
     if (!link.prnAmountEllipsis && (link.kind !== "sequence" || !link.phaseBoundary ||
         predecessor.choice || target.choice || !repeatsAdministration(predecessor.synsem, target.synsem))) continue;
+    // A lexical IF with its own overt measured consequent cannot also
+    // introduce an omitted administration between Then and that consequent.
+    // A standalone PRN phase keeps its ordinary inherited Amount.
+    if (link.prnAmountEllipsis && memberSigns.get(target)?.type === "medication-guard-phrase") {
+      const prn = target.synsem.valence.prn?.sourceRange;
+      const next = value.members[link.to + 1], boundary = value.links[link.to];
+      if (next && boundary?.kind === "coordination" && boundary.implicit && boundary.from === link.to && boundary.to === link.to + 1 &&
+          prn?.start === target.sourceRange.start && prn.end === target.sourceRange.end &&
+          prn.end <= boundary.sourceRange.start && boundary.sourceRange.end <= next.sourceRange.start &&
+          next.synsem.head.method?.sourceRange?.start === next.sourceRange.start && measuredAdministrationOwner(next.synsem))
+        return;
+    }
     const antecedents = members.filter((member, index) => index < link.to &&
       member.phase === predecessor.phase && compatibleSequenceBranch(target, member));
     if (!link.prnAmountEllipsis && antecedents.length !== 1) continue;
@@ -665,7 +677,8 @@ function frontedConditionScope(scope: HpsgUtteranceAdjunct, item: HpsgUtteranceM
   return Boolean(item.synsem.valence.instructionConditionAntecedents?.some(selected => {
     const condition = selected.alternative ? selected.antecedent : selected;
     return condition && condition.predicate === predicate.predicate && condition.sourceStart === predicate.sourceStart &&
-      frontedPrimaryCondition(item.synsem, condition);
+      (frontedPrimaryCondition(item.synsem, condition) || condition.sourceEnd <= condition.targetStart &&
+        measuredIndication(item.synsem) === condition);
   }));
 }
 function utterance(sign: HpsgSign): HpsgUtterance {
@@ -7115,7 +7128,9 @@ function composeUtteranceDaughters(
 ): HpsgUtterance | undefined {
   if (completeSource) {
     value = closeAdditionSequenceAmounts(value, context);
-    value = closeSequenceAmounts(value);
+    const amounts = closeSequenceAmounts(value);
+    if (!amounts) return;
+    value = amounts;
     value = closeRecipientDomainTimes(value, context);
     const selected = closeCoordinationCadence(value, context);
     if (!selected) return undefined;
