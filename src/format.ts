@@ -500,6 +500,17 @@ export function timingEventPreviewSchedule(
   return when?.length && (anchorOnly || timingCodeMatchesRecurrence(schedule)) ? { ...schedule, when } : schedule;
 }
 
+/** The normalized timing line can already supply a single event, including
+ * one carried only by a standard timing code. Keep authored clocks and
+ * measured offsets distinct from an unqualified event. */
+export function displayedTimingQualifier(schedule: CanonicalScheduleExpr): EventTiming | undefined {
+  if (schedule.clockQualifier) return schedule.clockQualifier;
+  if (schedule.timeOfDay?.length || schedule.offset !== undefined ||
+      schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return undefined;
+  const events = timingEventPreviewSchedule(schedule)?.when;
+  return events?.length === 1 ? events[0] : undefined;
+}
+
 export interface LongAdministrationTimingParts {
   frequency?: string;
   event?: string;

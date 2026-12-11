@@ -13,7 +13,7 @@ export type { CourseLanguage } from "./localization";
 import { localizedValue, quantityComparatorText } from "./localization";
 import {
   timingCodeMatchesRecurrence, timingPreviewCadenceCode,
-  timingEventPreviewSchedule, independentTimingText, doseUnitUsesTargetScope,
+  timingEventPreviewSchedule, displayedTimingQualifier, independentTimingText, doseUnitUsesTargetScope,
   formatDurationShort as formatDurationShortThai, alternateDayEvent, standaloneOccurrenceCount,
   describeDuration, describeAdministrationDuration, type DurationWording,
   appendLongAdministrationTiming,
@@ -2416,7 +2416,7 @@ function formatLongThai(
         continue;
       }
       if (temporal && hasCanonicalAdministration) {
-        const qualifier = schedule.clockQualifier;
+        const qualifier = displayedTimingQualifier(schedule);
         const covered = qualifier && temporal.argument && argumentEventTiming(temporal.argument) === qualifier &&
           temporal.text === TH_TIMING_GRAMMAR.whenText[qualifier];
         (temporalQualifiers ??= new Map()).set(instruction, covered ? "" : temporal.text);
