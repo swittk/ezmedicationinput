@@ -1068,3 +1068,55 @@ describe("an overt sequence after a postfix guard with a modified modal action",
     }
   });
 });
+
+describe("relative clock alternatives after an instruction object", () => {
+  it.each([
+    ["before 8 am or after 8 pm", false],
+    ["after 8 pm or before 8 am", false],
+    ["before 8 am or before 8 pm", false],
+    ["before 8 am or after 8 pm", true]
+  ] as const)("keeps both bounds on the action in %s with follow-up %s", (bounds, followUp) => {
+    const instruction = "Reinsert the ring " + bounds;
+    const source = instruction + (followUp ? ", then call the clinic" : "");
+    const check = (actions: readonly AdviceFrame[]) => {
+      expect(actions.map(action => action.predicate.lemma)).toEqual(followUp ? ["reinsert", "call"] : ["reinsert"]);
+      const action = actions[0];
+      expect(action.args).toMatchObject([
+        { role: AdviceArgumentRole.Object, text: "the ring", span: { start: 9, end: 17 } },
+        { role: AdviceArgumentRole.Time, text: bounds, authoredPhrase: true, span: { start: 18, end: instruction.length } }
+      ]);
+      expect(action.args[1].normalized).toBeUndefined();
+      expect(action.args[1].relation).toBeUndefined();
+      expect(action).not.toMatchObject({ relation: expect.anything() });
+    };
+    check(parseInstructionActions(source));
+    for (const { input, before, graph, member } of views(source)) {
+      expect(graph.sourceText).toBe(source);
+      check(graph.actions);
+      expect(member.amounts).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(instruction + (followUp ? "; then call the clinic." : "."));
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationUnit: "d", durationValue: 2 }))
+        .toThrow(expect.objectContaining({ code: "missing-dose" }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps two independent limits under conjunction", () => {
+    const source = "Reinsert the ring before 8 am and after 8 pm";
+    for (const { input, graph, member } of views(source)) {
+      expect(graph.actions).toMatchObject([{
+        predicate: { lemma: "reinsert" },
+        args: [{ role: AdviceArgumentRole.Object, text: "the ring" },
+          { role: AdviceArgumentRole.Time, relation: AdviceRelation.Before, normalized: "08:00:00" },
+          { role: AdviceArgumentRole.Time, relation: AdviceRelation.After, normalized: "20:00:00" }]
+      }]);
+      expect(member.schedule).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Reinsert the ring before 08:00:00 and after 20:00:00.");
+    }
+  });
+});
