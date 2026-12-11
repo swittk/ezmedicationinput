@@ -2076,6 +2076,19 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
           : nominal === "medication-capsule" ? "cap" : undefined;
       classifier = solidUnit && INSTRUCTION_QUANTITY_UNIT_LABELS.get(solidUnit)?.locales?.th?.one;
     }
+    // The stock Thai withholding verb already names the administration.
+    // Only its bare stock dose is incorporated. A particular dose slot,
+    // a quantity or a supplied label must still realize its own object.
+    if (input.frame.predicate.semanticClass === "withhold-administration" && input.theme &&
+        input.label === localizedValue(getMedicationInstructionAction("withhold-administration")?.i18n, input.locale)) {
+      const target = input.selectedObject ?? input.frame.args.find(arg => arg.role === AdviceArgumentRole.Object);
+      if (target?.conceptId === "medication-dose" && !target.relation && !target.quantity && !target.components?.length) {
+        if (input.theme === localizedValue(getMedicationInstructionConcept("medication-dose")?.i18n, input.locale))
+          return { ...input, theme: undefined };
+        // A Thai dose nominal headed by ยา supplies the head of the object itself.
+        if (input.theme.startsWith("ยา")) return { ...input, label: "งดการให้" };
+      }
+    }
     const patchLabel = selectThaiApplyLabel(input.frame.predicate.lemma, input.label, unit, input.frame.args);
     const label = stockObjectHead(input, "th") ?? patchLabel;
     const realized = classifier || label
