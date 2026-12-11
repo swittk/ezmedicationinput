@@ -90,7 +90,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, sameProcedureSite, selectUtteranceDefaults, utterancePhraseRule
+  guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, sameProcedureSite, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -2420,7 +2420,8 @@ function measuredOpening(context: HpsgClauseContext, starts: LexicalBoundaries) 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   lexicalRoot(context, starts) {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
-    return scalarCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
+    return scalarCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
+      guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
   },
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||

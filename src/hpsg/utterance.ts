@@ -12121,6 +12121,107 @@ function ownsMeasuredClocks(course: HpsgSign | undefined, origin: AdviceFrame): 
   return true;
 }
 
+type GuardLexicon = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
+
+function soleGuardLeaf(starts: GuardLexicon, start: number): HpsgSign | undefined {
+  const entries = starts[start];
+  const sign = entries?.length === 1 ? entries[0].sign : undefined;
+  return sign && sign.span.start === start && sign.consumedTokenIndices.length === sign.span.end - start ? sign : undefined;
+}
+
+/** A route spelling may absorb a terminal delimiter. If both entries carry
+ * exactly the same code and text, only the shorter one leaves the independently
+ * signed link available between two complete guarded administrations. */
+function routeBeforeIndependentLink(starts: GuardLexicon, start: number): HpsgSign | undefined {
+  const entries = starts[start];
+  if (entries?.length !== 2) return;
+  const a = entries[0].sign, b = entries[1].sign;
+  if (!a || !b || a.type !== "route-sign" || b.type !== "route-sign") return;
+  const short = a.span.end < b.span.end ? a : b, long = short === a ? b : a;
+  const route = short.synsem.head.route, outer = long.synsem.head.route;
+  const link = soleGuardLeaf(starts, short.span.end);
+  if (!route?.code || !outer || !route.sourceRange || !outer.sourceRange ||
+      route.code !== outer.code || route.text !== outer.text ||
+      !onlyDefinedFields(route, ["code", "text", "sourceRange"]) || !onlyDefinedFields(outer, ["code", "text", "sourceRange"]) ||
+      scalarFields(long) !== ScalarField.Route || route.sourceRange.start !== outer.sourceRange.start ||
+      route.sourceRange.end !== short.tokens[short.tokens.length - 1].sourceEnd ||
+      outer.sourceRange.end !== long.tokens[long.tokens.length - 1].sourceEnd ||
+      !link || marker(link)?.kind !== "independent" || long.span.end !== link.span.end) return;
+  return short;
+}
+
+/** An independently linked series of obligatory fronted predicates has one
+ * local consequent for each predicate. Resolve its actual measured head and
+ * scalar complements before introducing the independent link. */
+export function guardedCourseRoot(
+  context: HpsgClauseContext, starts: GuardLexicon,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utteranceRule: HpsgPhraseRule<HpsgClauseContext>
+): HpsgSign | undefined {
+  const first = soleGuardLeaf(starts, 0);
+  if (first?.type !== "medication-guard-phrase") return;
+  const members: { guard: HpsgSign; delimiter?: HpsgSign; head: HpsgSign; amount: HpsgSign; modifiers: HpsgSign[]; link?: HpsgSign }[] = [];
+  let start = 0, link: HpsgSign | undefined;
+  while (start < context.limit) {
+    const guard = soleGuardLeaf(starts, start), predicate = guard?.synsem.valence.instructionCondition;
+    if (guard?.type !== "medication-guard-phrase" || !predicate?.clinicalGuard || !predicate.clinicalCondition ||
+        !predicate.predicate || predicate.alternative || predicate.antecedent || guard.warnings?.length ||
+        !onlyDefinedFields(guard.synsem.head, []) || !onlyDefinedFields(guard.synsem.valence, ["instructionCondition"]) ||
+        !onlyDefinedFields(guard.synsem.cont, []) || guard.synsem.nonlocal?.scopeRequirements?.length) return;
+    let head = soleGuardLeaf(starts, guard.span.end), delimiter: HpsgSign | undefined;
+    if (head?.type === "connector-sign" && head.synsem.cont.coordinationMarker?.implicit &&
+        head.synsem.cont.instructionRelationMarkers?.length === 1 && head.synsem.cont.instructionRelationMarkers[0].implicit &&
+        head.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then) {
+      delimiter = head;
+      head = soleGuardLeaf(starts, delimiter.span.end);
+    }
+    const amount = head && soleGuardLeaf(starts, head.span.end);
+    // A provisional clock list is discharged only by the measured
+    // coordination below. A local consequent needs its Amount alone.
+    if (!head || !amount || !scalarMeasuredHead(head, amount) ||
+        head.synsem.valence.instructionActions![0].args.length !== 1) return;
+    const modifiers: HpsgSign[] = [];
+    let fields = ScalarField.Amount;
+    start = amount.span.end;
+    while (start < context.limit) {
+      const sign = soleGuardLeaf(starts, start) ?? routeBeforeIndependentLink(starts, start);
+      if (!sign) return;
+      if (sign.type === "connector-sign") break;
+      const field = scalarFields(sign);
+      if (!field || fields & field) return;
+      fields |= field;
+      modifiers.push(sign);
+      start = sign.span.end;
+    }
+    members.push({ guard, delimiter, head, amount, modifiers, link });
+    if (start === context.limit) break;
+    link = soleGuardLeaf(starts, start);
+    if (!link || marker(link)?.kind !== "independent" || link.span.end === context.limit) return;
+    start = link.span.end;
+  }
+  let course: HpsgSign | undefined;
+  for (const item of members) {
+    let target = adjacent.combine(context, item.head, item.amount);
+    for (const modifier of item.modifiers) {
+      if (!target) return;
+      target = adjacent.combine(context, target, modifier);
+    }
+    const predicate = item.delimiter ? adjacent.combine(context, item.guard, item.delimiter) : item.guard;
+    const local = target && predicate && adjacent.combine(context, predicate, target);
+    const conditions = local?.synsem.valence.instructionConditionAntecedents;
+    if (!local || !local.synsem.cont.scopeClosed || conditions?.length !== 1 ||
+        !frontedPrimaryCondition(local.synsem, conditions[0]) ||
+        conditions[0].targetEnd !== target!.tokens[target!.tokens.length - 1].sourceEnd ||
+        selectedConditionPredicateSign(conditions[0]) !== predicate) return;
+    if (course && item.link) {
+      const marked = utteranceRule.combine(context, item.link, local);
+      if (!marked) return;
+      course = utteranceRule.combine(context, course, marked);
+      if (!course) return;
+    } else course = local;
+  }
+  return course;
+}
+
 /** With a single contiguous lexical path and a single writer per field,
  * scalar attachments within one administration commute. Each explicit
  * linker selects complete, independently timed members. Use the registered
