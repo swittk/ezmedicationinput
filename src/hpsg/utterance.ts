@@ -14,6 +14,7 @@ import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units
 import { modalRepeatCadence } from "./cadence-argument";
 import { isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
+import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, disjointBodySiteSelections, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
@@ -35,7 +36,7 @@ import { elapsedComplement, frontedElapsedComplement, bindAdministrationDuration
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
-import { clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
+import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -4498,6 +4499,58 @@ function splitEventCadence(source: HpsgSynsem, event: HpsgEventSelection): boole
   return true;
 }
 
+/** An unannotated provisional weekday argument may span the selected
+ * final Time and its weekday list. Only the actual daughters discharge it. */
+function selectedProcedureCalendar(
+  item: HpsgUtteranceMember, context: HpsgClauseContext
+): HpsgUtteranceMember {
+  const synsem = item.synsem, method = synsem.head.method;
+  if (!method?.procedureHead || synsem.head.dose || method.headClass !== "administration" ||
+      !synsem.head.schedule?.dayOfWeek?.length || synsem.valence.instructionActions?.length !== 1 ||
+      memberSigns.get(item)?.span.start !== 0) return item;
+  const action = synsem.valence.instructionActions[0], temporal = synsem.valence.temporal;
+  const constraints = temporal?.constraints;
+  if (!constraints?.length || !selectedActionOwnsMethod(action, method)) return item;
+  const removed: AdviceArgument[] = [];
+  for (const arg of action.args) {
+    const span = arg.span;
+    if (!span || arg.role !== AdviceArgumentRole.Time || arg.coding || arg.codings?.length || arg.conceptId ||
+        arg.i18n || arg.quantity || arg.components?.length) continue;
+    if (arg.relation === AdviceRelation.On && constraints.some(day => day.selectedScope === "administration" &&
+        day.value.dayOfWeek?.length && day.value.sourceRanges?.some(range =>
+          range.start === span.start && range.end === span.end))) {
+      removed.push(arg);
+      continue;
+    }
+    const event = synsem.cont.eventSelections?.find(candidate => candidate.representation === "schedule" &&
+      candidate.owner && selectedActionOrigin(candidate.owner) === selectedActionOrigin(action) &&
+      candidate.timing?.arguments.some(value => value.span?.start === span.start &&
+        value.span.end === candidate.source.end && value.relation === arg.relation));
+    if (!event || span.end <= event.source.end) continue;
+    let end = event.source.end;
+    for (const day of constraints) {
+      if (day.selectedScope !== "administration" || !day.value.dayOfWeek?.length ||
+          day.sourceRange.start < event.source.end || day.sourceRange.end > span.end) continue;
+      end = Math.max(end, day.sourceRange.end);
+    }
+    if (end !== span.end) continue;
+    let complete = true;
+    for (const token of memberSigns.get(item)!.tokens) {
+      if (token.sourceStart < event.source.end || token.sourceEnd > end) continue;
+      if (!constraints.some(day => day.selectedScope === "administration" && day.value.dayOfWeek?.length &&
+          day.sourceRange.start <= token.sourceStart && token.sourceEnd <= day.sourceRange.end) &&
+          coordinationConnectorKind(normalizeTokenLower(token)) !== "conjunction") { complete = false; break; }
+    }
+    if (complete) removed.push(arg);
+  }
+  if (!removed.length) return item;
+  let frame = selectActionArguments(action, removed);
+  if (frame.relation && removed.some(argument => argument.relation === frame.relation) &&
+      !frame.args.some(argument => argument.relation === frame.relation))
+    frame = preserveSelectedActionOrigin(frame, { ...frame, relation: undefined });
+  return changedMember(item, publishSelectedActionOccurrences(synsem, method, [frame]));
+}
+
 /** Partition selected Time daughters; the existing helper retains their allowance. */
 function refineEventCalendarMembers(
   value: HpsgUtterance, context: HpsgClauseContext, targets?: readonly SelectedCalendarTarget[], adjustment?: HpsgUtteranceMember,
@@ -4506,7 +4559,7 @@ function refineEventCalendarMembers(
   const members: HpsgUtteranceMember[] = [], first: number[] = [], last: number[] = [];
   const links: HpsgUtteranceLink[] = [];
   let changed = false;
-  for (const item of value.members) {
+  for (let item of value.members) {
     first.push(members.length);
     if (inherited && !inherited.has(item)) {
       members.push(item); last.push(members.length - 1); continue;
@@ -4544,6 +4597,8 @@ function refineEventCalendarMembers(
     const mixedPositions = targets && coordinatedEventClockPositions(item, targets);
     if (projections || split || splitClocks || mixedPositions) {
       changed = true;
+      if (split && targets?.length === 1 && targets[0].excludedWeekdays?.length)
+        item = selectedProcedureCalendar(item, context);
       const groupId = event ? eventChoiceGroup(event) : undefined;
       const partition = projections && event && splitEventCadence(item.synsem, event);
       const clockPartition = countedDailyPositions(schedule!) && (!!mixedPositions ||
@@ -5089,8 +5144,13 @@ function eventCalendarTargetMatches(
         !(target.excludedWeekdays?.length || target.excludedDates?.length) ||
         !(target.when?.length || target.timeOfDay?.length || target.clockRanges?.length) ||
         schedule?.attachmentClass !== "administration" || method?.headClass !== "administration" ||
-        method.procedureHead || !member.synsem.valence.instructionActions?.some(action =>
-          action.polarity !== AdvicePolarity.Negate && selectedActionOwnsMethod(action, method))) return false;
+        !member.synsem.valence.instructionActions?.some(action =>
+          action.polarity !== AdvicePolarity.Negate && selectedActionOwnsMethod(action, method) &&
+          (!method.procedureHead || memberSigns.get(member)?.span.start === 0 &&
+            schedule.dayOfWeek?.length && target.when?.length &&
+            member.synsem.cont.eventSelections?.some(event => event.representation === "schedule" &&
+              event.owner && selectedActionOrigin(event.owner) === selectedActionOrigin(action) &&
+              event.timing?.anchors?.some(anchor => target.when!.indexOf(anchor.event) >= 0))))) return false;
   }
   if (target.site && (!site || !selectsAnatomicalSite(target.site, site))) return false;
   if (target.dose && dose) {
@@ -9952,11 +10012,65 @@ function unfilledExteriorLink(adjunct: HpsgSign, context: HpsgClauseContext, hea
   return false;
 }
 
+/** An explicit withholding adjunct can identify a named position of
+ * a weekday procedure even when its imperative has no measured Amount. */
+function weekdayProcedure(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  return Boolean(sign.span.start === 0 && !head.method && !head.dose && head.schedule?.dayOfWeek?.length &&
+    valence.instructionActions?.length === 1 && cont.eventSelections?.length &&
+    !cont.utterance && !cont.guard && !cont.condition && !valence.prn);
+}
+function scheduledProcedureRecipient(
+  phrase: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext
+): HpsgSign | undefined {
+  const targets = eventCalendarTargets(adjunct);
+  if (targets?.length !== 1 || !targets[0].when?.length || targets[0].site || targets[0].dose ||
+      !selectedDirectiveClosure(phrase).closed) return undefined;
+  const synsem = phrase.synsem, actions = synsem.valence.instructionActions!;
+  const owner = actions[0], directive = intrinsicActionDirective(owner);
+  if (!directive || directive.dependent || owner.polarity === AdvicePolarity.Negate ||
+      owner.force !== AdviceForce.Sequence || owner.predicate.semanticClass !== "cleanse") return undefined;
+  let position: HpsgEventSelection | undefined;
+  for (const event of synsem.cont.eventSelections!) {
+    if (!event.timing) continue;
+    if (position || event.representation !== "instruction" || !event.owner ||
+        selectedActionOrigin(event.owner) !== selectedActionOrigin(owner) ||
+        event.source.start < directive.head.end || event.coordination !== "conjunction" ||
+        !event.timing.anchors?.some(anchor => targets[0].when!.indexOf(anchor.event) >= 0)) return undefined;
+    position = event;
+  }
+  if (!position) return undefined;
+  const definition = frameActionDefinition(owner, context.options);
+  if (!definition?.procedural || !definition.definesDose) return undefined;
+  const method: NonNullable<HpsgSynsem["head"]["method"]> = {
+    verb: owner.predicate.lemma, headClass: "administration", procedureHead: true,
+    sourceRange: directive.head, text: owner.predicate.display,
+    textElement: owner.predicate.i18n ? buildTranslationPrimitiveElement(owner.predicate.i18n) : undefined
+  };
+  const active = selectEventDaughters(synsem, actions, undefined, method);
+  if (!active.head.schedule?.when?.length) return undefined;
+  // The scheduled positions now own their actual Time arguments. A temporal
+  // governor on one position cannot scope the other position or the head.
+  const removed = owner.args.filter(argument => position!.timing!.arguments.indexOf(argument) >= 0);
+  let frame = selectActionArguments(owner, removed);
+  if (frame.relation && removed.some(argument => argument.relation === frame.relation) &&
+      !frame.args.some(argument => argument.relation === frame.relation))
+    frame = preserveSelectedActionOrigin(frame, { ...frame, relation: undefined });
+  const selected = publishSelectedActionOccurrences(active, method, [frame]);
+  return { ...phrase, synsem: selected,
+    fs: { ...phrase.fs, features: { ...phrase.fs.features, SYNSEM: synsemFeatureStructure(selected) } } };
+}
+
 function extend(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
   scope: typeof composeAdjunct
 ): HpsgUtterance | undefined {
   const calendarAdjunct = headSide === "left" ? unmarkedCalendarAdjunct(adjunct) : frontedCalendarWarning(adjunct);
+  if (headSide === "left" && weekdayProcedure(phrase)) {
+    const selected = scheduledProcedureRecipient(phrase, adjunct, context);
+    if (!selected) return undefined;
+    phrase = selected;
+  }
   let value = phrase.synsem.cont.utterance ??
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct) &&
       (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase)) ? utterance(phrase) : undefined);
@@ -11507,7 +11621,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 12 : undefined,
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
-    const adjunct = !a && b ? b : a && !b ? a : b && (leftAdministration ||
+    const adjunct = !a && b ? b : a && !b ? a : b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
       a && markedInstructionWarning(b) && independentInstructionBody(a)) &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b :
       a && b && rightAdministration && frontedCalendarWarning(a) ? a : undefined;
@@ -11551,6 +11665,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: closedTerminalInstruction, right: sign => sign.type === "connector-sign" },
     { left: independentInstructionBody, right: markedInstructionWarning },
+    { left: weekdayProcedure, right: sign => Boolean(eventCalendarTargets(sign)) },
     { left: frontedCalendarWarning, right: administrationDaughter },
     { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" ||
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) }

@@ -1069,6 +1069,10 @@ function shouldUseGenericMedicationObjectThai(
   if (explicitDosePart) {
     return false;
   }
+  const graph = clause.instructionGraph;
+  const index = graph?.primaryOwnership?.administrationActionIndex;
+  if (index !== undefined && clause.schedule?.when?.length &&
+      graph?.actions[index]?.predicate.semanticClass === "cleanse") return false;
   if (THAI_IMPLIED_OBJECT_VERBS.has(verb)) {
     return false;
   }

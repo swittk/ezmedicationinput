@@ -1092,6 +1092,10 @@ const ENGLISH_DURATION_WORDING: DurationWording = {
 };
 
 function shouldUseGenericMedicationObject(clause: CanonicalSigClause): boolean {
+  const graph = clause.instructionGraph;
+  const index = graph?.primaryOwnership?.administrationActionIndex;
+  if (index !== undefined && clause.schedule?.when?.length &&
+      graph?.actions[index]?.predicate.semanticClass === "cleanse") return false;
   const methodText = clause.method?.text?.trim();
   switch (methodText) {
     case "Apply sunscreen":
