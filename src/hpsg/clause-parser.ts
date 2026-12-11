@@ -2631,7 +2631,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
         !nativeDependencyOptions(context)) return;
-    return scheduledSupport(context, starts) ?? directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts);
+    return scheduledSupport(context, starts) ?? directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts) ??
+      (experimentalCoordinationCuts.get(context)?.membership.scope ? lexicalClosure.stagedDirectiveDomains?.(context, starts) : undefined);
   },
   stagedDirectiveDomains(context) {
     // closedCoverage already proved the selected native source membership.
@@ -2654,9 +2655,23 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (anchor && token.sourceEnd === anchor.end) boundaries[i + 1] = 1;
       body[i] = part;
     }
+    const owns = lexicalClosure.completedNativeRoot?.(context);
     return {
+      compareRoots: membership.scope && owns ? (left: HpsgSign, right: HpsgSign) => Number(owns(left)) - Number(owns(right)) : undefined,
+      admitsDaughters(left: HpsgSign, right: HpsgSign) {
+        const scope = membership.scope, predicate = left.synsem.valence.instructionCondition;
+        if (!scope || !predicate || left.span.start ||
+            predicate.sourceStart !== scope.sourceStart || predicate.sourceEnd < scope.sourceEnd ||
+            !equalStructuredValues(predicate.predicate, scope.predicate)) return true;
+        const actions = right.synsem.valence.instructionActions;
+        // This exact predicate's one valence port needs the whole connected
+        // Action domain. It can travel across its punctuation locally, but
+        // should not be repeatedly discharged on each unfinished prefix.
+        return !actions?.length || right.span.end === context.limit ||
+          right.tokens[right.tokens.length - 1].sourceEnd === membership.members[membership.members.length - 1].span.end;
+      },
       admits(start, end) {
-        if (!start) return body[end - 1] < 1 || !!boundaries[end];
+        if (!start || start === membership.entry) return body[end - 1] < 1 || !!boundaries[end];
         const a = body[start], b = body[end - 1];
         if (a === b) return true;
         // A pure separator at a boundary may join either side. A span that
@@ -2666,7 +2681,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         return b === a + 1 && start >= memberEnd[a] && end <= memberEnd[b];
       },
       owns(root) {
-        return !!lexicalClosure.completedNativeRoot?.(context)?.(root);
+        return !!owns?.(root);
       }
     };
   },
@@ -2677,9 +2692,35 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     return root => {
     const { valence: v, cont: c } = root.synsem;
     const edges = v.instructionCoordinations, actions = v.instructionActions;
+    const scope = cut.membership.scope;
+    const conditions = v.instructionConditionAntecedents;
+    const wrapped = c.scopedAdministrations;
+    if (scope) {
+      // Shared scope is proved against the selected native recipient graph,
+      // never inferred from grammatical adjacency or the number of clauses.
+      const owner = conditions?.length === 1 ? conditions[0] : undefined;
+      if (!owner || owner.alternative || !equalStructuredValues(owner.clinicalCondition, scope.clinicalCondition) ||
+          owner.sourceStart !== scope.sourceStart || owner.sourceEnd < scope.sourceEnd ||
+          !equalStructuredValues(owner.predicate, scope.predicate) ||
+          owner.targetStart !== cut.membership.members[0].span.start ||
+          (owner.targetEnd ?? 0) < cut.membership.members[cut.membership.members.length - 1].span.end ||
+          owner.frames.length !== cut.membership.members.length) return false;
+      if (wrapped?.length) {
+        if (wrapped.length !== 1) return false;
+        const selected = wrapped[0], condition = selected.condition;
+        if (selected.head.dose || selected.head.schedule || selected.prn ||
+            condition.sourceStart !== owner.sourceStart || condition.sourceEnd !== owner.sourceEnd ||
+            condition.targetStart !== owner.targetStart || condition.targetEnd !== owner.targetEnd ||
+            !equalStructuredValues(condition.predicate, owner.predicate) || condition.frames.length !== owner.frames.length)
+          return false;
+        for (let i = 0; i < owner.frames.length; i++)
+          if (selectedActionOrigin(condition.frames[i]) !== selectedActionOrigin(owner.frames[i])) return false;
+      }
+      for (let i = 0; i < owner.frames.length; i++)
+        if (selectedActionOrigin(owner.frames[i]) !== selectedActionOrigin(cut.membership.members[i])) return false;
+    } else if (c.guard || c.clinicalAdjunct || conditions?.length || wrapped?.length) return false;
     if (!cut || !edges || edges.length !== cut.cuts[context.limit] || actions?.length !== edges.length + 1 ||
-        root.synsem.head.dose || root.synsem.head.schedule || v.instructionReferences?.length ||
-        c.guard || c.clinicalAdjunct || c.scopedAdministrations?.length || v.instructionConditionAntecedents?.length)
+        root.synsem.head.dose || root.synsem.head.schedule || v.instructionReferences?.length)
       return false;
     for (let i = 0; i < edges.length; i++) {
       const edge = edges[i], left = actions[i], right = actions[i + 1];
@@ -5232,12 +5273,42 @@ function lexicalCoordinationCuts(starts: LexicalBoundaries, limit: number): { cu
 interface ClosedActionMembership {
   members: AdviceFrame[];
   polarity: typeof AdvicePolarity.Negate | undefined;
+  entry: number;
+  scope?: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>;
   separators: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>[];
 }
 function closedActionCoordinationMembership(context: HpsgClauseContext, starts: LexicalBoundaries,
   graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }): ClosedActionMembership | undefined {
   const { limit, tokens } = context;
   let memberStart = 0;
+  let scope: ClosedActionMembership["scope"];
+  let scopeEnd = 0;
+  for (const { sign } of starts[0] ?? []) {
+    const condition = sign?.synsem.valence.instructionCondition;
+    if (!sign || !condition?.clinicalCondition || !condition.predicate || !("coding" in condition.predicate && condition.predicate.coding) ||
+        condition.restrictive || condition.calendarDayCondition || condition.alternative ||
+        condition.sourceStart !== tokens[0].sourceStart ||
+        condition.sourceEnd !== tokens[sign.span.end - 1].sourceEnd) continue;
+    let next = sign.span.end;
+    if (!starts[next]?.some(({ sign: daughter }) => daughter?.synsem.valence.instructionDirectives?.length === 1)) {
+      let after = 0;
+      for (const { sign: delimiter } of starts[next] ?? []) {
+        const links = delimiter?.synsem.cont.instructionRelationMarkers;
+        if (delimiter?.type !== "connector-sign" || links?.length !== 1 ||
+            links[0].kind !== AdviceRelation.Then || !links[0].implicit ||
+            delimiter.synsem.cont.coordinationMarker && !delimiter.synsem.cont.coordinationMarker.implicit) continue;
+        if (after && after !== delimiter.span.end) return;
+        after = delimiter.span.end;
+      }
+      if (after) next = after;
+    }
+    if (!starts[next]?.some(({ sign: daughter }) => daughter?.synsem.valence.instructionDirectives?.length === 1))
+      continue;
+    if (scope && (scopeEnd !== next || !equalStructuredValues(scope.predicate, condition.predicate))) return;
+    scope = condition;
+    scopeEnd = next;
+  }
+  memberStart = scopeEnd;
   const members: AdviceFrame[] = [], separators: ClosedActionMembership["separators"] = [];
   let polarity: ClosedActionMembership["polarity"];
   let uniform: "conjunction" | "disjunction" | undefined;
@@ -5262,7 +5333,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
     if (first && owner) polarity = firstPolarity;
     return owner;
   }
-  for (let i = 0; i < limit; i++) {
+  for (let i = scopeEnd; i < limit; i++) {
     if (!graph.prefix[i]) continue;
     let separator: HpsgSign | undefined;
     for (const { sign } of starts[i] ?? []) {
@@ -5291,7 +5362,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
   }
   if (members.length < 2 || members.length !== graph.cuts[limit]) return;
   const final = certifiedMember(memberStart, limit, false);
-  if (final) return { members: members.concat(final), separators, polarity };
+  if (final) return { members: members.concat(final), separators, polarity, entry: scopeEnd, scope };
   // A complete final Action may precede exactly one native terminal Then
   // with no explicit semantic recurrence; it is not an interior separator.
   const close = limit - 1;
@@ -5300,7 +5371,7 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
       const links = sign?.synsem.cont.instructionRelationMarkers;
       return sign?.type === "connector-sign" && sign.span.end === limit &&
         links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit;
-    }) ? { members: members.concat(last), separators, polarity } : undefined;
+    }) ? { members: members.concat(last), separators, polarity, entry: scopeEnd, scope } : undefined;
 }
 
 function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -5348,6 +5419,47 @@ function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBounda
 
 const experimentalCoordinationCuts = new WeakMap<HpsgClauseContext, {cuts: Int32Array; targets: Int32Array; membership: ClosedActionMembership}>();
 
+/** A region with only closed Action members has no outward observer of
+ * administration Method aliases. The actual actions and their locally owned
+ * site arguments already preserve each source occurrence. Normalize the
+ * unused head interface before the chart evaluates the exact mother key. */
+function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembership): HpsgSynsem {
+  const { head, valence, cont, nonlocal } = value;
+  const method = head.method, route = head.route, actions = valence.instructionActions;
+  const edges = valence.instructionCoordinations;
+  if (!method?.procedureHead || !method.sourceRange || method.doseReference || !actions || actions.length < 2 ||
+      edges?.length !== actions.length - 1 || head.dose || head.schedule ||
+      valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      valence.instructionReferences?.length || valence.prn || cont.utterance ||
+      cont.scopedAdministrations?.length || cont.guard || cont.clinicalAdjunct || nonlocal?.scopeRequirements?.length)
+    return value;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i], witness = proof.members[i];
+    if (!witness || selectedActionOrigin(action) !== selectedActionOrigin(witness) ||
+        action.span.start !== witness.span.start || action.span.end !== witness.span.end) return value;
+    if (!i) continue;
+    const edge = edges[i - 1], authored = proof.separators[i - 1];
+    if (edge.implicit || authored.coordination !== edge.coordination ||
+        authored.sourceRange!.start !== edge.sourceRange.start || authored.sourceRange!.end !== edge.sourceRange.end)
+      return value;
+  }
+  // The route is forgettable only when selected by this exact projected
+  // Method, never when it contributes its own authored instruction.
+  if (route && (!route.sourceRange || route.productFormKey ||
+      route.sourceRange.start !== method.sourceRange.start || route.sourceRange.end !== method.sourceRange.end ||
+      !equalStructuredValues(route.sourceRanges, method.sourceRanges))) return value;
+  const heads = method.sourceRanges ?? [method.sourceRange];
+  let current = 0;
+  for (const source of heads) {
+    while (current < actions.length && actions[current].span.start < source.start) current++;
+    const act = actions[current];
+    if (!act || act.span.start !== source.start || act.span.end < source.end || act.predicate.lemma !== method.verb)
+      return value;
+  }
+  const { method: _method, route: _route, ...observedHead } = head;
+  return { ...value, head: observedHead };
+}
+
 function redundantSignedRightTransport(left: HpsgSign, right: HpsgSign, proof: ClosedActionMembership): boolean {
   const l = left.synsem, r = right.synsem, leftActions = l.valence.instructionActions;
   const rightActions = r.valence.instructionActions;
@@ -5364,7 +5476,7 @@ function redundantSignedRightTransport(left: HpsgSign, right: HpsgSign, proof: C
   const a = leftActions[at], b = rightActions[0], x = proof.members[at], y = proof.members[at + 1];
   if (!x || !y || selectedActionOrigin(a) !== selectedActionOrigin(x) || selectedActionOrigin(b) !== selectedActionOrigin(y) ||
       a.span.end !== x.span.end || b.span.end !== y.span.end ||
-      a.polarity !== AdvicePolarity.Negate || b.polarity || b.modality ||
+      a.polarity !== proof.polarity || b.polarity || b.modality ||
       !selectedDirectiveClosure(left).closed || !selectedDirectiveClosure(right).closed) return false;
   // The viable lexical proof has both same-numbered owner occurrences,
   // the one explicit marker, and no path that substitutes another Action.
@@ -5520,7 +5632,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
   combine(context, left, right, acceptMother) {
     const cutPlan = experimentalCoordinationCuts.get(context);
-    if (cutPlan && left.span.start === 0 && redundantSignedRightTransport(left, right, cutPlan.membership))
+    if (cutPlan && (left.span.start === 0 || left.span.start === cutPlan.membership.entry) && redundantSignedRightTransport(left, right, cutPlan.membership))
       return undefined;
     if (cutPlan && left.span.start && cutPlan.targets[left.span.start] < right.span.end &&
         cutPlan.cuts[right.span.end] > cutPlan.cuts[left.span.start] + 1)
@@ -5609,7 +5721,9 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
           ? new ScheduleConstituents(acceptMother, context.limit) : undefined;
     }
     const result = combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother,
-      left.span.start === 0 && right.span.end === context.limit ? context.limit : undefined, temporal);
+      left.span.start === 0 && right.span.end === context.limit ? context.limit : undefined, temporal, undefined,
+      cutPlan?.membership.scope && left.span.start === cutPlan.membership.entry
+        ? value => closedActionProgramHead(value, cutPlan.membership) : undefined);
     if (result && selected) recordSelectedProcedure(selected, left, right, result);
     if (result && context.clinicalCache.localProcedureArguments) recordLocalArguments(context, left, right, result);
     if (table && result && (result.type === "head-marker-phrase" || result.type === "procedure-sequence-phrase")) {

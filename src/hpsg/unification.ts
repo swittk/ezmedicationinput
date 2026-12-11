@@ -8445,7 +8445,8 @@ export function combineSigns(
   acceptMother?: HpsgMotherAcceptance,
   completeSourceLimit?: number,
   temporal?: import("./schedule-constituents").ScheduleConstituents,
-  requiredHead?: "administration" | "preparation-use"
+  requiredHead?: "administration" | "preparation-use",
+  forgetClosedHead?: (value: HpsgSynsem) => HpsgSynsem
 ): HpsgSign | undefined {
   // Whole-clause daughters close only through their typed utterance constructions.
   if (!generalConstructionDaughter(left) || !generalConstructionDaughter(right)) return undefined;
@@ -8570,6 +8571,7 @@ export function combineSigns(
     context, acceptMother, completeSourceLimit
   );
   if (!finalized) return undefined;
+  if (forgetClosedHead) finalized.synsem = forgetClosedHead(finalized.synsem);
   if (acceptMother && !acceptMother(selectedConstruction.motherType,
       Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), finalized.synsem,
       finalized.consumedCount!, finalized.score,
