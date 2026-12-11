@@ -11304,16 +11304,25 @@ describe("withholding weekday phrase completeness in selected realization", () =
     const calendar = hold?.args.filter(argument => argument.role === AdviceArgumentRole.Time);
     expect(calendar).toHaveLength(1);
     expect(calendar?.[0].text).toBe("Monday and Wednesday");
-    for (const input of [parsed.fhir, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    // The two projected rows divide the schedule. Only the bedtime row
+    // owns this warning, so the morning row must not repeat it.
+    expect(parsed.fhir).toHaveLength(2);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const original = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+      expect(members.map(member => member.excludedWeekdays)).toEqual([undefined, ["mon", "wed"]]);
+      expect(members.map(member => member.syntax?.instructionGraph?.actions.filter(
+        action => action.predicate.semanticClass === "withhold-administration").length ?? 0)).toEqual([0, 1]);
       const text = formatSig(input, "long", { locale: "en" }).toLowerCase();
-      // Each projected administration carries this authored action once.
-      // The excluded-weekday summary is a separate scheduling phrase.
       const actions = text.match(/withhold[^.;]*/g) ?? [];
-      expect(actions).toHaveLength(parsed.fhir.length);
+      expect(actions).toEqual(["withhold the bedtime dose on monday and wednesday"]);
       for (const action of actions) {
         expect(action.match(/monday/g)).toHaveLength(1);
         expect(action.match(/wednesday/g)).toHaveLength(1);
       }
+      expect(JSON.stringify(input)).toBe(original);
     }
   });
 });
