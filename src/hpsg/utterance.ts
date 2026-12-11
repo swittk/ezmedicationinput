@@ -100,7 +100,7 @@ function closed(sign: HpsgSign, lateralComplement = false): boolean {
 function administrationDaughter(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   return Boolean(cont.utterance ||
-    head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.invalidFraction) ||
+    head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.unresolvedAmount) ||
     head.method && (head.schedule || valence.site || head.method.doseReference ||
       cont.eventSelections?.some(event => event.coordination === "disjunction")));
 }
@@ -111,7 +111,7 @@ function administration(sign: HpsgSign): boolean {
   if (head.method && valence.instructionActions?.some(frame =>
       frame.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(frame, head.method!))) return false;
   if (!closed(sign) || head.method?.headClass === "procedure" || head.dose?.attachmentClass === "procedure") return false;
-  if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.invalidFraction) ||
+  if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.unresolvedAmount) ||
       head.method && (head.schedule || valence.site || repeatedEventHeadAdjunct(sign.synsem))) return true;
   const reference = head.method?.doseReference;
   if (!reference || head.method?.headClass !== "administration") return false;
@@ -2437,7 +2437,8 @@ function inheritHead(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, eventEllipsis = false
 ): HpsgUtteranceMember {
   const source = antecedent.synsem, targetSynsem = target.synsem;
-  if (targetSynsem.head.method || !source.head.method && !eventEllipsis ||
+  if (targetSynsem.head.dose?.unresolvedAmount || source.head.dose?.unresolvedAmount ||
+      targetSynsem.head.method || !source.head.method && !eventEllipsis ||
       !targetSynsem.head.dose && !eventEllipsis) return target;
   // A selected Amount with its own Action owner is not an omitted head of
   // a different administration. Preserve that actual head and its local target.

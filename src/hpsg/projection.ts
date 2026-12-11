@@ -720,9 +720,9 @@ export function projectHpsgSignToState(
     state.primaryClause.dose.allocation = dose.allocation;
 
   const schedule = sign.synsem.head.schedule;
-  // Invalid explicit quantities retain their selected Time and its evidence
+  // Unresolved explicit quantities retain their selected Time and its evidence
   // for review only. Do not publish a schedule to execution or supply.
-  const provisional = dose?.invalidFraction && dose.attachmentClass !== "procedure" && schedule &&
+  const provisional = dose?.unresolvedAmount && dose.attachmentClass !== "procedure" && schedule &&
     schedule.attachmentClass !== "procedure" ? new ParserState(state.input, tokens) : undefined;
   if (schedule && provisional) {
     applySchedule(provisional, schedule, deps);

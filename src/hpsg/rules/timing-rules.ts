@@ -2793,6 +2793,30 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 const CLOCK_WINDOW_HEADS = new Set(lexicalClasses.clockWindowFrames.map(frame => frame[0]));
 
+/** A number with an unresolved nominal and its own governed Clock
+ * cannot take a unit from a previous timed dose. The unresolved Amount retains
+ * a provisional Clock. A standalone number can still elide
+ * the unit, and a known unit or registered modifier has its own grammar. */
+export function unresolvedTimedMeasureEnd(context: HpsgClauseContext, index: number): number | undefined {
+  const tokens = context.tokens;
+  if (index < 2 || index + 3 >= context.limit || tokens[index]?.kind !== LexKind.Number ||
+      !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[index + 2]))) return;
+  const marker = normalizeTokenLower(tokens[index - 1]);
+  if (!/^[-–—]$/u.test(marker) && !LIST_SEPARATORS.has(marker) &&
+      coordinationConnectorKind(marker) !== "conjunction") return;
+  if (!parseClockToken(tokens[index - 2]) && !(index > 2 &&
+      parseClockToken(tokens[index - 3], tokens[index - 2])?.tokens.length === 2)) return;
+  const clock = parseClockAt(tokens, index + 3, context.limit, context.state.consumed);
+  if (!clock || medicationAmountAt(context, index) || !quantityTokenAvailable(context, index + 1) ||
+      !quantityTokenAvailable(context, index + 2)) return;
+  const word = tokens[index + 1];
+  if (clinicalDurationAt(context, index, true) || !opaqueNominalWord(context, index + 1) ||
+      resolveMedicationInstructionConcept(word.original, context.options) ||
+      resolveRegisteredAdditionalInstruction(word.original, { start: word.sourceStart, end: word.sourceEnd }, undefined)) return;
+  if (precedingMedicationAmountEnd(context, index - 1) === undefined) return;
+  return index + 2;
+}
+
 function clockListSign(
   consumed: Token[], timeOfDay: string[], clockArguments: AdviceArgument[] | undefined,
   clockConnectors?: HpsgEvidence[]
@@ -2883,7 +2907,8 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       // Amount, even beside a clock list. A local clock lead, suffix
       // or meridiem already supplies the explicit Time reading.
       if (token.kind === LexKind.Number && parsed.tokens.length === 1 &&
-          (timeOfDay.length || !consumed.length) && medicationAmountAt(context, cursor)?.unit) break;
+          (timeOfDay.length || !consumed.length) && (medicationAmountAt(context, cursor)?.unit ||
+            unresolvedTimedMeasureEnd(context, cursor) !== undefined)) break;
       // The lexical relation and clock retain their source as one daughter.
       // Its actual selected action mother determines local or dose timing.
       const governor = context.tokens[cursor - 1];

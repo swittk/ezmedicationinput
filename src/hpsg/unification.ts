@@ -1203,7 +1203,7 @@ function mergeDose(
       !(owner.span.start <= primaryHead.start && primaryHead.end <= owner.span.end)
       ? { ...dose, attachmentClass: "procedure" } : dose;
   }
-  if (left.invalidFraction || right.invalidFraction) return undefined;
+  if (left.unresolvedAmount || right.unresolvedAmount) return undefined;
   const preferred = preferredAttachment(left, right);
   if (preferred) return preferred;
   const mergedClass = attachmentClass(left.attachmentClass);

@@ -9,7 +9,7 @@ import { prepareInstructionCandidates, selectedActionValenceAt } from "../proced
 import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import lexicalClasses from "../lexical-classes.json";
-import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
+import { unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
 import { eventExpressionPartsAt, mealRelationFromToken, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
 import {
@@ -1952,11 +1952,14 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
         context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
-    if (token.invalidFraction) {
-      const text = token.original;
+    const unresolvedEnd = unresolvedTimedMeasureEnd(context, start);
+    if (token.invalidFraction || unresolvedEnd !== undefined) {
+      const nominal = unresolvedEnd === undefined ? tokens : context.tokens.slice(start, unresolvedEnd);
+      const text = context.state.input.slice(token.sourceStart, nominal[nominal.length - 1].sourceEnd);
       return [lexicalSign({
-        type: "dose-sign", rule: "hpsg.lex.dose.invalidFraction", lexicalCategory: "dose", tokens,
-        synsem: { head: { dose: { invalidFraction: true } },
+        type: "dose-sign", lexicalCategory: "dose", tokens: nominal,
+        rule: token.invalidFraction ? "hpsg.lex.dose.invalidFraction" : "hpsg.lex.dose.unregisteredUnit",
+        synsem: { head: { dose: { unresolvedAmount: token.invalidFraction ? "invalid-fraction" : "unknown-unit" } },
           valence: { instructions: [{ text, attachment: "administration" }] },
           cont: { clauseKind: "administration" } }
       })];
@@ -2238,11 +2241,11 @@ for (const surface of ACTION_COORDINATION_CONNECTORS) {
 }
 
 /** An en or em dash separates the next measured administration after
- * a completed Clock. An unmeasured number or Duration cannot license
+ * a completed Clock. An unresolved nominal blocks inheritance. A bare number cannot license
  * this connector or supply evidence of the omitted medication unit. */
 export function measuredClockSeparator(context: HpsgClauseContext, index: number): boolean {
   if (index <= 0 || !/^[–—]$/u.test(context.tokens[index].original) ||
-      !medicationAmountAt(context, index + 1)?.unit) return false;
+      (!medicationAmountAt(context, index + 1)?.unit && unresolvedTimedMeasureEnd(context, index + 1) === undefined)) return false;
   return parseClockAt(context.tokens, index - 1, index)?.tokens.length === 1 ||
     index > 1 && parseClockAt(context.tokens, index - 2, index)?.tokens.length === 2;
 }
