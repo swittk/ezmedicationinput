@@ -515,4 +515,25 @@ describe("FULL6292439675 meal replacement and bounded observations", () => {
       }
     }
   });
+
+  it("preserves the opposite relative clock limits of an elapsed rinse", () => {
+    for (const link of [", or", " or", ", and"]) {
+      const limits = "before 08:00" + link + " after 20:00";
+      for (const input of orders("Rinse 10 mL for 30 seconds twice daily " + limits)) {
+        const dose = importCanonicalCourse(input).stages[0].administrations[0];
+        const args = dose.syntax!.instructionGraph!.actions[0].args;
+        expect(args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity?.value).toBe(30);
+        const times = args.filter(arg => arg.role === AdviceArgumentRole.Time);
+        if (link === ", and") expect(times.map(arg => arg.relation)).toEqual(["before", "after"]);
+        else {
+          expect(times.map(arg => arg.text)).toEqual([limits]);
+          expect(times[0].relation).toBeUndefined();
+          expect(dose.schedule?.recurrence?.clocks?.length ?? 0).toBe(0);
+          const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          expect(text).toContain(limits);
+          expect(text).not.toContain("at " + limits);
+        }
+      }
+    }
+  });
 });
