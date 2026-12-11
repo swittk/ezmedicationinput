@@ -58,4 +58,37 @@ describe("clock and measured amount boundaries", () => {
         expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual([1]);
       }
     });
+
+  it.each([
+    "Take 1 tablet at 08:30 – 2.50 unknown at 20:30",
+    "Take 1 tablet at 08:30 –2.50 drax at 20:30",
+    "Take 1 tablet at 08:30, 2 drax at 20:30",
+    "Take 1 tablet at 08:30 and 2.50 zunit at 20:30",
+    "กิน 1 เม็ด เวลา 08:30 และ 2 zunit เวลา 20:30"
+  ])("requires a registered unit for the unresolved timed nominal in %s", source => {
+    const p = parseSig(source, { assumeSingleDiscreteDose: true, context: { dosageForm: "tablet" } });
+    expect(p.warnings.some(message => message.includes("unrecognized"))).toBe(true);
+    const clauses = p.meta.canonical.clauses;
+    expect(clauses).toHaveLength(2);
+    expect(clauses[1].dose).toBeUndefined();
+    expect(clauses[1].schedule).toBeUndefined();
+    expect(clauses[1].provisionalSchedule?.timeOfDay).toEqual(["20:30:00"]);
+    const nominal = source.match(/(2(?:[.]50)? (?:unknown|drax|zunit))/)![0];
+    for (const input of [p.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course))),
+      JSON.parse(JSON.stringify(p.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+      expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual([1, undefined]);
+      expect(members[1].amounts?.[0]?.quantity?.unit).toBeUndefined();
+      expect(nextDueDosesDetailed(input, query).map(d => d.time.slice(8, 16)))
+        .toEqual(["21T08:30", "22T08:30", "23T08:30", "24T08:30"]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrow();
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(label).toContain(nominal);
+        expect(label).toContain("20:30");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
 });
