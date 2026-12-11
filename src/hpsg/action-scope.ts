@@ -1950,6 +1950,20 @@ export function selectedProcedurePrnDaughtersCompatible(
   mother: HpsgSynsem, left: HpsgSign, right: HpsgSign,
   sourceText?: (start: number, end: number) => string
 ): boolean {
+  // An indication between separately measured actions cannot transfer
+  // the earlier dose's cadence and trigger to the later action. Keep
+  // their distinct administration slots for utterance composition.
+  const indication = mother.valence.prn?.sourceRange;
+  const prior = left.synsem.head.dose, next = right.synsem.head.dose;
+  if (indication && prior?.actionBinding && next?.actionBinding &&
+      prior.attachmentClass !== "procedure" && next.attachmentClass !== "procedure" &&
+      !prior.defaulted && !next.defaulted) {
+    const first = prior.actionBinding, second = next.actionBinding;
+    if (first.frame.predicate.semanticClass !== "prepare" && first.argument.span && second.argument.span &&
+        first.argument.span.end <= indication.start && indication.end <= second.argument.span.start &&
+        first.frame.span.end <= indication.start && indication.end <= second.frame.span.start &&
+        selectedActionOrigin(first.frame) !== selectedActionOrigin(second.frame)) return false;
+  }
   for (const antecedent of mother.valence.instructionConditionAntecedents ?? []) {
     // An immediately adjacent imperative licenses the consequent of the
     // selected guard, including a safety instruction after an ordinary IF.
