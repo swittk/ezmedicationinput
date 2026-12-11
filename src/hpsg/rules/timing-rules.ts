@@ -2665,6 +2665,19 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
           return syntax?.kind === "head" && syntax.heads.some(head =>
             head.relation === "before" || head.relation === "after");
         });
+      // An After head can instead introduce its own complete interval.
+      // In that reading the preceding measure remains available to the
+      // course. Keep the Event with its original offset in competition.
+      let independentInterval = false;
+      if (measuredEventHead) {
+        const next = duration.span.end;
+        const own = clinicalDurationAt(context, next + 1, true);
+        if (own && own.maximum === undefined && !own.comparator) {
+          const relation = normalizeTokenLower(context.tokens[next]);
+          independentInterval = relation === AdviceRelation.After &&
+            !!relativeAdministrationIntervalSign(context, next, relation, own)?.synsem.valence.relativeInterval;
+        }
+      }
       // A second local clock preceded by a bare elapsed quantity
       // cannot turn that quantity into the first clock's course.
       if (bare && previous && coordinationConnectorKind(normalizeTokenLower(previous)) === "conjunction" &&
@@ -2686,7 +2699,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       const boundedNominalOwned = bare && previous &&
         DURATION_ARGUMENT_LEAD_TOKENS.has(normalizeTokenLower(previous)) &&
         !DURATION_LEAD_TOKENS.has(normalizeTokenLower(previous));
-      if (!intervalOwned && !activityOwned && !measuredEventHead && !boundedNominalOwned &&
+      if (!intervalOwned && !activityOwned && (!measuredEventHead || independentInterval) && !boundedNominalOwned &&
           duration.tokens.every(member => !context.state.consumed.has(member.index))) {
         // The headed duration licenses both its measure and its attachment.
         if (courseDuration && duration.tokens.length === 3 && duration.tokens[1].kind === LexKind.Number &&
