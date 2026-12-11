@@ -134,6 +134,7 @@ export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instr
 }
 
 export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
+  if (synsem.head.method?.requiresPreparation) return true;
   const directives = synsem.valence.instructionDirectives;
   const actions = synsem.valence.instructionActions;
   // A local projection of a competing terminal Manner is not a full

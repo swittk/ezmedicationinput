@@ -919,7 +919,8 @@ export function preparationUseDaughters(
       connects(daughter.cont.coordinationMarker.sourceRange));
   if (reference ? !marked || incompatible : !marked && incompatible) return undefined;
   if (reference) {
-    rightSynsem = { ...rightSynsem, head: { ...rightSynsem.head, method: { ...method,
+    const { requiresPreparation: _open, ...selected } = method!;
+    rightSynsem = { ...rightSynsem, head: { ...rightSynsem.head, method: { ...selected,
       headClass: "administration", doseReference: { frame: use, argument: reference } } } };
   }
   return { left: { ...leftSynsem, head: { ...leftSynsem.head, dose: { ...dose,

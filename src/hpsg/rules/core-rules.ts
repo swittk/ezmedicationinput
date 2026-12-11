@@ -584,7 +584,10 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
         const short = directActionNominalSign(context, { ...sign, synsem: { ...sign.synsem,
           valence: { ...sign.synsem.valence, instructionActions: [frame] } } },
           { ...actionValence, frame, complements: [{ argument, span, attachmentClass: "procedure" }] }, frame);
-        if (short) signs.push(short);
+        // This narrower argument is licensed by the preparation construction.
+        // Keep it open while its own Event and sequence marker attach.
+        if (short?.synsem.head.method) signs.push({ ...short, synsem: { ...short.synsem,
+          head: { ...short.synsem.head, method: { ...short.synsem.head.method, requiresPreparation: true } } } });
       }
     }
     return signs;

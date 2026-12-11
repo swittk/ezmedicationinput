@@ -245,6 +245,8 @@ export interface HpsgMethodFeature {
   sourceRange?: TextRange;
   /** Source heads unified as the same administration method. Procedure heads stay separate. */
   sourceRanges?: TextRange[];
+  /** The short material complement requires a measured preparation daughter. */
+  requiresPreparation?: true;
   /** Selected medication nominal explicitly referring to an existing amount. */
   doseReference?: { frame: AdviceFrame; argument: AdviceFrame["args"][number]; unit?: string };
   durationValence?: HpsgAdministrationDurationValence;

@@ -7285,6 +7285,11 @@ function prepareComplexCombineDaughters(
   const preparation = requiresPreparationUse || prepLeft.head.dose?.actionBinding?.preparation
     ? preparationUseDaughters(left, right, prepLeft, prepRight) : undefined;
   if (requiresPreparationUse && !preparation) return undefined;
+  // An open consumer may extend with its adjuncts. A second Method or
+  // Amount cannot replace it or discharge its material complement.
+  if (prepRight.head.method?.requiresPreparation && (prepLeft.head.dose || prepLeft.head.method) &&
+      !preparation?.right.head.method?.doseReference ||
+      prepLeft.head.method?.requiresPreparation && (prepRight.head.dose || prepRight.head.method)) return undefined;
   const treatLeft = preparation?.left ?? prepLeft;
   const treatRight = preparation?.right ?? prepRight;
   const treatment = treatLeft.valence.site?.treatmentLocus
