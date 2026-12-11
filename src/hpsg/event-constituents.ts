@@ -27,13 +27,13 @@ import {
 import { frameActionDefinition, realizeSelectedInstructionAction } from "../instruction-graph";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
-import { joinLocalizedTokens } from "../locale-realization";
+import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realization";
 import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext, type PendingActivity } from "./rule-context";
 import { doseNumberValue, hasPrecedingMedicationAmount, quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentSpan, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
   EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
-  coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
+  ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
   eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation,
@@ -46,7 +46,7 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { directArticleSite, registeredArticleSiteSynsem } from "./rules/site-rules";
-import { intrinsicActionDirective, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 
 export type EventRelation = "before" | "after" | "with" | "without";
 export interface HpsgEventNominal {
@@ -1053,31 +1053,36 @@ function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEvent
 /** A quantified reference may own a single alternative Time argument.
  * Both Clock daughters and the explicit linker must close that exact
  * argument before the Action can serve as an Event nominal. */
-function ownsClockAlternative(right: HpsgSign, action: AdviceFrame): boolean {
+function selectedClockAlternative(right: HpsgSign, action: AdviceFrame):
+  { argument: AdviceArgument; connector?: string } | undefined {
   const { head, valence, cont } = right.synsem;
   const marker = cont.coordinationMarker, link = marker?.sourceRange;
   const binding = head.dose?.actionBinding, clocks = valence.temporal?.clocks;
   if (!link || marker?.coordination !== "disjunction" || marker.implicit ||
       binding?.frame !== action || action.args.indexOf(binding.argument) < 0 ||
-      clocks?.length !== 2) return false;
+      clocks?.length !== 2) return undefined;
   const [first, second] = clocks;
-  if (first.sourceRange.end > link.start || link.end > second.sourceRange.start) return false;
+  if (first.sourceRange.end > link.start || link.end > second.sourceRange.start) return undefined;
   for (const clock of clocks) {
     if (clock.owner !== action || clock.selectedScope !== "administration" ||
-        clock.arguments?.length !== 1 || clock.values.length !== 1) return false;
+        clock.arguments?.length !== 1 || clock.values.length !== 1) return undefined;
     const arg = clock.arguments[0];
     if (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.normalized !== clock.values[0] ||
         arg.span.start < clock.sourceRange.start || arg.span.end !== clock.sourceRange.end ||
-        arg.relation !== AdviceRelation.On && (clock === first || arg.relation !== undefined)) return false;
+        arg.relation !== AdviceRelation.On && (clock === first || arg.relation !== undefined)) return undefined;
   }
   const start = first.arguments![0].span!.start, end = second.sourceRange.end;
-  if (!action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
-      arg.span?.start === start && arg.span.end === end)) return false;
+  const argument = action.args.find(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
+      arg.span?.start === start && arg.span.end === end);
+  if (!argument) return undefined;
+  let connector: string | undefined;
   for (const token of right.tokens) {
     if (token.sourceStart < first.sourceRange.end || token.sourceEnd > second.sourceRange.start) continue;
-    if (token.sourceStart < link.start || token.sourceEnd > link.end) return false;
+    if (token.sourceStart < link.start || token.sourceEnd > link.end) return undefined;
+    if (token.sourceStart === link.start && token.sourceEnd === link.end)
+      connector = normalizeTokenLower(token);
   }
-  return true;
+  return { argument, connector };
 }
 
 function combineEventLeftWithClinicalRight(
@@ -1290,8 +1295,8 @@ function combineEventLeftWithClinicalRight(
       // internal conjunction before the governing Event takes the nominal.
       const alternativeTime = coordination?.coordination === "disjunction" && l.kind === "head" &&
         (l.heads[0].relation === "before" || l.heads[0].relation === "after") &&
-        ownsClockAlternative(right, action);
-      const clockCoordination = alternativeTime || coordinationRange && coordination?.coordination === "conjunction" && !coordination.implicit &&
+        selectedClockAlternative(right, action);
+      const clockCoordination = !!alternativeTime || coordinationRange && coordination?.coordination === "conjunction" && !coordination.implicit &&
         (measured || targeted) && clocks?.length && clocks.every(clock =>
           clock.owner === action && clock.selectedScope === "administration" &&
           range.start <= clock.sourceRange.start && clock.sourceRange.end <= range.end &&
@@ -1416,12 +1421,29 @@ function combineEventLeftWithClinicalRight(
           retainTime(argument);
         if (args !== action.args) args.sort((left, right) =>
           (left.span?.start ?? action.span.start) - (right.span?.start ?? action.span.start));
+        if (alternativeTime && alternativeTime.connector && clocks) {
+          // Retain the one selected argument and its authored text. Only a declared
+          // connective spanning the entire link can supply localized wording.
+          const argument = alternativeTime.argument, connector = alternativeTime.connector;
+          const wording = ACTION_COORDINATION_CONNECTOR_I18N[connector];
+          if (wording && !argument.components && !argument.i18n && !argument.coding && !argument.codings && !argument.conceptId) {
+            const first = clocks[0].values[0], second = clocks[1].values[0];
+            const i18n = composeLocalizedRecords([wording], ([link], locale) =>
+              [first, link, second].join(localeRealizationProfile(locale).quantitySeparator));
+            const time: AdviceArgument = { ...argument, components: [
+              { role: "head", text: first }, { role: "qualifier", text: connector }, { role: "head", text: second }
+            ], i18n };
+            args = args.map(value => value === argument ? time : value);
+          }
+        }
         const completed = args === action.args ? action : preserveSelectedActionOrigin(action,
           { ...action, args, span: range, sourceText: text });
-        const actionSynsem = completed === action && !clockCoordination ? right.synsem : { ...right.synsem,
-          valence: completed === action ? right.synsem.valence
-            : { ...right.synsem.valence, instructionActions: [completed] },
-          cont: clockCoordination ? { ...right.synsem.cont, coordinationMarker: undefined } : right.synsem.cont };
+        // Publish the completed Time through the same Dose and both Clock owners.
+        const published = completed === action ? right.synsem : alternativeTime
+          ? publishSelectedActionOccurrences(right.synsem, right.synsem.head.method, [completed])
+          : { ...right.synsem, valence: { ...right.synsem.valence, instructionActions: [completed] } };
+        const actionSynsem = clockCoordination
+          ? { ...published, cont: { ...published.cont, coordinationMarker: undefined } } : published;
         const directive = intrinsicActionDirective(completed), lexicalHead = directive?.head;
         const declared = directive?.activityForm
           ? frameActionDefinition(completed, context.options)?.argumentParserConfig?.implicitMatchedConcept : undefined;
