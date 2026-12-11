@@ -281,7 +281,21 @@ export function selectedActionAdjunctDaughters(
       schedule.periodUnit !== undefined && !schedule.when?.length && (!schedule.timeOfDay?.length || clocks)
       ? temporal.recurrenceRanges : undefined;
     const duration = temporal?.durations?.length === 1 ? temporal.durations[0] : undefined;
-    const bound = references?.length && duration?.kind === "duration" && !duration.selectedScope && !duration.followsCourse &&
+    // A previously closed procedure may also take a For bound. Require
+    // the same owner's selected cadence and indication in either order. The
+    // independent medication and its own bound remain separate.
+    const courseClaim = !references?.length && duration && !prn && !cadences && !clocks && !constraints?.length &&
+      !adjunct.valence.instructionActions?.length && target.valence.temporal?.constraints?.length === 1
+      ? target.valence.temporal.constraints[0] : undefined;
+    const procedure = courseClaim?.owner;
+    const indication = procedure && bindings.get(procedure)?.localPrn;
+    const localCourse = courseClaim && procedure && indication?.span &&
+      procedure.args.indexOf(indication) >= 0 && courseClaim.selectedScope === "procedure" &&
+      courseClaim.argument && procedure.args.indexOf(courseClaim.argument) >= 0 &&
+      (indication.span.end === procedure.span.end && courseClaim.sourceRange.end <= indication.span.start ||
+       courseClaim.sourceRange.end === procedure.span.end && indication.span.end <= courseClaim.sourceRange.start) &&
+      courseClaim.value.period !== undefined && courseClaim.value.periodUnit !== undefined ? procedure : undefined;
+    const bound = (references?.length || localCourse) && duration?.kind === "duration" && !duration.selectedScope && !duration.followsCourse &&
       !duration.phaseOrigin && !duration.treatmentOrigin && duration.relation === AdviceRelation.For &&
       schedule?.duration !== undefined && schedule.durationUnit !== undefined &&
       (!schedule.durationMaxUnit || schedule.durationMaxUnit === schedule.durationUnit)
@@ -369,6 +383,7 @@ export function selectedActionAdjunctDaughters(
           break;
         }
       }
+      if (bound && owner === localCourse) selected = true;
       if (!selected && localNeed && cadences?.length && !bound && !clocks) {
         const prior = bindings.get(owner)?.localPrn;
         selected = Boolean(prior && prior.span?.end === owner.span.end && owner.args.indexOf(prior) >= 0 ||
@@ -379,8 +394,8 @@ export function selectedActionAdjunctDaughters(
       }
       if (!selected) return undefined;
     } else if (adjunct.valence.instructionActions?.length) return undefined;
-    // A measured reference can govern a local recurrence or a complete
-    // as-needed course. A neighboring procedure cannot supply that license.
+    // The governing procedure must already own, or concurrently acquire,
+    // the relevant cadence or indication before its bound closes.
     if (bound || clocks) {
       if (bound && owner.args.some(argument => argument.role === AdviceArgumentRole.Duration)) return undefined;
       const boundary = bound?.sourceRange ?? clocks!.sourceRange;

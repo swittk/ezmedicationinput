@@ -6711,6 +6711,7 @@ export function instructionActionLexicalCandidates(
       ? medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText)).boundaries.alternative
       : undefined;
     let courseDurationEnd = argumentStart;
+    let cadenceBoundary: number | undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
       if (definition.argumentParser === "container-activity" && index > argumentStart &&
           key(parts[index]) === "," && index + 1 < end && !actionArgumentRelation(key(parts[index + 1]))) {
@@ -7373,6 +7374,7 @@ export function instructionActionLexicalCandidates(
           continue;
         }
       }
+      cadenceBoundary = index;
       end = index;
       break;
     }
@@ -7445,6 +7447,25 @@ export function instructionActionLexicalCandidates(
     // longer opaque Object; the chart still selects the following Amount's owner.
     if (!wholeNominal && opaqueObject?.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(opaqueObject)) {
       for (let boundary = argumentStart + 1; boundary < end; boundary++) {
+        // At an already licensed cadence boundary, keep the longer
+        // provisional Object and offer a registered direct Site before
+        // an explicit PRN. Only the chart can attach the two adjuncts.
+        // Primary Methods retain their own administration valence.
+        if (cadenceBoundary === end && !definitionCanRepresentPrimaryAdministration(definition) &&
+            definition.argumentParser === "site-relation" &&
+            !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+            match.separableParticleIndex === undefined &&
+            !PRN_STANDALONE_REASON_LEADS.has(key(parts[boundary])) &&
+            isExplicitPrnClauseLead(parts, boundary)) {
+          const candidate = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
+            options, prefix, undefined, undefined, undefined, match, routeEndAt);
+          const site = candidate?.frame.args[0];
+          if (candidate && candidate.frame.args.length === 1 && site?.role === AdviceArgumentRole.Site &&
+              !site.relation && (site.conceptId || site.coding?.code) &&
+              candidate.frame.span.end === parts[boundary - 1].sourceEnd &&
+              site.text === sourceFor(parts, argumentStart, boundary, sourceText))
+            candidates.push(candidate);
+        }
         if (!ACTION_COORDINATION_CONNECTORS.has(key(parts[boundary])) ||
             match.separableParticleIndex !== undefined && match.separableParticleIndex >= boundary) continue;
         const amount = medicationAmountAt({ tokens: parts, options, limit: end }, boundary + 1);
