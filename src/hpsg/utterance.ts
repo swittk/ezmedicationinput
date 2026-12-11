@@ -8373,8 +8373,34 @@ function cycleDefinition(sign: HpsgSign): boolean {
     cycle.startDay === undefined && cycle.maxTreatmentDays === undefined);
 }
 
+/** A complete initial recurrence can govern coordinated recipients across
+ * its own implicit delimiter. A cadence inside a preceding administration
+ * or a wider temporal constituent does not supply this daughter. */
+function initialCadence(sign: HpsgSign): boolean {
+  const timing = sign.synsem.valence.temporal, ranges = timing?.recurrenceRanges;
+  if (sign.span.start !== 0 || !timing?.independentCadence || !timing.independentFrequency ||
+      ranges?.length !== 1 || !scheduleAdjunct(sign)) return false;
+  const range = sourceRange(sign);
+  return ranges[0].start === range.start && ranges[0].end === range.end;
+}
+/** The open dependencies already identify a shared administration head.
+ * No later independent, sequential or locally timed member inherits this scope. */
+function initialCadenceRecipients(value: HpsgUtterance): boolean {
+  if (!value.pending || !implicitCoordinationDelimiter(connectiveSigns.get(value.pending)) ||
+      !value.links.length || value.links.length + 1 !== value.members.length) return false;
+  for (const link of value.links)
+    if (link.kind !== "coordination" || link.implicit || link.cadenceDonor === undefined) return false;
+  for (const member of value.members) {
+    const head = member.synsem.head;
+    if (!head.dose || head.dose.defaulted || head.dose.attachmentClass === "procedure" ||
+        member.phase !== value.members[0].phase || member.choice || member.allowance ||
+        !sharedCadenceHead(value.members[0], member) || !cadenceDomainClosed(member) ||
+        hasScheduleKeys(head.schedule, CADENCE) || hasAnchors(head.schedule)) return false;
+  }
+  return true;
+}
 function applyExtendPendingRight(
-  value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext
+  value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext, cadence: boolean
 ): HpsgUtterance | undefined {
   const pending = value.pending!, s = adjunct.synsem;
   const frontedInstruction = pending.kind === "coordination" && pending.implicit === true &&
@@ -8390,6 +8416,7 @@ function applyExtendPendingRight(
     s.head.schedule?.relativeAdministrationInterval &&
     interval.sourceRange.end <= pending.sourceRange.start);
   const frontedInterval = frontedSchedule;
+  if (cadence) frontedSchedule = true;
   // The definition supplies the origin of an already named cycle, never
   // a new recurrence. Leave coding agreement to schedule unification.
   const definition = pending.kind === "independent" && pending.implicit &&
@@ -8435,7 +8462,8 @@ function applyExtendPendingRight(
   const marked = synsem && clauseMother(connector, target, synsem, frontedWarning
     ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
     ? "hpsg.cx.utterance.fronted-instruction-delimiter" : frontedSchedule
-      ? frontedInterval ? "hpsg.cx.utterance.fronted-relative-interval-delimiter"
+      ? cadence ? "hpsg.cx.utterance.fronted-cadence-delimiter"
+        : frontedInterval ? "hpsg.cx.utterance.fronted-relative-interval-delimiter"
         : definition ? "hpsg.cx.utterance.fronted-cycle-definition-delimiter"
         : index ? "hpsg.cx.utterance.fronted-treatment-index-delimiter"
           : "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
@@ -8611,8 +8639,9 @@ function extend(
   // An external adjunct carries its actual head only after that head owns its
   // authored complements, including beside an administration with an omitted head.
   if (!closure.closed && !patternHead) return undefined;
+  const cadence = headSide === "right" && !!value.pending && initialCadence(adjunct) && initialCadenceRecipients(value);
   if (value.pending && headSide === "right") {
-    const nextVal = applyExtendPendingRight(value, adjunct, context);
+    const nextVal = applyExtendPendingRight(value, adjunct, context, cadence);
     if (!nextVal) return undefined;
     value = nextVal;
   }
@@ -8733,7 +8762,7 @@ function extend(
     (hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE) ||
       value.pending?.kind === "coordination" && Boolean(adjunct.synsem.head.schedule?.timeOfDay?.length &&
         adjunct.synsem.valence.temporal?.clocks?.length));
-  const entirePhrase = !!continuation || adjunct.type === "utterance-adjunct-phrase" ||
+  const entirePhrase = cadence || !!continuation || adjunct.type === "utterance-adjunct-phrase" ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
   // A preposed calendar modifier belongs to its actual adjacent Amount.
   // Shared Times can retain that owner; a new authored Amount opens a new scope.
@@ -9726,7 +9755,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 12 : undefined;
     const s = sign.synsem;
     const frontedPendingRight = general && Boolean(
-      frontedAdministrationInstruction(sign) ||
+      frontedAdministrationInstruction(sign) || initialCadence(sign) ||
       scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
         s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
         s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
