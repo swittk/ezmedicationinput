@@ -2208,7 +2208,9 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
       if (text) parts.push(text);
     }
   } else if (clause.route?.text) {
-    parts.push(clause.route.text);
+    // Reuse the same recognized route as the long label, without adding a code.
+    const inferred = routeDisplay?.code;
+    parts.push(inferred && ROUTE_SHORT[inferred] || clause.route.text);
   }
   const site = clause.site ? formatSiteThai(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), words, perTargetSiteThai(clause), requestedLocale) : undefined;
   if (site) parts.push(site);

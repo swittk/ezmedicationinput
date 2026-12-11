@@ -138,6 +138,20 @@ export function routeCodingForDisplay(
   return codings.find(item => item.display) ?? codings.find(item => item._display);
 }
 
+/** An independently authored concept owns its full wording. Only an
+ * exact stock name of the same coded route can defer to a technique. */
+export function selectedRouteQualification(
+  coding: FhirCoding | FhirR6Coding, route: RouteCode | undefined, text?: string
+): string | undefined {
+  if (text === undefined) return routeQualification(coding, route);
+  if (!route) return undefined;
+  const key = normalizeLoosePhraseKey(text);
+  const stock = DEFAULT_ROUTE_SYNONYMS[key];
+  if (!(stock?.code === route && stock.text === ROUTE_TEXT[route]) &&
+      key !== ROUTE_TEXT[route]?.toLowerCase() && key !== ROUTE_SNOMED[route].display.toLowerCase()) return undefined;
+  return routeQualification(coding, route, false);
+}
+
 /** Resolve whole-concept wording separately from the selected coded-route label. */
 export function routeDisplayForFormat(
   route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
@@ -149,10 +163,10 @@ export function routeDisplayForFormat(
   if (translated !== undefined) return translated;
   const coding = routeCodingForDisplay(route.coding, locale, code);
   if (code) {
-    if (route.text !== undefined) return route.text;
+    const detail = coding && selectedRouteQualification(coding, code, route.text);
+    if (route.text !== undefined && !detail) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);
     if (codingDisplay !== undefined) return { codingDisplay };
-    const detail = coding && routeQualification(coding, code);
     return detail ? { codingDisplay: detail } : undefined;
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text

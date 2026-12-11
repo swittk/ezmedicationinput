@@ -14,7 +14,7 @@ import { findAdditionalInstructionDefinitionByCoding, selectAdditionalInstructio
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeCodingForDisplay, routeDisplayForFormat, routeQualification, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeCodingForDisplay, routeDisplayForFormat, selectedRouteQualification, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
@@ -98,8 +98,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const codedRoute = routeCodeFromCodings(value.coding);
     const route = codedRoute ?? registered?.code;
     // Check the complete selected route wording before the native-code exit.
-    if (!text && !localizedValue(coding?.i18n, locale) && !getPrimitiveTranslation(coding?._display, locale)) {
-      const retained = coding && routeQualification(coding, route);
+    if (!localizedValue(coding?.i18n, locale) && !getPrimitiveTranslation(coding?._display, locale)) {
+      const retained = coding && selectedRouteQualification(coding, text ? codedRoute : route, text);
       // A language tag on a generic scalar does not cover a retained companion.
       if (retained) return retained !== coding?.display?.trim() || !compatibleLocale(getPrimitiveLanguage(coding._display), locale);
     }
@@ -135,7 +135,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
       (kind !== "route" || !text ||
         routeDisplayForFormat(value, routeCodeFromCodings(value.coding), locale) !== text)) return false;
   return Boolean(text || coding?.display?.trim() || kind === "route" && complete ||
-    missingCompanionWording(value._text, locale));
+    missingCompanionWording(value._text, locale) ||
+    kind === "method" && missingCompanionWording(coding?._display, locale));
 }
 
 function registeredDoseUnitLabel(text: string,
