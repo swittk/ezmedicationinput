@@ -1418,18 +1418,25 @@ function cadenceBeforeDuration(input: InstructionActionRealizationInput & Select
  * Substance can fill either role, according to its own governor. */
 function transferArgumentContent(c: InstructionActionRealizationInput) {
   let { theme, destination, amount } = c;
+  let destinationRelation: AdviceRelation | undefined;
   let nominal: AdviceArgument | undefined, measured: AdviceArgument | undefined;
   for (const arg of c.frame.args) {
     if (arg.role === AdviceArgumentRole.Amount) measured ??= arg;
     if (!arg.relation && (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object))
       nominal ??= arg;
-    if (arg.role === AdviceArgumentRole.Container && !destination && relationHasSemanticClass(arg.relation, "locative"))
+    if (arg.role === AdviceArgumentRole.Destination && c.destination)
+      destinationRelation ??= arg.relation;
+    if (arg.role === AdviceArgumentRole.Container && !destination && relationHasSemanticClass(arg.relation, "locative")) {
       destination = arg === c.frame.args.find(value => value.role === AdviceArgumentRole.Container)
         ? c.container : c.translateArgumentConcept(arg);
+      destinationRelation = arg.relation;
+    }
     if (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material) continue;
     if (!arg.relation && !theme) theme = c.translateArgumentConcept(arg);
-    if (relationHasSemanticClass(arg.relation, "locative") && !destination)
+    if (relationHasSemanticClass(arg.relation, "locative") && !destination) {
       destination = c.translateArgumentConcept(arg);
+      destinationRelation = arg.relation;
+    }
   }
   // A complete terminology label or opaque noun can include its
   // measured daughter. Both source containment and the actual label
@@ -1444,7 +1451,12 @@ function transferArgumentContent(c: InstructionActionRealizationInput) {
       amount = undefined;
     }
   }
-  return { theme, destination, amount };
+  // The moved object and the destination may have different governors.
+  // Only the destination supplies the preposition for its own label.
+  const relation = destinationRelation ??
+    (relationHasSemanticClass(c.frame.relation, "locative") ? c.frame.relation : undefined);
+  const preposition = destination && localizeAdviceRelation(relation ?? AdviceRelation.Into, c.locale, "transfer");
+  return { theme, destination, amount, preposition };
 }
 
 function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
@@ -1465,8 +1477,8 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return `${c.label}${container ? ` ${container}` : ""}${c.manner ? ` ${c.manner}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${c.activity ? ` ${relation} ${c.activity}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "theme-destination-amount": {
-      const { theme, destination, amount } = transferArgumentContent(c);
-      return `${c.label}${theme ? ` ${theme}` : ""}${amount ? ` ${amount}` : ""}${destination ? ` into ${destination}` : ""}`;
+      const { theme, destination, amount, preposition } = transferArgumentContent(c);
+      return `${c.label}${theme ? ` ${theme}` : ""}${amount ? ` ${amount}` : ""}${destination ? ` ${preposition} ${destination}` : ""}`;
     }
     case "mix-substance": {
       const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
@@ -1660,8 +1672,8 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return `${c.label}${container ?? ""}${thaiAsciiSeparated(c.manner)}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${c.activity ? `${relation}${c.activity}` : ""}${time ?? ""}`;
     }
     case "theme-destination-amount": {
-      const { theme, destination, amount } = transferArgumentContent(c);
-      return `${c.label}${theme ?? ""}${destination ? `ลง${destination}` : ""}${amount ? ` ${amount}` : ""}`;
+      const { theme, destination, amount, preposition } = transferArgumentContent(c);
+      return `${c.label}${theme ?? ""}${destination ? `${preposition}${destination}` : ""}${amount ? ` ${amount}` : ""}`;
     }
     case "mix-substance": {
       const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,

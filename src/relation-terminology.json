@@ -441,6 +441,9 @@
         "en": "into",
         "th": "เข้าไปใน"
       },
+      "realizationProfiles": {
+        "transfer": { "en": "into", "th": "ลง" }
+      },
       "semanticClass": "locative",
       "grammar": {
         "negatedObjectAttachment": true
@@ -479,6 +482,7 @@
         "th": "บน"
       },
       "realizationProfiles": {
+        "transfer": { "en": "onto", "th": "ลงบน" },
         "temporal": {
           "en": "on",
           "th": "เมื่อ"
