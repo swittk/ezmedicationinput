@@ -895,11 +895,16 @@ export function formatNativeCanonicalClause(
   }
   const shared = clause.schedule?.sharedCount;
   if (shared) {
+    // A partition can carry only administration identity so its coincident
+    // times resolve together. That identity is not a patient-facing limit.
+    const identityOnly = shared.sameAdministration && shared.count === undefined &&
+      shared.countMax === undefined && !clause.schedule?.occurrenceCap &&
+      !clause.schedule?.maxDosePerPeriod?.length && !clause.schedule?.maxDosePerAdministration?.length;
     const rendered = formatNativeCanonicalClause({ ...clause,
       schedule: { ...clause.schedule, sharedCount: undefined }
     }, style, localization, options, authoredPrimary, deferredDirections,
         sharedCountAlreadyDisplayed, administrationTimingNote, displayedWarnings);
-    return sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
+    return identityOnly || sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
   }
   const native = resolveNativeClauseRendering(localization);
   const cycle = clause.schedule?.cycleDayConstraint;

@@ -1939,6 +1939,15 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
         let common = true;
         for (const prior of members) {
           if (prior.phase !== donor.phase) continue;
+          // Equal local counts on two shares of the same administration
+          // do not describe its whole cadence. Resolve the Time reference
+          // with all of its selected positions below.
+          if (prior !== donor && donor.allowance?.sameAdministration &&
+              prior.allowance?.groupId === donor.allowance.groupId &&
+              prior.synsem.head.dose === donor.synsem.head.dose &&
+              !!prior.synsem.head.schedule?.timeOfDay?.length !== !!donor.synsem.head.schedule?.timeOfDay?.length) {
+            common = false; break;
+          }
           if (prior.choice) { common = false; break; }
           for (const field of CADENCE) {
             if (!equalStructuredValues(donor.synsem.head.schedule?.[field], prior.synsem.head.schedule?.[field])) {
@@ -2243,6 +2252,36 @@ function partitionedTimeAntecedent(
 ): HpsgUtteranceMember | undefined {
   const independent = members[indices[0]], source = independent.synsem;
   const clock = source.head.schedule, clocks = source.valence.temporal?.clocks;
+  // A restriction may have partitioned one daily Time domain. Only
+  // projections of the very same Dose and temporal daughters can supply
+  // the rejoined Time. Neither the guard nor a local limit is inherited.
+  if (indices.length > 1 && independent.allowance?.sameAdministration &&
+      source.head.dose && clocks?.length && clock && !independent.choice &&
+      indices.some(index => members[index].synsem.head.schedule?.when?.length) &&
+      !indices.some(index => members[index].choice)) {
+    const when: EventTiming[] = [], timeOfDay: string[] = [];
+    for (const index of indices) {
+      const peer = members[index], schedule = peer.synsem.head.schedule;
+      if (!peer.allowance?.sameAdministration ||
+          peer.allowance.groupId !== independent.allowance.groupId || peer.synsem.head.dose !== source.head.dose ||
+          peer.synsem.valence.temporal?.clocks !== clocks || !schedule || !countedDailyPositions(schedule) ||
+          schedule.eventAlternatives || schedule.activityTiming || schedule.clockWindow || schedule.eventWindow ||
+          schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined)
+        return undefined;
+      for (const event of schedule.when ?? []) {
+        if (when.indexOf(event) >= 0) return undefined;
+        when.push(event);
+      }
+      for (const time of schedule.timeOfDay ?? []) {
+        if (timeOfDay.indexOf(time) >= 0) return undefined;
+        timeOfDay.push(time);
+      }
+    }
+    if (when.length && timeOfDay.length) {
+      const schedule = { ...clock, when, timeOfDay, frequency: when.length + timeOfDay.length, timingCode: undefined };
+      return changedMember(independent, { ...source, head: { ...source.head, schedule } });
+    }
+  }
   if (independent.choice || !clock?.timeOfDay?.length || !clocks?.length || clock.eventAlternatives) return undefined;
   const event = source.cont.eventSelections?.find(item =>
     item.representation === "schedule" && item.timing?.schedule.eventAlternatives?.length);
@@ -4023,12 +4062,19 @@ function selectedClockTargetDomains(
     { ...schedule, timeOfDay: target.timeOfDay }) ? [selected] : fallback;
 }
 
+/** Only a complete, fixed daily cadence can be divided among its positions. */
+function countedDailyPositions(schedule: HpsgScheduleFeature): boolean {
+  return schedule.frequency === (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) &&
+    schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day &&
+    schedule.frequencyMax === undefined && !schedule.frequencyWithinDay && schedule.periodMax === undefined;
+}
+
 /** Selected temporal daughters license separate positions through their actual
  * common administration owner and consumed conjunction. Their native values
  * remain unchanged; this proof is shared by target partition and phase closure. */
-function selectedCoordinatedTimePositions(item: HpsgUtteranceMember): HpsgScheduleFeature[] | undefined {
+function selectedCoordinatedTimePositions(item: HpsgUtteranceMember, calendar = false): HpsgScheduleFeature[] | undefined {
   const { schedule, dose } = item.synsem.head, temporal = item.synsem.valence.temporal;
-  if (!schedule?.timeOfDay?.length || !temporal?.coordinationRanges?.length ||
+  if (!schedule?.timeOfDay?.length || !temporal || !calendar && !temporal.coordinationRanges?.length ||
       schedule.eventAlternatives?.length || schedule.activityTiming?.length || schedule.clockWindow ||
       schedule.eventWindow || schedule.offset !== undefined || schedule.offsetMin !== undefined ||
       schedule.offsetMax !== undefined) return undefined;
@@ -4036,11 +4082,21 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember): HpsgSchedu
   const binding = dose?.actionBinding;
   const owner = binding && occurrences.current(binding.administration ?? binding.frame);
   if (!owner) return undefined;
+  // A direct temporal daughter has administration scope even without a
+  // local Action argument. A calendar can distinguish it only in a complete
+  // domain with one selected administration and an exact daily count.
+  const direct = calendar && item.synsem.valence.instructionActions?.length === 1 &&
+    !binding?.preparation && !item.choice && schedule.when?.length && countedDailyPositions(schedule);
+  if (!temporal.coordinationRanges?.length && !direct) return undefined;
   const eventSources: TextRange[] = [], clockSources: TextRange[] = [];
   for (const when of schedule.when ?? []) {
     let source: TextRange | undefined;
     for (const anchor of temporal.eventAnchors ?? []) {
       if (anchor.event !== when) continue;
+      if (direct && anchor.selectedScope === "administration" && (!anchor.owner || occurrences.current(anchor.owner) === owner)) {
+        if (source && source !== anchor.sourceRange) return undefined;
+        source = anchor.sourceRange;
+      }
       for (const event of item.synsem.cont.eventSelections ?? []) {
         if (event.representation !== "schedule" || !event.owner ||
             occurrences.current(event.owner) !== owner || event.administration !== anchor.administration ||
@@ -4056,8 +4112,9 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember): HpsgSchedu
   for (const clock of schedule.timeOfDay) {
     let source: TextRange | undefined;
     for (const daughter of temporal.clocks ?? []) {
-      if (daughter.selectedScope !== "administration" || !daughter.owner ||
-          occurrences.current(daughter.owner) !== owner || daughter.values.indexOf(clock) < 0 ||
+      if (daughter.selectedScope !== "administration" ||
+          (daughter.owner ? occurrences.current(daughter.owner) !== owner : !direct) ||
+          daughter.values.indexOf(clock) < 0 ||
           !daughter.arguments?.some(argument => argument.role === AdviceArgumentRole.Time &&
             argument.normalized === clock)) continue;
       if (source && source !== daughter.sourceRange) return undefined;
@@ -4068,9 +4125,26 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember): HpsgSchedu
   }
   for (const event of eventSources) for (const clock of clockSources) {
     let separated = false;
-    for (const coordinator of temporal.coordinationRanges) {
+    for (const coordinator of temporal.coordinationRanges ?? []) {
+      if (direct && (coordinator.implicit || coordinator.coordination !== "conjunction")) continue;
       if (event.end <= coordinator.start && coordinator.end <= clock.start ||
           clock.end <= coordinator.start && coordinator.end <= event.start) { separated = true; break; }
+    }
+    // In a coordinated Event phrase the Clock can already realize one
+    // daypart. The other selected Event remains a position in its own right.
+    if (!separated && direct && eventSources.length === 1 && clockSources.length === 1) {
+      for (const selection of item.synsem.cont.eventSelections ?? []) {
+        const anchors = selection.timing?.anchors;
+        if (selection.representation !== "schedule" || selection.coordination !== "conjunction" ||
+            !selection.owner || occurrences.current(selection.owner) !== owner || anchors?.length !== 2 ||
+            !anchors.some(a => a.sourceRange === event)) continue;
+        const other = anchors[0].sourceRange === event ? anchors[1] : anchors[0];
+        const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(other.event);
+        if (range && clockHourInRange(Number(schedule.timeOfDay[0].slice(0, 2)), range)) {
+          separated = true;
+          break;
+        }
+      }
     }
     if (!separated) return undefined;
   }
@@ -4080,7 +4154,7 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember): HpsgSchedu
     for (let next = index + 1; next < clockSources.length; next++) {
       const before = clockSources[index], after = clockSources[next];
       let separated = false;
-      for (const coordinator of temporal.coordinationRanges) {
+      for (const coordinator of temporal.coordinationRanges ?? []) {
         if (before.end <= coordinator.start && coordinator.end <= after.start ||
             after.end <= coordinator.start && coordinator.end <= before.start) { separated = true; break; }
       }
@@ -4089,8 +4163,14 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember): HpsgSchedu
   }
   const { when, timeOfDay, ...shared } = schedule;
   const candidates: HpsgScheduleFeature[] = [];
-  for (const event of when ?? []) candidates.push({ ...shared, when: [event] });
-  for (const clock of timeOfDay) candidates.push({ ...shared, timeOfDay: [clock] });
+  // Preserve authored position order across the two temporal domains.
+  let clock = 0;
+  for (let index = 0; index < eventSources.length; index++) {
+    while (direct && clock < clockSources.length && clockSources[clock].start < eventSources[index].start)
+      candidates.push({ ...shared, timeOfDay: [timeOfDay[clock++]] });
+    candidates.push({ ...shared, when: [when![index]] });
+  }
+  for (; clock < clockSources.length; clock++) candidates.push({ ...shared, timeOfDay: [timeOfDay[clock]] });
   return candidates.length > 1 ? candidates : undefined;
 }
 /** A target may distinguish an Event occurrence from an independently
@@ -4100,7 +4180,7 @@ function coordinatedEventClockPositions(
 ): HpsgScheduleFeature[] | undefined {
   const schedule = item.synsem.head.schedule;
   if (!schedule?.when?.length || !schedule.timeOfDay?.length) return undefined;
-  const candidates = selectedCoordinatedTimePositions(item);
+  const candidates = selectedCoordinatedTimePositions(item, true);
   if (!candidates) return undefined;
   const positions = groupCalendarPositions(item, targets, candidates);
   return positions.length > 1 ? positions : undefined;
@@ -4212,11 +4292,9 @@ function refineEventCalendarMembers(
       changed = true;
       const groupId = event ? eventChoiceGroup(event) : undefined;
       const partition = projections && event && splitEventCadence(item.synsem, event);
-      const clockPartition = splitClocks && !schedule!.when?.length && !schedule!.eventAlternatives?.length &&
-        !schedule!.activityTiming?.length && schedule!.frequency === clocks!.length &&
-        clocks!.every((clock, i) => clocks!.indexOf(clock) === i) &&
-        schedule!.period === 1 && schedule!.periodUnit === FhirPeriodUnit.Day &&
-        schedule!.frequencyMax === undefined && !schedule!.frequencyWithinDay && schedule!.periodMax === undefined;
+      const clockPartition = countedDailyPositions(schedule!) && (!!mixedPositions ||
+        splitClocks && !schedule!.when?.length && !schedule!.eventAlternatives?.length &&
+        !schedule!.activityTiming?.length && clocks!.every((clock, i) => clocks!.indexOf(clock) === i));
       for (const projection of projections ?? [{ schedule: schedule!, alternativeIndex: undefined }]) {
         const current = { ...schedule, ...projection.schedule };
         if (partition) {
@@ -4240,8 +4318,12 @@ function refineEventCalendarMembers(
           !current.frequencyWithinDay && !current.eventWindow && !current.clockWindow &&
           dailyEventDomain(item.synsem, true);
         if (eventPartition) positions = groupCalendarPositions(item, targets!, positions);
-        const allowance = positions.length > 1 && sharedAllowance(parent, item.administrationGroup ??
-          "administration-" + item.sourceRange.start + "-" + item.sourceRange.end, true, parent.allowance);
+        // Keep one administration identity when selective calendar targets
+        // separate a named time from a Clock. Their resolved instants may
+        // coincide even when there is no finite occurrence count.
+        const group = item.administrationGroup ?? "administration-" + item.sourceRange.start + "-" + item.sourceRange.end;
+        const allowance = positions.length > 1 && (sharedAllowance(parent, group, true, parent.allowance) ??
+          (mixedPositions && clockPartition ? { groupId: group, sameAdministration: true as const } : undefined));
         let firstPosition = true;
         for (const schedule of positions) {
           if (clockPartition || (eventPartition || partition) && positions.length > 1) {

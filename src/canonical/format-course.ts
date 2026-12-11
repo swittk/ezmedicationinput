@@ -2140,7 +2140,9 @@ export function formatCanonicalCourse(
       options?.separator,
       labels,
       (member) => {
-        const shared = member.schedule?.recurrence?.sharedCount;
+        const recurrence = member.schedule?.recurrence, shared = recurrence?.sharedCount;
+        if (shared?.sameAdministration && shared.count === undefined && shared.countMax === undefined &&
+            !recurrence?.occurrenceCap && !member.limits?.length) return undefined;
         return shared && stageSharedLabels?.has(shared.groupId) ? undefined : shared;
       },
       customFormatter,

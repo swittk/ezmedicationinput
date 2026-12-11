@@ -4334,6 +4334,8 @@ interface SharedCycleCountAllowance extends CycleCountAllowance {
   key: string;
   members: CycleEventQuota[];
   hasActualHistory?: true;
+  /** Most recent eligible occurrence of this one partitioned administration. */
+  lastAccepted?: UncommittedCycleEvent;
   lastRecordedAt?: number;
   /** Initial remaining count for the query, independent of later plan selection. */
   rangeCapacity?: number;
@@ -5775,7 +5777,16 @@ function chronologicalRepeatedEvents(
   const drain = (before: number): void => {
     let next = queue.first();
     while (next && next.at < before) {
+      // A detail limit counts administrations, not origins. Finish the
+      // boundary instant for the selected partition, without advancing
+      // the schedule or evaluating unrelated conditions past the limit.
+      const atLimit = results.length >= resultLimit;
+      if (atLimit && (!detail || results[results.length - 1]?.at !== next.at)) return;
       const event = queue.pop()!;
+      if (atLimit && event.quota.shared?.lastAccepted?.at !== event.at) {
+        next = queue.first();
+        continue;
+      }
       const allowance = cycleCountAllowance(event.quota);
       let rangeCandidate = false;
       if (event.quota.shared && allowance.remaining === 0) {
@@ -5811,7 +5822,26 @@ function chronologicalRepeatedEvents(
       if (quantityEstimation && event.member.conditionAllocationUnresolved &&
           !actual && eligibleOpportunity && conditionEligible)
         requireResolvedConditionAllocation(event.member, options, event.iso);
+      // Clock and Event projections of the same authored dose resolve
+      // independently under their own guards. Only two eligible positions
+      // of that same administration can designate one occurrence.
+      const shared = event.member.schedule?.recurrence?.sharedCount?.sameAdministration
+        ? event.quota.shared : undefined;
+      const priorPosition = shared?.lastAccepted;
+      if (!actual && eligibleOpportunity && conditionEligible && priorPosition?.at === event.at &&
+          priorPosition.quota !== event.quota) {
+        if (priorPosition.occurrence && event.occurrence?.origins) {
+          const origins = priorPosition.occurrence.origins?.slice() ?? [];
+          mergeDueOrigins(origins, event.occurrence.origins);
+          priorPosition.occurrence = { ...priorPosition.occurrence, origins };
+        }
+        if (!atLimit) event.quota.advance?.(event.at, false, true);
+        next = queue.first();
+        continue;
+      }
+      if (atLimit) { next = queue.first(); continue; }
       const accepted = actual || eligibleOpportunity && conditionEligible && accept(event);
+      if (shared && accepted && !actual) shared.lastAccepted = event;
       if (actual) (event.quota.shared ?? event.quota).lastRecordedAt = event.at;
       if (actual && identifiedPriorCount === undefined &&
           allowance.remaining !== undefined && allowance.remaining > 0) allowance.remaining--;
@@ -5825,7 +5855,7 @@ function chronologicalRepeatedEvents(
         if (explicitQuotas?.has(event.quota))
           explicitQuotas.set(event.quota, explicitQuotas.get(event.quota)! + 1);
         results.push(event);
-        if (results.length >= resultLimit) return;
+        if (results.length >= resultLimit && !(detail && shared)) return;
       }
       next = queue.first();
     }
