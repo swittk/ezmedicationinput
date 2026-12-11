@@ -4102,6 +4102,15 @@ function coordinatedEventClockPositions(
   if (!schedule?.when?.length || !schedule.timeOfDay?.length) return undefined;
   const candidates = selectedCoordinatedTimePositions(item);
   if (!candidates) return undefined;
+  const positions = groupCalendarPositions(item, targets, candidates);
+  return positions.length > 1 ? positions : undefined;
+}
+
+/** A guard partitions occurrences by which targets actually select them.
+ * Determine each share before assigning its frequency. */
+function groupCalendarPositions(
+  item: HpsgUtteranceMember, targets: readonly SelectedCalendarTarget[], candidates: HpsgScheduleFeature[]
+): HpsgScheduleFeature[] {
   const positions: HpsgScheduleFeature[] = [], matches: boolean[][] = [];
   for (const candidate of candidates) {
     const matching = targets.map(target => eventCalendarTargetMatches(target, item, false, undefined, candidate));
@@ -4113,7 +4122,7 @@ function coordinatedEventClockPositions(
       if (candidate.timeOfDay) prior.timeOfDay = [...prior.timeOfDay ?? [], ...candidate.timeOfDay];
     }
   }
-  return positions.length > 1 ? positions : undefined;
+  return positions;
 }
 
 /** A selective attachment separates independently selected positions from
@@ -4221,13 +4230,21 @@ function refineEventCalendarMembers(
           schedule: current } }, undefined, item.phase, choice);
         const anchors = targets?.some(target => target.when?.length) && (current.when?.length ?? 0) > 1
           ? current.when : undefined;
-        const positions = mixedPositions ?? (anchors ? anchors.map(when => ({ ...current, when: [when] }))
-          : splitClocks ? clockSchedules!.map(clock => ({ ...current, timeOfDay: clock.timeOfDay })) : [current]);
+        let positions = mixedPositions ?? (anchors ? anchors.map(when => ({ ...current, when: [when] }))
+          : splitClocks ? clockSchedules.map(clock => ({ ...current, timeOfDay: clock.timeOfDay })) : [current]);
+        // Direct anchors and the daughters of an Event phrase can share
+        // one daily count. Keep unaffected positions together so a later
+        // timing fusion cannot mistake two shares for one frequency.
+        const eventPartition = anchors && !mixedPositions && !projections &&
+          !current.eventAlternatives?.length && !current.activityTiming?.length &&
+          !current.frequencyWithinDay && !current.eventWindow && !current.clockWindow &&
+          dailyEventDomain(item.synsem, true);
+        if (eventPartition) positions = groupCalendarPositions(item, targets!, positions);
         const allowance = positions.length > 1 && sharedAllowance(parent, item.administrationGroup ??
           "administration-" + item.sourceRange.start + "-" + item.sourceRange.end, true, parent.allowance);
         let firstPosition = true;
         for (const schedule of positions) {
-          if (clockPartition || partition && positions.length > 1) {
+          if (clockPartition || (eventPartition || partition) && positions.length > 1) {
             // Only a proved partition divides the authored daily count.
             // Each sub-schedule is local to this construction.
             schedule.frequency = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
@@ -6932,15 +6949,26 @@ function selectRetainedEventArguments(
 
 /** A one-per-position daily cadence is partitioned with its actual Event
  * positions. An independent local recurrence does not enter this projection. */
+function dailyEventDomain(donor: HpsgSynsem, includeDirect = false): boolean {
+  const before = donor.head.schedule, all = before?.when;
+  if (!before || !all?.length || before.timeOfDay?.length || before.frequency !== all.length ||
+      before.frequencyMax !== undefined || before.period !== 1 || before.periodMax !== undefined ||
+      before.periodUnit !== "d") return false;
+  for (let i = 0; i < all.length; i++) {
+    const event = all[i];
+    if (all.indexOf(event) !== i) return false;
+    if (donor.cont.eventSelections?.some(selection => selection.representation === "schedule" &&
+        selection.timing?.anchors?.some(anchor => anchor.event === event))) continue;
+    if (!includeDirect || !donor.valence.temporal?.eventAnchors?.some(anchor =>
+        anchor.event === event && anchor.selectedScope === "administration")) return false;
+  }
+  return true;
+}
+
 function adjustedEventSchedule(donor: HpsgSynsem, selected: HpsgScheduleFeature): HpsgScheduleFeature {
-  const before = donor.head.schedule, all = before?.when, kept = selected.when;
-  if (!all?.length || !kept?.length || kept.length >= all.length || before!.timeOfDay?.length ||
-      before!.frequency !== all.length || before!.frequencyMax !== undefined || before!.period !== 1 ||
-      before!.periodMax !== undefined || before!.periodUnit !== "d" || selected.timeOfDay?.length ||
-      !kept.every(event => all.indexOf(event) >= 0) || !all.every((event, index) =>
-        all.indexOf(event) === index && donor.cont.eventSelections?.some(selection =>
-          selection.representation === "schedule" && selection.timing?.anchors?.some(anchor => anchor.event === event))))
-    return selected;
+  const all = donor.head.schedule?.when, kept = selected.when;
+  if (!all?.length || !kept?.length || kept.length >= all.length || selected.timeOfDay?.length ||
+      !kept.every(event => all.indexOf(event) >= 0) || !dailyEventDomain(donor)) return selected;
   return { ...selected, frequency: kept.length, period: 1, periodUnit: FhirPeriodUnit.Day, timingCode: undefined };
 }
 
