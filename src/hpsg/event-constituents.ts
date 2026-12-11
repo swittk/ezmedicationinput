@@ -274,6 +274,16 @@ export function opaqueNominalWord(context: HpsgClauseContext, index: number): bo
       Boolean(actionMatchAt(context.tokens, index, context.options)));
 }
 
+/** A complete numeric recurrence selects this count and the following
+ * period. An open accompaniment cannot keep only the count as a noun. */
+function accompanimentCount(context: HpsgClauseContext, start: number): boolean {
+  if (context.clinicalCache.maximumRangeTokenIndices?.has(context.tokens[start].index)) return false;
+  const count = countFrequencyNominalAt(context, start);
+  return !!count && count.end > start + 1 && count.end <= context.limit && !count.unresolved &&
+    count.eventStart === undefined && !count.schedule.when && !!count.schedule.frequency &&
+    !!count.schedule.period && !!count.schedule.periodUnit;
+}
+
 /** Lexical ambiguity is admitted, not resolved here: an exact event and a
  * provider/qualified nominal can occupy the same source span in the main chart. */
 export function eventNominalCandidates(context: HpsgClauseContext, start: number): HpsgEventNominal[] {
@@ -427,12 +437,7 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       // fallback cannot absorb the count of an adjacent recurrence and
       // leave only its period. Longer registered nouns were added above.
       if (end > start && (priorRelation === AdviceRelation.With || priorRelation === AdviceRelation.Without) &&
-          !context.clinicalCache.maximumRangeTokenIndices?.has(context.tokens[end].index)) {
-        const count = countFrequencyNominalAt(context, end);
-        if (count && count.end > end + 1 && count.end <= context.limit && !count.unresolved &&
-            count.eventStart === undefined && !count.schedule.when && count.schedule.frequency &&
-            count.schedule.period && count.schedule.periodUnit) break;
-      }
+          accompanimentCount(context, end)) break;
       result.push({ start, end: end + 1, kind: "opaque", lead, specificity: 0 });
     }
   }
@@ -1961,6 +1966,11 @@ function combineEventTail(
           (mealAnchorForDaypart(daughter.nominal.event.timing) ||
            MEAL_TIMING_BY_RELATION.get("with")?.has(daughter.nominal.event.timing)))) return undefined;
     const governing = first[first.length - 1], inherited = governing.relation;
+    // The shared governor selects an Object only up to the boundary
+    // of its actual recurrence daughter. Registered nouns remain intact.
+    if ((inherited === "with" || inherited === "without") && following.length === 1 &&
+        next.bare && !next.relation && next.nominal.start === next.start && next.nominal.end === next.end &&
+        context.clinicalCache.accompanimentCounts?.has(next.nominal)) return undefined;
     // Bare selected Activity nouns coordinate under the same overt temporal
     // head; a separately headed Activity retains its independent construction.
     const sharedActivity = coordinationConnectorKind(r.connector) !== "unknown" &&

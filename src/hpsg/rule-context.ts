@@ -103,6 +103,8 @@ export interface HpsgClauseContext {
     /** Every lexical reading at a position remains available to the chart.
      * Head/complement combinations are computed by each requesting rule. */
     eventDaughters?: { words: (HpsgSign[] | undefined)[] };
+    /** An open lexical noun and the actual recurrence starting inside it. */
+    accompanimentCounts?: Map<import("./event-constituents").HpsgEventNominal, HpsgSign>;
     accompanimentEventLexemes?: boolean;
     boundedEventLexemes?: boolean;
     /** Existing lexical matches requested early by instruction body lookahead. */
