@@ -154,7 +154,7 @@ export function matchesDefaultSymptomWording(
 
 /** A complete name selects the particular finding, even when a broader
  * stock entry shares its code. Require agreement with the supplied coding. */
-function defaultSymptomForWording(
+export function defaultSymptomForWording(
   system: string | undefined, code: string | undefined, wording: string | undefined
 ): Readonly<SymptomDefinition> | undefined {
   if (system === undefined || !code) return undefined;
@@ -163,12 +163,6 @@ function defaultSymptomForWording(
     : defaultSymptomDefinitionByCoding(system, code);
   return definition?.coding?.system === system && definition.coding.code === code
     ? definition : undefined;
-}
-
-/** Return a copy because registered language providers receive these labels. */
-export function conditionFindingForWording(system: string, code: string, name: string): SymptomDefinition | undefined {
-  const definition = defaultSymptomForWording(system, code, name);
-  return definition ? cloneDefinition(definition) : undefined;
 }
 
 /** Internal translation view; the importer creates its own output map. */

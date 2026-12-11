@@ -5,7 +5,7 @@ import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
-import { DEFAULT_SYMPTOM_ENTRIES, conditionFindingForWording, defaultSymptomTextTranslations, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
+import { DEFAULT_SYMPTOM_ENTRIES, defaultSymptomForWording, defaultSymptomTextTranslations, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
@@ -80,12 +80,12 @@ export function getPreferredCanonicalPrnReasonText(
 /** A selected coded finding can include a registered patient or state
  * expression. Prefer the complete name. Its remaining nominal must still
  * match the same coding in full, including any clinical qualifier. */
-export function resolveConditionFindingWording(system: string, code: string, name: string): SymptomDefinition | undefined {
-  const exact = conditionFindingForWording(system, code, name);
+export function resolveConditionFindingWording(system: string, code: string, name: string): Readonly<SymptomDefinition> | undefined {
+  const exact = defaultSymptomForWording(system, code, name);
   if (exact || !name) return exact;
   const nominal = normalizeMedicationConditionStateText(name,
     medicationConditionLexicalFeatures(inferMedicationLocale(name, "en")), true);
-  return nominal && nominal !== name ? conditionFindingForWording(system, code, nominal) : undefined;
+  return nominal && nominal !== name ? defaultSymptomForWording(system, code, nominal) : undefined;
 }
 
 /** Match the complete registered symptom, allowing only its existing predicative state lead. */
