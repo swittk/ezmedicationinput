@@ -3948,6 +3948,22 @@ function unifySelectedSite(
   let site = distinctSiteHeads
     ? siteOwnsMethod(leftSite, method) ? leftSite : siteOwnsMethod(rightSite, method) ? rightSite : undefined
     : mergeSite(leftSite, rightSite, context);
+  // The transfer retains its own Destination. A distinct Site can be
+  // selected by the actual application through the preparatory Action.
+  const binding = dose?.actionBinding;
+  const destination = leftSite?.range;
+  if (!site && distinctSiteHeads && leftSite.attachmentClass === "procedure" &&
+      rightSite.treatmentLocus && rightSite.administrationOwner && method?.applicationVerb &&
+      binding?.preparation && binding.administration === rightSite.administrationOwner &&
+      selectedActionOwnsMethod(binding.administration, method) && binding.frame === leftSite.actionOwner &&
+      destination) {
+    for (const argument of binding.frame.args) {
+      if (argument.role !== AdviceArgumentRole.Destination || !argument.span ||
+          argument.span.start > destination.start || argument.span.end !== destination.end) continue;
+      site = rightSite;
+      break;
+    }
+  }
   // A prepared support head can cover steps with distinct procedural Sites.
   // Their actual Actions retain the Sites without selecting a recipient for use.
   if (site === undefined && leftSite && rightSite &&
@@ -6093,7 +6109,8 @@ function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): b
   // A procedure's own temporal complement closes with its action. It
   // contributes no independent schedule at an utterance boundary.
   if (synsem.head.schedule && !marker.synsem.cont.coordinationMarker &&
-        !synsem.valence.instructionActions?.some(action => nestedProcedureTiming(synsem, action)) ||
+        !synsem.valence.instructionActions?.some(action => nestedProcedureTiming(synsem, action)) &&
+        !(synsem.cont.eventSelections && synsem.cont.eventSelections.length > 1 && selectedProcedureActivities(synsem)) ||
       synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
       synsem.head.method?.headClass === "administration") return true;
   const actions = synsem.valence.instructionActions;
@@ -6216,6 +6233,26 @@ function hasUnownedMaterialBeforeSequence(source: HpsgSynsem): boolean {
       event.source.end <= marker.sourceRange.start &&
       !(source.cont.coordinationMarker?.sourceRange?.start === marker.sourceRange.start &&
         source.cont.coordinationMarker.sourceRange?.end === marker.sourceRange.end))));
+}
+
+/** A procedure may contain multiple independently selected Activity
+ * arguments. Each schedule range must be the source of the corresponding
+ * instruction Event on a retained Action, with no residual medication Time. */
+export function selectedProcedureActivities(source: HpsgSynsem): boolean {
+  const schedule = source.head.schedule, events = source.cont.eventSelections;
+  const actions = source.valence.instructionActions, ranges = schedule?.sourceRanges;
+  if (!actions?.length || schedule?.attachmentClass !== "procedure" || !ranges?.length ||
+      events?.length !== ranges.length || schedule.activityTiming?.length !== events.length) return false;
+  for (const key in schedule) if (key !== "attachmentClass" && key !== "activityTiming" &&
+      key !== "sourceRanges" && schedule[key as keyof HpsgScheduleFeature] !== undefined) return false;
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i], action = event.owner, timing = event.timing?.schedule.activityTiming;
+    if (!action || actions.indexOf(action) < 0 || event.representation !== "instruction" ||
+        event.source !== ranges[i] || event.source.start < action.span.start || event.source.end > action.span.end ||
+        event.arguments?.length !== 1 || action.args.indexOf(event.arguments[0]) < 0 ||
+        timing?.length !== 1 || !equalStructuredValues(timing[0], schedule.activityTiming[i])) return false;
+  }
+  return true;
 }
 
 /** The sole timing of a procedure must be anchored to its selected
@@ -6683,16 +6720,47 @@ function fixedAmountOwnerConflict(a: HpsgSign, b: HpsgSign): boolean {
   const method = left.head.method ?? right.head.method;
   const binding = dose?.actionBinding;
   if (!binding || !binding.preparation || binding.administration || dose.attachmentClass === "procedure" ||
-      !method || method.headClass !== "procedure" || method.doseReference || !method.sourceRange ||
+      !method || method.headClass !== "procedure" && !method.procedureHead || method.doseReference || !method.sourceRange ||
       left.head.dose && right.head.dose || left.head.method && right.head.method ||
       doseBindingAcceptsMethod(dose, method) || selectedActionOwnsMethod(binding.frame, method) ||
       hasScheduleRefinementOperands(left, right)) return false;
+  if (method.headClass !== "procedure") {
+    if (!left.head.dose || !right.head.method || method.applicationVerb || method.supportVerb ||
+        !left.valence.instructionActions || left.valence.instructionActions.indexOf(binding.frame) < 0) return false;
+    const owner = right.valence.site?.actionOwner;
+    if (!owner || !right.valence.instructionActions || right.valence.instructionActions.indexOf(owner) < 0 ||
+        owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
+        owner.predicate.semanticClass === "ingest" || owner.predicate.semanticClass === "administration" ||
+        !selectedActionOwnsMethod(owner, method)) return false;
+    // A procedure may consume the preparation itself. Only an
+    // intervening non-preparation excludes that change of owner.
+    const start = selectedActionOrigin(binding.frame).span.end;
+    let intervenes = false;
+    // A boundary can split the intervening steps anywhere. Their
+    // original source and owner remain the same on either daughter.
+    const target = selectedActionOrigin(owner);
+    for (let i = 0; i < 2 && !intervenes; i++) {
+      const steps = i === 0 ? right.valence.instructionActions : left.valence.instructionActions;
+      for (const step of steps) {
+        const origin = selectedActionOrigin(step);
+        if (origin.span.start >= start && origin.span.end <= owner.span.start &&
+            step.predicate.semanticClass !== "prepare" && origin !== target) {
+          intervenes = true;
+          break;
+        }
+      }
+    }
+    if (!intervenes) return false;
+  }
   let end = -1, originEnd = -1;
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? left : right, v = side.valence;
     const actions = v.instructionActions;
     if (!actions?.length || v.instructionCoordinations?.length ||
-        v.instructionWithholding?.length || v.instructionCondition ||
+        v.instructionWithholding?.length && (method.headClass === "procedure" || side !== right ||
+          v.instructionWithholding.some(hold => !hold.requiresNegation || !hold.targetComplete ||
+            hold.frame.span.start < method.sourceRange!.end || actions.indexOf(hold.frame) < 0)) ||
+        v.instructionCondition ||
         v.instructionConditionAntecedents?.length || v.instructionReferences?.length ||
         v.opaqueInstruction || v.prn || v.site?.treatmentLocus || side.cont.clinicalAdjunct ||
         v.temporal?.constraints?.length || v.temporal?.independentCadence) return false;

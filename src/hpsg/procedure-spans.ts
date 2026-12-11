@@ -16,6 +16,7 @@ interface ProcedureRun {
   warning?: AdviceFrame;
   scheduled?: AdviceFrame;
   measured: boolean;
+  siteOwner?: AdviceFrame;
 }
 
 export interface ProcedureSpans {
@@ -62,6 +63,45 @@ function ownsProcedureEndpoint(action: AdviceFrame, endpoint?: AdviceFrame): boo
   return false;
 }
 
+/** A lexical Directive can still point at its unrefined Time arguments.
+ * Their selected Event daughters supply the codes. Keep the actual owner
+ * and check every argument position before sharing the refined projection. */
+function projectedTimeHead(action: AdviceFrame, prior: AdviceFrame, events: HpsgSynsem["cont"]["eventSelections"]): boolean {
+  if (!events || events.length !== action.args.length || !ownsProcedureEndpoint(action, prior) ||
+      prior.args.length !== action.args.length || prior.force !== action.force ||
+      prior.polarity !== action.polarity || prior.modality !== action.modality ||
+      action.predicate !== prior.predicate || action.relation !== prior.relation ||
+      action.span.start !== prior.span.start || action.span.end !== prior.span.end) return false;
+  for (let i = 0; i < action.args.length; i++) {
+    const a = action.args[i], b = prior.args[i], event = events[i];
+    if (event.owner !== action || event.arguments?.length !== 1 || event.arguments[0] !== a ||
+        a.role !== AdviceArgumentRole.Time || b.role !== a.role || a.quantity || b.quantity ||
+        !a.normalized || a.normalized !== b.normalized || a.relation !== b.relation ||
+        !a.span || a.span.start !== b.span?.start || a.span.end !== b.span.end || a.text !== b.text ||
+        !onlyFields(b, "role", "span", "text", "normalized", "relation")) return false;
+  }
+  return true;
+}
+
+/** A closed Site belongs to one selected Action. Preserve every
+ * Method and Route projection of that Action. An open target, competing
+ * Site or unbound nominal still needs ordinary attachment. */
+export function selectedLocalSite(synsem: HpsgSynsem): AdviceFrame | undefined {
+  const site = synsem.valence.site, owner = site?.actionOwner, range = site?.range;
+  const actions = synsem.valence.instructionActions;
+  if (!owner || !range || !actions || site.administrationOwner || site.treatmentLocus ||
+      site.destination || site.coordination || site.lateralComplement || site.lateralComplementRequired ||
+      site.restrictions || site.distributive || site.administrationTargetCount ||
+      actions.indexOf(owner) < 0) return;
+  let selected = false;
+  for (const arg of owner.args) {
+    if (arg.role !== AdviceArgumentRole.Site) continue;
+    if (selected || !arg.span || arg.span.start > range.start || arg.span.end !== range.end) return;
+    selected = true;
+  }
+  return selected ? owner : undefined;
+}
+
 export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRun | undefined {
   const known = table.runs.get(sign);
   if (known !== undefined) return known ?? undefined;
@@ -94,13 +134,17 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
         method.sourceRanges[0] !== method.sourceRange || method.verb !== head.method!.verb ||
         method.headClass !== head.method!.headClass) return;
   }
-  if (sign.warnings?.length || !measured && sign.siteTokenIndices?.length || sign.selectedScheduleDaughters?.length ||
+  const siteOwner = table.shareQualifiedEdges && !measured && valence.site
+    ? selectedLocalSite(sign.synsem) : undefined;
+  if (sign.warnings?.length || !measured && !siteOwner && sign.siteTokenIndices?.length || sign.selectedScheduleDaughters?.length ||
       sign.span.end - sign.span.start !== sign.consumedTokenIndices.length ||
       sign.tokens.length !== sign.consumedTokenIndices.length || nonlocal && !onlyFields(nonlocal) ||
-      !sign.tokens.length || head.method && !scheduled && (!terminal || head.method.headClass !== "procedure") ||
+      !sign.tokens.length || head.method && !scheduled && !siteOwner && (!terminal || head.method.headClass !== "procedure") ||
       (measured ? !onlyFields(head, "dose", "schedule", "method") ||
         !scheduled && (head.method || valence.instructionWithholding) ||
         !onlyFields(valence, "site", "temporal", "instructions", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding")
+        : siteOwner ? !onlyFields(head, "method", "schedule", "route") ||
+          !onlyFields(valence, "site", "instructions", "temporal", "instructionActions", "instructionDirectives", "instructionWithholding")
         : !onlyFields(head, "method", "schedule") ||
           !onlyFields(valence, "instructions", "temporal", "instructionActions", "instructionDirectives", "instructionWithholding") ||
           !scheduled && valence.instructionWithholding) ||
@@ -109,7 +153,10 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
   for (let i = 0; i < sign.tokens.length; i++)
     if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.span.start + i) return;
   for (const marker of markers ?? []) if (marker.kind !== AdviceRelation.Then) return;
-  if (!terminal && !measured && (valence.instructions || valence.temporal)) return;
+  const independent = table.shareQualifiedEdges && !terminal && !measured &&
+    sign.type === "instruction-sign" && actions?.length === 1 && actions[0].force === AdviceForce.Warning &&
+    !markers && !links && !valence.temporal && !cont.eventSelections && actions[0].span.start === first;
+  if (!terminal && !measured && !independent && (valence.instructions || valence.temporal)) return;
   // A procedure-local schedule can travel with an instruction when
   // its source is the very same timing daughter. The Event loop below
   // still requires its owner and every argument on this exact chain.
@@ -139,31 +186,33 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
   } else {
     if (directives?.length !== actions.length || cont.clauseKind !== "administration") return;
     const linkCount = links?.length ?? 0;
-    if (linkCount !== actions.length - 1) {
+    if (independent || linkCount !== actions.length - 1) {
       // An already selected, independently delimited prohibition is not
       // another THEN target. Preserve this exact warning as part of the
       // immutable right suffix, with no new edge into or through it.
-      if (!table.shareQualifiedEdges || !cont.eventSelections?.length || linkCount !== actions.length - 2) return;
+      if (!independent && (!table.shareQualifiedEdges || !cont.eventSelections?.length ||
+          linkCount !== actions.length - 2)) return;
       const end = actions.length - 1, frame = actions[end], directive = directives[end];
       if (frame.force !== AdviceForce.Warning || frame.polarity !== AdvicePolarity.Negate ||
           !directive.explicit || !onlyFields(directive, "head", "frame", "explicit") ||
           directive.frame !== frame || directive.head.start < frame.span.start ||
           directive.head.end > frame.span.end || frame.span.end !== last) return;
-      const preceding = actions[end - 1];
-      for (let i = sign.tokens.length - 1; i >= 0; i--) {
-        const token = sign.tokens[i];
-        if (token.sourceEnd > frame.span.start) continue;
-        if (token.sourceStart >= preceding.span.end && /^[.!?]$/u.test(token.original)) warning = frame;
-        break;
+      if (!independent) {
+        let i = sign.tokens.length - 1;
+        while (i >= 0 && sign.tokens[i].sourceEnd > frame.span.start) i--;
+        if (i < 0 || sign.tokens[i].sourceStart < actions[end - 1].span.end ||
+            !/^[.!?]$/u.test(sign.tokens[i].original)) return;
       }
-      if (!warning) return;
+      warning = frame;
     }
     if (boundary && (!warning || !scheduled || boundary.sourceRange.start < scheduled.span.end ||
         boundary.sourceRange.end > warning.span.start)) return;
     for (let i = 0; i < actions.length; i++) {
       const action = actions[i], directive = directives[i];
       if (action === warning && i === actions.length - 1) break;
-      if (directive.frame !== action || directive.head.start !== action.span.start ||
+      if (directive.frame !== action && !(terminal && table.shareQualifiedEdges && actions.length === 1 &&
+          !scheduled && !measured && projectedTimeHead(action, directive.frame, cont.eventSelections)) ||
+          directive.head.start !== action.span.start ||
           directive.head.end > action.span.end || action.predicate.semanticClass === "ingest" ||
           !onlyFields(directive, "head", "frame") ||
           action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
@@ -198,7 +247,7 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
     sign,
     firstMarker: firstMarker ? markers![0] : undefined,
     lastMarker: lastMarker ? markers![markers!.length - 1] : undefined,
-    tail: scheduled ? sign : terminal ? procedureTail(table, sign) : undefined, warning, measured, scheduled
+    tail: siteOwner || scheduled ? sign : terminal ? procedureTail(table, sign) : undefined, warning, measured, scheduled, siteOwner
   };
   table.runs.set(sign, run);
   return run;
@@ -231,7 +280,7 @@ function samePartition(actual: readonly unknown[] | undefined,
 export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: ProcedureRun, connector?: HpsgSign,
   recipient?: HpsgSynsem): boolean {
   const left = a.sign, right = b.sign, existing = run.sign;
-  if (a.scheduled || b.scheduled !== run.scheduled) return false;
+  if (a.scheduled || b.scheduled !== run.scheduled || a.siteOwner && b.siteOwner || (a.siteOwner ?? b.siteOwner) !== run.siteOwner) return false;
   if (b.measured || a.measured !== run.measured || b.warning && !left.synsem.valence.instructionActions?.length)
     return false;
   // A separately supplied connector first marks the right daughter.
@@ -241,10 +290,27 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
   if (existing.score !== left.score + right.score + 1 + mark + (connector?.score ?? 0) ||
       existing.evidence.length !== left.evidence.length + right.evidence.length + proofs + (connector?.evidence.length ?? 0) ||
       a.firstMarker !== run.firstMarker || b.lastMarker !== run.lastMarker ||
-      (!a.tail && !a.measured && !b.scheduled && b.tail !== run.tail) ||
+      (!a.tail && !a.measured && !b.scheduled && !b.siteOwner && b.tail !== run.tail) ||
       b.warning !== run.warning) return false;
   const s = existing.synsem, l = left.synsem, r = right.synsem;
   if (recipient && recipient !== s) return false;
+  // An exterior marker or independent prohibition may close the
+  // right edge without replacing a selected local Site or its Method.
+  if (a.siteOwner && (connector || recipient || b.tail ||
+      r.valence.instructionActions?.length && !b.warning ||
+      !sameMembers(left.siteTokenIndices, existing.siteTokenIndices) ||
+      !equalStructuredValues(l.valence.site, s.valence.site) || !equalStructuredValues(l.head, s.head) ||
+      !sameMembers(l.valence.instructionWithholding, s.valence.instructionWithholding))) return false;
+  // A bare prefix can contribute only its own Actions and links.
+  // The complete Site-bearing daughter must survive in the admitted
+  // mother, including all its clinical slots and instruction rows.
+  if (b.siteOwner && (a.measured || a.tail || connector || recipient ||
+      !sameMembers(right.siteTokenIndices, existing.siteTokenIndices) ||
+      !equalStructuredValues(r.valence.site, s.valence.site) || !equalStructuredValues(r.head, s.head) ||
+      !sameMembers(r.valence.instructionWithholding, s.valence.instructionWithholding) ||
+      !equalStructuredValues(r.valence.instructions, s.valence.instructions) ||
+      !equalStructuredValues(r.cont.eventSelections, s.cont.eventSelections) ||
+      !equalStructuredValues(r.valence.temporal, s.valence.temporal))) return false;
   if (l.cont.clinicalAdjunct || (s.cont.clinicalAdjunct || r.cont.clinicalAdjunct) &&
       (!b.warning || !b.scheduled || !(connector && a.measured || recipient && a.lastMarker) ||
        !equalStructuredValues(s.cont.clinicalAdjunct, r.cont.clinicalAdjunct))) return false;
@@ -301,13 +367,19 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
         !sameMembers(s.valence.instructions, l.valence.instructions) ||
         !sameMembers(s.cont.eventSelections, l.cont.eventSelections))) return false;
   }
-  if (a.tail && !r.valence.instructionActions?.length) {
-    // Adding the external marker cannot select another Time. Require
-    // the very same terminal projection, including every existing row.
-    if (a.warning || !run.tail || !b.firstMarker || b.firstMarker !== run.lastMarker ||
+  // An independent final warning may occupy a span of its own. The
+  // admitted chain already proves the boundary and exact warning frame.
+  if (a.warning && !a.tail) return false;
+  const independent = b.warning && !b.tail;
+  if (independent && (!a.tail || !a.lastMarker?.implicit || connector || recipient ||
+      run.warning !== b.warning)) return false;
+  if (a.tail && (!r.valence.instructionActions?.length || independent)) {
+    // Neither an exterior marker nor an independent warning can change
+    // a Time. Require the same terminal projection and ordered rows.
+    if (a.warning || !run.tail || !independent && (!b.firstMarker || b.firstMarker !== run.lastMarker) ||
         l.head.schedule !== s.head.schedule || l.head.method !== s.head.method ||
         !equalStructuredValues(l.valence.temporal, s.valence.temporal) ||
-        !samePartition(s.valence.instructions, l.valence.instructions, undefined) ||
+        !samePartition(s.valence.instructions, l.valence.instructions, r.valence.instructions) ||
         !samePartition(s.cont.eventSelections, l.cont.eventSelections, undefined)) return false;
   } else if (a.tail && !b.scheduled || a.measured && b.tail) {
     if (!b.tail || a.warning || !a.measured && (!run.tail || l.head.schedule || r.head.schedule || s.head.schedule) ||
@@ -349,7 +421,14 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
         if (!prior || !edge.to.action || !sameMembers(prior.args, edge.to.action.args) ||
             !equalStructuredValues(prior, edge.to.action)) return false;
       }
-    } else if (edge.to.action !== actions[i]) return false;
+    } else if (edge.to.action !== actions[i]) {
+      // Projecting the marker on the opposite daughter can bind the
+      // selected Time again. The new edge must point at that exact input.
+      const endpoint = edge.to.action;
+      if (!endpoint || !b.tail || b.scheduled || endpoint.args[0]?.role !== AdviceArgumentRole.Time ||
+          !sameMembers(endpoint.args, actions[i].args) ||
+          !equalStructuredValues(endpoint, actions[i])) return false;
+    }
     if (edge.implicit !== part.implicit || edge.sourceRange.start !== part.sourceRange.start ||
         edge.sourceRange.end !== part.sourceRange.end) return false;
   }

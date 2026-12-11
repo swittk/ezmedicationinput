@@ -931,6 +931,9 @@ export type HpsgMotherAcceptance = ((
  * Constructive values remain attached to correlated daughter edges. */
 export interface HpsgActiveConstraint { key: string }
 export interface HpsgRestrictedProduction<TContext> {
+  /** Native compose is a pure relation on the classified daughter nodes.
+   * Its compiled edges may supply obligations between all live values. */
+  nativeConstraintEdges?(context: TContext): boolean;
   /** Whether the current callable capabilities permit leaving unrelated partial
    * deductions deferred after every complete dependency has been exhausted. */
   canDeferPartial?(context: TContext): boolean;

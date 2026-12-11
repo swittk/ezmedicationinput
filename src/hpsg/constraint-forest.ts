@@ -3,13 +3,21 @@ import type { HpsgActiveConstraint, HpsgGrammar, HpsgMotherAcceptance, HpsgPhras
 import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 
+interface ConstraintEdge {
+  left: ConstraintNode; right: ConstraintNode;
+  mother?: ConstraintNode; nextLeft?: ConstraintEdge; nextRight?: ConstraintEdge;
+}
 interface ConstraintNode {
   id: number; start: number; end: number; active: HpsgActiveConstraint; leaf?: HpsgSign;
-  edges: { left: ConstraintNode; right: ConstraintNode }[];
+  edges: ConstraintEdge[];
+  asLeft?: ConstraintEdge; asRight?: ConstraintEdge;
   omitted?: { score: number; minEvidence: number };
   bound?: { score: number; evidence: number };
 }
-interface LiveValue { sign: HpsgSign; node: ConstraintNode; live: boolean; slot: number }
+interface LiveValue {
+  sign: HpsgSign; node: ConstraintNode; live: boolean; slot: number;
+  nativePrior?: boolean;
+}
 interface Work { left: LiveValue; right: LiveValue; node: ConstraintNode; order: AgendaOrder }
 export interface HpsgUnpackBound {
   ownedSource?: number;
@@ -121,6 +129,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (byEnd[i]) compact(byEnd[i]!);
       }
     }
+    // Active daughter terms of this native family completely determine
+    // structural composition. Keep each correlated edge as one obligation
+    // both for mother demand and for the two directions of live delivery.
+    const direct = Boolean(prefix && suffix && production.nativeConstraintEdges?.(context));
     const pair = (left: ConstraintNode, right: ConstraintNode) => {
       stats.filteringPairs++;
       const active = production.compose(context, left.active, right.active, left.start, left.end, right.end);
@@ -130,7 +142,19 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         node = { id: nodes.length, start: left.start, end: right.end, active, edges: [] };
         setCell(left.start, right.end, active.key, node); index(node); stats.nodes++;
       }
-      node.edges.push({ left, right }); stats.edges++;
+      const edge: ConstraintEdge = { left, right };
+      if (direct) {
+        edge.mother = node;
+        // In a mixed pair the native daughter enters once. Until its
+        // activation there is no task for any constructed neighbour.
+        if (left.leaf || !right.leaf) {
+          edge.nextLeft = left.asLeft; left.asLeft = edge;
+        }
+        if (right.leaf || !left.leaf) {
+          edge.nextRight = right.asRight; right.asRight = edge;
+        }
+      }
+      node.edges.push(edge); stats.edges++;
     };
     // A preliminary forest is useful only when a consumer can prove a rank
     // bound. Unbounded families ask these same partial constraints directly
@@ -401,6 +425,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           node = { id: nodes.length, start: left.sign.span.start, end: right.sign.span.end, active, edges: [] };
           setCell(left.sign.span.start, right.sign.span.end, active.key, node); nodes.push(node); stats.nodes++;
         }
+        schedule(left, right, node);
+      }
+      function schedule(left: LiveValue, right: LiveValue, node: ConstraintNode) {
         const order = pairAgendaOrder(orders.get(left.sign)!.created, orders.get(right.sign)!.created, ruleIndex);
         if (wanted && !wanted.has(node)) {
           deferred.push({ left, right, node, order }); stats.deferredConstructions++;
@@ -410,10 +437,41 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           throw new Error("A deferred construction was offered before its original admission event");
         push(queue, { left, right, node, order }); stats.queuedConstructions++;
       }
+      // Demanded nodes are reachable in the complete dependency graph.
+      // A domain starting with every leaf can use it only if none was
+      // detached by the prefix or suffix proof. The live boundary lists
+      // remain populated for later unrestricted and diagnostic demand.
+      let domains = direct && (wanted || leaves.every(n => prefix![n.start] && suffix![n.end]))
+        ? new Array<LiveValue[] | undefined>(nodes.length) : undefined;
+      function deliver(value: LiveValue, nativePrior: boolean, active: (LiveValue[] | undefined)[]) {
+        const node = value.node;
+        for (let e = node.asRight; e; e = e.nextRight) {
+          if (nativePrior && !e.left.leaf) continue;
+          // All earlier partners are in the active domain. Future partners
+          // can visit this same edge once the native value is present.
+          if (node.leaf && !e.left.leaf) {
+            e.nextLeft = e.left.asLeft; e.left.asLeft = e;
+          }
+          const prior = active[e.left.id];
+          if (prior) for (const left of prior) if (left.live) schedule(left, value, e.mother!);
+        }
+        for (let e = node.asLeft; e; e = e.nextLeft) {
+          if (node.leaf && !e.right.leaf) {
+            e.nextRight = e.right.asRight; e.right.asRight = e;
+          }
+          const following = active[e.right.id];
+          if (following) for (const right of following) {
+            if (right.live && (!right.nativePrior || node.leaf)) schedule(value, right, e.mother!);
+          }
+        }
+        if (nativePrior) value.nativePrior = true;
+        (active[node.id] ??= []).push(value);
+      }
       function admit(value: LiveValue) {
         const { start, end } = value.sign.span;
         let priors = actualEnds[start];
         const nativeOnly = start && !value.node.leaf && needsNativeLeft?.(value.sign);
+        if (domains) deliver(value, Boolean(nativeOnly), domains);
         if (nativeOnly) {
           let boundary = nativeBoundaries?.[start];
           if (!boundary) {
@@ -423,12 +481,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           }
           priors = boundary.priors;
         }
-        if (priors) for (let i = 0; i < priors.length; i++) offer(priors[i], value);
+        if (!domains && priors) for (let i = 0; i < priors.length; i++) offer(priors[i], value);
         const followings = actualStarts[end];
-        if (followings) for (let i = 0; i < followings.length; i++) offer(value, followings[i]);
+        if (!domains && followings) for (let i = 0; i < followings.length; i++) offer(value, followings[i]);
         const boundary = nativeBoundaries?.[end];
         if (boundary && value.node.leaf) {
-          for (const following of boundary.followings) offer(value, following);
+          if (!domains) for (const following of boundary.followings) offer(value, following);
           boundary.priors.push(value);
         }
         if (nativeOnly) nativeBoundaries![start]!.followings.push(value);
@@ -487,6 +545,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       function release() {
         if (!wanted) return;
+        // Partial constituents outside the root graph can now enter.
+        // Resume on the same values and queue with ordinary composition.
+        domains = undefined;
         wanted = undefined;
         skippedOptimalEdge = false;
         stats.resumptions++; stats.retainedValuesAtRelease += output.length;

@@ -1,4 +1,4 @@
-import { hasProcedureSpan, procedureRun } from "./procedure-spans";
+import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
 import { hasAdviceArgumentFacts } from "../advice";
 import { canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks } from "./native-unification-context";
@@ -22,7 +22,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
+import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -828,6 +828,31 @@ function sharedProhibition(sign: HpsgSign): boolean {
     edges.every(edge => occurrences.current(edge.left) &&
       occurrences.current(edge.right)?.polaritySource === "shared") && selectedDirectiveClosure(sign).closed;
 }
+/** An affirmative procedure and a separate prohibition cannot share
+ * the prohibition's left delimiter. The independent rows already select
+ * disjoint heads. Keep genuine coordinated negatives and open guards. */
+function separateInstructionWarning(sign: HpsgSign): boolean {
+  const { valence, cont } = sign.synsem;
+  const actions = valence.instructionActions, rows = valence.instructions;
+  if (!actions || actions.length < 2 || !rows || rows.length < 2 ||
+      cont.utterance || cont.clinicalAdjunct || cont.guard || cont.condition || cont.scopedAdministrations ||
+      valence.instructionCondition || valence.instructionCoordinations?.length) return false;
+  const last = actions.length - 1, warning = actions[last], prior = actions[last - 1];
+  if (warning.force !== AdviceForce.Warning || warning.polarity !== AdvicePolarity.Negate ||
+      !valence.instructionDirectives?.some(directive => directive.frame === warning && directive.explicit) ||
+      prior.force !== AdviceForce.Sequence || prior.polarity || prior.modality ||
+      prior.span.end >= warning.span.start || warning.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd)
+    return false;
+  for (const relation of cont.instructionRelations ?? [])
+    if (relation.to.action === warning || relation.from.action === warning) return false;
+  let command = false, prohibition = false;
+  for (const row of rows) if (row.attachment === "independent" && row.frames?.length === 1) {
+    if (row.frames[0] === prior) command = true;
+    if (row.frames[0] === warning) prohibition = true;
+  }
+  return command && prohibition;
+}
+
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
@@ -844,7 +869,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // awaiting a new Dose. The adjacent measured Method must license it.
   if (connective.implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
-  const negative = negativeAdjunct(right);
+  const negative = negativeAdjunct(right) && !separateInstructionWarning(right);
   // An independent Warning or a closed coordinated prohibition owns
   // its implicit delimiter. Neither introduces a second medication head.
   const localSafety = connective.implicit && (scopedSafetyInstruction(right) ||
@@ -5186,6 +5211,23 @@ function selectedPreparationList(
     ? primary.actions[0] : undefined;
 }
 
+/** A procedure-local Activity belongs to its selected instruction.
+ * It cannot supply an independent medication cadence. */
+function orderedActivityPrefix(source: HpsgSynsem, index: ProcedureOccurrences): boolean {
+  if (!selectedProcedureActivities(source) || index.then.length !== index.actions.length - 1) return false;
+  for (let i = 0; i < index.actions.length; i++) {
+    const action = index.actions[i];
+    if (action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+        !action.args.length || action.predicate.semanticClass === "administration") return false;
+    for (const arg of action.args) if (!arg.span || arg.quantity) return false;
+    if (!i) continue;
+    const edge = index.then[i - 1];
+    if (edge.from.action !== index.actions[i - 1] || !edge.to.action ||
+        selectedActionOrigin(edge.to.action) !== selectedActionOrigin(action)) return false;
+  }
+  return true;
+}
+
 /** A listed preparation is not another recipient of a trailing medication
  * clock or course. Reuse the same action and endpoint proof before either
  * route for schedule sharing can enlarge the local daughter's extent. */
@@ -5251,8 +5293,18 @@ function selectedMeasuredProcedure(
   }
   const localActions: AdviceFrame[] = [];
   for (const frame of localIndex.actions) if (frame === action || !primaryIndex.frames.has(frame)) localActions.push(frame);
-  const preparationList = completeSource && fronted && (comma || sequence || independent) && owner && localActions[0] === action
-    ? selectedPreparationList(localIndex, localActions, primaryIndex, owner) : undefined;
+  // A bound preparation has an actual recipient on both sides. The
+  // local Site stays with its Action and only the application controls
+  // the medication Site. Check the selected arguments again on the mother.
+  const target = a.valence.site;
+  const transfer = independent && completeSource && binding?.preparation && binding.administration === owner &&
+    target?.treatmentLocus && target.actionOwner && target.administrationOwner === owner &&
+    selectedLocalSite(b) === action &&
+    a.head.method?.applicationVerb && primaryIndex.actions[0] === binding.frame &&
+    binding.frame.args.indexOf(binding.argument) >= 0 && localActions.length === localIndex.actions.length &&
+    orderedActivityPrefix(b, localIndex) ? binding.frame : undefined;
+  const preparationList = transfer ?? (completeSource && fronted && (comma || sequence || independent) && owner && localActions[0] === action
+    ? selectedPreparationList(localIndex, localActions, primaryIndex, owner) : undefined);
   if (!preparationList) {
     if (independent) return undefined;
     if (localActions.length > 1 && (memberSigns.get(procedure)?.construction?.kind !== "procedure-sequence" ||
@@ -5267,7 +5319,7 @@ function selectedMeasuredProcedure(
   // A procedure's sole bound Activity is an argument of the selected Action.
   // Require that exact Event on the mother, without lending it to the dose.
   let localEvent: HpsgEventSelection | undefined;
-  if ((b.head.schedule || b.valence.temporal) && !localCourse) {
+  if ((b.head.schedule || b.valence.temporal) && !localCourse && !transfer) {
     const event = b.cont.eventSelections?.[0], temporal = b.valence.temporal;
     // A treatment locus can license a separate administration. Only the
     // procedure's own Site is evidence for this local Activity reading.
@@ -5279,13 +5331,16 @@ function selectedMeasuredProcedure(
       return undefined;
     localEvent = event;
   }
-  const scoped = scopedProcedureMember(procedure, localCourse ?? b, true, true);
+  const scoped = scopedProcedureMember(procedure, transfer ? {
+    ...b, valence: { ...b.valence, site: undefined }
+  } : localCourse ?? b, true, true);
   const sequenceEndpoint = fronted ? localActions[localActions.length - 1] : action;
   const required: ProcedureArgumentConstraint[] = [];
   for (const frame of localActions) required.push({ action: frame, arguments: frame.args, attachment: "procedure" });
   for (const frame of primaryProcedures) required.push({ action: frame, arguments: frame.args, attachment: "procedure" });
   return { first: fronted ? scoped : left, second: fronted ? right : scoped, markLeft: fronted || undefined, doseOwner,
     alternatives: [{ recipient: primary, amount: { value: dose, exact: true }, arguments: required, localEvent,
+      site: transfer ? { owner: target!.actionOwner!, administration: a.head.method! } : undefined,
       course: localCourse ? { value: b.head.schedule!, recipient: a.head.schedule } : undefined,
       endpoint: sequence || comma || independent ? { from: fronted ? sequenceEndpoint : undefined,
         to: fronted ? preparationList ?? primaryProcedures[0] : sequenceEndpoint, sourceRange: link.sourceRange,
@@ -6318,8 +6373,24 @@ function composeUtteranceDaughters(
         fuseRepeatedQualifierMembers(members[members.length - 1], current, link, context) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context, completeSource) : undefined;
-    if (fused) { members[members.length - 1] = fused; changed = true; }
-    else members.push(current);
+    if (fused) {
+      members[members.length - 1] = fused;
+      changed = true;
+      // A newly bound Amount may now discharge the immediately preceding
+      // local procedure. Reopen only its own actual link and positions.
+      const binding = fused.synsem.head.dose?.actionBinding;
+      if (completeSource && members.length > 1 && prior?.kind === "independent" && prior.implicit &&
+          mapping[prior.from] === members.length - 2 && mapping[prior.to] === members.length - 1 &&
+          binding?.preparation && binding.administration && fused.synsem.valence.site?.treatmentLocus &&
+          members[members.length - 2].synsem.head.schedule?.attachmentClass === "procedure") {
+        const bound = composeProcedureMembers(members[members.length - 2], fused, prior, context, procedureIndexes, true);
+        if (bound) {
+          members.pop();
+          members[members.length - 1] = bound;
+          for (let j = index - 1; j >= 0 && mapping[j] === members.length; j--) mapping[j]--;
+        }
+      }
+    } else members.push(current);
     mapping[index] = members.length - 1;
   }
   if (!changed) return refined ? { ...value, members } : value;
@@ -9685,7 +9756,8 @@ function potentialOwnedSourceRanges(
   // utterance continuation before their ranges appear in canonical slots.
   for (const action of synsem.valence.instructionActions ?? []) {
     for (const argument of action.args) if (argument.span &&
-      (argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Time)) {
+      (argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Time ||
+       argument.role === AdviceArgumentRole.Destination)) {
       coreRanges.push(argument.span);
     }
   }
@@ -10212,6 +10284,7 @@ function viableClockContinuation(synsem: HpsgSynsem, inheritedMethod = false): b
 }
 
 const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext> = {
+  nativeConstraintEdges: context => canPlanNativeUnification(context.deps) && nativeDependencyOptions(context),
   canDeferPartial: context => canPlanNativeUnification(context.deps),
   closedDependencies: closedAdjunctDependencies,
   needsNativeLeft(right) {
@@ -10445,6 +10518,18 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       const selected = value && composeUtteranceDaughters(value, context,
         left.span.start === 0 && right.span.end === context.limit);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
+    }
+    // A single selected terminal may already own a separate warning.
+    // Its underlying Action still has the same incident dependencies
+    // as the ordinary adjacent projection of this local procedure.
+    const interior = context.clinicalCache.procedureInterior;
+    const terminal = right.synsem.cont.utterance;
+    if (interior && terminal?.adjuncts && !terminal.pending && !terminal.kind &&
+        !left.synsem.cont.utterance && !left.synsem.head.dose &&
+        left.synsem.cont.instructionRelationMarkers?.length) {
+      const member = singleRecipient(terminal);
+      if (member && member.span.start === right.span.start && member.span.end === right.span.end &&
+          !interior(left, member)) return undefined;
     }
     if (acceptMother && (left.synsem.cont.utterance && right.synsem.cont.instructionRelationMarkers?.length ||
         right.synsem.cont.utterance?.adjuncts && left.synsem.cont.instructionRelationMarkers?.length) &&

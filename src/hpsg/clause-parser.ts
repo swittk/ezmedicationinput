@@ -931,6 +931,7 @@ function openProcedurePath(context: HpsgClauseContext, starts: LexicalBoundaries
 interface ClosedStep {
   action: HpsgSign;
   incoming: HpsgSign;
+  outgoing?: HpsgSign;
   next?: ClosedStep;
   first: number;
   index: number;
@@ -957,14 +958,15 @@ function procedureInteriors(context: HpsgClauseContext, starts: LexicalBoundarie
     const action = closedProcedureAt(context, starts, incoming.span.end);
     if (!action || action.synsem.head.method || action.synsem.cont.eventSelections ||
         action.synsem.valence.instructions || action.synsem.valence.site) continue;
-    if (soleSequenceLink(starts[action.span.end])) {
+    const outgoing = soleSequenceLink(starts[action.span.end]);
+    if (outgoing) {
       for (const { sign } of starts[action.span.start] ?? []) {
         if (sign && sign !== action && !openProcedurePath(context, starts, sign, action))
           (stranded ??= new Set()).add(sign);
       }
     }
     const previous = steps?.get(i);
-    const step: ClosedStep = { action, incoming, first: previous?.first ?? i,
+    const step: ClosedStep = { action, incoming, outgoing, first: previous?.first ?? i,
       index: previous ? previous.index + 1 : 0 };
     if (previous) {
       previous.next = step;
@@ -997,14 +999,14 @@ function procedureInteriors(context: HpsgClauseContext, starts: LexicalBoundarie
    * and the coextensive unmarked suffix with the same right daughter.
    * An independent Time, warning or different owner must still have its
    * own complete witness. No exposed head is selected by token length. */
-  function coveredIncoming(prior: ClosedStep, step: ClosedStep, next: ClosedStep,
+  function coveredIncoming(prior: ClosedStep, step: ClosedStep, outgoing: HpsgSign,
     left: HpsgSign, right: HpsgSign): boolean {
     const table = context.clinicalCache.procedureSpans;
     if (!table?.shareQualifiedEdges || left.span.start !== step.incoming.span.start ||
-        left.span.end !== next.incoming.span.end && left.span.end !== step.action.span.end ||
+        left.span.end !== outgoing.span.end && left.span.end !== step.action.span.end ||
         right.span.start !== left.span.end ||
         left.synsem.valence.instructionActions![0] !== step.action.synsem.valence.instructionActions![0] ||
-        right.synsem.valence.instructionActions![0] !== next.action.synsem.valence.instructionActions![0])
+        step.next && right.synsem.valence.instructionActions![0] !== step.next.action.synsem.valence.instructionActions![0])
       return false;
     const offset = step.action.span.start * (context.limit + 1);
     const suffixes = table.admitted.get(offset + right.span.end);
@@ -1012,7 +1014,7 @@ function procedureInteriors(context: HpsgClauseContext, starts: LexicalBoundarie
     const l = procedureRun(table, left), r = procedureRun(table, right);
     if (!l || !r || l.tail || !!l.lastMarker === !!r.firstMarker || l.measured || r.measured ||
         l.firstMarker !== step.incoming.synsem.cont.instructionRelationMarkers![0] ||
-        (l.lastMarker ?? r.firstMarker) !== next.incoming.synsem.cont.instructionRelationMarkers![0]) return false;
+        (l.lastMarker ?? r.firstMarker) !== outgoing.synsem.cont.instructionRelationMarkers![0]) return false;
     const incoming = procedureRun(table, step.incoming);
     if (!incoming || !admitted(prior, step)) return false;
     if (!l.lastMarker) {
@@ -1033,9 +1035,11 @@ function procedureInteriors(context: HpsgClauseContext, starts: LexicalBoundarie
     const a = left.synsem.valence.instructionActions, b = right.synsem.valence.instructionActions;
     if (!a?.length && b && b.length > 1) {
       const prior = steps.get(left.span.start), step = prior?.next;
-      if (prior && step?.next && step.incoming === left && step.action.span.start === right.span.start &&
+      if (prior && step?.outgoing && step.incoming === left && step.action.span.start === right.span.start &&
           b[0] === step.action.synsem.valence.instructionActions![0] &&
-          b[1] === step.next.action.synsem.valence.instructionActions![0]) {
+          (step.next ? b[1] === step.next.action.synsem.valence.instructionActions![0]
+            : right.synsem.cont.instructionRelations?.[0]?.sourceRange ===
+              step.outgoing.synsem.cont.instructionRelationMarkers![0].sourceRange)) {
         const table = context.clinicalCache.procedureSpans;
         const body = table && procedureRun(table, right);
         if (body && !body.firstMarker && !body.measured && admitted(prior, step)) return false;
@@ -1046,8 +1050,29 @@ function procedureInteriors(context: HpsgClauseContext, starts: LexicalBoundarie
     const start = left.span.start + Number(first.span.start > left.tokens[0].sourceStart);
     const end = right.span.end - Number(last.span.end < right.tokens[right.tokens.length - 1].sourceEnd);
     const prior = steps.get(start - 1), tail = steps.get(end);
+    // The last closed step may be followed by an explicit link into
+    // a qualified continuation. Use that same link on the unmarked
+    // witness. The continuation itself need not be a closed step.
+    if (a.length === 1 && prior?.next?.outgoing &&
+        coveredIncoming(prior, prior.next, prior.next.outgoing, left, right)) return false;
+    // A closed interior step has no other external selector. Both
+    // incident links and the preceding link must already be admitted
+    // with their own actual Actions. Only the unmeasured continuation
+    // can travel through this cut. A competing lexical path breaks it.
     if (a.length === 1 && prior?.next?.next &&
-        coveredIncoming(prior, prior.next, prior.next.next, left, right)) return false;
+        prior.next.action.synsem.valence.instructionActions![0] === first &&
+        prior.next.next.action.synsem.valence.instructionActions![0] === b[0]) {
+      const before = steps.get(prior.incoming.span.start);
+      const table = context.clinicalCache.procedureSpans;
+      if (before?.next === prior && table?.shareQualifiedEdges) {
+        const l = procedureRun(table, left), r = procedureRun(table, right);
+        if (l && !l.tail && !l.measured && r && !r.measured &&
+            (!l.firstMarker || l.firstMarker === prior.next.incoming.synsem.cont.instructionRelationMarkers![0]) &&
+            !!l.lastMarker !== !!r.firstMarker &&
+            (l.lastMarker ?? r.firstMarker) === prior.next.next.incoming.synsem.cont.instructionRelationMarkers![0] &&
+            admitted(before, prior) && admitted(prior, prior.next) && admitted(prior.next, prior.next.next)) return false;
+      }
+    }
     if (!prior?.next || !tail?.next || prior.first !== tail.first ||
         tail.index - prior.index !== a.length + b.length) return true;
     const table = context.clinicalCache.procedureSpans;
@@ -1097,19 +1122,15 @@ function soleSequenceLink(entries: LexicalBoundaries[number]): HpsgSign | undefi
   return links?.length === 1 && links[0].kind === AdviceRelation.Then ? sign : undefined;
 }
 
-/** A bare Method selected by a required Event head is still available
- * for the Activity construction. It cannot instead govern the next
- * procedure across an independent sequence boundary. Require the full
- * coded Activity and the sole incoming head at the same source. */
-function bindActivityMethod(
-  context: HpsgClauseContext, start: number, starts: LexicalBoundaries, ends: LexicalBoundaries
-): void {
+/** The complete and incomplete projections must identify the same
+ * required, coded argument. A competing head keeps the cut open. */
+function codedActivity(start: number, starts: LexicalBoundaries) {
   const readings = starts[start];
   if (readings?.length !== 2) return;
   const head = readings[0].sign?.type === "event-head-sign" ? readings[0].sign : readings[1].sign;
   const phrase = readings[0].sign === head ? readings[1].sign : readings[0].sign;
   if (head?.type !== "event-head-sign" || phrase?.type !== "event-complement-phrase" ||
-      ends[head.span.end]?.length !== 1 || phrase.warnings?.length) return;
+      phrase.warnings?.length) return;
   const syntax = head.synsem.cont.eventSyntax, events = phrase.synsem.cont.eventSelections;
   if (syntax?.kind !== "head" || syntax.heads.length !== 1 ||
       events?.length !== 1 || events[0].daughters.length !== 1) return;
@@ -1118,7 +1139,20 @@ function bindActivityMethod(
       daughter.relation !== syntax.heads[0].relation || nominal.argument?.role !== AdviceArgumentRole.Activity ||
       !nominal.argument.codings?.length) return;
   const link = soleSequenceLink(starts[nominal.end]);
-  if (!link || !starts[link.span.end]?.some(({ sign }) => {
+  if (link) return { head, phrase, nominal, link, event: events[0], codings: nominal.argument.codings };
+}
+
+/** A bare Method selected by a required Event head is still available
+ * for the Activity construction. It cannot instead govern the next
+ * procedure across an independent sequence boundary. Require the full
+ * coded Activity and the sole incoming head at the same source. */
+function bindActivityMethod(
+  context: HpsgClauseContext, start: number, starts: LexicalBoundaries, ends: LexicalBoundaries
+): void {
+  const selected = codedActivity(start, starts);
+  if (!selected || ends[selected.head.span.end]?.length !== 1) return;
+  const { nominal, link, codings } = selected;
+  if (!starts[link.span.end]?.some(({ sign }) => {
     const action = sign?.synsem.valence.instructionActions?.[0];
     return sign && action && action.span.start === sign.tokens[0].sourceStart &&
       action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd && !hasOpenInstructionDirective(sign.synsem);
@@ -1131,7 +1165,7 @@ function bindActivityMethod(
         action.args.length || head.schedule || head.dose || valence.site || valence.instructions?.length ||
         action.span.start !== sign.tokens[0].sourceStart || action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
         head.method?.sourceRange?.start !== action.span.start || head.method.sourceRange.end !== action.span.end) continue;
-    for (const code of nominal.argument.codings) {
+    for (const code of codings) {
       if (code.code && action.predicate.codings?.some(c => c.system === code.system && c.code === code.code)) {
         (context.clinicalCache.leftDependentFragments ??= new Set()).add(sign);
         break;
@@ -2101,12 +2135,10 @@ function outsideBindings(context: HpsgClauseContext, starts: LexicalBoundaries) 
           valence.instructionConditionAntecedents?.length || cont.coordinationMarker || cont.condition ||
           cont.clinicalAdjunct || cont.guard || sign.type === "guard-marker-sign" ||
           nonlocal?.scopeRequirements?.length) return;
-      // A later treatment locus can become an implicit application's
-      // recipient. Preserve the order of the competing attachments.
-      if (i >= end) {
-        if (valence.site?.treatmentLocus) return;
-        continue;
-      }
+      // A later treatment locus selects its own application. The
+      // preparation keeps its Destination on either side of that choice.
+      // Only the prefix ending at the measured transfer is shared.
+      if (i >= end) continue;
       if (sign.span.end > extent) extent = sign.span.end;
       if (extent > end || sign.warnings?.length || features.method || valence.site || features.route) return;
       if (features.schedule) {
@@ -2202,6 +2234,88 @@ function outsideBindings(context: HpsgClauseContext, starts: LexicalBoundaries) 
       if (sign?.span.end === end && ownsPrefix(sign)) supported = true;
     }
     return !supported;
+  };
+}
+
+/** Only the actual selected postmodifier of an overt procedure can
+ * discharge its support verb. Require the same temporal noun and
+ * delimiter, and a live chart edge from that owner to this successor.
+ * A leading Event or a possible lexical attachment proves nothing. */
+function selectedProcedureActivities(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const support = context.clinicalCache.supportActivities, roots = starts[0];
+  if (!support || !roots) return;
+  // An argument can close on a separate Site sign. Index the actual
+  // selected frame extents, including competing lexical owners.
+  const owners = new Map<number, AdviceFrame | null>();
+  type Dependency = {
+    owner: AdviceFrame;
+    phrase: HpsgSign;
+    link: HpsgSign;
+    witness?: { sign?: HpsgSign };
+  };
+  const dependencies = new Map<HpsgSign, Dependency>();
+  let through = 0;
+  for (let start = 0; start < starts.length; start++) {
+    const readings = starts[start];
+    if (!readings) continue;
+    const crossed = through > start;
+    for (const { sign } of readings) {
+      if (sign && sign.span.end > through) through = sign.span.end;
+      const actions = sign?.synsem.valence.instructionActions;
+      if (!actions) continue;
+      for (const action of actions) {
+        const frame = selectedActionOrigin(action), end = frame.span.end;
+        const previous = owners.get(end);
+        if (previous === undefined) owners.set(end, frame);
+        else if (previous !== frame) owners.set(end, null);
+      }
+    }
+    if (!start || crossed || readings.length !== 2) continue;
+    const owner = owners.get(context.tokens[start - 1].sourceEnd);
+    if (!owner || owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
+        !frameActionDefinition(owner, context.options)?.procedural) continue;
+    const activity = codedActivity(start, starts);
+    if (!activity || !activity.link.synsem.cont.instructionRelationMarkers![0].implicit ||
+        !activity.event.timing || activity.event.owner || activity.event.arguments?.length !== 1) continue;
+    const { nominal: noun, phrase, link } = activity;
+    for (const { sign } of starts[noun.start] ?? []) {
+      if (!sign) continue;
+      const syntax = support.get(sign)?.synsem.cont.eventSyntax;
+      if (syntax?.kind !== "nominal" || syntax.nominal !== noun) continue;
+      const dependency = { owner, phrase, link };
+      dependencies.set(sign, dependency);
+      dependencies.set(phrase, dependency);
+    }
+  }
+  if (!dependencies.size) return;
+  return (left: HpsgSign, right: HpsgSign) => {
+    if (!right.synsem.cont.instructionRelationMarkers?.length) return false;
+    const dependency = dependencies.get(left);
+    if (!dependency) return false;
+    const successor = right.synsem.valence.instructionActions?.[0];
+    const marker = right.synsem.cont.instructionRelationMarkers[0];
+    if (!successor || marker !== dependency.link.synsem.cont.instructionRelationMarkers![0]) return false;
+    const source = dependency.phrase.synsem.cont.eventSelections![0].source;
+    // Agenda entries may be replaced. Try the same live entry first,
+    // then recheck the actual endpoints and role on every use.
+    for (let i = dependency.witness ? -1 : 0; i < roots.length; i++) {
+      const entry = i < 0 ? dependency.witness! : roots[i];
+      const content = entry.sign?.synsem.cont;
+      if (!content?.eventSelections || !content.instructionRelations) continue;
+      for (const bound of content.eventSelections) {
+        const owner = bound.owner;
+        if (bound.source !== source || !owner || selectedActionOrigin(owner) !== dependency.owner ||
+            !bound.arguments?.length || !bound.arguments.every(arg => owner.args.indexOf(arg) >= 0)) continue;
+        for (const link of content.instructionRelations) {
+          if (link.implicit && link.from.action === owner && link.sourceRange === marker.sourceRange &&
+              link.to.action && selectedActionOrigin(link.to.action) === selectedActionOrigin(successor)) {
+            dependency.witness = entry;
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   };
 }
 
@@ -2471,17 +2585,20 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     const temporal = guard && !lastDose ? openTemporalEndpoints(byStart, ends) : undefined;
     const pending = context.clinicalCache.pendingTemporalFragments;
     const closing = outsideBindings(context, byStart);
+    const activity = !guard && selectedProcedureActivities(context, byStart);
     if (local || guard) context.clinicalCache.selectedProcedureRuns = { selected: new Map() };
     const interior = !guard && procedureInteriors(context, byStart);
+    if (interior) context.clinicalCache.procedureInterior = interior;
     const cadence = !guard && scheduledSuccessor(context, byStart);
     const endpoint = local && coordinatedEndpoint(context, byStart);
     for (let i = 1; i < context.limit; i++) {
-      if (!pending && !guard && !closing && !interior && !cadence && !endpoint &&
+      if (!pending && !guard && !closing && !activity && !interior && !cadence && !endpoint &&
           ends[i] !== undefined && suffix[i] && ends[i] <= context.tokens[i].sourceStart) continue;
       return (left, right) => {
         if (pending && (left.synsem.valence.patientInstruction && witnessedWorkflow(context, left) ||
             right.synsem.valence.patientInstruction && witnessedWorkflow(context, right))) return false;
         if (closing && !closing(left, right)) return false;
+        if (activity && activity(left, right)) return false;
         if (interior && !interior(left, right)) return false;
         if (cadence && !cadence(left, right)) return false;
         if (endpoint && !endpoint(left, right)) return false;
@@ -2619,6 +2736,7 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   // lifetime in projection or a later chart on the same lexical context.
   if (context.clinicalCache.eventDaughters) context.clinicalCache.eventDaughters = undefined;
   if (context.clinicalCache.procedureSpans) context.clinicalCache.procedureSpans = undefined;
+  if (context.clinicalCache.procedureInterior) context.clinicalCache.procedureInterior = undefined;
   if (context.clinicalCache.selectedProcedureRuns) context.clinicalCache.selectedProcedureRuns = undefined;
   if (context.clinicalCache.localProcedureArguments) context.clinicalCache.localProcedureArguments = undefined;
   if (context.clinicalCache.temporalEndpoints) context.clinicalCache.temporalEndpoints = undefined;

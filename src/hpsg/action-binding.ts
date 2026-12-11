@@ -743,10 +743,17 @@ export function preparationUseDaughters(
     const origin = selectedActionOrigin(action);
     return origin.span.start <= method.sourceRange!.start && method.sourceRange!.end <= origin.span.end;
   });
+  // The selected application can share its actual treatment locus with
+  // an intervening preparatory Action. Only that bound head is transparent
+  // to the Amount. An unrelated procedure still needs its own license.
+  const locus = rightSynsem.valence.site;
+  const local = method?.applicationVerb && use && locus?.treatmentLocus &&
+    locus.administrationOwner === use && locus.actionOwner?.force === AdviceForce.Sequence
+    ? locus.actionOwner : undefined;
   // A selected support head can consume the whole preparation/application
   // procedure. Its intervening unmeasured actions retain their own arguments.
   const continuesPreparation = (action: AdviceFrame): boolean =>
-    (action.predicate.semanticClass === "prepare" || method?.supportVerb === true &&
+    (action === local || action.predicate.semanticClass === "prepare" || method?.supportVerb === true &&
       (action.predicate.semanticClass === "apply" || action.predicate.semanticClass === "cleanse") &&
       action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution) &&
     action.polarity !== "negate" && !action.modality &&

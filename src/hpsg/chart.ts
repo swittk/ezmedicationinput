@@ -125,11 +125,22 @@ export function ownedClinicalSourceRanges(
     for (const action of valence.instructionActions ?? []) {
       const headRange = includeIntrinsicHeads ? intrinsicActionDirective(action)?.head : undefined;
       if (headRange) ranges.push(headRange);
+      // A selected application or support head can retain a different
+      // Action's Site. The transfer still owns its local Destination
+      // even when it no longer supplies the Site slot.
+      const binding = head.dose?.actionBinding;
+      const shared = includeIntrinsicHeads && binding?.preparation && binding.frame === action &&
+        binding.administration && valence.site?.actionOwner && valence.site.actionOwner !== action &&
+        (binding.administration === valence.site.administrationOwner && valence.site.treatmentLocus ||
+          head.method?.supportVerb && valence.site.attachmentClass === "procedure" &&
+          selectedActionOwnsMethod(binding.administration, head.method)) &&
+        action.args.indexOf(binding.argument) >= 0;
       // A licensed local Duration belongs to this selected head. A runtime
       // or course candidate still waits for its independent duration scope.
       // Like the private head license, this cannot prove a SYNSEM-only bound.
       for (const argument of action.args) {
         if (argument.span && (argument.role === AdviceArgumentRole.Site ||
+            shared && argument.role === AdviceArgumentRole.Destination ||
             includeIntrinsicHeads && argument.role === AdviceArgumentRole.Duration &&
             argument === selectedActionLocalDuration(action))) ranges.push(argument.span);
       }
