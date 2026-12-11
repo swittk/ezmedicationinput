@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
+  calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
   toFhirR5Dosages, type ParseOptions
 } from "../src";
 
@@ -91,6 +91,80 @@ describe("local PRN after a complete routine dose", () => {
       const members = importCanonicalCourse(input).stages.flatMap(g => g.administrations);
       expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
       expect(members[1].schedule?.recurrence?.anchors).toEqual(["HS"]);
+    }
+  });
+});
+
+describe("a separate measured directive after an immediate dose", () => {
+  const now = "2026-12-01T00:00:00+00:00", later = "2026-12-01T06:00:00+00:00";
+
+  it.each([
+    "Take 1 tablet now PRN take 2 tablets after 6 hours",
+    "Take 1 tablet now if needed take 2 tablets in 6 hours",
+    "Take 1 tablet now as needed take 2 tablets after 6 hours",
+    "Take 1 tablet now if pain persists take 2 tablets after 6 hours",
+    "Take 1 tablet now, take 2 tablets after 6 hours PRN",
+    "Take 1 tablet now and take 2 tablets after 6 hours if needed",
+    "Take 1 tablet now take 2 tablets after 6 hours PRN",
+    "กิน 1 เม็ดทันที ถ้าจำเป็นให้กิน 2 เม็ดหลัง 6 ชั่วโมง",
+    "กิน 1 เม็ดทันที ถ้ายังปวดให้กิน 2 เม็ดหลัง 6 ชั่วโมง"
+  ])("keeps the guard and delay on the second dose in %s", source => {
+    for (const input of views(source)) {
+      const saved = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(m => [m.amounts?.[0]?.quantity?.value, !!m.asNeeded, m.delayMinutes]))
+        .toEqual([[1, false, undefined], [2, true, 360]]);
+      expect(members[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(nextDueDoses(input, query)).toEqual([now]);
+      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).match(/360/gu)).toHaveLength(1);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it.each(["PRN Zorbix take 2 tablets after 6 hours", "take 2 tablets after 6 hours PRN Zorbix"])
+  ("keeps the registered indication on its measured recipient in %s", tail => {
+    const coding = { system: "urn:clinic", code: "ZB", display: "Zorbix" };
+    for (const input of views("Take 1 tablet now " + tail, { prnReasonMap: { zorbix: { text: "Zorbix", coding } } })) {
+      const [first, second] = importCanonicalCourse(input).stages[0].administrations;
+      expect(first.asNeeded).not.toBe(true);
+      expect(first.syntax?.prn?.reason).toBeUndefined();
+      expect(second.syntax?.prn?.reason?.coding).toMatchObject(coding);
+      expect(nextDueDoses(input, query)).toEqual([now]);
+    }
+  });
+
+  it.each(["Take 1 tablet now if SBP > 160 take 2 tablets after 6 hours",
+    "Take 1 tablet now take 2 tablets after 6 hours if SBP > 160",
+    "Take 1 tablet now, take 2 tablets after 6 hours if SBP > 160"
+  ])("evaluates only the independently measured follow-up in %s", source => {
+    for (const input of views(source)) {
+      const [first, second] = importCanonicalCourse(input).stages[0].administrations;
+      expect(first.predicate).toBeUndefined();
+      expect(second.predicate).toMatchObject({
+        kind: "measurement", name: "sbp", operation: "gt", value: 160
+      });
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual([now]);
+      expect(nextDueDoses(input, { ...query, evaluateCondition: () => true })).toEqual([now, later]);
+    }
+  });
+
+  it("keeps the stated cadence as PRN opportunities on the second amount", () => {
+    for (const input of views("Take 1 tablet now take 2 tablets every 6 hours PRN")) {
+      const due = nextDueDosesDetailed(input, query);
+      expect(due.map(item => [item.time, item.asNeeded])).toEqual([[now, false], [now, true], [later, true]]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 9, quantityKind: "maximum" });
+    }
+  });
+
+  it("keeps both explicit points when no guard was authored", () => {
+    for (const input of views("Take 1 tablet now take 2 tablets after 6 hours")) {
+      expect(nextDueDoses(input, query)).toEqual([now, later]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 3, quantityKind: "scheduled" });
     }
   });
 });
