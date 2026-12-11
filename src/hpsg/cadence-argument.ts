@@ -1,6 +1,6 @@
 import { relationHasSemanticClass } from "../relation-terminology";
 import { timingCodeForDailyFrequency } from "./timing-lexicon";
-import { modalRepeat } from "../instruction-concept-terminology";
+import { modalRepeat, repeatObject } from "../instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { TIMING_ABBREVIATIONS } from "../maps";
 import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM } from "../timing-coding";
@@ -87,7 +87,6 @@ export function isRepeatTime(argument: AdviceArgument): boolean {
 export function modalRepeatCadence(frame: AdviceFrame): AdviceArgument | undefined {
   if (!modalRepeat(frame)) return;
   const first = frame.args[0];
-  const time = first?.role === AdviceArgumentRole.Amount || first?.role === AdviceArgumentRole.Object
-    ? frame.args[1] : first;
+  const time = first && (first.role === AdviceArgumentRole.Amount || repeatObject(first)) ? frame.args[1] : first;
   return time && isCadenceArgument(time) ? time : undefined;
 }

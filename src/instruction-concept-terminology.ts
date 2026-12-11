@@ -79,6 +79,13 @@ export function isMeasuredFollowUpAdministration(action: AdviceFrame): boolean {
   return amount && reference;
 }
 
+/** The product of a Repeat can be a complete registered nominal.
+ * A lexical Theme or Substance keeps its role when a Time follows. */
+export function repeatObject(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Object || !!argument.coding &&
+    (argument.role === AdviceArgumentRole.Theme || argument.role === AdviceArgumentRole.Substance);
+}
+
 /** A non-command modal Repeat owns its own timing, independently
  * of a standing schedule on the preceding measured dose. */
 export function modalRepeat(frame: AdviceFrame): boolean {

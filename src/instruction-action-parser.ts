@@ -127,7 +127,7 @@ import {
   medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept,
   modalRepeat, isElapsedRepeatReference,
-  isMedicationDosageFormConcept,
+  repeatObject, isMedicationDosageFormConcept,
   getMedicationInstructionConcept
 } from "./instruction-concept-terminology";
 import {
@@ -1807,12 +1807,13 @@ function possibleMeasuredRepeatObject(
   if (frame.polarity === AdvicePolarity.Negate ||
       !(frame.args.length === 2 && isElapsedRepeatReference(frame.args[1]) ||
         frame.args.length === 1 && modalRepeat(frame))) return;
-  return embeddedRepeatMeasure(frame.args[0], parts, start, input, options);
+  return embeddedRepeatMeasure(frame.args[0], parts, start, input, options)?.amount;
 }
 
 function embeddedRepeatMeasure(
-  object: AdviceArgument, parts: Lexeme[], start: number, input: string, options?: ParseOptions
-): AdviceArgument | undefined {
+  object: AdviceArgument, parts: Lexeme[], start: number, input: string, options?: ParseOptions,
+  supplied?: AdviceArgument
+): { amount: AdviceArgument; head?: AdviceArgument } | undefined {
   const span = object.span;
   if (!span || object.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(object) ||
       parts[start]?.sourceStart !== span.start) return;
@@ -1828,13 +1829,18 @@ function embeddedRepeatMeasure(
       if (i === start && measure.end === end) return;
       const nounStart = i === member.start ? measure.end : member.start;
       const nounEnd = i === member.start ? member.end : i;
+      let head: AdviceArgument | undefined;
       if (nounStart < nounEnd) {
         const noun = argumentFromParts(parts, nounStart, nounEnd, input, undefined, options);
-        if (!noun || !unresolvedObjectArgument(noun) || hasAdviceArgumentFacts(noun)) continue;
+        if (!noun) continue;
+        // A registered Amount slot can also select a product head.
+        // It must be the complete remainder of the same nominal.
+        if (supplied && member.start === start && member.end === end && noun.coding && repeatObject(noun)) head = noun;
+        else if (!unresolvedObjectArgument(noun) || hasAdviceArgumentFacts(noun)) continue;
       }
-      const amount = parseQuantityArgument(parts, i, measure.end, input, 0, options);
+      const amount = supplied ?? parseQuantityArgument(parts, i, measure.end, input, 0, options);
       if (amount?.quantity?.unit === measure.unit && amount.span?.start === parts[i].sourceStart &&
-          amount.span.end === parts[measure.end - 1].sourceEnd) return amount;
+          amount.span.end === parts[measure.end - 1].sourceEnd) return { amount, head };
     }
   }
 }
@@ -2741,7 +2747,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // The direct nominal constructor owns these selected source bounds,
   // including an unclassified single Object. Publish them before a governed
   // complement or intrinsic directive needs the actual argument occurrence.
-  if (object?.role === AdviceArgumentRole.Object && !object.span && !hasAdviceArgumentFacts(object)) {
+  if (object && !object.span && (object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) ||
+      c.definition.semanticClass === "repeat" && c.amount?.quantity?.unit && object.coding &&
+        repeatObject(object))) {
     const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
     object = { ...object, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
   }
@@ -4710,7 +4718,8 @@ function buildActionFrame(
   selectedElapsed?: SelectedElapsedArguments,
   intrinsicMatch?: ActionMatch,
   routeEndAt?: RouteEndAt
-): { frame: AdviceFrame; accompanimentAmounts?: HpsgInstructionDirective["accompanimentAmounts"] } | undefined {
+): { frame: AdviceFrame; accompanimentAmounts?: HpsgInstructionDirective["accompanimentAmounts"];
+  possibleRepeatAmount?: AdviceArgument } | undefined {
   let actionIndex = segmentStart;
   const polarity = prefixed?.polarity;
   const modality = prefixed?.modality;
@@ -4929,11 +4938,26 @@ function buildActionFrame(
   // unresolved Object is evidence for review, not a second Amount
   // from which a dose-defining provider can create a schedule.
   let ownsAmount = parsed.ownsAmount;
+  let possibleRepeatAmount: AdviceArgument | undefined;
   if (!ownsAmount && modality && definition.semanticClass === "repeat" && amount?.quantity?.unit &&
       amount.span && !definition.argumentParserConfig?.directObjectRole &&
       !definition.argumentParserConfig?.directObjectCategory && args.length) {
-    const measure = embeddedRepeatMeasure(args[0], parts, argumentStart, input, options)?.span;
-    if (measure?.start === amount.span.start && measure.end === amount.span.end) ownsAmount = true;
+    const object = args[0];
+    // A code on the whole phrase takes precedence over its parts.
+    // Otherwise preserve the head code and amount in authored order.
+    const whole = object.coding && object.span && object.span.start <= amount.span.start &&
+      amount.span.end <= object.span.end && repeatObject(object);
+    const selected = whole ? undefined : embeddedRepeatMeasure(object, parts, argumentStart, input, options, amount);
+    if (whole || selected) {
+      ownsAmount = true;
+      possibleRepeatAmount = amount;
+    }
+    const head = selected?.head;
+    if (head) {
+      const noun = { role: "head" as const, text: head.text, coding: head.coding };
+      const measure = { role: "amount" as const, text: amount.text };
+      args[0] = { ...object, components: amount.span.start === object.span?.start ? [measure, noun] : [noun, measure] };
+    }
   }
   // A selected direct Amount occupies the Repeat's nominal slot,
   // before its elapsed complement, just like the untyped Object.
@@ -5053,7 +5077,7 @@ function buildActionFrame(
       return selected ? { frame: selected, accompanimentAmounts } : undefined;
     }
   }
-  return { frame, accompanimentAmounts };
+  return { frame, accompanimentAmounts, possibleRepeatAmount };
 }
 
 interface PrefixedActionMatch {
@@ -7497,7 +7521,8 @@ export function instructionActionLexicalCandidates(
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
     const directObjectRole = definition.argumentParserConfig?.directObjectRole;
-    for (const { frame, accompanimentAmounts, unresolvedCoordinationTail: nominalTail, directObjectCoordinations: nominalOperands } of candidates) {
+    for (const { frame, accompanimentAmounts, possibleRepeatAmount: nested,
+      unresolvedCoordinationTail: nominalTail, directObjectCoordinations: nominalOperands } of candidates) {
       const modifier = prefix?.preposedModifier;
       const prefixMethodManner = modifier?.argument.role === AdviceArgumentRole.Manner &&
         modifier.argument.conceptId && (definition.methodBoundMannerConcepts?.indexOf(modifier.argument.conceptId) ?? -1) >= 0 &&
@@ -7506,7 +7531,7 @@ export function instructionActionLexicalCandidates(
           argument.span?.start === parts[modifier.index].sourceStart && argument.span.end === parts[modifier.index].sourceEnd);
       const possibleRepeatAmount = definition.semanticClass === "repeat" && definition.acceptsAmount !== false &&
         !directObjectRole && !directObjectCategory
-        ? possibleMeasuredRepeatObject(frame, parts, argumentStart, sourceText, options) : undefined;
+        ? nested ?? possibleMeasuredRepeatObject(frame, parts, argumentStart, sourceText, options) : undefined;
       registerIntrinsicActionDirective(frame, {
         ...(possibleRepeatAmount ? { possibleRepeatAmount } : {}),
         head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },

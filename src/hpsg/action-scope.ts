@@ -1,7 +1,7 @@
 import { modalRepeatCadence, isRepeatTime } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
+import { repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -348,7 +348,7 @@ export function selectedReviewOnlyFollowUp(
     // product and a real measure has no defensible complete total. Keep
     // the Object intact, without promoting a second executable Dose.
     let possibleAmount = false;
-    if (action.args[0]?.role === AdviceArgumentRole.Object &&
+    if (action.args[0] && repeatObject(action.args[0]) &&
         (cadence || modal && action.args.length === 1 ||
           action.args.length === 2 && isElapsedRepeatReference(action.args[1]))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];

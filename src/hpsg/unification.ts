@@ -14,7 +14,7 @@ import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
-import { hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
+import { repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedActionLink, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
@@ -3202,8 +3202,7 @@ function selectedActionCalendarDaughters(
       // The direct nominal and a following recurrence fill different
       // slots on Repeat. A second Time cannot fill this slot again.
       if (action.args.length && (action.args.length !== 1 ||
-          action.args[0].role !== AdviceArgumentRole.Object &&
-          action.args[0].role !== AdviceArgumentRole.Amount)) return undefined;
+          !repeatObject(action.args[0]) && action.args[0].role !== AdviceArgumentRole.Amount)) return undefined;
     } else if (cadence && actions.length === 1 && actions[0].polarity === AdvicePolarity.Negate &&
         target.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
           occurrences.current(d.frame) === actions[0])) {
@@ -6789,7 +6788,7 @@ function completeSelectedProcedureCoordination(
     (frame.args.length === 1 && isElapsedRepeatReference(frame.args[0]) ||
      frame.args.length === 2 && isElapsedRepeatReference(frame.args[1]) &&
     (current.args[0]?.role === AdviceArgumentRole.Amount && !!current.args[0].quantity ||
-      current.args[0]?.role === AdviceArgumentRole.Object && current.args[0] === frame.args[0] &&
+      current.args[0] && repeatObject(current.args[0]) && current.args[0] === frame.args[0] &&
       current.args[0].span && current.args[1]?.span && current.args[0].span.end <= current.args[1].span.start));
   // A comma can introduce a separate modal warning after an
   // immediate dose. Its selected action supplies the second conjunct
@@ -7812,7 +7811,7 @@ function finalizeCombinedSynsem(
     // to the earlier administration (e.g. Twice + Daily).
     const dependentRepeat = owner.predicate.semanticClass === "repeat" &&
       (!owner.args.length || owner.args.length === 1 && isCadenceArgument(owner.args[0]) ||
-        owner.args[0].role === AdviceArgumentRole.Object || owner.args[0].role === AdviceArgumentRole.Amount) &&
+        repeatObject(owner.args[0]) || owner.args[0].role === AdviceArgumentRole.Amount) &&
       (modalRepeat(owner) || owner.polarity === AdvicePolarity.Negate ||
         synsem.cont.scopedAdministrations?.some(scope => scope.condition.frames.length === 1 &&
           scope.condition.targetEnd === owner.span.end &&
