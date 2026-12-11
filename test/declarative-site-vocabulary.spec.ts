@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatSig, parseSig } from "../src";
+import { formatSig, getInstructionActionLocaleAdapter, parseSig, registerInstructionActionLocaleAdapter } from "../src";
 import { AdviceArgumentRole } from "../src/types";
 import { parseClauseSign } from "../src/parser";
 
@@ -69,4 +69,31 @@ it("uses the registered anatomical alias on each action without introducing an o
   expect(result.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
   for (const view of [result.meta.canonical.course!, structuredClone(result.fhir), structuredClone(result.fhirNext)])
     expect(formatSig(view, "long", { locale })).toContain(noun);
+});
+
+it("retains declared Site identity with a registered anatomical formatter", () => {
+  const noun = "external intimate area";
+  const entry = { system: "urn:clinic", code: "clinic-site", display: noun };
+  const label = "บริเวณที่กำหนด";
+  const siteCodeMap = { local: { coding: entry, aliases: [noun], i18n: { en: noun, th: label } } };
+  const stock = getInstructionActionLocaleAdapter("en");
+  const calls: string[] = [];
+  registerInstructionActionLocaleAdapter({ ...stock, bodySiteObject(features) {
+    if (features.kind === "nominal") calls.push(features.text);
+    return stock.bodySiteObject!(features);
+  } });
+  try {
+    for (const source of ["Clean external intimate area before rinse with clean water",
+      "Apply 2 g to external intimate area after cleaning"]) {
+      const result = parseSig(source, { locale, siteCodeMap });
+      const action = result.meta.canonical.clauses[0].instructionGraph!.actions[0];
+      const argument = action.args.find(arg => arg.role === AdviceArgumentRole.Site);
+      expect(argument?.coding).toMatchObject(entry);
+      expect(argument?.coding).toBe(argument?.codings?.[0]);
+      expect(argument?.i18n?.th).toBe(label);
+      for (const view of [result.meta.canonical.course!, structuredClone(result.fhir), structuredClone(result.fhirNext)])
+        expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain(label);
+    }
+    expect(calls.length).toBeGreaterThan(0);
+  } finally { registerInstructionActionLocaleAdapter(stock); }
 });
