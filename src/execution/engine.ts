@@ -1709,13 +1709,7 @@ function requireConsistentTimingCode(timing: CanonicalTiming | undefined): void 
   if (ranged && !seconds) return;
   // Every recognized code above has the same cadence. Reuse that proof
   // instead of resolving the identical code evidence a second time.
-  if (ranged) {
-    // Frequency counts are whole occurrences, even when period spans a range.
-    const minimum = Math.max(repeat.frequency, Math.ceil(cadence * repeat.period * seconds! / 86400));
-    const maximum = Math.min(repeat.frequencyMax ?? repeat.frequency,
-      Math.floor(cadence * (repeat.periodMax ?? repeat.period) * seconds! / 86400));
-    if (minimum <= maximum) return;
-  } else if (matchesDailyCodeCadence(cadence, repeat)) return;
+  if (ranged ? dailyCodeFitsRecurrenceRange(cadence, repeat) : matchesDailyCodeCadence(cadence, repeat)) return;
   throw new MedicationQuantityCalculationError("timing-code-repeat-conflict",
     "The timing code conflicts with the complete repeat recurrence. Resolve the conflicting schedule before scheduling or calculating supply.");
 }
@@ -3143,6 +3137,8 @@ interface ResolvedAdministrationWindow {
   completionPending?: boolean;
   /** Only dependency-bearing stages can resolve members out of source order. */
   sourceIndex?: number;
+  /** Already enqueued independently before an accepted predecessor resumed. */
+  appointmentOffered?: true;
 }
 interface PendingPhaseAdministration {
   administration: CanonicalAdministration;
@@ -3628,7 +3624,8 @@ function treatmentStepWindow(
   detail?: DetailedExecution,
   retainedCompletion?: (sourceIndex: number, origin: Date) => AcceptedStageCompletion | undefined,
   retainedDatedAdmissions?: ReadonlyArray<DatedPhaseAdmission> | null,
-  capturePreludeCompletions = false
+  capturePreludeCompletions = false,
+  offered?: readonly ResolvedAdministrationWindow[]
 ): TreatmentStepWindow {
   const stage = course.stages[index];
   // These are the actual dated clinical admissions of this one phase traversal.
@@ -3729,7 +3726,7 @@ function treatmentStepWindow(
       }
       if (pending.remaining) { dependencies!.pending++; continue; }
     }
-    const window = resolveAdministrationWindow(administration, stage, index, anchor, start, previousEnd ?? anchor,
+    const window = offered?.[sourceIndex] ?? resolveAdministrationWindow(administration, stage, index, anchor, start, previousEnd ?? anchor,
       timeZone, sourceClock, capClock, completionOptions, predecessorPoint, successorFloor,
       deferFiniteCompletion, capContext, ownPredecessor, cycleEnd,
       sourceMember === undefined ? undefined : replacementEnds?.get(sourceMember), detail,
@@ -3951,6 +3948,8 @@ interface PlannedTreatmentStep {
   window: TreatmentStepWindow;
   repetition: number;
   nextStageIndex: number;
+  /** Original source indices in the next mixed stage, if it opens later. */
+  offered?: ResolvedAdministrationWindow[];
 }
 interface AcceptedStageCompletion {
   end: Date;
@@ -4011,6 +4010,39 @@ function nextTreatmentStepRepetition(
     advance, civil: civilRepetition, window: repetitionWindow };
 }
 
+/** A clipped phase cannot open an undated successor. A dated member
+ * can own its opening independently. Its source index and resolved
+ * window follow it through the same execution and supply traversal. */
+function* independentAppointments(
+  course: CanonicalCourse, step: PlannedTreatmentStep, anchor: Date, timeZone: string,
+  sourceClock: TreatmentWallClock | undefined, options: NextDueDoseOptions | undefined,
+  deferFiniteCompletion: boolean, capContext?: MedicationContext, cycleEnd?: Date, detail?: DetailedExecution
+): Generator<PlannedTreatmentStep> {
+  const { window, nextStageIndex } = step;
+  const next = course.stages[nextStageIndex];
+  if (!next || next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1 ||
+      next.administrations.length < 2 || window.dependencies?.pending) return;
+  let closed: Date | undefined, clipped = false;
+  for (const prior of window.administrations) {
+    if (!prior.endExclusive) return;
+    if (!prior.completionEnd) clipped = true;
+    if (!closed || prior.endExclusive > closed) closed = prior.endExclusive;
+  }
+  if (!clipped || !closed) return;
+  for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
+    const member = next.administrations[sourceIndex];
+    if (deferFiniteCompletion && isPreviousPhaseAnchor(member.phaseEnd?.anchor)) continue;
+    const opening = independentAppointmentOpening(member, timeZone);
+    if (!opening || opening < closed) continue;
+    const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, opening,
+      timeZone, sourceClock, window.capClock, options, undefined, undefined, deferFiniteCompletion,
+      capContext, undefined, cycleEnd, undefined, detail);
+    dated.sourceIndex = sourceIndex;
+    yield { index: nextStageIndex, stage: next, repetition: 0, nextStageIndex: nextStageIndex + 1,
+      window: { start: opening, administrations: [dated] } };
+  }
+}
+
 /** One phase traversal for horizon, scheduling and supply. step.count repeats
  * this step locally in EACH course cycle; it never limits the number of
  * whole-course cycles. A chronological acceptor can resume a suspended phase
@@ -4035,6 +4067,7 @@ function* treatmentStepWindows(
   let previousEnd: Date | undefined = initial?.end ?? (options?.orderedAt !== undefined ? anchor : undefined);
   let predecessorPoint = initial?.point, predecessorClock = predecessorPoint
     ? getTimeParts(predecessorPoint, timeZone) : (options as PhaseCountOptions | undefined)?.initialStageClock ?? sourceClock;
+  let offered: ResolvedAdministrationWindow[] | undefined;
   let forwardCompletionDependencies: boolean | undefined;
   for (let index = resume?.index ?? 0; index < stopBeforeStage; index++) {
     const stage = course.stages[index];
@@ -4056,8 +4089,10 @@ function* treatmentStepWindows(
       const window = treatmentStepWindow(repetitionContext.course, index, repetitionContext.anchor, previousEnd,
         timeZone, repetitionContext.clock, predecessorClock, options, predecessorPoint,
         deferFiniteCompletion, capContext, repetitionContext.window, cycleEnd, nextStageIndex, boundFiniteCompletion, detail,
-        undefined, undefined, capturePreludeCompletions);
-      const accepted = yield { index, stage, window, repetition, nextStageIndex };
+        undefined, undefined, capturePreludeCompletions, offered);
+      const step: PlannedTreatmentStep = { index, stage, window, repetition, nextStageIndex };
+      const accepted = yield step;
+      offered = step.offered;
       if (accepted) {
         window.end = accepted.end;
         window.completionPoint = accepted.point;
@@ -4066,31 +4101,9 @@ function* treatmentStepWindows(
         if (repetition + 1 < repetitions)
           throw new MedicationQuantityCalculationError("step-repeat-unresolved",
             "The repeated treatment step has no resolved completion or duration. Retain the step and supply its boundary before execution.");
-        // A clip cannot open the next stage. For due enumeration only, a
-        // member with its own precise appointment can still be resolved
-        // beyond all earlier fences. It cannot start a sibling or later phase.
-        const next = course.stages[nextStageIndex];
-        if (includeIndependentAppointments && nextStageIndex < stopBeforeStage && next &&
-            !next.start && !next.end && !next.countUnresolved && (next.count ?? 1) === 1 &&
-            next.administrations.length > 1 && !window.completionPending && !window.dependencies?.pending &&
-            window.administrations.some(member => member.endExclusive && !member.completionEnd)) {
-          let fence: Date | undefined;
-          for (const prior of window.administrations) {
-            if (!prior.endExclusive) return;
-            if (!fence || prior.endExclusive > fence) fence = prior.endExclusive;
-          }
-          for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
-            const member = next.administrations[sourceIndex];
-            const opening = independentAppointmentOpening(member, timeZone);
-            if (!opening || !fence || opening < fence) continue;
-            const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, opening,
-              timeZone, sourceClock, window.capClock, options, undefined, undefined, deferFiniteCompletion,
-              capContext, undefined, cycleEnd, undefined, detail);
-            dated.sourceIndex = sourceIndex;
-            yield { index: nextStageIndex, stage: next, repetition: 0, nextStageIndex: nextStageIndex + 1,
-              window: { start: opening, administrations: [dated] } };
-          }
-        }
+        if (includeIndependentAppointments && !deferFiniteCompletion && nextStageIndex < stopBeforeStage)
+          yield* independentAppointments(course, step, anchor, timeZone, sourceClock, options,
+            deferFiniteCompletion, capContext, cycleEnd, detail);
         return;
       }
       previousEnd = window.end;
@@ -4423,6 +4436,7 @@ function administrationAtResolvedOrigin(
 
 interface ClippedSupplyTransition {
   unresolved: number;
+  independentVisits?: boolean;
 }
 
 /** Both supply paths use the same proof. A dated appointment owns its
@@ -4446,12 +4460,15 @@ function needsClippedCompletion(
     return !!first && first >= member.endExclusive;
   });
 }
-function unresolvedClippedSupply(): never {
+function requireKnownClippedSupply(entries: readonly SupplyEntry[]): void {
+  if (entries.some(entry => entry.total.totalUnits > 0)) return;
   throw new MedicationQuantityCalculationError("course-duration-unresolved",
     "The earlier dosing window has closed, but its completion is unproved. Resolve the dependent stage's start before calculating supply for this window.");
 }
 const CLIPPED_SUPPLY_NOTE =
   "The total includes only the available earlier doses. Later stages were not counted because their start depends on an uncertain course end.";
+const CLIPPED_APPOINTMENT_NOTE =
+  "Only known doses in the requested period count, including any independently dated appointments. Doses that depend on an uncertain course end were not counted.";
 
 function scheduleTreatmentRelativeCourse(
   course: CanonicalCourse,
@@ -4482,19 +4499,20 @@ function scheduleTreatmentRelativeCourse(
   // A resumed planner settles only its own pending transition. Another
   // cycle may still have a clipped stage with no accepted completion.
   let awaitingCompletion = false;
-  const consume = (planned = planner.next()): void => {
-    if (clippedSupply && awaitingCompletion) {
+  const consume = (planned = planner.next(), appointment = false): void => {
+    if (!appointment && clippedSupply && awaitingCompletion) {
       clippedSupply.unresolved--;
       awaitingCompletion = false;
     }
     while (!planned.done) {
-      const { index, stage, window } = planned.value;
+      const step = planned.value;
+      const { index, stage, window } = step;
       // All members must complete before an implicit successor can begin.
       // Only genuinely finite counted members can resolve a deferred end;
       // an unbounded member remains unbounded, not a fabricated transition.
       const dependencies = window.dependencies;
       let pending = dependencies?.pending ?? 0,
-        canComplete = Boolean(collect && (window.completionPending || !window.end));
+        canComplete = Boolean(!appointment && collect && (window.completionPending || !window.end));
       let latest: AcceptedStageCompletion | undefined;
       let unresolvedCount = 0;
       let earliestUnresolved: Date | undefined, latestUnresolved: Date | undefined;
@@ -4537,7 +4555,7 @@ function scheduleTreatmentRelativeCourse(
           window.administrations.some(member => member.administration.amounts?.[0]?.range))
         canComplete = false;
       const suspended = canComplete && pending > 0;
-      if (clippedSupply && !window.end && eventQueryEnd && index + 1 < course.stages.length &&
+      if (!appointment && clippedSupply && !window.end && eventQueryEnd && index + 1 < course.stages.length &&
           window.administrations.some(member => member.endExclusive && !member.completionEnd) &&
           needsClippedCompletion(window, course.stages[index + 1], eventQueryEnd, timeZone)) {
         clippedSupply.unresolved++;
@@ -4756,8 +4774,27 @@ function scheduleTreatmentRelativeCourse(
         if (resumed && canComplete && completionEnd)
           finishMember({ end: completionEnd, point: member.completionPoint });
       };
-      for (let memberIndex = 0; memberIndex < window.administrations.length; memberIndex++)
-        scheduleMember(window.administrations[memberIndex], memberIndex);
+      for (let memberIndex = 0; memberIndex < window.administrations.length; memberIndex++) {
+        const member = window.administrations[memberIndex];
+        if (!member.appointmentOffered) scheduleMember(member, memberIndex);
+      }
+      if (appointment) return;
+      if (collect && !window.end && step.repetition + 1 === (stage.count ?? 1) &&
+          step.nextStageIndex < course.stages.length) {
+        // Queue independent visits without resuming the suspended generator.
+        // An actual completion can still open the dependent members later.
+        for (const visit of independentAppointments(course, step, anchor, timeZone, sourceClock,
+            options, true, capContext, eventCycleEnd)) {
+          const member = visit.window.administrations[0];
+          if (member.completionPending) continue;
+          consume({ done: false, value: visit }, true);
+          if (suspended) {
+            member.appointmentOffered = true;
+            (step.offered ??= [])[member.sourceIndex!] = member;
+          }
+          if (clippedSupply) clippedSupply.independentVisits = true;
+        }
+      }
       if (suspended) return;
       planned = planner.next();
     }
@@ -10400,11 +10437,11 @@ function calculateChronologicalCourseUnits(
         entries.push(entry);
         memberTotals?.set(key, entry);
       }
-      if (clippedSupply?.unresolved && !entries.some(entry => entry.total.totalUnits > 0))
-        unresolvedClippedSupply();
+      if (clippedSupply?.unresolved) requireKnownClippedSupply(entries);
       const result = sumCourseUnits(entries, options, undefined, unitResult);
       if (clippedSupply?.unresolved)
-        result.explanation = [result.explanation, CLIPPED_SUPPLY_NOTE].filter(Boolean).join(" ");
+        result.explanation = [result.explanation, clippedSupply.independentVisits
+          ? CLIPPED_APPOINTMENT_NOTE : CLIPPED_SUPPLY_NOTE].filter(Boolean).join(" ");
       return result;
 }
 /** A single component shares its rolling quantity ceiling across active
@@ -10803,7 +10840,8 @@ function calculateCourseTotalUnits(
   rangeUsage?: RangeCycleUsage,
   capacityOnly = false,
   capacityWindows?: Map<string, UnscheduledWindowPlan>,
-  unitResult?: SupplyUnitResult
+  unitResult?: SupplyUnitResult,
+  cycleTransitions?: ClippedSupplyTransition
 ): TotalUnitsResult {
   if (!(options as PhaseCountOptions).quantityEstimation)
     options = Object.assign({}, options, { quantityEstimation: true }) as CanonicalSupplyOptions & PhaseCountOptions;
@@ -10908,6 +10946,7 @@ function calculateCourseTotalUnits(
       parseBoundsDurationUnit(course.cycleInterval)
     );
     const entries: SupplyEntry[] = [];
+    const transitions = !capacityOnly && course.stages.length > 1 ? { unresolved: 0 } : undefined;
     const singleCycle = { ...course, cycleInterval: undefined };
     const priorCycleUsage = hasRollingCycleLimit(singleCycle)
       ? new Map<string, string[]>() : undefined;
@@ -10978,7 +11017,8 @@ function calculateCourseTotalUnits(
           rangeUsage,
           capacityOnly,
           capacityWindows,
-          measuredUnit
+          measuredUnit,
+          transitions
         );
         entries.push({ total, unit: measuredUnit.unit });
       }
@@ -10988,6 +11028,7 @@ function calculateCourseTotalUnits(
       options = nextOptions;
       guard += 1;
     }
+    if (transitions?.unresolved) requireKnownClippedSupply(entries);
     return qualifyCourseSupply(course, sumCourseUnits(entries, options, undefined, unitResult));
   }
   if (!rollingUsage && hasContinuingCap(course, "rolling")) rollingUsage = new Map();
@@ -10997,9 +11038,12 @@ function calculateCourseTotalUnits(
   const entries: SupplyEntry[] = [];
   let assumedOpenTransition = false;
   let unresolvedClippedTransition = false;
+  let dependentInQuery = false;
+  let countedIndependentAppointment = false;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
   let plannedWindows = treatmentStepWindows(
-    course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd);
+    course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd,
+    undefined, undefined, undefined, false, true);
   let invariantCapacity: Pick<PlannedTreatmentStep, "index" | "stage" | "window"> | undefined;
   for (let planned = plannedWindows.next(); !planned.done || invariantCapacity;
       planned = invariantCapacity ? planned : plannedWindows.next()) {
@@ -11152,22 +11196,28 @@ function calculateCourseTotalUnits(
       if (lifetimeUsage && hasLifetimeLimit(dosage))
         lifetimeUsage.set(key, (lifetimeUsage.get(key) ?? 0) + total.totalUnits);
       entries.push({ total, unit: measuredUnit.unit });
+      if (unresolvedClippedTransition && total.totalUnits > 0) countedIndependentAppointment = true;
     }
     const successor = proveSuccessor?.();
     if (clippedWithoutCompletion && !successor?.capacity && !successor?.resumeAfter) {
       // Even a zero subtotal has an entry when the query overlaps the earlier
       // window. It proves nothing about a dependent stage beyond the clip.
       const next = course.stages[index + 1];
-      if (!capacityOnly && !proveSuccessor && queryStart < queryEnd &&
-          !entries.some(entry => entry.total.totalUnits > 0) &&
-          needsClippedCompletion(window, next, queryEnd, zone)) unresolvedClippedSupply();
+      dependentInQuery = !capacityOnly && !proveSuccessor && queryStart < queryEnd &&
+        needsClippedCompletion(window, next, queryEnd, zone);
       unresolvedClippedTransition = true;
     }
     if (successor?.capacity) invariantCapacity = { index: index + 1,
       stage: course.stages[index + 1], window: successor.capacity };
     if (successor?.resumeAfter) plannedWindows = treatmentStepWindows(
       course, treatmentStart, zone, sourceClock, options, false, undefined, eventCycleEnd,
-      course.stages.length, { index: index + 2, previousEnd: successor.resumeAfter });
+      course.stages.length, { index: index + 2, previousEnd: successor.resumeAfter }, undefined, false, true);
+  }
+  // A known appointment or a later cycle can still contribute. Only the
+  // owner of the complete requested interval can rule out a subtotal.
+  if (dependentInQuery) {
+    if (cycleTransitions) cycleTransitions.unresolved++;
+    else requireKnownClippedSupply(entries);
   }
   const result = sumCourseUnits(entries, options, undefined, unitResult);
   const assumptions: string[] = [];
@@ -11179,7 +11229,8 @@ function calculateCourseTotalUnits(
     assumptions.push(
       "A stage without a stated cutover was continued through the requested calculation horizon."
     );
-  if (unresolvedClippedTransition) assumptions.push(CLIPPED_SUPPLY_NOTE);
+  if (unresolvedClippedTransition)
+    assumptions.push(countedIndependentAppointment ? CLIPPED_APPOINTMENT_NOTE : CLIPPED_SUPPLY_NOTE);
   if (assumptions.length) result.explanation = [result.explanation, ...assumptions].filter(Boolean).join(" ");
   return qualifyCourseSupply(course, result);
 }
@@ -11593,11 +11644,9 @@ function explicitAdministrationCompletion(
   const ownedEnd = earlierDate(absoluteEventCycleBoundary(dosage, cycleEnd) ?? null, admissionEnd ?? null) ?? undefined;
   const eventStatus: ExplicitEventStatus = { possible: false, end: ownedEnd };
   const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
-  // Supplied use already accounts for starts before the query. Only the
-  // locally counted phase spends that allowance here. A shared chronological
-  // collector applies history and limits at final acceptance.
-  const localCount = localAdmission && count !== undefined;
-  const query = localCount && (options.priorCount !== undefined || options.priorDoseTimes?.length)
+  // A recorded start owns occupancy independently of any finite allowance.
+  // The chronological collector still owns all of its own history.
+  const query = localAdmission && (options.priorDoseTimes?.length || count !== undefined && options.priorCount !== undefined)
     ? coerceDate(options.from, "from") : undefined;
   // Only starts admitted within this component can establish its occupied
   // end. A recorded infusion may continue beyond that admission window.
@@ -11607,8 +11656,9 @@ function explicitAdministrationCompletion(
     ? recordedCountInWindow(options.priorDoseTimes, eligibleFrom > start ? eligibleFrom : start,
         ownedEnd && ownedEnd < query ? ownedEnd : query, recorded)
     : undefined;
-  const priorCount = query ? options.priorCount ?? recordedCount : undefined;
-  const from = priorCount !== undefined && query && query > eligibleFrom ? query : eligibleFrom;
+  const priorCount = count !== undefined && query ? options.priorCount ?? recordedCount : undefined;
+  const from = query && (recordedCount !== undefined || priorCount !== undefined) && query > eligibleFrom
+    ? query : eligibleFrom;
   const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
     candidateOnly: true, explicitEventStatus: eventStatus,
     priorCount, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
@@ -11622,7 +11672,7 @@ function explicitAdministrationCompletion(
   // A later accepted event establishes the end regardless of history.
   // Otherwise each spent start needs a date before the latest can close it.
   const last = ownedCount ? new Date(due[ownedCount - 1])
-    : recordedCount !== undefined && spent > 0 && recordedCount >= spent ? recorded?.last : undefined;
+    : recordedCount !== undefined && recordedCount >= spent ? recorded?.last : undefined;
   return last ? completionAfterAcceptedAdministration(dosage, last, zone) : undefined;
 }
 interface FiniteAdministrationResult {

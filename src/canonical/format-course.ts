@@ -1649,11 +1649,17 @@ export function formatCanonicalCourse(
         (parents ??= []).push(entry);
       }
     }
-    for (const paths of parentPaths.values()) {
+    for (const [id, paths] of parentPaths) {
+      // Distinct parents can both be active, but their shared child still
+      // has a single selection. Sibling branches of one parent are exclusive.
+      const joint = groups.get(id)?.otherParents ? [] as string[] : undefined;
       for (const [path, available] of paths) {
-        const prompt = words.choicePrefix + [...available].join(words.anySeparator);
-        stages.push(prompt + (path ? " " + words.onlyIf + " " + path : "") + ".");
+        const choices = [...available].join(words.anySeparator);
+        const option = choices + (path ? " " + words.onlyIf + " " + path : "");
+        if (joint) joint.push(option);
+        else stages.push(words.choicePrefix + option + ".");
       }
+      if (joint) stages.push(words.choicePrefix + joint.join(words.anySeparator) + ".");
     }
   }
   let sharedLabels: Map<string | number, string> | undefined;
