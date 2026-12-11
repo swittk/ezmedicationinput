@@ -1768,8 +1768,10 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
           if (!separator && !connector && !ACTION_SEQUENCE_MARKERS.has(preceding)) break;
           punctuated ||= separator; coordinated ||= connector; boundary--;
         }
-        const end = context.tokens[boundary].sourceStart;
-        ends.add(end);
+        // Close on the final predicate token. Whitespace before the
+        // consequent belongs to neither daughter. Its overt delimiter is
+        // retained separately by the selected action scope.
+        if (boundary > start) ends.add(context.tokens[boundary - 1].sourceEnd);
         // A declared imperative, or a bare finite Action after a complete
         // punctuated coordinator, starts its own consequent. Keep the shorter
         // predicate and independent Action daughters; do not turn that Action
