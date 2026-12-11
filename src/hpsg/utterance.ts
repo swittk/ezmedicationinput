@@ -8285,6 +8285,12 @@ function completeAffirmedPreparation(sign: HpsgSign): boolean {
   return true;
 }
 
+function cycleDefinition(sign: HpsgSign): boolean {
+  const cycle = sign.synsem.head.schedule?.cycleDayConstraint;
+  return Boolean(cycle?.dayOneEvent && cycle.cycleConcept && !cycle.days.length &&
+    cycle.startDay === undefined && cycle.maxTreatmentDays === undefined);
+}
+
 function applyExtendPendingRight(
   value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext
 ): HpsgUtterance | undefined {
@@ -8302,6 +8308,13 @@ function applyExtendPendingRight(
     s.head.schedule?.relativeAdministrationInterval &&
     interval.sourceRange.end <= pending.sourceRange.start);
   const frontedInterval = frontedSchedule;
+  // The definition supplies the origin of an already named cycle, never
+  // a new recurrence. Leave coding agreement to schedule unification.
+  const definition = pending.kind === "independent" && pending.implicit &&
+    cycleDefinition(adjunct) && scheduleAdjunct(adjunct) &&
+    value.members.every(member => member.phase !== value.members[0].phase ||
+      member.synsem.head.schedule?.cycleDayConstraint?.cycleConcept);
+  if (definition) frontedSchedule = true;
   const index = pending.kind === "coordination" && pending.implicit &&
     scheduleAdjunct(adjunct) && frontedTreatmentIndex(adjunct);
   if (index && index.end <= pending.sourceRange.start) frontedSchedule = true;
@@ -8341,6 +8354,7 @@ function applyExtendPendingRight(
     ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
     ? "hpsg.cx.utterance.fronted-instruction-delimiter" : frontedSchedule
       ? frontedInterval ? "hpsg.cx.utterance.fronted-relative-interval-delimiter"
+        : definition ? "hpsg.cx.utterance.fronted-cycle-definition-delimiter"
         : index ? "hpsg.cx.utterance.fronted-treatment-index-delimiter"
           : "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
   if (!marked) return undefined;
@@ -9630,7 +9644,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const s = sign.synsem;
     const frontedPendingRight = general && Boolean(
       frontedAdministrationInstruction(sign) ||
-      scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) ||
+      scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
         s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
         s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||

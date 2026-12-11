@@ -23,7 +23,7 @@ import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
-import { closedCadenceNominalEnd } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, cycleSchedulesForContext, type CycleSchedule } from "./rules/timing-rules";
 import { hasSymptomOnsetPrnAt } from "./rules/prn-rules";
 import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
@@ -1519,7 +1519,7 @@ export function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: nu
 
 /** Keep a predicate's actual typed derivation; target valence remains open. */
 interface IndependentMaximumDaughter {
-  maximum: NonNullable<ReturnType<typeof maximumConstituentAt>>;
+  maximum: NonNullable<ReturnType<typeof maximumConstituentAt>> | CycleSchedule;
   predicate: HpsgSign;
 }
 
@@ -1560,9 +1560,10 @@ function intrinsicConditionSign(
   // complement; registered predicates and genuine episode counts keep priority.
   if (!selected.sign.synsem.cont.guard?.licensesBareIf && expression?.kind === "predicate" &&
       expression.value.kind === "state" && !expression.instruction &&
-      independentMaxima?.some(daughter => daughter.predicate.synsem.valence.instructionCondition &&
-        markerEnd <= daughter.maximum.tokens[0].sourceStart &&
-        daughter.maximum.tokens[daughter.maximum.tokens.length - 1].sourceEnd <= sourceEnd)) return undefined;
+      independentMaxima?.some(({ predicate, maximum }) => predicate.synsem.valence.instructionCondition &&
+        ("tokens" in maximum ? markerEnd <= maximum.tokens[0].sourceStart &&
+          maximum.tokens[maximum.tokens.length - 1].sourceEnd <= sourceEnd :
+          markerEnd <= maximum.start && maximum.start < sourceEnd))) return undefined;
   // A complete maximum licenses this boundary only against the actual final
   // predicate daughter. Generic episode counts retain their condition scope.
   if (followingMaximum && !isIndependentMaximum(context, followingMaximum.start,
@@ -1654,6 +1655,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const ends = new Set<number>();
   const independentMaxima: IndependentMaximumDaughter[] = [];
+  const cycles = marker.lexical?.intervalEligibility ? cycleSchedulesForContext(context) : undefined;
   const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
   if (counted) ends.add(markerEnd + counted.end);
   for (let cursor = start + 1; cursor < context.limit; cursor++) {
@@ -1681,6 +1683,22 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       if (predicate) {
         signs.push(predicate);
         independentMaxima.push({ maximum, predicate });
+      }
+    }
+    // A named treatment-day cap owns its denominator as well as its count.
+    // Use the same lexical schedule as the chart, retaining an independent
+    // predicate only if the interval head selects a complete known state.
+    if (cycles?.length && token.sourceStart > markerEnd &&
+        conditionDelimiterSourceStart(context.tokens[cursor - 1]) === undefined) {
+      const cap = cycles.find(value => value.start === token.sourceStart);
+      if (cap?.cycleConcept && cap.maxTreatmentDays !== undefined &&
+          cap.end <= context.tokens[context.limit - 1].sourceEnd) {
+        const predicate = intrinsicConditionSign(context, start, markerEnd, context.tokens[cursor - 1].sourceEnd,
+          relation, "known", undefined, independentMaxima);
+        if (predicate?.synsem.valence.instructionCondition?.clinicalGuard) {
+          signs.push(predicate);
+          independentMaxima.push({ maximum: cap, predicate });
+        }
       }
     }
     // A registered coordinator beside an explicit Amount also licenses a
