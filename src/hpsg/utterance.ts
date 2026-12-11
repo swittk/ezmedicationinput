@@ -1936,6 +1936,15 @@ function adjunctOutsideLocalAllowance(adjunct: HpsgSign, context: HpsgClauseCont
   return { ...adjunct, synsem, evidence,
     fs: { ...adjunct.fs, features: { ...adjunct.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }
+/** A local Maximum saturates the same slot whether the shared modifier
+ * reaches its recipient by direct distribution or deferred closure. */
+function sharedScheduleContribution(
+  recipient: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext
+): HpsgSign {
+  const schedule = adjunct.synsem.head.schedule;
+  return schedule && LIMITS.some(key => schedule[key] !== undefined) && ownsLocalAllowance(recipient)
+    ? adjunctOutsideLocalAllowance(adjunct, context) : adjunct;
+}
 /** The intact selected modifier closes its original clause and retained daughters. */
 function composeBoundarySchedule(
   member: HpsgUtteranceMember, adjunct: HpsgSign, proof: HpsgSign["evidence"][number], context: HpsgClauseContext
@@ -1943,10 +1952,7 @@ function composeBoundarySchedule(
   // A deferred whole modifier still has to fit the target's local anchor slot.
   if (hasAnchors(adjunct.synsem.head.schedule) && hasAnchors(member.synsem.head.schedule)) return undefined;
   const original = memberSigns.get(member)!;
-  const contribution = ownsLocalAllowance(member) &&
-    LIMITS.some(key => adjunct.synsem.head.schedule?.[key] !== undefined)
-    ? adjunctOutsideLocalAllowance(adjunct, context) : adjunct;
-  const selected = composeAdjunct(original, contribution, context);
+  const selected = composeAdjunct(original, sharedScheduleContribution(original, adjunct, context), context);
   if (!selected || !closed(selected)) return undefined;
   const evidence = hasScheduleKeys(member.synsem.head.schedule, CADENCE)
     ? selected.evidence : [...selected.evidence, proof];
@@ -3422,6 +3428,7 @@ function composeAdjunct(
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
   linkedCalendar = false, inherited = false
 ): HpsgSign | undefined {
+  if (inherited) adjunct = sharedScheduleContribution(head, adjunct, context);
   const conditional = pendingConditionalTarget(adjunct.synsem);
   let targetDaughter = conditional
     ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible, inherited) : adjunct.synsem;
@@ -6198,8 +6205,8 @@ function extendSelectedScope(
 }
 const LIMITS = ["maxDosePerPeriod", "maxDosePerAdministration", "occurrenceCap"] as const;
 /** Inherited shared values do not fill the recipient's authored allowance slot. */
-function ownsLocalAllowance(member: HpsgUtteranceMember): boolean {
-  const schedule = member.synsem.head.schedule, sign = memberSigns.get(member)!;
+function ownsLocalAllowance(sign: HpsgSign): boolean {
+  const schedule = sign.synsem.head.schedule;
   return Boolean(schedule && sign.evidence.some(proof =>
     proof.scheduleFields?.some(field => LIMITS.some(key => field === key && schedule[key] !== undefined)) &&
     proof.tokenIndices.every(index => sign.span.start <= index && index < sign.span.end)));
@@ -6237,7 +6244,7 @@ function selectAllowance(
   if (allowance.count !== undefined || allowance.countMax !== undefined) {
     delete schedule.count; delete schedule.countMax;
   }
-  if (!ownsLocalAllowance(target))
+  if (!ownsLocalAllowance(memberSigns.get(target)!))
     for (const key of LIMITS) if (schedule[key] === undefined && donor.synsem.head.schedule?.[key] !== undefined)
       (schedule as Record<string, unknown>)[key] = donor.synsem.head.schedule![key];
   const selected = changedMember(target, { ...target.synsem, head: { ...target.synsem.head, schedule } });
