@@ -14,7 +14,7 @@ import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { hasNeedRecipient, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
-import { guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
+import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { unmeasuredRepeat, modalRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
@@ -2368,6 +2368,13 @@ function scopeSynsem(
     else (remainingRequirements ??= []).push(requirement);
   }
   if (!closedScope) return undefined;
+  const followUp = guardedFollowUp(target, condition);
+  if (followUp) {
+    const shared = condition.frames[1];
+    condition = { ...condition, frames: [condition.frames[0], followUp] };
+    target = publishSelectedActionOccurrences(target, target.head.method,
+      target.valence.instructionActions?.map(action => action === shared ? followUp : action));
+  }
   // Scope selects the complete opaque coordinate, not a second executable
   // Action. Discharge that already closed nominal on its actual conditioned
   // owner so ordinary argument transport retains the same complement.

@@ -1,7 +1,7 @@
 import { isCadenceArgument } from "./cadence-argument";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
-import { isMedicationDosageFormConcept } from "../instruction-concept-terminology";
+import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, registeredMedicationMaterialReference, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
+import { isClinicalContact, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { originPosition, selectedActionPredecessor, selectedEventBindingClosed, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
@@ -685,6 +685,51 @@ function isIndependentWithoutTarget(to: AdviceFrame, directive: HpsgInstructionD
         role === AdviceArgumentRole.Container) &&
         argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
         argument.conceptId !== "medication-administration") return true;
+  }
+  return false;
+}
+
+function medicationFollowUp(from: AdviceFrame, to: AdviceFrame, directive: HpsgInstructionDirective): boolean {
+  if (directive.explicit || directive.dependent || from.polarity !== AdvicePolarity.Negate ||
+      from.predicate.semanticClass !== "administration" || from.args.length !== 1 ||
+      !registeredMedicationMaterialReference(from.args[0])) return false;
+  if (to.predicate.semanticClass === "medical_advice") return !to.args.length || to.args.some(isClinicalContact);
+  return to.predicate.semanticClass === "communicate" && directive.directObjectCategory === "recipient" &&
+    to.args.some(isClinicalContact);
+}
+
+/** When the IF predicate selects a completed pair, the coordinated
+ * follow-up must keep the same scope as when IF combines first. */
+export function guardedFollowUp(target: HpsgSynsem, condition: HpsgConditionFeature): AdviceFrame | undefined {
+  const frames = condition.frames;
+  if (condition.relation !== AdviceRelation.If || !condition.predicate || frames.length !== 2 ||
+      frames[1].polaritySource !== "shared" || condition.sourceEnd > condition.targetStart) return undefined;
+  const second = frames[1], preceding = selectedActionPredecessor(second);
+  if (!preceding || preceding.force !== AdviceForce.Sequence || preceding.polarity === AdvicePolarity.Negate ||
+      preceding.args !== second.args) return undefined;
+  const firstOrigin = selectedActionOrigin(frames[0]), secondOrigin = selectedActionOrigin(second);
+  const directives = target.valence.instructionDirectives;
+  if (!directives?.length) return undefined;
+  for (const edge of target.valence.instructionCoordinations ?? []) {
+    if (edge.implicit || edge.coordination !== "conjunction" || selectedActionOrigin(edge.left) !== firstOrigin ||
+        selectedActionOrigin(edge.right) !== secondOrigin) continue;
+    let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
+    for (const directive of directives) {
+      const origin = selectedActionOrigin(directive.frame);
+      if (origin === firstOrigin) before = directive;
+      else if (origin === secondOrigin) after = directive;
+    }
+    if (before?.explicit && !before.dependent && !before.complementRelation && after &&
+        medicationFollowUp(frames[0], preceding, after))
+      return preserveSelectedActionOrigin(second, { ...preceding });
+  }
+  return undefined;
+}
+
+function guardedReference(value: HpsgSynsem, origin: AdviceFrame): boolean {
+  for (const condition of value.valence.instructionConditionAntecedents ?? []) {
+    if (condition.relation !== AdviceRelation.If || !condition.predicate) continue;
+    for (const frame of condition.frames) if (selectedActionOrigin(frame) === origin) return true;
   }
   return false;
 }
@@ -1446,7 +1491,15 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     }
     const withholding = hasWithholdingOrigin(leftSynsem.valence.instructionWithholding, fromOrigin) ||
       hasWithholdingOrigin(rightSynsem.valence.instructionWithholding, fromOrigin);
-    if (scope === "directive" && edge.coordination === "conjunction" && withholding && isFollowUpAction(to)) continue;
+    if (scope === "directive" && edge.coordination === "conjunction") {
+      if (withholding && isFollowUpAction(to)) continue;
+      // A guarded administration can refer to the medication without
+      // identifying a scheduled dose. Only a separately selected final
+      // follow-up may leave the prohibition here, never an open list.
+      if (!edge.implicit && facts.get(fromOrigin)?.explicit && edgeOriginsLeft.indexOf(toOrigin, i + 1) < 0 &&
+          medicationFollowUp(from, to, directive) &&
+          (guardedReference(leftSynsem, fromOrigin) || guardedReference(rightSynsem, fromOrigin))) continue;
+    }
     // An independently measured administration with its own cadence can
     // follow a complete negative procedure. It is not an elliptical second
     // object of that procedure or a withheld dose alternative.

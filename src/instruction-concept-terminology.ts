@@ -99,6 +99,7 @@ export interface MedicationInstructionConceptCodeSystem {
 
 interface ConceptSource {
   localInstructionObject?: true;
+  clinicalContact?: true;
   code: string;
   role: AdviceArgumentRole;
   conditionEvent?: true;
@@ -115,7 +116,17 @@ interface ConceptSource {
   components?: MedicationInstructionConceptDefinition["components"];
 }
 
+const CLINICAL_CONTACTS = new Set<string>();
 const DEFAULT_CONCEPTS = (source.concepts as ConceptSource[]).map(normalizeDefinition);
+
+/** Only a registered recipient with the corresponding Coding disambiguates
+ * communication from physical contact with a material or device. */
+export function isClinicalContact(argument: AdviceArgument): boolean {
+  const code = argument.conceptId, coding = argument.coding;
+  return argument.role === AdviceArgumentRole.Object && !!code && CLINICAL_CONTACTS.has(code) &&
+    !!coding?.code && getMedicationInstructionConcept(coding.code, coding.system) === getMedicationInstructionConcept(code);
+}
+
 const DEFAULT_BY_CODE = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_BY_CODING = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionConceptDefinition>();
@@ -226,6 +237,7 @@ export function cloneMedicationInstructionConceptComponents(
 }
 
 function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstructionConceptDefinition {
+  if (sourceDefinition.clinicalContact) CLINICAL_CONTACTS.add(sourceDefinition.code);
   return {
     code: sourceDefinition.code,
     role: sourceDefinition.role,

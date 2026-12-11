@@ -3961,15 +3961,28 @@ export function realizeInstructionGraph(
   return realizeInstructionGraphInternal(graph, locale, options);
 }
 
-/** Separate recipient views may carry the same authored advisory procedure.
- * Only an independent procedure with its own Activity clock can be shared:
- * a primary or an endpoint in an ordered or conditional program stays local. */
+/** Recipient views can inherit the same authored warning and its follow-up.
+ * A separate procedure can also be shared when it has its own Activity clock. */
 function sharedAdviceOccurrence(graph: CanonicalInstructionGraph, index: number): string | undefined {
   const action = graph.actions[index], warning = authoredWarningOccurrence(action);
   if (warning !== undefined) return warning;
   if (!action.authoredOccurrenceId || action.force !== AdviceForce.Sequence ||
-      graph.primaryOwnership?.administrationActionIndex === index || graph.relations?.length ||
-      !action.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
+      graph.primaryOwnership?.administrationActionIndex === index) return undefined;
+  if (graph.relations?.length) {
+    // A guarded warning and its advisory continuation have no local
+    // administration endpoint. Each separate source occurrence still
+    // has its own identity, including multiple calls to the same recipient.
+    if (graph.primaryOwnership?.administrationActionIndex !== undefined ||
+        action.predicate.semanticClass !== "communicate" &&
+        action.predicate.semanticClass !== "medical_advice") return undefined;
+    for (const relation of graph.relations) {
+      const target = relation.toActionIndex;
+      if (relation.kind === AdviceRelation.If && target !== undefined && target < index &&
+          authoredWarningOccurrence(graph.actions[target])) return action.authoredOccurrenceId;
+    }
+    return undefined;
+  }
+  if (!action.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
         relationHasSemanticClass(arg.relation, "temporal"))) return undefined;
   const definition = instructionActionDefinitionForRealization(action);
   return definition?.procedural ? action.authoredOccurrenceId : undefined;

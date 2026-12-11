@@ -69,6 +69,7 @@
     },
     {
       "code": "doctor",
+      "clinicalContact": true,
       "coding": {"system": "http://snomed.info/sct", "code": "158965000", "display": "Medical practitioner"},
       "role": "object",
       "display": "doctor",
@@ -391,6 +392,7 @@
     },
     {
       "code": "clinic",
+      "clinicalContact": true,
       "role": "object",
       "display": "clinic",
       "i18n": { "th": "คลินิก" },
