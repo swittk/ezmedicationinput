@@ -25,6 +25,27 @@ describe("Clinical warnings before a standing dose", () => {
       }
     });
 
+  it.each(["If SBP < 100, hold. Take 1 tablet", "ถ้า SBP < 100 งดยา. กิน 1 เม็ด",
+    "Take 1 tablet. Hold if SBP < 100"])("retains eligibility without supplying a schedule for %s", source => {
+    const p = parseSig(source);
+    for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(view)), before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].predicate).toMatchObject({ kind: "not",
+        condition: { kind: "measurement", name: "sbp", operation: "lt", value: 100 } });
+      for (const accepted of [true, false]) {
+        const query = { from: "2026-11-01T00:00:00Z", orderedAt: "2026-11-01T00:00:00Z", timeZone: "UTC",
+          durationValue: 2, durationUnit: "d" as const, limit: 2, evaluateCondition: () => accepted };
+        expect(nextDueDosesDetailed(input, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(
+          expect.objectContaining({ code: "timing-required" }));
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
   it("keeps an unmatched bedtime warning for review without attaching it to the morning dose", () => {
     const p = parseSig("If pulse < 55, skip the bedtime dose. Take 1 tablet in the morning");
     for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
