@@ -124,7 +124,7 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
       !actions || actions.length < 2)) return;
   const scheduled = table.shareQualifiedEdges && terminal && head.method?.headClass === "administration" &&
     head.schedule?.attachmentClass === "administration" && actions?.length ? actions[actions.length - (scope ? 2 : 1)] : undefined;
-  if (scope && !scheduled) return;
+
   // A completed Amount is a witness only when the selected administration
   // owns every schedule daughter and the measured preparation is retained.
   if (measured && binding.administration) {
@@ -136,6 +136,12 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
   }
   const siteOwner = table.shareQualifiedEdges && !measured && valence.site
     ? selectedLocalSite(sign.synsem) : undefined;
+  // A separate warning can also follow a procedure with a local Site
+  // and bound instruction Events. The terminal owner must still close
+  // before the warning and retain those same rows.
+  const terminalOwner = scheduled ?? (siteOwner && terminal && actions && !head.schedule
+    ? actions[actions.length - 2] : undefined);
+  if (scope && !terminalOwner) return;
   if (sign.warnings?.length || !measured && !siteOwner && sign.siteTokenIndices?.length || sign.selectedScheduleDaughters?.length ||
       sign.span.end - sign.span.start !== sign.consumedTokenIndices.length ||
       sign.tokens.length !== sign.consumedTokenIndices.length || nonlocal && !onlyFields(nonlocal) ||
@@ -205,7 +211,7 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
       }
       warning = frame;
     }
-    if (boundary && (!warning || !scheduled || boundary.sourceRange.start < scheduled.span.end ||
+    if (boundary && (!warning || !terminalOwner || boundary.sourceRange.start < terminalOwner.span.end ||
         boundary.sourceRange.end > warning.span.start)) return;
     for (let i = 0; i < actions.length; i++) {
       const action = actions[i], directive = directives[i];

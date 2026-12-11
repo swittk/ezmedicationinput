@@ -49,6 +49,29 @@ function pop(queue: Work[]): Work {
   return first;
 }
 
+/** Necessary exterior paths for a complete adjacent derivation. Each
+ * caller supplies its own positive, in-bounds leaf spans in source order. */
+export function completeSpanPaths<T>(
+  limit: number, starts: readonly (readonly T[] | undefined)[], ends: readonly (readonly T[] | undefined)[],
+  span: (entry: T) => { start: number; end: number } | undefined
+) {
+  const prefix = new Uint8Array(limit + 1), suffix = new Uint8Array(limit + 1);
+  prefix[0] = suffix[limit] = 1;
+  for (let i = 0; i < limit; i++) if (prefix[i] && starts[i]) {
+    for (const entry of starts[i]!) {
+      const edge = span(entry);
+      if (edge) prefix[edge.end] = 1;
+    }
+  }
+  for (let i = limit; i > 0; i--) if (suffix[i] && ends[i]) {
+    for (const entry of ends[i]!) {
+      const edge = span(entry);
+      if (edge) suffix[edge.start] = 1;
+    }
+  }
+  return { prefix, suffix };
+}
+
 /** Structural/filtering alternatives stay correlated on daughter edges.
  * Constructive obligations execute at their original FIFO admission event.
  * A complete selection stops execution only when every remaining root bound
@@ -107,14 +130,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     if (projectRootRanks && features !== undefined && leaves.length &&
         leaves.every(n => Number.isInteger(n.start) && Number.isInteger(n.end) &&
           n.start >= 0 && n.start < n.end && n.end <= limit)) {
-      prefix = new Uint8Array(spanStride); suffix = new Uint8Array(spanStride);
-      prefix[0] = suffix[limit] = 1;
-      for (let i = 0; i < limit; i++) if (prefix[i] && byStart[i]) {
-        for (const leaf of byStart[i]!) prefix[leaf.end] = 1;
-      }
-      for (let i = limit; i > 0; i--) if (suffix[i] && byEnd[i]) {
-        for (const leaf of byEnd[i]!) suffix[leaf.start] = 1;
-      }
+      ({ prefix, suffix } = completeSpanPaths(limit, byStart, byEnd, leaf => leaf));
       // The loop above sees only leaves. Compact each bucket in place
       // without changing birth order or the identity numbers from classify.
       const compact = (bucket: ConstraintNode[]) => {

@@ -1,5 +1,5 @@
 import { compareAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
-import { constraintForest } from "./constraint-forest";
+import { completeSpanPaths, constraintForest } from "./constraint-forest";
 import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { AdviceArgumentRole, type CanonicalInstructionCondition } from "../types";
 import { hasAdviceArgumentFacts } from "../advice";
@@ -31,6 +31,8 @@ interface LiveDaughter {
 }
 
 export interface HpsgLexicalClosure<TContext> {
+  /** Certify concatenation in the absence of gaps and lexical requests. */
+  adjacentSpans?(context: TContext, grammar: HpsgGrammar<TContext>): boolean;
   rule: HpsgPhraseRule<TContext>;
   /** Resolve local valence against the live lexical inventory, before any
    * phrase is attempted. Other grammars need no extra dependency pass. */
@@ -598,12 +600,15 @@ interface ChartAdmission {
   replacement: number;
 }
 
+function closedRoot(sign: HpsgSign, limit: number): boolean {
+  return sign.span.start === 0 && sign.span.end === limit && sign.consumedTokenIndices.length === limit &&
+    !openSelection(sign) && !hasOpenActionDose(sign.synsem) && !sign.synsem.nonlocal?.scopeRequirements?.length;
+}
+
 function hasClosedRoot(entries: ChartEntry[] | undefined, limit: number): boolean {
   for (const entry of entries ?? []) {
     const sign = entry.sign;
-    if (sign && sign.span.end === limit && sign.consumedTokenIndices.length === limit &&
-        !openSelection(sign) && !hasOpenActionDose(sign.synsem) &&
-        !sign.synsem.nonlocal?.scopeRequirements?.length) return true;
+    if (sign && closedRoot(sign, limit)) return true;
   }
   return false;
 }
@@ -854,11 +859,8 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   for (const sign of signs) visit(sign);
   const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks);
   let sourceUpper: number | undefined;
-  const complete = (sign: HpsgSign) => sign.span.start === 0 && sign.span.end === limit &&
-    sign.consumedTokenIndices.length === limit && !openSelection(sign) &&
-    !hasOpenActionDose(sign.synsem) && !sign.synsem.nonlocal?.scopeRequirements?.length;
   forest.selectComplete(visit, upper => {
-    if (!best || !complete(best) || !best.synsem.cont.utterance ||
+    if (!best || !closedRoot(best, limit) || !best.synsem.cont.utterance ||
         best.synsem.cont.eventSelections?.length) return false;
     const bestOwned = ownedSource(best);
     if (upper.ownedSource !== undefined) {
@@ -889,7 +891,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     // retained signs that beat every unseen domain. The earlier Activity
     // exception cannot defeat a higher sign with no selected Events.
     let higher = false;
-    for (const sign of visited) if (complete(sign) && ownedSource(sign) > unseenOwnedSource) {
+    for (const sign of visited) if (closedRoot(sign, limit) && ownedSource(sign) > unseenOwnedSource) {
       higher = true;
       if (sign.synsem.cont.eventSelections?.length) return false;
       // Packing may move an equal SYNSEM to an earlier semantic slot. Only
@@ -899,7 +901,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     }
     return higher;
   });
-  if (!best || !complete(best)) {
+  if (!best || !closedRoot(best, limit)) {
     forest.all();
     for (const sign of forest.output) visit(sign);
   }
@@ -969,6 +971,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number;
   }[]>();
 
+  let paths: ReturnType<typeof completeSpanPaths> | undefined;
   let outside: Map<HpsgPhraseRule<TContext>, (left: HpsgSign, right: HpsgSign) => boolean> | undefined;
   let replaced: Map<number, { entry: ChartEntry; sign: HpsgSign }> | undefined;
   let turnStart = 0, resume: { turn: number; length: number } | undefined;
@@ -1028,7 +1031,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     // structure and complete derivation have actually been materialized.
     if (replacement >= 0) {
       const existing = bucket![replacement];
-      if (outside) (replaced ??= new Map()).set(agenda.length, { entry: existing, sign: existing.sign! });
+      if (outside || paths) (replaced ??= new Map()).set(agenda.length, { entry: existing, sign: existing.sign! });
       existing.slot = -1;
       existing.sign = undefined;
     }
@@ -1130,7 +1133,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   let acceptMother = makeAcceptance();
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
     if (!canCombine(rule, left, right)) return;
-    if (rule.outside && outside?.get(rule)?.(left, right) === false) {
+    if (paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end]) ||
+        rule.outside && outside?.get(rule)?.(left, right) === false) {
       resume ??= { turn: agendaCursor - 1, length: turnStart };
       return;
     }
@@ -1196,8 +1200,19 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     applyChartLexicalClosure(context, modifiers ?? [], lexicalClosure, daughterRetrievals, agenda, byStart, byEnd, combineRule);
   }
 
-  // Only adjacent native best-root charts can exclude disconnected
-  // exterior boundaries. Staged, provider and gap charts remain eager.
+  // Adjacent mothers concatenate lexical paths, so both exterior
+  // boundaries must connect even before the first feature equation.
+  // Keep every lexical entry live for selection and local binding.
+  if (recordingOrder && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size &&
+      lexicalClosure?.adjacentSpans?.(context, grammar) && signs.every(sign =>
+        !sign.selectedScheduleDaughters?.length && Number.isInteger(sign.span.start) &&
+        Number.isInteger(sign.span.end) && sign.span.start >= 0 && sign.span.start < sign.span.end &&
+        sign.span.end <= limit && sign.consumedTokenIndices.length <= sign.span.end - sign.span.start)) {
+    const cover = completeSpanPaths(limit, byStart, byEnd, entry => entry.sign?.span);
+    if (cover.prefix[limit] && (cover.prefix.indexOf(0) >= 0 || cover.suffix.indexOf(0) >= 0)) paths = cover;
+  }
+
+  // Non-staged local resolution can also use the grammar's argument proof.
   if (resolve && projectRootRanks) for (const rule of adjacentRules) {
     const accepts = rule.outside?.(context, byStart);
     if (accepts) (outside ??= new Map()).set(rule, accepts);
@@ -1209,16 +1224,24 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const hasPriorGaps = beforeUnparsed.size > 0;
   const hasFollowingGaps = nextAfterUnparsed.size > 0;
   let resolving = resolve;
-  while (agendaCursor < agenda.length || resolving) {
+  while (agendaCursor < agenda.length || resolving || paths && resume) {
     if (agendaCursor === agenda.length) {
-      const undo = resume;
+      const undo = resume, staged = paths;
+      paths = undefined;
       outside = undefined;
-      if (undo && (requestedDaughters.size || !hasClosedRoot(byStart[0], limit))) {
+      if (staged && !requestedDaughters.size) {
+        // A full closed root outranks every disconnected partial before
+        // pair-dependent rank comparisons. It may require staged joins.
+        const result = selectBest();
+        if (result.best && closedRoot(result.best, limit)) return result;
+      }
+      if (undo && (staged || requestedDaughters.size || !hasClosedRoot(byStart[0], limit))) {
         // An early weaker derivation can license a daughter use before
         // replacement. Replaying only the skipped pairs would lose it.
         // Retain lexical closure and every agenda turn before this one.
         rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
           cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
+        if (staged) lastOrder = orders.get(agenda[agenda.length - 1].sign!)!.created;
         agendaCursor = undo.turn;
         resume = undefined;
         replaced = undefined;
@@ -1234,7 +1257,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
     const current = agenda[agendaCursor++], currentSign = current.sign;
     if (current.slot < 0 || !currentSign) continue;
-    if (outside) turnStart = agenda.length;
+    if (outside || paths) turnStart = agenda.length;
     processing = currentSign; processingPhase = 0; processingSerial = 0;
 
     // A selected head requests an exact daughter span once. Later daughters
@@ -1282,20 +1305,24 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
   }
 
-  let best: HpsgSign | undefined;
-  // Rank evidence is immutable during this one selection pass. In particular,
-  // an incumbent's source union is not allocated and sorted for each rival.
-  const sourceCoverage = new Map<HpsgSign, number>();
-  const ownedSource = (sign: HpsgSign): number => {
-    const previous = sourceCoverage.get(sign);
-    if (previous !== undefined) return previous;
-    const length = ownedClinicalSourceLength(sign);
-    sourceCoverage.set(sign, length);
-    return length;
-  };
-  if (!stagedRules.size) {
-    for (const sign of signs) if (isBetterSign(sign, best, ownedSource)) best = sign;
-    return { signs, best };
+  return selectBest();
+
+  function selectBest(): HpsgChartParseResult {
+    let best: HpsgSign | undefined;
+    // Rank evidence is immutable during this one selection pass. In particular,
+    // an incumbent's source union is not allocated and sorted for each rival.
+    const sourceCoverage = new Map<HpsgSign, number>();
+    const ownedSource = (sign: HpsgSign): number => {
+      const previous = sourceCoverage.get(sign);
+      if (previous !== undefined) return previous;
+      const length = ownedClinicalSourceLength(sign);
+      sourceCoverage.set(sign, length);
+      return length;
+    };
+    if (!stagedRules.size) {
+      for (const sign of signs) if (isBetterSign(sign, best, ownedSource)) best = sign;
+      return { signs, best };
+    }
+    return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks);
   }
-  return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks);
 }

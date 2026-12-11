@@ -10595,6 +10595,14 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     // Its underlying Action still has the same incident dependencies
     // as the ordinary adjacent projection of this local procedure.
     const interior = context.clinicalCache.procedureInterior;
+    const initial = left.synsem.cont.utterance;
+    if (interior && initial && !initial.pending && !initial.kind && !initial.adjuncts &&
+        left.synsem.head.dose?.actionBinding?.preparation && !right.synsem.cont.utterance &&
+        right.synsem.cont.instructionRelationMarkers?.length) {
+      const member = singleRecipient(initial);
+      if (member && member.span.start === left.span.start && member.span.end === left.span.end &&
+          !interior(member, right)) return undefined;
+    }
     const terminal = right.synsem.cont.utterance;
     if (interior && terminal?.adjuncts && !terminal.pending && !terminal.kind &&
         !left.synsem.cont.utterance && !left.synsem.head.dose &&

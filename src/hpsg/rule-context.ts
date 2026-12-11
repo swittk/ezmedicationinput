@@ -165,6 +165,12 @@ export interface HpsgClauseContext {
     dependentEventObjects?: Map<number, HpsgSign | PendingActivity | null>;
     /** Local argument starts indexed by the end of each actual daughter. */
     calendarArguments?: Map<number, number>;
+    /** Live dose entries for a locative whose interior has no other governor. */
+    measuredLocatives?: Map<number, {
+      dose: HpsgSign;
+      site: HpsgSign;
+      entries: readonly { sign?: HpsgSign }[];
+    }>;
     /** Interior starts that still owe an argument to an earlier selected head. */
     argumentSuccessors?: Map<number, AdviceFrame>;
     /** The actual local marker and predicate candidates reused by lexical consumers. */
