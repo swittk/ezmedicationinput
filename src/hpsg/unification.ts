@@ -2014,13 +2014,37 @@ function scopedInstruction(
   );
 }
 
+/** A second predicate can surround a closed withholding phrase. Its target
+ * includes the first predicate, so the spans differ. Require the same actual
+ * bound Action occurrences throughout, with no new directive in the domain. */
+function nestedWithholdingScope(
+  target: HpsgSynsem, condition: HpsgConditionFeature
+): HpsgConditionFeature | undefined {
+  const previous = target.cont.clinicalAdjunct?.withholding;
+  if (!previous?.frames.length || previous.frames.length !== condition.frames.length) return undefined;
+  const occurrences = selectedActionOccurrences(target.valence.instructionActions ?? []);
+  for (const scope of target.cont.scopedAdministrations ?? []) {
+    const prior = scope.condition, bound = prior.boundWithholdingActions;
+    if (bound?.length !== condition.frames.length || prior.frames.length !== bound.length ||
+        condition.targetStart > Math.min(prior.targetStart, prior.sourceStart) ||
+        condition.targetEnd < Math.max(prior.targetEnd, prior.sourceEnd)) continue;
+    if (bound.every((frame, i) => {
+      const owner = occurrences.current(frame);
+      return owner && occurrences.current(prior.frames[i]) === owner &&
+        occurrences.current(previous.frames[i]) === owner && occurrences.current(condition.frames[i]) === owner;
+    })) return prior;
+  }
+  return undefined;
+}
+
 /** The same selected withholding action can have independently closed guards.
  * Compose their antecedents before applying its eligibility complement once. */
 function mergeScopedWithholdingAdjunct(
   incoming: HpsgClinicalAdjunctFeature | undefined,
   target: HpsgSynsem,
   condition: HpsgConditionFeature,
-  actions: readonly AdviceFrame[]
+  actions: readonly AdviceFrame[],
+  nestedScope?: HpsgConditionFeature
 ): HpsgClinicalAdjunctFeature | undefined {
   const previous = target.cont.clinicalAdjunct;
   if (!incoming?.withholding || !previous?.withholding)
@@ -2028,17 +2052,17 @@ function mergeScopedWithholdingAdjunct(
   const selected = incoming.withholding.frames;
   const sameOrigins = (frames: readonly AdviceFrame[]) => selected.length === frames.length &&
     selected.every((frame, index) => selectedActionOrigin(frame) === selectedActionOrigin(frames[index]));
-  const priorScope = target.cont.scopedAdministrations?.find(scope =>
+  const priorScope = nestedScope ?? target.cont.scopedAdministrations?.find(scope =>
     scope.condition.targetStart === condition.targetStart &&
-    scope.condition.targetEnd === condition.targetEnd && sameOrigins(scope.condition.frames));
+    scope.condition.targetEnd === condition.targetEnd && sameOrigins(scope.condition.frames))?.condition;
   if (!selected.length || !priorScope || !sameOrigins(previous.withholding.frames) ||
       !sameOrigins(condition.frames) || !selected.every(frame =>
         actions.some(action => selectedActionOrigin(action) === selectedActionOrigin(frame))))
-    return mergeClinicalAdjunct(incoming, previous);
+    return nestedScope ? undefined : mergeClinicalAdjunct(incoming, previous);
 
   const antecedent = {
     kind: "all" as const,
-    conditions: condition.sourceStart < priorScope.condition.sourceStart
+    conditions: condition.sourceStart < priorScope.sourceStart
       ? [incoming.withholding.antecedent, previous.withholding.antecedent]
       : [previous.withholding.antecedent, incoming.withholding.antecedent]
   };
@@ -2431,6 +2455,26 @@ function scopeSynsem(
       instructionCondition: undefined, instructionConditionAntecedents: conditionAntecedents },
       cont: { ...target.cont, coordinationMarker: undefined, scopeClosed: true } };
   }
+  // The first guard has already consumed its lexical withholding daughter.
+  // A surrounding guard selects that closed target, never a newly inferred
+  // withholding action. Keep the earlier target and its exact source evidence.
+  const nestedScope = predicateDaughter?.clinicalCondition && !predicateDaughter.alternative &&
+    !target.valence.instructionWithholding?.length && target.cont.clinicalAdjunct?.withholding
+    ? nestedWithholdingScope(target, condition) : undefined;
+  if (nestedScope && predicateDaughter?.clinicalCondition) {
+    boundWithholdingActions = condition.frames;
+    const antecedent = predicateDaughter.clinicalCondition;
+    const range = { start: condition.sourceStart, end: condition.sourceEnd };
+    const adjunct: HpsgClinicalAdjunctFeature = {
+      withholding: { antecedent, frames: condition.frames },
+      ...(predicateDaughter.calendarDayCondition ? { calendarDayCondition: predicateDaughter.calendarDayCondition } : {}),
+      localRanges: [range], evidence: [{ rule: "hpsg.cx.condition.withholding", kind: "condition", ranges: [range] }]
+    };
+    const combined = mergeClinicalAdjunct(conditionSign.synsem.cont.clinicalAdjunct, adjunct);
+    if (!combined) return undefined;
+    conditionSign = { ...conditionSign, synsem: { ...conditionSign.synsem,
+      cont: { ...conditionSign.synsem.cont, clinicalAdjunct: combined } } };
+  }
   if (predicateDaughter?.clinicalCondition && target.valence.instructionWithholding?.length) {
     const selected = target.valence.instructionWithholding
       .map(member => selectWithholdingTarget(member, condition!.frames))
@@ -2546,7 +2590,7 @@ function scopeSynsem(
   );
   const scopes = mergeScopeLists(existingScopes, [scoped], sameScopedAdministration);
   const clinicalAdjunct = mergeScopedWithholdingAdjunct(
-    conditionSign.synsem.cont.clinicalAdjunct, outerTarget, condition, instructionActions
+    conditionSign.synsem.cont.clinicalAdjunct, outerTarget, condition, instructionActions, nestedScope
   );
   if (clinicalAdjunct === undefined &&
       conditionSign.synsem.cont.clinicalAdjunct && target.cont.clinicalAdjunct) {
