@@ -1,5 +1,6 @@
 import { nativeDependencyOptions } from "./native-unification-context";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
+import { opaqueWorkflowArgument } from "./action-binding";
 import type { HpsgLexicalClosure } from "./chart";
 import { equalStructuredValues } from "../stable-structure";
 import {
@@ -695,6 +696,7 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
   const registered = registeredRelationInstruction(context, selection);
   if (registered) return registered;
   const daughters = selection.daughters;
+  if (opaqueWorkflowArgument(selection)) return { text, attachment: "administration" };
   if (selection.arguments?.length === 1 && selection.arguments[0].authoredPhrase) {
     const frame: AdviceFrame = {
       force: AdviceForce.Instruction, predicate: { lemma: "take", semanticClass: "administration" },
@@ -902,6 +904,8 @@ function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAccepta
       operation: "unify", headSide, leftType: left.type, rightType: right.type },
     consumedTokenIndices, evidence: [...left.evidence, ...right.evidence, {
       rule: "hpsg.cx.event." + syntax.kind, tokenIndices: consumedTokenIndices,
+      ...(syntax.kind === "phrase" && opaqueWorkflowArgument(syntax.selection)
+        ? { lexicalCategory: "instruction" as const } : {}),
       ...(synsem.head.schedule ? { scheduleFields: Object.keys(synsem.head.schedule).filter(key =>
           key !== "sourceRanges" && key !== "attachmentClass") as NonNullable<HpsgSign["evidence"][number]["scheduleFields"]> } : {})
     }], score: left.score + right.score + 8 };

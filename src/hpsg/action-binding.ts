@@ -2750,6 +2750,15 @@ function boundMaterialComplement(frame: AdviceFrame, event: HpsgEventSelection):
     event.instruction?.attachment === "administration" && !event.instruction.i18n;
 }
 
+/** A temporal governor selects the whole unresolved workflow. Its internal
+ * Material does not turn the opaque nominal into another administration. */
+export function opaqueWorkflowArgument(event: HpsgEventSelection): boolean {
+  const nominal = event.daughters.length === 1 ? event.daughters[0].nominal : undefined;
+  return nominal?.kind === "opaque" && !nominal.argument && !!nominal.adjuncts?.length &&
+    !event.timing && !event.instruction?.coding && event.arguments?.length === 1 &&
+    event.arguments[0].role === AdviceArgumentRole.Time && !!event.arguments[0].authoredPhrase;
+}
+
 /** Complete the derived row only while its selected binding is still private. */
 function completeBoundEvent(
   frame: AdviceFrame, event: HpsgEventSelection, actionEvent: boolean,
@@ -2802,6 +2811,10 @@ function completeBoundEvent(
     ? event : { ...event, owner: frame, instruction: undefined };
   const instruction = event.instruction;
   if (!event.arguments?.length || instruction?.attachment !== "administration") return event;
+  // Keep the true Time argument on its owner. The unresolved source row
+  // has no local Action of its own to replace with an administration.
+  if (!original && !instruction.i18n && opaqueWorkflowArgument(event))
+    return event.owner === frame ? event : { ...event, owner: frame };
   const provisional = !instruction.coding && !instruction.i18n && original &&
     original.force === AdviceForce.Instruction && original.authoredOccurrenceId === undefined &&
     original.predicate.lemma === "take" && original.predicate.semanticClass === "administration" &&
