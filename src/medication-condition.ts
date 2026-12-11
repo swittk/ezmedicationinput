@@ -1,7 +1,9 @@
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import { MedicationCondition, type FhirDayOfWeek } from "./types";
 import type { HpsgGuardExpression, HpsgGuardFeature } from "./hpsg/signature";
-import lexicalSource from "./hpsg/lexical-classes.json";
+import lexicalSource, {
+  measurementNameAliases as fixedLexicalMeasurementNameAliases
+} from "./hpsg/lexical-classes.json";
 import { isSentenceBoundaryChar } from "./lexer/surface";
 
 // One public entry point, implemented by the HPSG constituent grammar. This
@@ -85,7 +87,7 @@ export function medicationConditionLexicalFeatures(locale?: string): MedicationC
 
 const MEASUREMENT_NAME_ALIASES = new Map<string, string>(
   Object.keys(lexicalSource.measurementNameAliases).map(name =>
-    [name, (lexicalSource.measurementNameAliases as Record<string, string>)[name]])
+    [name, (fixedLexicalMeasurementNameAliases as Record<string, string>)[name]])
 );
 const MEASUREMENT_OBSERVATION_ALIASES = new Map<string, string[]>();
 MEASUREMENT_NAME_ALIASES.forEach((name, alias) => {

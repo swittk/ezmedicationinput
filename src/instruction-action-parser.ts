@@ -405,11 +405,18 @@ export function actionMatchAt(
           // argument. It modifies that material only as a registered nominal.
           // A declared qualitative Amount or accompaniment likewise selects
           // the following Substance nominal; neither contributes a command.
-          const materialNominal = (nominalQuantity ||
+          const materialHead = (nominalQuantity ||
             relationHasSemanticClass(governingRelation, "accompaniment")) &&
-            (nominal?.role === AdviceArgumentRole.Substance || definition.argumentParser !== "mix-substance") &&
-            (internalArgument(key(next), next.original, options) ??
-              resolveAdviceNominalArgument(key(next), next.original))?.role === AdviceArgumentRole.Substance;
+            (nominal?.role === AdviceArgumentRole.Substance || definition.argumentParser !== "mix-substance")
+            ? internalArgument(key(next), next.original, options) ??
+              resolveAdviceNominalArgument(key(next), next.original) : undefined;
+          // A configured Material can take the same registered modifier as
+          // a Substance in the selected accompaniment. Bare imperatives
+          // still license their own objects outside that nominal position.
+          const materialNominal = materialHead?.role === AdviceArgumentRole.Substance ||
+            definition.materialModifier && nativeDeclaredMaterial(materialHead) &&
+              getInstructionActionLocaleAdapter(inferMedicationLocale(current.original))
+                .materialQualifier?.position === "before";
           if (materialNominal || nominal?.role === AdviceArgumentRole.Object ||
               nominal?.role === AdviceArgumentRole.Site ||
               resolveSymptomDefinition(phrase, options?.prnReasonMap, options?.symptomMap)) continue;
@@ -2546,9 +2553,11 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const semanticEnd = relationTargetEnd < segmentEnd &&
     actionArgumentRelation(key(parts[relationTargetEnd])) === AdviceRelation.Without
       ? relationTargetEnd : undefined;
+  // A following predicate may start after a selected coordinator.
+  // The Action ends before that connector, so its Object must too.
   let objectEnd = separableParticleIndex !== undefined
     ? separableParticleIndex
-    : relIndex >= 0 ? relIndex : segmentEnd;
+    : relIndex >= 0 && relIndex < segmentEnd ? relIndex : segmentEnd;
   // A bare adjacent measure belongs to the selected relative Time/Activity.
   // An explicit elapsed-duration governor keeps its independent complement.
   let measuredEventOffset = false;
@@ -3119,7 +3128,14 @@ function configuredConceptIndex(parts: Lexeme[], start: number, end: number,
   }
   return -1;
 }
-/** Resolve the two selected words as a modifier and its Substance. A
+/** The declared head participates in native modifier selection only
+ * while the grammar owns all lexical and realization calls. Registered
+ * providers retain their own ordered selection and qualification. */
+export function nativeDeclaredMaterial(argument: AdviceArgument | undefined): boolean {
+  return argument?.role === AdviceArgumentRole.Material && !!argument.conceptId && nativeGrammarCallbacks();
+}
+
+/** Resolve the two selected words as a modifier and its medium. A
  * supplied whole nominal or a wider unresolved description always wins. */
 function modifiedMaterial(
   parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
@@ -3135,7 +3151,7 @@ function modifiedMaterial(
   if (!modifier?.materialModifier) return undefined;
   const nominal = internalArgument(key(head), head.original, options) ??
     resolveAdviceNominalArgument(key(head), head.original);
-  if (nominal?.role !== AdviceArgumentRole.Substance) return undefined;
+  if (!nominal || nominal.role !== AdviceArgumentRole.Substance && !nativeDeclaredMaterial(nominal)) return undefined;
   const labels = { en: modifier.display, ...modifier.i18n };
   const i18n = composeLocalizedRecords([nominal.i18n, labels], ([noun, adjective], target) =>
     getInstructionActionLocaleAdapter(target).materialQualifier?.compose(noun, adjective));
@@ -3237,7 +3253,9 @@ function quantifiedEntityArgument(
     const i18n = withMedicationSourceI18n(sourceEntityText, result.i18n);
     if (i18n !== result.i18n) result.i18n = i18n;
   }
-  result.role = role;
+  // A selected Material retains its declared role when the governor
+  // supplies Substance only as the default for an untyped medium.
+  if (role !== AdviceArgumentRole.Substance || !nativeDeclaredMaterial(result)) result.role = role;
   result.text = text;
   if (quantity?.quantity) result.quantity = quantity.quantity;
   const first = parts[start];
@@ -6513,8 +6531,9 @@ export function instructionActionLexicalCandidates(
         if (order && first >= mediumStart && last <= end && (!after || parts[first].sourceEnd === parts[index].sourceStart)) {
           if (first === mediumStart) {
             const noun = parts[after ? first : nextHead.argumentStart];
-            materialModifier = (internalArgument(key(noun), noun.original, options) ??
-              resolveAdviceNominalArgument(key(noun), noun.original))?.role === AdviceArgumentRole.Substance;
+            const nominal = internalArgument(key(noun), noun.original, options) ??
+              resolveAdviceNominalArgument(key(noun), noun.original);
+            materialModifier = nominal?.role === AdviceArgumentRole.Substance || nativeDeclaredMaterial(nominal);
           } else if (coordinationConnectorKind(key(parts[first - 1])) === "disjunction") {
             materialModifier = coordinatedTypedArgumentFromParts(parts, mediumStart, last, sourceText, options)
               ?.role === AdviceArgumentRole.Substance;

@@ -12,7 +12,7 @@ import { hasTimingAbbreviationMeaning, hasDayOfWeekMeaning, hasRouteMeaning, has
 import { EVENT_TIMING_TOKENS, WORD_FREQUENCIES } from "../maps";
 import { normalizeUnit } from "../unit-lexicon";
 import { inferMedicationLocale } from "../locale-detection";
-import { actionMatchAt, administrationSiteHead } from "../instruction-action-parser";
+import { actionMatchAt, administrationSiteHead, nativeDeclaredMaterial } from "../instruction-action-parser";
 import { resolveAdviceNominalArgument, resolveCompoundAdviceNominalAt, selectAdditionalInstructionFromFrames, resolveSelectedRelationAlternativeInstruction } from "../advice";
 import {
   qualifiedMealStateNominalAt, resolveEventTimingExpression, eventTimingNominalFacts, isAccompanimentClauseBoundary,
@@ -26,7 +26,7 @@ import { frameActionDefinition, realizeSelectedInstructionAction } from "../inst
 import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext } from "./rule-context";
+import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext, type PendingActivity } from "./rule-context";
 import { quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentSpan, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
@@ -361,8 +361,11 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       if (!available(context, start, end)) break;
       const argument = nominalArgument(context, start, end) ??
         (nominalStart !== start ? nominalArgument(context, nominalStart, end) : undefined);
-      if (argument?.role === AdviceArgumentRole.Substance)
-        result.push({ start, end, kind: "substance", argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
+      // The same typed material valence is available through a head's
+      // selected argument or through its open dictionary daughter.
+      if (argument && (argument.role === AdviceArgumentRole.Substance || nativeDeclaredMaterial(argument)))
+        result.push({ start, end, kind: argument.role === AdviceArgumentRole.Substance ? "substance" : "material",
+          argument, lead, specificity: nominalSpecificity(context, nominalStart, end, 1) });
       // Registered Time nominals need not have an executable EventTiming code.
       // Their actual Before/After governor and Action select scope in the chart.
       else if (argument?.role === AdviceArgumentRole.Time && !(localTime && end === start + 1) &&
@@ -1815,12 +1818,31 @@ function combineEventTail(
     return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
 }
 
+/** The lexical candidate by itself is insufficient. Verify that its
+ * exact local Action has an admitted Event under the selected relation. */
+export function admittedActivity(step: PendingActivity): boolean {
+  for (const { sign } of step.boundary) {
+    if (sign?.type !== "event-complement-phrase" || sign.span.end !== step.candidate.span.end) continue;
+    const selected = sign.synsem.cont.eventSelections;
+    if (selected?.length !== 1 || selected[0].daughters.length !== 1) continue;
+    const part = selected[0].daughters[0];
+    if (part.relation === step.relation && part.start === step.start && part.end === step.candidate.span.end &&
+        part.nominal.kind === "activity" && part.nominal.actionSynsem === step.candidate.synsem) return true;
+  }
+  return false;
+}
+
 /** A complete Activity can discharge the unresolved Time nominal at its
  * own governor. Check the entire material daughter, including qualifiers,
  * relation, source and coding. A different adjunct is a different reading. */
 function activityOwnsOpaqueNominal(context: HpsgClauseContext, head: HpsgSign,
   right: HpsgSign, nominal: HpsgEventNominal): boolean {
-  const selected = context.clinicalCache.activityComplements?.get(head);
+  let selected = context.clinicalCache.activityComplements?.get(head);
+  if (!selected) {
+    const pending = context.clinicalCache.pendingActivities?.get(head);
+    if (!pending || !admittedActivity(pending)) return false;
+    selected = pending.candidate;
+  }
   if (!selected || selected.span.start !== nominal.start || selected.span.end !== nominal.end ||
       nominal.argument || nominal.action || nominal.actionSynsem || nominal.temporalActivity || nominal.event ||
       nominal.eventPhase || nominal.locations?.length || nominal.administrationRange || nominal.siteValence ||

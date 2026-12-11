@@ -8,7 +8,12 @@ import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, reso
 import { prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
 import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
-import lexicalClasses from "../lexical-classes.json";
+import {
+  phaseTargetRestrictors as fixedLexicalPhaseTargetRestrictors,
+  phaseTargetDeterminers as fixedLexicalPhaseTargetDeterminers,
+  phaseDoseNouns as fixedLexicalPhaseDoseNouns,
+  phaseTargetLinkers as fixedLexicalPhaseTargetLinkers
+} from "../lexical-classes.json";
 import { coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
 import { eventExpressionPartsAt, mealRelationFromToken, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
@@ -244,10 +249,10 @@ export function phaseAdjustmentAt(tokens: readonly Token[], start: number, limit
     if (!candidate.parts.every((part, index) => index === headLength ||
         tokens[start + index] && normalizeTokenLower(tokens[start + index]) === part)) continue;
     let targetIndex = start + headLength;
-    if (tokens[targetIndex] && lexicalClasses.phaseTargetRestrictors.indexOf(
+    if (tokens[targetIndex] && fixedLexicalPhaseTargetRestrictors.indexOf(
       normalizeTokenLower(tokens[targetIndex])) >= 0) targetIndex++;
     const lead = tokens[targetIndex] && normalizeTokenLower(tokens[targetIndex]);
-    const nominal = lead && lexicalClasses.phaseTargetDeterminers.indexOf(lead) >= 0;
+    const nominal = lead && fixedLexicalPhaseTargetDeterminers.indexOf(lead) >= 0;
     const temporal = lead && CLOCK_LEAD_TOKENS.has(lead);
     const doseSlot = lead && DOSE_TARGET_SLOT_HEADS.has(lead);
     const prefixedTarget = nominal || temporal || doseSlot;
@@ -255,12 +260,12 @@ export function phaseAdjustmentAt(tokens: readonly Token[], start: number, limit
     const event = tokens[targetStart] && EVENT_TIMING_TOKENS[normalizeTokenLower(tokens[targetStart])];
     if (tokens[targetStart]?.kind !== LexKind.TimeLike && !event) continue;
     let linkerIndex = targetStart + 1;
-    const noun = tokens[linkerIndex] && lexicalClasses.phaseDoseNouns.indexOf(
+    const noun = tokens[linkerIndex] && fixedLexicalPhaseDoseNouns.indexOf(
       normalizeTokenLower(tokens[linkerIndex])) >= 0;
     if ((nominal || !prefixedTarget) && !noun) continue;
     if (noun) linkerIndex++;
     const linker = tokens[linkerIndex] && normalizeTokenLower(tokens[linkerIndex]);
-    if (!linker || lexicalClasses.phaseTargetLinkers.indexOf(linker) < 0 ||
+    if (!linker || fixedLexicalPhaseTargetLinkers.indexOf(linker) < 0 ||
         linker !== candidate.parts[headLength] || linkerIndex + 1 >= limit ||
         explicitDoseLexicalEnd(tokens, linkerIndex + 1, undefined, limit) === undefined) continue;
     return { kind: "replace-target" as const, end: linkerIndex + 1, targetStart };
@@ -312,7 +317,7 @@ export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
         const rule = time.kind === LexKind.TimeLike ? timeOfDayRule() : timingLexicalRule();
         for (const timing of rule.match(context, cursor)) {
           const noun = context.tokens[cursor + timing.tokens.length];
-          if (!noun || lexicalClasses.phaseDoseNouns.indexOf(normalizeTokenLower(noun)) < 0) continue;
+          if (!noun || fixedLexicalPhaseDoseNouns.indexOf(normalizeTokenLower(noun)) < 0) continue;
           const members = tokensAvailable(context, start, cursor + timing.tokens.length + 1 - start);
           if (!members) continue;
           const when = timing.synsem.head.schedule?.when;

@@ -913,6 +913,8 @@ export type HpsgMotherAcceptance = ((
   /** Only these consumers compare deferred native relation fields exactly. */
   readonly nativeInstructionRelations?: true;
   readonly resolvesLocalJoins?: true;
+  /** Sibling forest alternatives may request the same local scope operation. */
+  readonly sharedDaughterDemand?: true;
 };
 
 /** Active filtering state of a grammar-owned terminal constraint family.

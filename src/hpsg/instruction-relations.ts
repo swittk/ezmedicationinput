@@ -4,7 +4,7 @@ import { isElapsedRepeatReference, isMeasuredFollowUpAdministration } from "../i
 import { LexKind } from "../lexer/token-types";
 import { AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
-import { selectedActionOrigin } from "./action-binding";
+import { selectedActionOrigin, orderedActionOrigins, originPosition } from "./action-binding";
 import type {
   HpsgInstructionRelation, HpsgInstructionRelationEndpoint,
   HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem
@@ -36,11 +36,38 @@ function ownsSelectedAmount(synsem: HpsgSynsem, endpoint: HpsgInstructionRelatio
     range.start === amount.start && range.end === amount.end));
 }
 
+/** Find the last end at or before a marker or the first start at or
+ * after it. The two coordinates increase strictly on a native factor. */
+function orderedBoundary(origins: readonly AdviceFrame[], at: number, before: boolean): number {
+  let lo = 0, hi = origins.length;
+  while (lo < hi) {
+    const middle = lo + Math.floor((hi - lo) / 2), range = origins[middle].span;
+    if (before ? range.end <= at : range.start < at) lo = middle + 1;
+    else hi = middle;
+  }
+  return before ? lo - 1 : lo;
+}
+
+function currentEndpointAction(
+  actions: readonly AdviceFrame[], origins: readonly AdviceFrame[] | undefined, target: AdviceFrame
+): AdviceFrame | undefined {
+  const origin = selectedActionOrigin(target);
+  if (origins) {
+    const at = originPosition(origins, origin);
+    return at < 0 ? undefined : actions[at];
+  }
+  return actions.find(frame => frame === target || selectedActionOrigin(frame) === origin);
+}
+
 function endpoints(sign: HpsgSign): HpsgInstructionRelationEndpoint[] {
   const result: HpsgInstructionRelationEndpoint[] = [];
-  for (const action of sign.synsem.valence.instructionActions ?? []) {
-    const origin = selectedActionOrigin(action);
-    if (!result.some(item => item.action && selectedActionOrigin(item.action) === origin))
+  const actions = sign.synsem.valence.instructionActions;
+  const ordered = actions && orderedActionOrigins(actions);
+  if (actions) for (let i = 0; i < actions.length; i++) {
+    const action = actions[i], origin = ordered ? ordered[i] : selectedActionOrigin(action);
+    // Positive disjoint lexical spans imply distinct origins even where
+    // two registered readings of a source would otherwise be possible.
+    if (ordered || !result.some(item => item.action && selectedActionOrigin(item.action) === origin))
       result.push({ action, sourceRange: origin.span });
   }
   const { method, dose } = sign.synsem.head;
@@ -151,13 +178,14 @@ export function completeImplicitProcedureSequence(
       synsem.valence.instructionCondition || synsem.valence.prn ||
       synsem.cont.clinicalAdjunct?.condition || synsem.cont.scopedAdministrations?.length)
     return synsem;
+  const members = synsem.valence.instructionActions;
+  const origins = members && orderedActionOrigins(members);
   const boundaryAction = (sign: HpsgSign, preceding: boolean): AdviceFrame | undefined => {
     const boundary = preceding ? sign.tokens[sign.tokens.length - 1]?.sourceEnd : sign.tokens[0]?.sourceStart;
     let selected: AdviceFrame | undefined;
     for (const action of sign.synsem.valence.instructionActions ?? []) {
       if ((preceding ? action.span.end : action.span.start) !== boundary) continue;
-      const current = synsem.valence.instructionActions?.find(frame =>
-        selectedActionOrigin(frame) === selectedActionOrigin(action));
+      const current = members && currentEndpointAction(members, origins, action);
       if (!current || current.span.start !== action.span.start || current.span.end !== action.span.end)
         continue;
       if (selected && selectedActionOrigin(selected) !== selectedActionOrigin(current)) return undefined;
@@ -299,7 +327,14 @@ function nativeBoundaryEndpoint(sign: HpsgSign, boundary: number, before: boolea
   let selected: NativeRelationEndpoint | undefined;
   let selectedBoundary = before ? -Infinity : Infinity;
   const actions = sign.synsem.valence.instructionActions;
-  if (actions) for (let i = 0; i < actions.length; i++) {
+  const ordered = actions && orderedActionOrigins(actions);
+  if (actions && ordered) {
+    const i = orderedBoundary(ordered, boundary, before);
+    if (i >= 0 && i < ordered.length) {
+      selected = actions[i];
+      selectedBoundary = before ? ordered[i].span.end : ordered[i].span.start;
+    }
+  } else if (actions) for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
     const range = selectedActionOrigin(action).span;
     const value = before ? range.end : range.start;
@@ -413,6 +448,7 @@ export function prepareInstructionRelationView(
   const relations = inherited.instructionRelations, markers = inherited.instructionRelationMarkers;
   if (!relations?.length && !markers?.length) return undefined;
   const actions = synsem.valence.instructionActions;
+  const ordered = actions && orderedActionOrigins(actions);
   let actionOrigins: AdviceFrame[] | undefined;
   // Existing endpoints remain the same actual current Action records. A
   // genuine rebinding continues through the existing complete operator.
@@ -422,6 +458,13 @@ export function prepareInstructionRelationView(
       const endpointAction = side ? relation.to.action : relation.from.action;
       if (!endpointAction) continue;
       const origin = selectedActionOrigin(endpointAction);
+      if (ordered) {
+        // The full operator would change the endpoint only on a different
+        // current frame with this origin. Absence leaves the edge intact.
+        const at = originPosition(ordered, origin);
+        if (at >= 0 && actions[at] !== endpointAction) return undefined;
+        continue;
+      }
       for (let i = 0; i < actions.length; i++) {
         // The full operator selects the first exact-or-origin match. Preserve
         // that order if a refined reading precedes the original Action.
@@ -477,7 +520,10 @@ export function prepareInstructionRelationView(
         ownerChecked = true;
         if (actions?.length) {
           const eventOrigin = selectedActionOrigin(event.owner);
-          if (actionOrigins) {
+          if (ordered) {
+            const at = originPosition(ordered, eventOrigin);
+            if (at >= 0) owner = actions[at];
+          } else if (actionOrigins) {
             for (let i = 0; i < actionOrigins.length; i++) {
               if (actionOrigins[i] === eventOrigin) { owner = actions[i]; break; }
             }
@@ -528,10 +574,10 @@ export function composeInstructionRelations(
     return synsem;
   const inherited = inheritedContent ?? mergeInstructionRelationContent(left.synsem, right.synsem);
   const currentActions = synsem.valence.instructionActions;
+  const currentOrigins = currentActions && orderedActionOrigins(currentActions);
   const selectedEndpoint = (endpoint: HpsgInstructionRelationEndpoint) => {
     if (!endpoint.action || !currentActions) return endpoint;
-    const origin = selectedActionOrigin(endpoint.action);
-    const action = currentActions.find(frame => frame === endpoint.action || selectedActionOrigin(frame) === origin);
+    const action = currentEndpointAction(currentActions, currentOrigins, endpoint.action);
     return action && action !== endpoint.action ? { ...endpoint, action } : endpoint;
   };
   const relations = inherited.instructionRelations?.map(relation => {
@@ -612,8 +658,7 @@ export function composeInstructionRelations(
   for (const event of nestedEvents ?? []) for (const daughter of event.daughters) {
     const action = daughter.nominal.action ?? daughter.nominal.administrationRange;
     if (!action || !daughter.relation || !relationHasSemanticClass(daughter.relation as AdviceRelation, "temporal")) continue;
-    const owner = synsem.valence.instructionActions?.find(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(event.owner!));
+    const owner = currentActions && currentEndpointAction(currentActions, currentOrigins, event.owner!);
     if (!owner) continue;
     // The selected governor owns its actual tokens, not the whitespace up
     // to its nominal. A Thai governor may be directly attached to its verb.

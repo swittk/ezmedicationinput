@@ -1,4 +1,6 @@
-import lexicalVocabulary from "./hpsg/lexical-classes.json";
+import lexicalVocabulary, {
+  routeLexicon as fixedLexicalRouteLexicon
+} from "./hpsg/lexical-classes.json";
 import {
   BodySiteDefinition,
   EventTiming,
@@ -131,7 +133,7 @@ export interface RouteSynonym {
 
 export const DEFAULT_ROUTE_SYNONYMS: Record<string, RouteSynonym> = (() => {
   const map: Record<string, RouteSynonym> = {};
-  for (const entry of lexicalVocabulary.routeLexicon.synonyms) {
+  for (const entry of fixedLexicalRouteLexicon.synonyms) {
     const code = entry.code as RouteCode;
     for (const surface of entry.forms) map[surface] = { code, text: entry.retainText ? surface : ROUTE_TEXT[code] };
   }

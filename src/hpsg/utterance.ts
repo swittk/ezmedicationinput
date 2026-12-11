@@ -3367,6 +3367,56 @@ function linkedCalendarScope(value: HpsgUtterance, adjunct: HpsgSign): HpsgUtter
   return actions?.[actions.length - 1] === last ? scope : undefined;
 }
 
+interface ScopedDaughterResult {
+  flags: number;
+  targets: readonly SelectedCalendarTarget[] | undefined;
+  sign: HpsgSign | undefined;
+}
+type ScopedDaughterPairs = WeakMap<HpsgSign, WeakMap<HpsgSign, ScopedDaughterResult[]>>;
+const scopedDaughterPairs = new WeakMap<HpsgClauseContext, ScopedDaughterPairs>();
+
+function exactScopeTargets(left: readonly SelectedCalendarTarget[] | undefined,
+  right: readonly SelectedCalendarTarget[] | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
+  return true;
+}
+
+/** The same immutable daughters and selected target identities denote the same
+ * scope constraint even when reached from multiple outer utterance readings.
+ * Do not compare only source spans or fall back to matching target text. */
+function composeSharedAdjunct(
+  head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
+  eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
+  linkedCalendar = false, inherited = false
+): HpsgSign | undefined {
+  // Memoize the selected schedule's closed scope operation. A target,
+  // guard or new authored instruction forms a dependency of its own,
+  // not the shared Schedule projection.
+  if (!adjunct.synsem.head.schedule || eventTargets || adjunct.synsem.cont.clinicalAdjunct ||
+      !canPlanNativeUnification(context.deps)) {
+    return composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
+      linkedCalendar, inherited);
+  }
+  let heads = scopedDaughterPairs.get(context);
+  if (!heads) scopedDaughterPairs.set(context, heads = new WeakMap());
+  let adjuncts = heads.get(head);
+  if (!adjuncts) heads.set(head, adjuncts = new WeakMap());
+  let selections = adjuncts.get(adjunct);
+  const flags = Number(headSide === "right") | Number(unresolved) << 1 | Number(incompatible) << 2 |
+    Number(linkedCalendar) << 3 | Number(inherited) << 4;
+  if (selections) for (let i = 0; i < selections.length; i++) {
+    const selected = selections[i];
+    if (selected.flags === flags && exactScopeTargets(eventTargets, selected.targets)) return selected.sign;
+  }
+  const sign = composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
+    linkedCalendar, inherited);
+  if (selections) selections.push({ flags, targets: eventTargets, sign });
+  else adjuncts.set(adjunct, [{ flags, targets: eventTargets, sign }]);
+  return sign;
+}
+
 function composeAdjunct(
   head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
@@ -8496,7 +8546,7 @@ function extendMemberDaughters(
   targets: readonly SelectedCalendarTarget[] | undefined,
   hasPair: boolean, adjunct: HpsgSign, context: HpsgClauseContext,
   headSide: "left" | "right", index: number, edge: number,
-  unresolved: boolean, incompatible: boolean
+  unresolved: boolean, incompatible: boolean, scope: typeof composeAdjunct
 ): HpsgUtteranceMember[] {
   const edgeDaughter = headSide === "left" ? priorDaughters.length - 1 : 0;
   const daughters = new Array<HpsgUtteranceMember>(priorDaughters.length);
@@ -8510,7 +8560,7 @@ function extendMemberDaughters(
       ? inheritCalendarAdjunct(source, adjunct, selectedTargets!, context)
       : targets && (index !== edge || at !== edgeDaughter) && !selectedTargets?.length &&
           !independentAdministrationManner(adjunct.synsem) ? undefined
-      : composeAdjunct(source, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
+      : scope(source, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
           false, index !== edge || at !== edgeDaughter);
     daughters[at] = composed ? changedMember(daughter, composed.synsem, composed) : daughter;
   }
@@ -8534,7 +8584,8 @@ function distinctMeasuredAdministrations(a: HpsgSynsem, b: HpsgSynsem): boolean 
   return Boolean(second && second !== first);
 }
 function extend(
-  phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext
+  phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
+  scope: typeof composeAdjunct
 ): HpsgUtterance | undefined {
   const calendarAdjunct = headSide === "left" && unmarkedCalendarAdjunct(adjunct);
   let value = phrase.synsem.cont.utterance ??
@@ -8827,7 +8878,7 @@ function extend(
     const selected = index === edge && completedCourseEdge ? completedCourseEdge
       : anatomical && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
-      : composeAdjunct(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
+      : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
           !!continuation, index !== edge);
     if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
     // A completed negative directive may reclassify the former command as
@@ -8897,7 +8948,7 @@ function extend(
     members[index] = changedMember(prior, synsem, source);
     if (prior.daughters) {
       const daughters = extendMemberDaughters(prior.daughters, anatomical, targets,
-        hasPair, adjunct, context, headSide, index, edge, unresolved, incompatible);
+        hasPair, adjunct, context, headSide, index, edge, unresolved, incompatible, scope);
       const scopedMember = Object.assign({}, members[index], { daughters });
       memberSigns.set(scopedMember, memberSigns.get(members[index])!);
       members[index] = scopedMember;
@@ -9873,10 +9924,11 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         left.span.start === 0 && right.span.end === context.limit);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
+    const scope = acceptMother?.sharedDaughterDemand ? composeSharedAdjunct : composeAdjunct;
     const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" ||
       pendingConditionalTarget(right.synsem) || unmarkedCalendarAdjunct(right)
-      ? extend(left, right, "left", context)
-      : right.synsem.cont.utterance ? extend(right, left, "right", context) : undefined;
+      ? extend(left, right, "left", context, scope)
+      : right.synsem.cont.utterance ? extend(right, left, "right", context, scope) : undefined;
     const selected = value && composeUtteranceDaughters(value, context,
       left.span.start === 0 && right.span.end === context.limit);
     return selected && makeMother(left, right, selected, context, this.id, acceptMother);

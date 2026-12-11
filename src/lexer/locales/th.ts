@@ -27,7 +27,9 @@ import { getMedicationInstructionAction } from "../../instruction-action-termino
 import instructionConceptSource from "../../instruction-concept-terminology.json";
 import adviceRulesSource from "../../advice-rules.json";
 import meaningTerminologySource from "../meaning-terminology.json";
-import lexicalSource from "../../hpsg/lexical-classes.json";
+import lexicalSource, {
+  clockSuffixSequences as fixedLexicalClockSuffixSequences
+} from "../../hpsg/lexical-classes.json";
 import { LexKind, LexToken } from "../token-types";
 import { registerIntlMedicationSurfaceSegmenter, registerNativeMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
@@ -185,6 +187,27 @@ interface DeclarativeTerminologySource {
   }>;
 }
 
+// Autocomplete reads only these two fixed fields. Keeping their original
+// aliases releases unrelated raw action/concept records after initialization.
+const DECLARATIVE_LOCALE_SUGGESTIONS = (function collectDeclarativeLocaleSuggestions(
+  actions: DeclarativeTerminologySource["actions"],
+  concepts: DeclarativeTerminologySource["concepts"]
+): Array<{ code: string | undefined; localeAliases: Record<string, string[]> }> {
+  const result: Array<{ code: string | undefined; localeAliases: Record<string, string[]> }> = [];
+  function append(entries: DeclarativeTerminologySource["actions"]): void {
+    for (const entry of entries ?? []) {
+      // localizedConfig returns undefined immediately for absent aliases.
+      if (entry.localeAliases) result.push({ code: entry.code, localeAliases: entry.localeAliases });
+    }
+  }
+  append(actions);
+  append(concepts);
+  return result;
+})(
+  (instructionActionSource as DeclarativeTerminologySource).actions,
+  (instructionConceptSource as DeclarativeTerminologySource).concepts
+);
+
 const THAI_GRAMMAR_PREFIXES = getRelationSplitPrefixes("th");
 const DECLARATIVE_THAI_CANONICAL: Record<string, string> = {};
 const DECLARATIVE_LOCALE_CANONICAL: Record<string, string> = {};
@@ -257,8 +280,8 @@ interface AdviceStyleLexiconSource {
   }>;
 }
 
-function registerDeclarativeAdviceStyleAliases(): void {
-  const rules = (adviceRulesSource as AdviceStyleLexiconSource).rules ?? [];
+function registerDeclarativeAdviceStyleAliases(source: AdviceStyleLexiconSource): void {
+  const rules = source.rules ?? [];
   for (const rule of rules) {
     const suffix = rule.definition?.thaiVerbSuffix?.trim().toLowerCase();
     if (!suffix) continue;
@@ -269,7 +292,7 @@ function registerDeclarativeAdviceStyleAliases(): void {
     DECLARATIVE_THAI_CANONICAL[suffix] = canonical;
   }
 }
-registerDeclarativeAdviceStyleAliases();
+registerDeclarativeAdviceStyleAliases(adviceRulesSource as AdviceStyleLexiconSource);
 
 const UNIT_DENOMINATOR_LEXEMES = new Set(lexicalSource.occurrenceCapPeriodPhrases
   .filter(definition => definition.unitDenominator && definition.parts.length === 1)
@@ -836,10 +859,7 @@ export function listThaiMedicationLocaleLexemes(locale: string): MedicationLocal
   for (const lexeme of getRelationLocaleSuggestionLexemes(locale)) {
     if (!/\s/u.test(lexeme.surface)) add(lexeme.surface, lexeme.canonical);
   }
-  for (const entry of (instructionActionSource as DeclarativeTerminologySource).actions ?? []) {
-    for (const surface of localizedConfig(entry.localeAliases, locale) ?? []) add(surface, entry.code);
-  }
-  for (const entry of (instructionConceptSource as DeclarativeTerminologySource).concepts ?? []) {
+  for (const entry of DECLARATIVE_LOCALE_SUGGESTIONS) {
     for (const surface of localizedConfig(entry.localeAliases, locale) ?? []) add(surface, entry.code);
   }
   if (baseLanguageTag(locale) !== "th") return result;
@@ -1254,7 +1274,7 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     // This provider owns raw suffix recognition; shared readers consume only its extent.
     const originalLower = token.original.toLowerCase();
     const canonical = token.canonical ?? token.lower;
-    for (const suffix of lexicalSource.clockSuffixSequences) {
+    for (const suffix of fixedLexicalClockSuffixSequences) {
       if (index + suffix.length > normalized.length ||
           originalLower !== suffix[0] && canonical !== suffix[0]) continue;
       let matched = true;

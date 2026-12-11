@@ -1,7 +1,9 @@
 import { STARTS_DECIMAL, ALL_DECIMAL, DECIMAL_RANGE } from "../unicode-patterns";
 import type { ParseOptions } from "../types";
 import { DAY_OF_WEEK_TOKENS } from "../maps";
-import lexicalVocabulary from "../hpsg/lexical-classes.json";
+import lexicalVocabulary, {
+  hardSegmentBoundaryTokens as fixedLexicalHardSegmentBoundaryTokens
+} from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
   parseClockToken, parseClockAt, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
@@ -1171,7 +1173,7 @@ function pushTextToken(output: LexToken[], surface: SurfaceToken, input: string)
   // A slash attached to its right daughter is the same separator as a spaced
   // slash. Reuse ordinary compact-token expansion for the remaining term.
   if (surface.original.startsWith("/") && surface.original.length > 1 &&
-      lexicalVocabulary.hardSegmentBoundaryTokens.indexOf(surface.lower) < 0) {
+      fixedLexicalHardSegmentBoundaryTokens.indexOf(surface.lower) < 0) {
     output.push(buildToken("/", [surface], input, surface.start, surface.start + 1, true));
     pushTextToken(output, { ...surface, original: surface.original.slice(1),
       lower: surface.lower.slice(1), start: surface.start + 1 }, input);

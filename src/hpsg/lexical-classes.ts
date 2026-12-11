@@ -19,7 +19,16 @@ import {
   getAdviceRelationCanonicalSetByGrammarFeature
 } from "../relation-terminology";
 export { ACTION_SEQUENCE_MARKERS } from "../relation-terminology";
-import source from "./lexical-classes.json";
+import source, {
+  doseTotalNominalPrefixes as fixedLexicalDoseTotalNominalPrefixes,
+  dosePerTargetNominalPrefixes as fixedLexicalDosePerTargetNominalPrefixes,
+  maximumPeriodPrepositions as fixedLexicalMaximumPeriodPrepositions,
+  doseTargetQuantifiers as fixedLexicalDoseTargetQuantifiers,
+  doseTargetDaypartClockRanges as fixedLexicalDoseTargetDaypartClockRanges,
+  doseTargetMeridiemClockRanges as fixedLexicalDoseTargetMeridiemClockRanges,
+  doseTargetEventMembers as fixedLexicalDoseTargetEventMembers,
+  actionCoordinationConnectorAliases as fixedLexicalActionCoordinationConnectorAliases
+} from "./lexical-classes.json";
 import { objectEntries } from "../utils/object";
 import meaningVocabulary from "../lexer/meaning-terminology.json";
 
@@ -350,7 +359,7 @@ export const DOSE_DIVISION_NOUNS = setOf(source.doseDivisionNouns);
 export const DOSE_ADDITIVE_QUANTITY_CONNECTORS = setOf(source.doseAdditiveQuantityConnectors);
 export const DOSE_TOTAL_NOMINAL_PREFIXES: ReadonlyMap<string, readonly (readonly string[])[]> = (() => {
   const byFirst = new Map<string, string[][]>();
-  for (const prefix of source.doseTotalNominalPrefixes) {
+  for (const prefix of fixedLexicalDoseTotalNominalPrefixes) {
     const candidates = byFirst.get(prefix[0]);
     if (candidates) candidates.push(prefix);
     else byFirst.set(prefix[0], [prefix]);
@@ -360,7 +369,7 @@ export const DOSE_TOTAL_NOMINAL_PREFIXES: ReadonlyMap<string, readonly (readonly
 export const PAIRED_DOSE_SCOPE_MARKERS = source.pairedDoseScopeMarkers;
 export const DOSE_PER_TARGET_NOMINAL_PREFIXES: ReadonlyMap<string, readonly (readonly string[])[]> = (() => {
   const byFirst = new Map<string, string[][]>();
-  for (const prefix of source.dosePerTargetNominalPrefixes) {
+  for (const prefix of fixedLexicalDosePerTargetNominalPrefixes) {
     const candidates = byFirst.get(prefix[0]);
     if (candidates) candidates.push(prefix);
     else byFirst.set(prefix[0], [prefix]);
@@ -411,7 +420,7 @@ export const OCCURRENCE_COUNT_WORDS = setOf(source.occurrenceCountWords ?? []);
 export const OCCURRENCE_COUNT_MODIFIERS = setOf(source.occurrenceCountModifiers);
 export const MAXIMUM_PERIOD_PREPOSITIONS = new Map<string, MaximumPeriodPreposition>(
   Object.keys(source.maximumPeriodPrepositions).map(key => [key,
-    (source.maximumPeriodPrepositions as Record<string, MaximumPeriodPreposition>)[key]])
+    (fixedLexicalMaximumPeriodPrepositions as Record<string, MaximumPeriodPreposition>)[key]])
 );
 export const MAXIMUM_PERIOD_MODIFIERS = setOf(source.maximumPeriodModifiers);
 export const OCCURRENCE_CAP_PERIOD_PHRASES = (source.occurrenceCapPeriodPhrases ?? [])
@@ -428,12 +437,12 @@ export const DOSE_TARGET_NOMINAL_MODIFIERS = setOf(source.doseTargetNominalModif
 export const DOSE_TARGET_SLOT_HEADS = setOf(source.doseTargetSlotHeads);
 export const DOSE_TARGET_QUANTIFIERS = new Map<string, "all" | "both">(
   Object.keys(source.doseTargetQuantifiers).map(key => [key,
-    (source.doseTargetQuantifiers as Record<string, "all" | "both">)[key]])
+    (fixedLexicalDoseTargetQuantifiers as Record<string, "all" | "both">)[key]])
 );
 /** Broad named dayparts can select a unique already stated clock, never invent one. */
 export const DOSE_TARGET_DAYPART_CLOCK_RANGES = new Map<EventTiming, { startHour: number; endHour: number }>(
   Object.keys(source.doseTargetDaypartClockRanges).map(key => [key as EventTiming,
-    (source.doseTargetDaypartClockRanges as Record<string, { startHour: number; endHour: number }>)[key]])
+    (fixedLexicalDoseTargetDaypartClockRanges as Record<string, { startHour: number; endHour: number }>)[key]])
 );
 /** Select an existing clock within a named daypart, including one crossing midnight. */
 export function clockHourInRange(hour: number, range: { startHour: number; endHour: number }): boolean {
@@ -444,11 +453,11 @@ export function clockHourInRange(hour: number, range: { startHour: number; endHo
 /** Meridiem nominals select existing clock slots without asserting a meal time. */
 export const DOSE_TARGET_MERIDIEM_CLOCK_RANGES = new Map<string, { startHour: number; endHour: number }>(
   Object.keys(source.doseTargetMeridiemClockRanges).map(key => [key,
-    (source.doseTargetMeridiemClockRanges as Record<string, { startHour: number; endHour: number }>)[key]])
+    (fixedLexicalDoseTargetMeridiemClockRanges as Record<string, { startHour: number; endHour: number }>)[key]])
 );
 export const DOSE_TARGET_EVENT_MEMBERS = new Map<EventTiming, readonly EventTiming[]>(
   Object.keys(source.doseTargetEventMembers).map(key => [key as EventTiming,
-    (source.doseTargetEventMembers as Record<string, EventTiming[]>)[key]])
+    (fixedLexicalDoseTargetEventMembers as Record<string, EventTiming[]>)[key]])
 );
 export const CALENDAR_EXCLUSION_TOKENS = setOf(source.calendarExclusionTokens);
 export const CALENDAR_EXCLUSION_DAY_HEADS = setOf(source.calendarExclusionDayHeads);
@@ -845,8 +854,8 @@ function coordinationSurfaceSet(canonical: string, defaults: readonly string[]):
         result.add(localized[locale]);
     }
   }
-  for (const alias in source.actionCoordinationConnectorAliases) {
-    if (source.actionCoordinationConnectorAliases[alias as keyof typeof source.actionCoordinationConnectorAliases] === canonical)
+  for (const alias in fixedLexicalActionCoordinationConnectorAliases) {
+    if (fixedLexicalActionCoordinationConnectorAliases[alias as keyof typeof fixedLexicalActionCoordinationConnectorAliases] === canonical)
       result.add(alias);
   }
   return result;

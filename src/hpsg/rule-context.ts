@@ -66,9 +66,19 @@ import {
 } from "./lexical-classes";
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
 import type { HpsgEventSelection } from "./event-constituents";
-import { type HpsgDoseFeature, type HpsgInstructionCoordination, type HpsgInstructionRelationMarker, HpsgLexicalRule, HpsgSign } from "./signature";
+import { type HpsgDoseFeature, type HpsgPatientInstructionFeature, type HpsgInstructionCoordination, type HpsgInstructionRelationMarker, HpsgLexicalRule, HpsgSign } from "./signature";
 import { HpsgProjectionDeps } from "./projection";
 import { HpsgUnificationContext } from "./unification";
+
+/** An actual lexical pairing under a temporal governor. The boundary
+ * retains live chart entries, so a replaced projection cannot prove it. */
+export interface PendingActivity {
+  start: number;
+  relation: "before" | "after";
+  candidate: HpsgSign;
+  boundary: readonly { readonly sign?: HpsgSign }[];
+  suffix?: HpsgSign;
+}
 
 export interface HpsgClauseContext {
   state: ParserState;
@@ -124,6 +134,9 @@ export interface HpsgClauseContext {
     preparationDestinations?: Map<HpsgSign, NonNullable<HpsgDoseFeature["actionBinding"]>>;
     /** Fallback daughters awaiting the actual native Activity construction. */
     temporalWorkflows?: HpsgSign[];
+    /** Actual fallback rows with competing anatomical governors. */
+    pendingTemporalFragments?: Map<HpsgPatientInstructionFeature, PendingActivity>;
+    pendingActivities?: Map<HpsgSign, PendingActivity>;
     /** A workflow or relation already governed by a complete Event. */
     boundTemporalFragments?: Set<HpsgSign>;
     /** Unique intrinsic temporal noun for this actual unqualified support Method. */
@@ -145,7 +158,7 @@ export interface HpsgClauseContext {
     /** An argument fragment may still combine to its left with its owner. */
     leftDependentFragments?: Set<HpsgSign>;
     /** Only a unique selected Object constrains later Event closure. */
-    dependentEventObjects?: Map<number, HpsgSign | null>;
+    dependentEventObjects?: Map<number, HpsgSign | PendingActivity | null>;
     /** Local argument starts indexed by the end of each actual daughter. */
     calendarArguments?: Map<number, number>;
     /** The actual local marker and predicate candidates reused by lexical consumers. */
@@ -332,7 +345,7 @@ export function administrationWindowTemplateAt(
   return undefined;
 }
 
-const ACTIVITY_NOUN_PREFIXES = new Set<string>();
+const ACTIVITY_NOUN_SURFACES: string[] = [];
 for (const concept of listMedicationInstructionConcepts()) {
   if (concept.role !== AdviceArgumentRole.Activity) continue;
   const surfaces = [concept.code, concept.display, ...(concept.aliases ?? [])];
@@ -341,10 +354,24 @@ for (const concept of listMedicationInstructionConcepts()) {
   }
   for (const surface of surfaces) {
     const normalized = normalizeConceptSurface(surface);
-    for (let end = 1; end <= normalized.length; end += 1) {
-      ACTIVITY_NOUN_PREFIXES.add(normalized.slice(0, end));
-    }
+    if (normalized) ACTIVITY_NOUN_SURFACES.push(normalized);
   }
+}
+
+ACTIVITY_NOUN_SURFACES.sort();
+
+// All spellings beginning with a prefix form one interval in UTF-16
+// order. Only its first possible member is needed for this stock test.
+function hasActivitySurfacePrefix(prefix: string): boolean {
+  if (!prefix) return false;
+  let low = 0;
+  let high = ACTIVITY_NOUN_SURFACES.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (ACTIVITY_NOUN_SURFACES[middle] < prefix) low = middle + 1;
+    else high = middle;
+  }
+  return low < ACTIVITY_NOUN_SURFACES.length && ACTIVITY_NOUN_SURFACES[low].startsWith(prefix);
 }
 
 /** Stop noun matching as soon as neither the built-in nor caller lexicon
@@ -354,7 +381,7 @@ for (const concept of listMedicationInstructionConcepts()) {
  */
 function isRegisteredActivityPrefix(surface: string, context: QuantityLexicalContext): boolean {
   const prefix = normalizeConceptSurface(surface);
-  if (ACTIVITY_NOUN_PREFIXES.has(prefix)) return true;
+  if (hasActivitySurfacePrefix(prefix)) return true;
   const custom = context.options?.instructionConceptMap;
   for (const key of Object.keys(custom ?? {})) {
     const concept = custom![key];

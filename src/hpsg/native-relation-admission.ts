@@ -1319,6 +1319,36 @@ export class NativeRelationAdmissionHash {
   private readonly contents = new WeakMap<object, number>();
   private lastContentCount = 0;
 
+  /** A necessary partition for chart lookup only. Both native equalities
+   * require matching heads, selected action and instruction rows, sites,
+   * target extents, scoped administrations and utterances. The deferred
+   * relation lists are never inspected here. Equal keys do not establish
+   * equal meanings. No partial hash is stored as a full structural hash. */
+  chartPartition(synsem: HpsgSynsem): number {
+    const v = synsem.valence, c = synsem.cont;
+    let key = this.hashHead(synsem.head);
+    if (v.instructionActions) key = Math.imul(key ^ this.hashAdviceFrameList(v.instructionActions), 0x01000193);
+    if (v.instructions) key = Math.imul(key ^ this.hashInstructionList(v.instructions), 0x01000193);
+    if (v.site) key = Math.imul(key ^ this.hashSiteFeature(v.site), 0x01000193);
+    if (v.instructionConditionAntecedents) {
+      for (const target of v.instructionConditionAntecedents) {
+        key = Math.imul(key ^ target.targetStart, 0x01000193);
+        key = Math.imul(key ^ target.targetEnd, 0x01000193);
+      }
+    }
+    if (c.scopedAdministrations) {
+      for (const item of c.scopedAdministrations) {
+        key = Math.imul(key ^ item.condition.targetStart, 0x01000193);
+        key = Math.imul(key ^ item.condition.targetEnd, 0x01000193);
+        key = Math.imul(key ^ this.hashHead(item.head), 0x01000193);
+        if (item.site) key = Math.imul(key ^ this.hashSiteFeature(item.site), 0x01000193);
+        if (item.instructions) key = Math.imul(key ^ this.hashInstructionList(item.instructions), 0x01000193);
+      }
+    }
+    if (c.utterance) key = Math.imul(key ^ this.hashUtterance(c.utterance), 0x01000193);
+    return key;
+  }
+
   hash(synsem: HpsgSynsem): number {
     const cached = this.synsems.get(synsem);
     if (cached !== undefined) return cached;

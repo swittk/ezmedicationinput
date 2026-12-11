@@ -109,6 +109,48 @@ export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodF
   return originOwnsMethod(selectedActionOrigin(frame), method);
 }
 
+/** An ordered native factor has two parallel terminals per position, the
+ * current Action and its original lexical Action. Both spans are positive
+ * and disjoint in their respective columns. Index only the original
+ * identities, never the result of an owner, scope or admission query. */
+const factorOrigins = new WeakMap<readonly AdviceFrame[], readonly AdviceFrame[]>();
+
+export function orderedActionMembers(left: AdviceFrame[], right: AdviceFrame[]): AdviceFrame[] {
+  const actions = left.concat(right);
+  const origins = new Array<AdviceFrame>(actions.length);
+  for (let i = 0; i < actions.length; i++) origins[i] = selectedActionOrigin(actions[i]);
+  factorOrigins.set(actions, origins);
+  return actions;
+}
+
+export function orderedActionOrigins(actions: readonly AdviceFrame[]): readonly AdviceFrame[] | undefined {
+  return factorOrigins.get(actions);
+}
+
+export function originPosition(origins: readonly AdviceFrame[], target: AdviceFrame): number {
+  const index = firstActionPast(origins, target.span.start, 0);
+  return origins[index] === target ? index : -1;
+}
+
+/** A single nonempty Method range fits at most one ordered origin.
+ * Explicit owners still require exact predecessor lookup. A compound
+ * Method still selects the first frame covering any of its ranges. */
+export function methodOwnerPosition(
+  actions: readonly AdviceFrame[], origins: readonly AdviceFrame[] | undefined, method: HpsgMethodFeature
+): number {
+  if (!origins || method.actionOwner) {
+    for (let i = 0; i < actions.length; i++) if (selectedActionOwnsMethod(actions[i], method)) return i;
+    return -1;
+  }
+  const range = method.sourceRange;
+  if (!method.sourceRanges && range && range.start < range.end) {
+    const i = firstActionPast(origins, range.start, 0);
+    return i < origins.length && originOwnsSourceRange(origins[i], range) ? i : -1;
+  }
+  for (let i = 0; i < origins.length; i++) if (originOwnsMethod(origins[i], method)) return i;
+  return -1;
+}
+
 /** Intrinsic Duration valence belongs to the selected authored head. */
 export function selectedActionLocalDuration(frame: AdviceFrame): AdviceArgument | undefined {
   return actionLexicalValences.get(selectedActionOrigin(frame))?.localDuration;
@@ -2522,8 +2564,12 @@ export function hasOpenActionDose(synsem: HpsgSynsem): boolean {
   if (!binding) return false;
   if (synsem.head.dose?.attachmentClass !== "procedure" &&
       !doseBindingAcceptsMethod(synsem.head.dose, synsem.head.method)) return true;
+  const actions = synsem.valence.instructionActions;
+  if (!actions?.length) return true;
   const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-  return !synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === owner);
+  const origins = orderedActionOrigins(actions);
+  return origins ? originPosition(origins, owner) < 0 :
+    !actions.some(frame => selectedActionOrigin(frame) === owner);
 }
 
 function overlaps(left: TextRange, right: TextRange): boolean {
@@ -3205,6 +3251,28 @@ export function selectedEventBindingClosed(frame: AdviceFrame, event: HpsgEventS
       const argument = event.arguments[index], daughter = event.daughters[index];
       if (argument.role === AdviceArgumentRole.Time && argument.span && !daughter.timing &&
           daughter.nominal.event) return false;
+    }
+  }
+  return true;
+}
+
+/** With disjoint current Actions, an already selected Event cannot acquire
+ * a second owner. Keep all operations which can still change a row, publish
+ * a new argument or transfer a measured complement on the general path. */
+export function inheritedOrderedEvents(
+  actions: readonly AdviceFrame[], events: readonly HpsgEventSelection[] | undefined
+): boolean {
+  if (!events) return true;
+  let next = 0;
+  for (const event of events) {
+    const owner = event.owner;
+    if (!owner) return false;
+    next = firstActionPast(actions, owner.span.start, next);
+    if (actions[next] !== owner || !selectedEventBindingClosed(owner, event) ||
+        owner.force === AdviceForce.Warning || eventHasActionDaughter(event)) return false;
+    if (event.representation === "instruction") {
+      if (event.arguments?.some(argument => argument.quantity && argument.span)) return false;
+      if (event.instruction && boundMaterialComplement(owner, event)) return false;
     }
   }
   return true;

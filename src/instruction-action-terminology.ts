@@ -180,9 +180,12 @@ for (const definition of DEFAULT_ACTIONS) {
     if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) {
       DEFAULT_BY_ALIAS.set(normalized, definition);
       const words = normalized.split(" ");
-      DEFAULT_SPAN_BY_LEAD.set(words[0], Math.max(
-        DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 4, words.length
-      ));
+      // The lookup already supplies four for an absent stock lead.
+      if (words.length > 4) {
+        DEFAULT_SPAN_BY_LEAD.set(words[0], Math.max(
+          DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 4, words.length
+        ));
+      }
     }
   }
 }

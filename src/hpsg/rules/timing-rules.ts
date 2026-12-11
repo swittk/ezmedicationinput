@@ -154,7 +154,15 @@ import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { getDoseUnitKind, normalizeUnit } from "../../unit-lexicon";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface } from "../../relation-terminology";
-import lexicalClasses from "../lexical-classes.json";
+import lexicalClasses, {
+  openEndedContinuationTokens as fixedLexicalOpenEndedContinuationTokens,
+  clinicalWeekdayAbbreviations as fixedLexicalClinicalWeekdayAbbreviations,
+  treatmentPeriodRestrictors as fixedLexicalTreatmentPeriodRestrictors,
+  treatmentPeriodBoundLeads as fixedLexicalTreatmentPeriodBoundLeads,
+  treatmentPeriodStartLeads as fixedLexicalTreatmentPeriodStartLeads,
+  treatmentPeriodArticles as fixedLexicalTreatmentPeriodArticles,
+  clockWindowFrames as fixedLexicalClockWindowFrames
+} from "../lexical-classes.json";
 
 const MONTHLY_WEEKDAY_ORDINALS = lexicalClasses.monthlyWeekdayOrdinals as
   Readonly<Record<string, 1 | 2 | 3 | 4 | -1>>;
@@ -1266,7 +1274,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         normalizeTokenLower(member) !== parts[index])) continue;
       const continuation = context.tokens[start + parts.length];
       const extended = continuation && !context.state.consumed.has(continuation.index) &&
-        lexicalClasses.openEndedContinuationTokens.indexOf(normalizeTokenLower(continuation)) >= 0
+        fixedLexicalOpenEndedContinuationTokens.indexOf(normalizeTokenLower(continuation)) >= 0
         ? [...members, continuation] : members;
       // Only a complete registered time nominal supplies localized wording.
       // Its anaphoric schedule fact and source range remain unchanged.
@@ -1806,7 +1814,7 @@ export function monthlyDayOfMonthLexicalRule(): HpsgLexicalRule<HpsgClauseContex
 function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
   if (!quantityTokenAvailable(context, start)) return undefined;
   const first = context.tokens[start], firstLower = normalizeTokenLower(first);
-  const abbreviation = (lexicalClasses.clinicalWeekdayAbbreviations as Record<string, FhirDayOfWeek[]>)[firstLower];
+  const abbreviation = (fixedLexicalClinicalWeekdayAbbreviations as Record<string, FhirDayOfWeek[]>)[firstLower];
   if (abbreviation) return { end: start + 1, dayOfWeek: abbreviation,
     rule: "hpsg.lex.schedule.clinicalWeekdayAbbreviation", score: 13 };
   const next = quantityTokenAvailable(context, start + 1) ? context.tokens[start + 1] : undefined;
@@ -2209,12 +2217,12 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
   if (!first || !TREATMENT_PERIOD_LEAD_TOKENS.has(normalizeTokenLower(first))) return undefined;
   let cursor = start;
   const text = (index: number) => tokens[index] ? normalizeTokenLower(tokens[index]) : "";
-  if (lexicalClasses.treatmentPeriodRestrictors.indexOf(text(cursor)) >= 0) cursor++;
-  const bounded = lexicalClasses.treatmentPeriodBoundLeads.indexOf(text(cursor)) >= 0;
-  const starts = lexicalClasses.treatmentPeriodStartLeads.indexOf(text(cursor)) >= 0;
+  if (fixedLexicalTreatmentPeriodRestrictors.indexOf(text(cursor)) >= 0) cursor++;
+  const bounded = fixedLexicalTreatmentPeriodBoundLeads.indexOf(text(cursor)) >= 0;
+  const starts = fixedLexicalTreatmentPeriodStartLeads.indexOf(text(cursor)) >= 0;
   if (!bounded && !starts) return undefined;
   cursor++;
-  if (lexicalClasses.treatmentPeriodArticles.indexOf(text(cursor)) >= 0) cursor++;
+  if (fixedLexicalTreatmentPeriodArticles.indexOf(text(cursor)) >= 0) cursor++;
   let unit = mapIntervalUnit(text(cursor));
   let ordinalToken: Token | undefined;
   let tokenEnd: number;
@@ -2878,7 +2886,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     const windowHead = context.tokens[start];
     if (windowHead && context.clinicalCache.quantityTokenIndices?.has(windowHead.index)) return [];
     const windowHeadLower = windowHead ? normalizeTokenLower(windowHead) : "";
-    if (windowHead && CLOCK_WINDOW_HEADS.has(windowHeadLower)) for (const [head, join] of lexicalClasses.clockWindowFrames) {
+    if (windowHead && CLOCK_WINDOW_HEADS.has(windowHeadLower)) for (const [head, join] of fixedLexicalClockWindowFrames) {
       if (windowHeadLower !== head) continue;
       const clockLead = context.tokens[start + 1];
       const clockStart = start + 1 + (clockLead && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(clockLead)) ? 1 : 0);

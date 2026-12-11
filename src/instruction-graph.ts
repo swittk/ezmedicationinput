@@ -989,6 +989,17 @@ export function buildInstructionGraph(
         value.role === AdviceArgumentRole.Time && value.relation === argument.relation &&
         (value.span.end > argument.span.end || value.span.end === argument.span.end &&
           sameAdviceArgumentMeaning(value, argument)))));
+  // A measured PRN alternative is an endpoint of a selected connector.
+  // Retain that occurrence even when Method and Dose alone could express
+  // the verb. The graph's normal endpoint codec then carries it across
+  // native and wire views without reconstructing an edge from words.
+  const coordinatedPrimary = selectedPrimaryAction && clause.prn?.enabled &&
+    selection.coordinationValence?.instructionCoordinations?.some(edge => !edge.implicit &&
+      (selectedActionOrigin(edge.right) === selectedActionOrigin(selectedPrimaryAction) ||
+        selectedActionOrigin(edge.left) === selectedActionOrigin(selectedPrimaryAction)) &&
+      selection.coordinationValence?.instructionConditionAntecedents?.some(condition =>
+        condition.prnReading?.conditional && condition.sourceEnd <= condition.targetStart &&
+        condition.frames.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(selectedPrimaryAction))));
   for (const frame of fullInputFrames) {
     if (semanticOwnershipRanges?.some((range) =>
       range.start <= frame.span.start && frame.span.end <= range.end
@@ -997,7 +1008,7 @@ export function buildInstructionGraph(
       consumesSelectedPreparation(frame) || ownsSelectedMeasuredNominal(frame) || frameIsProcedural(frame, options) ||
       frameIsSecondaryAdministration(frame, clause, selectedPrimaryAction, options) ||
       frameIsPrimaryAdministrationWithExtraMeaning(frame, clause, selectedPrimaryAction, options) ||
-      frame === selectedPrimaryAction && relativeClock || ownsTemporalEdge(frame)
+      frame === selectedPrimaryAction && (relativeClock || coordinatedPrimary) || ownsTemporalEdge(frame)
     ) {
       pushActionIfUnique(actions, frame);
     }
@@ -1066,6 +1077,7 @@ export function buildInstructionGraph(
         actions[index], selectedClockArguments))
     );
     if (
+      !(coordinatedPrimary && actions[index] === selectedPrimaryAction) &&
       (!consumesSelectedPreparation(actions[index]) ||
         !opaqueSpans.length && definition?.supportVerb && redundantCanonicalAdministration) && !ownsTemporalEdge(actions[index]) && (
         redundantCanonicalAdministration ||
@@ -3684,11 +3696,17 @@ function selectedCoordinationBetween(
 
 function administrationCoordinationSeparator(
   graph: CanonicalInstructionGraph, start: number, end: number,
-  locale: string, adapter: InstructionActionLocaleAdapter
+  locale: string, adapter: InstructionActionLocaleAdapter,
+  leftAction: number | undefined, rightAction: number | undefined, requireEndpoints = false
 ): string | undefined {
   for (const connector of graph.connectorSpans ?? []) {
-    if (connector.start < start || connector.end > end ||
-        graph.sourceText.slice(connector.end, end).trim()) continue;
+    if (connector.start < start || connector.end > end) continue;
+    // The independently selected predicate can stand between the connector
+    // and its measured endpoint. Only the actual projected pair licenses it.
+    const endpoints = connector.actionEndpoints;
+    if ((requireEndpoints || graph.sourceText.slice(connector.end, end).trim()) &&
+        (!endpoints || endpoints.leftActionIndex !== leftAction ||
+          endpoints.rightActionIndex !== rightAction)) continue;
     // Current selected evidence owns the relation. Older or independent source
     // records retain their existing registered-surface fallback.
     const kind = connector.coordination ?? coordinationConnectorKind(normalizedInstructionSurface(connector.text));
@@ -4868,10 +4886,16 @@ function realizeInstructionGraphInternal(
         graph.relations?.some(relation => relationHasSemanticClass(relation.kind, "sequence") &&
           relation.fromActionIndex === prePrevious!.actionIndex && relation.toActionIndex === primaryAction));
       if (!options?.roundtripSafe) {
-        if (preview.result.preFlowsIntoAdministration && prePrevious)
+        // A warning may close before a separately guarded dose. Only a
+        // selected pair may carry the connector over that boundary.
+        if (prePrevious?.completeAction && lastPreAction && (preview.result.preFlowsIntoAdministration ||
+            lastPreAction.polarity === AdvicePolarity.Negate && primaryAction >= 0)) {
           preview.result.preAdministrationSeparator = administrationCoordinationSeparator(
-            graph, prePrevious.end, primary.start, locale, localeAdapter
+            graph, prePrevious.end, primary.start, locale, localeAdapter,
+            prePrevious.actionIndex, primaryAction, !preview.result.preFlowsIntoAdministration
           );
+          if (preview.result.preAdministrationSeparator) preview.result.preFlowsIntoAdministration = true;
+        }
         const firstPostAction = firstPost?.actionIndex === undefined ? undefined : graph.actions[firstPost.actionIndex];
         // A generated Instruction or Sequence Action is an imperative clause, not an
         // Activity nominal. The relation supplies its finite clause wording;
@@ -4890,7 +4914,16 @@ function realizeInstructionGraphInternal(
             graph.relations?.some(relation => relationHasSemanticClass(relation.kind, "sequence") &&
               relation.toActionIndex === firstPost?.actionIndex && relation.span &&
               primary.end <= relation.span.start && relation.span.end <= firstPost.start)));
-        if (preview.result.postFlowsFromAdministration && firstPost) {
+        // A fronted predicate can be the first emitted node of the
+        // next conjunct. It identifies its own projected Action endpoint.
+        const guardedPost = firstPost?.conditionTargetActionIndex;
+        if (guardedPost !== undefined && firstPost && primaryAction >= 0 &&
+            representedActions?.has(guardedPost)) {
+          preview.result.postAdministrationSeparator = administrationCoordinationSeparator(
+            graph, primary.end, firstPost.start, locale, localeAdapter, primaryAction, guardedPost, true
+          );
+          if (preview.result.postAdministrationSeparator) preview.result.postFlowsFromAdministration = true;
+        } else if (preview.result.postFlowsFromAdministration && firstPost) {
           // The selected connector remains the owner when its left action is
           // already represented by the canonical administration. AND/OR does
           // not become an authored temporal sequence at this display handoff.
@@ -4902,7 +4935,8 @@ function realizeInstructionGraphInternal(
           preview.result.postAdministrationSeparator = reference
             ? separator + (localizeAdviceRelation(reference.kind, locale,
                 reference.kind === AdviceRelation.Before ? postBeforeProfile : "temporal") ?? reference.kind) + separator
-            : administrationCoordinationSeparator(graph, primary.end, firstPost.start, locale, localeAdapter);
+            : administrationCoordinationSeparator(graph, primary.end, firstPost.start, locale, localeAdapter,
+                primaryAction, firstPost.actionIndex);
         }
         // These edges already prove the omitted primary endpoint and its order.
         // Keep that relation between the actual adjacent emitted occurrences;

@@ -1,4 +1,7 @@
-import lexicalSource from "./hpsg/lexical-classes.json";
+import {
+  calendarDateLexicon as fixedLexicalCalendarDateLexicon,
+  temporalDateRelations as fixedLexicalTemporalDateRelations
+} from "./hpsg/lexical-classes.json";
 import { getMedicationLexerLocalePack } from "./lexer/locale";
 import type { TEMPORAL_DATE_RELATION_SOURCES } from "./hpsg/lexical-classes";
 import { inferMedicationLocale } from "./locale-detection";
@@ -67,7 +70,7 @@ const NAMED_DATE_CAPTURES = (() => {
 
 /** Compile the existing date grammar's lexical slots once per registered pack. */
 export function compileMedicationDateLexicon(configured: MedicationDateLexicon): MedicationDateLexicalFeatures {
-  const defaults = lexicalSource.calendarDateLexicon;
+  const defaults = fixedLexicalCalendarDateLexicon;
   const dateLexicon = {
     months: configured.months ?? defaults.months,
     listSeparator: configured.listSeparator ?? defaults.listSeparator,
@@ -75,10 +78,10 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     endInclusiveExtra: configured.endInclusiveExtra ?? defaults.endInclusiveExtra
   };
   const relations = {
-    startInclusive: configured.relations?.startInclusive ?? lexicalSource.temporalDateRelations.startInclusive,
-    startExclusive: configured.relations?.startExclusive ?? lexicalSource.temporalDateRelations.startExclusive,
-    endInclusive: configured.relations?.endInclusive ?? lexicalSource.temporalDateRelations.endInclusive,
-    endExclusive: configured.relations?.endExclusive ?? lexicalSource.temporalDateRelations.endExclusive
+    startInclusive: configured.relations?.startInclusive ?? fixedLexicalTemporalDateRelations.startInclusive,
+    startExclusive: configured.relations?.startExclusive ?? fixedLexicalTemporalDateRelations.startExclusive,
+    endInclusive: configured.relations?.endInclusive ?? fixedLexicalTemporalDateRelations.endInclusive,
+    endExclusive: configured.relations?.endExclusive ?? fixedLexicalTemporalDateRelations.endExclusive
   };
   const NAMED_MONTHS = new Map<string, number>();
   for (const entry of dateLexicon.months) for (const form of entry.forms) NAMED_MONTHS.set(form.toLowerCase(), entry.month);
@@ -144,7 +147,7 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   // Stock month words use their declared boundaries. Registered forms may
   // start/end outside ASCII words and retain their own optional boundary.
   const boundary = configured.monthBoundary ??
-    (configured.months ? "" : lexicalSource.calendarDateLexicon.monthBoundary);
+    (configured.months ? "" : fixedLexicalCalendarDateLexicon.monthBoundary);
   const NAMED_MONTH_TOKEN_RE = new RegExp(`${boundary}${NAMED_MONTH_NAME_SOURCE}${boundary}`, "iu");
   return {
     namedMonths: NAMED_MONTHS,

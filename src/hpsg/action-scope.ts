@@ -10,7 +10,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { selectsCompleteSite, isMaterialQuantity, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { selectsCompleteSite, isMaterialQuantity, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A Time or elapsed Duration alone does not turn Repeat into a selecting Dose head. */
@@ -69,17 +69,10 @@ export function selectedMethodScopePair(
   actions: readonly AdviceFrame[] | undefined
 ): HpsgMethodFeature | undefined {
   if (!method?.sourceRange || !actions?.length) return method;
-  let action: AdviceFrame | undefined;
-  let actionOrigin: AdviceFrame | undefined;
-  for (let i = 0; i < actions.length; i++) {
-    const frame = actions[i];
-    const origin = selectedActionOrigin(frame);
-    if (selectedActionOwnsMethod(frame, method)) {
-      action = frame;
-      actionOrigin = origin;
-      break;
-    }
-  }
+  const origins = orderedActionOrigins(actions);
+  const position = methodOwnerPosition(actions, origins, method);
+  const action = position >= 0 ? actions[position] : undefined;
+  const actionOrigin = action ? origins?.[position] ?? selectedActionOrigin(action) : undefined;
   if (!action) {
     const ranges = method.sourceRanges;
     const single = method.sourceRange;
@@ -439,9 +432,19 @@ export function selectedActionScope(
   if (!actions?.length) return { attachmentClass: expectedOwner ? "procedure" : "administration" };
   let owner: AdviceFrame | undefined, argument: AdviceArgument | undefined;
   const expectedOrigin = expectedOwner ? selectedActionOrigin(expectedOwner) : undefined;
-  for (let i = 0; i < actions.length; i++) {
+  // All three owner tests agree on one column only when the named
+  // origin is itself stable. The argument may extend beyond that Action,
+  // so a range by itself cannot restrict the owner search.
+  const origins = expectedOrigin && orderedActionOrigins(actions);
+  const at = origins && expectedOrigin &&
+    (expectedOrigin === expectedOwner || selectedActionOrigin(expectedOrigin) === expectedOrigin)
+    ? originPosition(origins, expectedOrigin) : undefined;
+  if (at === -1) return { attachmentClass: "procedure" };
+  const limit = at === undefined ? actions.length : at + 1;
+  for (let i = at ?? 0; i < limit; i++) {
     const action = actions[i];
-    if (expectedOwner && action !== expectedOwner && action !== expectedOrigin && selectedActionOrigin(action) !== expectedOrigin) continue;
+    if (at === undefined && expectedOwner && action !== expectedOwner &&
+        action !== expectedOrigin && selectedActionOrigin(action) !== expectedOrigin) continue;
     const args = action.args;
     for (let j = 0; j < args.length; j++) {
       const candidate = args[j];

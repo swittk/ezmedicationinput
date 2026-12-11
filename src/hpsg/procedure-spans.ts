@@ -1,3 +1,5 @@
+import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
+import type { HpsgSynsem, HpsgCoordinationMarkerFeature } from "./signature";
 import { bindTreatmentSiteDaughters } from "./action-scope";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
@@ -394,6 +396,9 @@ export interface SelectedProcedureRuns {
   /** An agenda rewind discards admissions made in the discarded suffix. */
   accept?: HpsgMotherAcceptance;
   selected: Map<HpsgSign, SelectedRun | null>;
+  markers?: Map<HpsgCoordinationMarkerFeature, GuardOperands>;
+  links?: Map<HpsgCoordinationMarkerFeature | HpsgInstructionRelationMarker, HpsgSign>;
+  endpoints?: Map<AdviceFrame, HpsgSign[]>;
 }
 
 function closedRunMember(sign: HpsgSign): boolean {
@@ -460,6 +465,12 @@ function fixedParts(table: SelectedProcedureRuns, sign: HpsgSign): SelectedRun |
   const known = table.selected.get(sign);
   if (known !== undefined) return known;
   const result = closedRunMember(sign) ? { prefix: {}, parts: [sign] } : null;
+  if (result && sign.type === "connector-sign") {
+    const { coordinationMarker, instructionRelationMarkers: markers } = sign.synsem.cont;
+    const marker = coordinationMarker ?? markers?.[0];
+    if (marker && !marker.implicit && !(coordinationMarker && markers) && (!markers || markers.length === 1))
+      (table.links ??= new Map()).set(marker, sign);
+  }
   table.selected.set(sign, result);
   return result;
 }
@@ -473,9 +484,170 @@ function unchangedMembers(all: readonly unknown[] | undefined, left: readonly un
   return true;
 }
 
+
+/** The same actual coordinator may be projected by either of two
+ * independently closed guards. Index the two operands before the join.
+ * The hash narrows lookup only. The native comparison and the original
+ * Action occurrences must agree before a projection can share a row. */
+interface GuardOperand {
+  start: number;
+  end: number;
+  value: HpsgSynsem;
+  next?: Map<GuardOperand, HpsgSign>;
+}
+
+class GuardOperands {
+  private readonly rows = new Map<number, GuardOperand[]>();
+  private readonly known = new Map<HpsgSign, GuardOperand | null>();
+  private readonly hash = new NativeRelationAdmissionHash();
+
+  get(sign: HpsgSign): GuardOperand | null {
+    const row = this.known.get(sign);
+    if (row !== undefined) return row;
+    const selected = this.index(sign);
+    this.known.set(sign, selected);
+    return selected;
+  }
+
+  private index(sign: HpsgSign): GuardOperand | null {
+    const { head, valence, cont } = sign.synsem;
+    if (!cont.scopeClosed || cont.scopedAdministrations?.length !== 1 ||
+        !valence.instructionConditionAntecedents?.length || !valence.instructionActions?.length ||
+        head.dose || head.method || head.route || valence.site || valence.prn ||
+        valence.instructionCondition || valence.instructionReferences?.length ||
+        valence.instructionWithholding?.length || cont.instructionRelationMarkers?.length ||
+        cont.clinicalAdjunct || cont.condition || cont.guard || sign.warnings?.length ||
+        sign.synsem.nonlocal?.scopeRequirements?.length ||
+        sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return null;
+    const scope = cont.scopedAdministrations[0];
+    if (scope.head.dose || scope.prn || scope.clinicalAdjunct || !scope.condition.frames.length) return null;
+    const marker = cont.coordinationMarker, tokens = sign.tokens;
+    let first = tokens[0], last = tokens[tokens.length - 1];
+    if (marker) {
+      const span = marker.sourceRange;
+      if (!span || marker.implicit || tokens.length < 2) return null;
+      if (span.start === first.sourceStart && span.end === first.sourceEnd) first = tokens[1];
+      else if (span.start === last.sourceStart && span.end === last.sourceEnd) last = tokens[tokens.length - 2];
+      else return null;
+    }
+    const start = first.sourceStart, end = last.sourceEnd;
+    if (scope.condition.sourceStart !== start || scope.condition.targetEnd > end) return null;
+    const actions = valence.instructionActions;
+    for (const action of actions)
+      if (action.span.start < start || action.span.end > end || action.modality || action.polarity ||
+          action.force !== AdviceForce.Sequence) return null;
+    const value = marker ? { ...sign.synsem, cont: { ...cont, coordinationMarker: undefined } } : sign.synsem;
+    const key = this.hash.chartPartition(value);
+    let rows = this.rows.get(key);
+    if (!rows) this.rows.set(key, rows = []);
+    search: for (const prior of rows) {
+      if (prior.start !== start || prior.end !== end || !equalSynsemMeaning(prior.value, value)) continue;
+      const other = prior.value.valence.instructionActions!;
+      for (let i = 0; i < actions.length; i++)
+        if (selectedActionOrigin(actions[i]) !== selectedActionOrigin(other[i])) continue search;
+      return prior;
+    }
+    const fresh = { start, end, value };
+    rows.push(fresh);
+    return fresh;
+  }
+}
+
+function guardedPair(table: SelectedProcedureRuns, left: HpsgSign, right: HpsgSign, mother?: HpsgSign): boolean {
+  const a = left.synsem.cont.coordinationMarker, b = right.synsem.cont.coordinationMarker;
+  const marker = a ?? b;
+  if (!marker || marker.implicit || !marker.sourceRange || a && b ||
+      a && marker.sourceRange.end !== left.tokens[left.tokens.length - 1].sourceEnd ||
+      b && marker.sourceRange.start !== right.tokens[0].sourceStart) return false;
+  const markers = table.markers ??= new Map();
+  let operands = markers.get(marker);
+  if (!operands) {
+    if (!mother) return false;
+    markers.set(marker, operands = new GuardOperands());
+  }
+  const first = operands.get(left);
+  if (!first || !mother && !first.next) return false;
+  const second = operands.get(right);
+  if (!second) return false;
+  if (mother) {
+    (first.next ??= new Map()).set(second, mother);
+    return false;
+  }
+  const sign = first.next!.get(second);
+  return !!sign && sign.score === left.score + right.score + 1 &&
+    sign.evidence.length === left.evidence.length + right.evidence.length + 1 &&
+    sign.consumedTokenIndices.length === left.consumedTokenIndices.length + right.consumedTokenIndices.length;
+}
+
+/** An Event or measured administration can be closed before or after
+ * attaching an exterior link on either side. Require the same admitted
+ * local Action, its arguments and the actual lexical links. A new owner
+ * projection must retain the original occurrence and Event sources. */
+function boundEndpoint(table: SelectedProcedureRuns, sign: HpsgSign): void {
+  const { head, valence, cont } = sign.synsem;
+  const events = cont.eventSelections, actions = valence.instructionActions;
+  if (actions?.length !== 1 || cont.scopeClosed || valence.site) return;
+  if (head.dose) {
+    const binding = head.dose.actionBinding;
+    if (!head.schedule || !head.method || events || binding?.frame !== actions[0] ||
+        actions[0].args.indexOf(binding.argument) < 0) return;
+  } else if (!events?.length || head.schedule || valence.instructionWithholding || valence.temporal) return;
+  const action = actions[0], origin = selectedActionOrigin(action);
+  const markers = cont.instructionRelationMarkers;
+  if (!cont.coordinationMarker && !markers?.length) {
+    const endpoints = table.endpoints ??= new Map();
+    let list = endpoints.get(origin);
+    if (!list) endpoints.set(origin, list = []);
+    list.push(sign);
+    return;
+  }
+  const links = table.links, list = table.endpoints?.get(origin);
+  if (!links || !list) return;
+  const count = (markers?.length ?? 0) + (cont.coordinationMarker ? 1 : 0);
+  // Only the two exterior positions can be factored. Internal links
+  // or multiple markers on the same side need ordinary unification.
+  let first: HpsgSign | undefined, last: HpsgSign | undefined;
+  let start = sign.span.start, end = sign.span.end;
+  let score = sign.score, evidence = sign.evidence.length;
+  for (let i = 0; i < count; i++) {
+    const marker = markers && i < markers.length ? markers[i] : cont.coordinationMarker!;
+    const link = links.get(marker);
+    if (!link) return;
+    if (!first && link.span.start === start) {
+      first = link;
+      start = link.span.end;
+    } else if (!last && link.span.end === end) {
+      last = link;
+      end = link.span.start;
+    } else return;
+    score -= link.score + 1;
+    evidence -= link.evidence.length + 1;
+  }
+  const bare = { ...sign.synsem, cont: { ...cont, coordinationMarker: undefined, instructionRelationMarkers: undefined } };
+  search: for (const other of list) {
+    if (other.span.start !== start || other.span.end !== end ||
+        other.score !== score || other.evidence.length !== evidence) continue;
+    const match = other.synsem, prior = match.cont.eventSelections;
+    if (head.dose && (head.dose !== match.head.dose || head.schedule !== match.head.schedule ||
+        action !== match.valence.instructionActions![0])) continue;
+    if (events?.length !== prior?.length || !sameMembers(action.args, match.valence.instructionActions![0].args)) continue;
+    if (events && prior) for (let i = 0; i < events.length; i++) if (events[i].source !== prior[i].source) continue search;
+    if (!equalSynsemMeaning(match, bare)) continue;
+    const local = fixedParts(table, other)!;
+    if (first) recordParts(table, sign, fixedParts(table, first)!, last ? [other, last] : local.parts);
+    else if (last) recordParts(table, sign, local, fixedParts(table, last)!.parts);
+    return;
+  }
+}
+
 export function recordSelectedProcedure(table: SelectedProcedureRuns,
   left: HpsgSign, right: HpsgSign, sign: HpsgSign): void {
+  if (sign.type === "coordination-phrase" && sign.synsem.cont.scopedAdministrations?.length === 2 &&
+      !sign.synsem.cont.coordinationMarker && !sign.synsem.nonlocal?.scopeRequirements?.length &&
+      left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed)
+    guardedPair(table, left, right, sign);
   if (sign.type === "clause-sign" || sign.type === "phrase-sign" || !closedRunMember(sign)) return;
+  if (sign.synsem.cont.eventSelections || sign.synsem.head.dose) boundEndpoint(table, sign);
   const a = fixedParts(table, left);
   if (!a) return;
   const b = fixedParts(table, right);
@@ -492,19 +664,25 @@ export function recordSelectedProcedure(table: SelectedProcedureRuns,
       !unchangedMembers(m.valence.instructionDirectives, l.valence.instructionDirectives, r.valence.instructionDirectives) ||
       !unchangedMembers(m.valence.instructions, l.valence.instructions, r.valence.instructions) ||
       !unchangedMembers(m.cont.eventSelections, l.cont.eventSelections, r.cont.eventSelections)) return;
+  recordParts(table, sign, a, b.parts);
+}
+
+function recordParts(table: SelectedProcedureRuns, sign: HpsgSign, a: SelectedRun, tail: HpsgSign[]): void {
   let prefix = a.prefix;
-  for (const part of b.parts) {
+  for (const part of tail) {
     const next: Map<HpsgSign, ProcedurePrefix> = prefix.next ??= new Map();
     let item = next.get(part);
     if (!item) next.set(part, item = {});
     prefix = item;
   }
   prefix.witness = sign;
-  table.selected.set(sign, { prefix, parts: a.parts.concat(b.parts) });
+  table.selected.set(sign, { prefix, parts: a.parts.concat(tail) });
 }
 
 export function admittedSelectedProcedure(table: SelectedProcedureRuns,
   left: HpsgSign, right: HpsgSign): boolean {
+  if (table.markers && left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed &&
+      guardedPair(table, left, right)) return true;
   const a = table.selected.get(left);
   if (!a?.prefix.next) return false;
   const b = table.selected.get(right);

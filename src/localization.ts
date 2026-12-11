@@ -1,5 +1,7 @@
 import type { FhirR6Quantity } from "./types";
-import lexicalVocabulary from "./hpsg/lexical-classes.json";
+import {
+  quantityComparatorPrefixes as fixedLexicalQuantityComparatorPrefixes
+} from "./hpsg/lexical-classes.json";
 
 export type I18nRecord = Record<string, string>;
 
@@ -159,7 +161,7 @@ export function quantityComparatorText(
 ): string {
   if (!comparator) return "";
   const prefixes: Readonly<Record<string, Readonly<Record<NonNullable<FhirR6Quantity["comparator"]>, string>>>> =
-    lexicalVocabulary.quantityComparatorPrefixes;
+    fixedLexicalQuantityComparatorPrefixes;
   return (prefixes[baseLanguageTag(locale) ?? "en"] ?? prefixes.en)[comparator];
 }
 

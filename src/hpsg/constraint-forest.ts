@@ -385,6 +385,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         }
         return true;
       };
+      Object.assign(accept, { sharedDaughterDemand: true as const });
       function offer(left: LiveValue, right: LiveValue) {
         if (!left.live || !right.live) return;
         stats.actualFilteringPairs++;

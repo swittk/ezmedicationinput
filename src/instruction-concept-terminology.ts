@@ -120,6 +120,8 @@ for (const definition of DEFAULT_CONCEPTS) {
     if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) {
       DEFAULT_BY_ALIAS.set(normalized, definition);
       const words = normalized.split(" ");
+      // Both edges already default to one for an absent stock anchor.
+      if (words.length === 1) continue;
       DEFAULT_SPAN_BY_LEAD.set(words[0], Math.max(DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 1, words.length));
       const last = words[words.length - 1];
       DEFAULT_SPAN_BY_END.set(last, Math.max(DEFAULT_SPAN_BY_END.get(last) ?? 1, words.length));

@@ -2,7 +2,16 @@ import { nativeCallbackFieldsMatch } from "./native-callbacks";
 import { stockLetterClass } from "./unicode-patterns";
 import { thaiNegatedModalityPrefix } from "./instruction-action-locale-adapter";
 import meaningVocabulary from "./lexer/meaning-terminology.json";
-import lexicalSource from "./hpsg/lexical-classes.json";
+import lexicalSource, {
+  medicationConditionLexicon as fixedLexicalMedicationConditionLexicon,
+  circumstantialConditionLeads as fixedLexicalCircumstantialConditionLeads,
+  cycleDayCue as fixedLexicalCycleDayCue,
+  calendarExclusionCue as fixedLexicalCalendarExclusionCue,
+  calendarWeekdayLexemes as fixedLexicalCalendarWeekdayLexemes,
+  calendarDayListConnectors as fixedLexicalCalendarDayListConnectors,
+  calendarUniversalDayQuantifiers as fixedLexicalCalendarUniversalDayQuantifiers,
+  calendarExclusionDayHeads as fixedLexicalCalendarExclusionDayHeads
+} from "./hpsg/lexical-classes.json";
 import type { MedicationConditionLexicalFeatures } from "./medication-condition";
 import { baseLanguageTag } from "./localization";
 import {
@@ -236,7 +245,7 @@ const CYCLE_DAY_FRAME = `(?:(${CYCLE_NAMED_DAY_LEAD})|${CYCLE_WORDS.dayLead})(${
 const CYCLE_TREATMENT_MAXIMUM_FRAME = String.raw`(?:\b(?:do\s+not\s+(?:take|use)\s+(?:for\s+)?(?:more\s+than|longer\s+than)|(?:for\s+)?(?:no\s+more\s+than|at\s+most|maximum(?:\s+of)?))\s+|(?:ห้าม(?:รับประทาน|กิน|ใช้)(?:ยา)?\s*เกิน|ไม่\s*เกิน|สูงสุด)\s*)(\d{1,3})\s*(?:days?\s+(?:per|in\s+each)\s+(?:(?:the|a)\s+)?|วัน\s*(?:ต่อ|ในแต่ละ)\s*)(${MENSTRUAL_CYCLE_NAME})`;
 
 const STOCK_MEDICATION_CONDITIONS: MedicationConditionLexicalFeatures = (() => {
-const conditionLexicon = lexicalSource.medicationConditionLexicon;
+const conditionLexicon = fixedLexicalMedicationConditionLexicon;
 const OPERATOR_MEANINGS = conditionLexicon.operators.map(entry => ({
   operation: entry.operation as "ge" | "le" | "gt" | "lt", pattern: new RegExp(entry.pattern, "iu")
 }));
@@ -287,7 +296,7 @@ const OBSERVATION_WINDOW = new RegExp(
 const ALTERNATE_CUE = new RegExp(conditionLexicon.alternative, "iu");
 
 const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
-  "\\b(?:" + lexicalSource.circumstantialConditionLeads.map(parts => parts.join("\\s+")).join("|") + ")\\s+", "iu"
+  "\\b(?:" + fixedLexicalCircumstantialConditionLeads.map(parts => parts.join("\\s+")).join("|") + ")\\s+", "iu"
 );
 const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
 
@@ -323,7 +332,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     tokenCue: MEDICATION_GUARD_TOKEN_CUE,
     sourceCue: new RegExp(conditionLexicon.sourceCue, "iu"),
     calendar: {
-      cycle: { cue: new RegExp(lexicalSource.cycleDayCue + "|" + MENSTRUAL_CYCLE_NAME, "iu"), frame: CYCLE_DAY_FRAME,
+      cycle: { cue: new RegExp(fixedLexicalCycleDayCue + "|" + MENSTRUAL_CYCLE_NAME, "iu"), frame: CYCLE_DAY_FRAME,
         startLead: new RegExp(`^\\s+${CYCLE_WORDS.startLead}\\s*`, "iu"),
         repeatCount: new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, "iu"),
         dayPart: CYCLE_WORDS.dayPart,
@@ -338,8 +347,8 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
           eventConceptId: "menstrual-cycle-onset-anchor"
         }]
       },
-      cue: new RegExp(lexicalSource.calendarExclusionCue, "iu"),
-      weekdays: lexicalSource.calendarWeekdayLexemes.map(entry => ({
+      cue: new RegExp(fixedLexicalCalendarExclusionCue, "iu"),
+      weekdays: fixedLexicalCalendarWeekdayLexemes.map(entry => ({
         day: entry.day as FhirDayOfWeek,
         patterns: entry.exclusionPatterns.map(weekdayPattern)
       })),
@@ -348,9 +357,9 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
           form.replace(/[.*+?^$(){}|[\]\\]/gu, "\\$&") + (/[a-z]$/iu.test(form) ? "\\b" : ""), "giu"),
         days: meaningVocabulary.dayGroups[form] as FhirDayOfWeek[]
       })),
-      connectors: new RegExp(lexicalSource.calendarDayListConnectors, "giu"),
-      universalQuantifiers: new Set(lexicalSource.calendarUniversalDayQuantifiers),
-      dayHeads: new Set(lexicalSource.calendarExclusionDayHeads)
+      connectors: new RegExp(fixedLexicalCalendarDayListConnectors, "giu"),
+      universalQuantifiers: new Set(fixedLexicalCalendarUniversalDayQuantifiers),
+      dayHeads: new Set(fixedLexicalCalendarExclusionDayHeads)
     },
     guardLead: GUARD_LEAD,
     intervalEligibilityLead: /^(?:only\s+(?:during|when)\b|เฉพาะ(?:ช่วงที่|ในช่วงที่|วันที่))/iu,
@@ -363,7 +372,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     observationWindow: OBSERVATION_WINDOW,
     circumstantialGuard: CIRCUMSTANTIAL_GUARD_LEAD,
     circumstantialCue: new RegExp(
-      "^(?:" + [...new Set(lexicalSource.circumstantialConditionLeads.map(parts => parts[0]))].join("|") + ")$", "iu"
+      "^(?:" + [...new Set(fixedLexicalCircumstantialConditionLeads.map(parts => parts[0]))].join("|") + ")$", "iu"
     ),
     bareLead: BARE_CONDITIONAL_LEAD,
     connectors: new RegExp(conditionLexicon.connectors, "giu"),

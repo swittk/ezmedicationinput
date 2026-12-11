@@ -14,7 +14,7 @@ import { isFirstAdministrationReference } from "../../instruction-concept-termin
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
-import { durationArgumentAt, negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
+import { durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
@@ -288,7 +288,10 @@ function startsScheduledAdministration(context: HpsgClauseContext, index: number
  * an independent directive. Container is not an untyped Object or an Amount. */
 function isDirectInstructionNominal(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-    argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Container;
+    argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Container ||
+    // A declared Material under WITH can close the same explicit
+    // directive. An unresolved medium still needs its governor.
+    argument.relation === AdviceRelation.With && !!argument.span && nativeDeclaredMaterial(argument);
 }
 
 export function isProceduralInstructionFrame(context: HpsgClauseContext, frame: AdviceFrame): boolean {

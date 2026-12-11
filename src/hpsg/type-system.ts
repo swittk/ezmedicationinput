@@ -74,7 +74,11 @@ export class HpsgTypeSystem {
   }
 
   isSubtype(actual: string, expected: string): boolean {
-    if (actual === expected) return true;
+    return actual === expected || this.ancestorsOf(actual).has(expected);
+  }
+
+  /** Ordered traversal is not part of the ancestry contract. */
+  ancestorsOf(actual: string): ReadonlySet<string> {
     let ancestors = this.ancestorTypes.get(actual);
     if (!ancestors) {
       // A grammar revision fixes its parent relation. Compile the complete
@@ -92,7 +96,7 @@ export class HpsgTypeSystem {
       this.ancestorTypes.set(actual, parents);
       ancestors = parents;
     }
-    return ancestors.has(expected);
+    return ancestors;
   }
 
   mostSpecificCompatibleType(left: string, right: string): string | undefined {

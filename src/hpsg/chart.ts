@@ -506,19 +506,73 @@ interface ChartEntry {
 interface DaughterRetrieval<TContext> {
   rule: HpsgPhraseRule<TContext>;
   position: number;
+  ordinal: number;
   left?: (sign: HpsgSign) => boolean;
   right?: (sign: HpsgSign) => boolean;
   byStart: (ChartEntry[] | undefined)[];
   byEnd: (ChartEntry[] | undefined)[];
 }
 
-type ChartCell = ChartEntry[] | Map<number, ChartEntry[]>;
+/** Compile only declared types. At runtime visit actual ancestors and the
+ * wildcard posting, never the inventory of unrelated declared types.
+ * Preserve declaration order when several ancestors contribute. */
+class DaughterTypePostings<TContext> {
+  private readonly buckets = new Map<string | undefined, DaughterRetrieval<TContext>[]>();
+  private readonly cache = new Map<HpsgType, readonly DaughterRetrieval<TContext>[]>();
+  private revision = HPSG_TYPE_SYSTEM.revision;
+
+  constructor(retrievals: readonly DaughterRetrieval<TContext>[], side: "left" | "right" | "either") {
+    for (let i = 0; i < retrievals.length; i++) {
+      const item = retrievals[i];
+      const first = side === "right" ? item.rule.right : item.rule.left;
+      this.add(first, item);
+      if (side === "either" && item.rule.right !== first && first !== undefined)
+        this.add(item.rule.right, item);
+    }
+  }
+
+  private add(type: string | undefined, retrieval: DaughterRetrieval<TContext>): void {
+    const bucket = this.buckets.get(type);
+    if (bucket) bucket.push(retrieval);
+    else this.buckets.set(type, [retrieval]);
+  }
+
+  matching(actual: HpsgType): readonly DaughterRetrieval<TContext>[] {
+    if (this.revision !== HPSG_TYPE_SYSTEM.revision) {
+      this.revision = HPSG_TYPE_SYSTEM.revision;
+      this.cache.clear();
+    }
+    const cached = this.cache.get(actual);
+    if (cached) return cached;
+    const rows: DaughterRetrieval<TContext>[] = [];
+    const seen = new Set<DaughterRetrieval<TContext>>();
+    const add = (key: string | undefined) => {
+      const bucket = this.buckets.get(key);
+      if (bucket) for (const row of bucket) if (!seen.has(row)) {
+        seen.add(row);
+        rows.push(row);
+      }
+    };
+    add(undefined);
+    add(actual);
+    for (const parent of HPSG_TYPE_SYSTEM.ancestorsOf(actual)) if (parent !== actual) add(parent);
+    rows.sort((a, b) => a.ordinal - b.ordinal);
+    this.cache.set(actual, rows);
+    return rows;
+  }
+}
+
+type MeaningIndex = Map<number, ChartEntry[]>;
+type ChartIndex = Map<number, ChartEntry[] | MeaningIndex>;
+type ChartCell = ChartEntry[] | ChartIndex;
+const INDEX_WIDTH = 8;
 
 interface ChartAdmission {
   phraseSpan: number;
   key: string;
   flat: boolean;
-  indexed?: Map<number, ChartEntry[]>;
+  indexed?: ChartIndex;
+  refined?: MeaningIndex;
   hash: number;
   bucket?: ChartEntry[];
   slot: number;
@@ -557,7 +611,8 @@ function rewindAgenda<TContext>(
     const phrase = sign.type === "phrase-sign" || HPSG_TYPE_SYSTEM.isSubtype(sign.type, "phrase-sign");
     const position = span.start * stride + span.end;
     const cell = phrase ? (flat ? flat[position] : sparse!.get(position)) : cells.get(`${sign.type}|${span.start}|${span.end}`);
-    const bucket = Array.isArray(cell) ? cell : cell!.get(hashes.hash(sign.synsem))!;
+    const section = Array.isArray(cell) ? cell : cell!.get(hashes.chartPartition(sign.synsem))!;
+    const bucket = Array.isArray(section) ? section : section.get(hashes.hash(sign.synsem))!;
     const old = replaced?.get(entry.agendaIndex);
     if (old) {
       old.entry.sign = old.sign;
@@ -585,18 +640,32 @@ function rewindAgenda<TContext>(
   }
 }
 
+/** Redistribute a single ordered bucket without moving its agenda entries.
+ * No two buckets are ever combined, so reversing append and replacement
+ * remains valid even if either index was created after the rewind point. */
+function groupMeanings(bucket: ChartEntry[], hashes: NativeRelationAdmissionHash, deep: boolean): MeaningIndex {
+  const groups: MeaningIndex = new Map();
+  for (const entry of bucket) {
+    const synsem = entry.sign!.synsem;
+    addToIndex(groups, deep ? hashes.hash(synsem) : hashes.chartPartition(synsem), entry);
+  }
+  return groups;
+}
+
 function promoteBucketToHash(
   bucket: ChartEntry[],
   meaningHashes: NativeRelationAdmissionHash,
   phraseSpan: number,
-  flatPhraseCells: (ChartEntry[] | Map<number, ChartEntry[]> | undefined)[] | undefined,
-  phraseCellsMap: Map<number, ChartEntry[] | Map<number, ChartEntry[]>> | undefined,
-  cells: Map<string, ChartEntry[] | Map<number, ChartEntry[]>>,
+  flatPhraseCells: (ChartCell | undefined)[] | undefined,
+  phraseCellsMap: Map<number, ChartCell> | undefined,
+  cells: Map<string, ChartCell>,
   key: string
 ): void {
-  const byMeaning = new Map<number, ChartEntry[]>();
-  for (const member of bucket) {
-    addToIndex(byMeaning, meaningHashes.hash(member.sign!.synsem), member);
+  const byMeaning: ChartIndex = groupMeanings(bucket, meaningHashes, false);
+  for (const [hash, section] of byMeaning) {
+    if (Array.isArray(section) && section.length > 1) {
+      byMeaning.set(hash, groupMeanings(section, meaningHashes, true));
+    }
   }
   if (phraseSpan >= 0) {
     if (flatPhraseCells) flatPhraseCells[phraseSpan] = byMeaning;
@@ -864,11 +933,14 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   for (let position = 0; position < adjacentRules.length; position++) {
     const rule = adjacentRules[position];
     for (const keys of rule.daughterKeys ?? [{}]) daughterRetrievals.push({
-      rule, position, left: keys.left, right: keys.right,
-      byStart: new Array<ChartEntry[] | undefined>(spanStride),
-      byEnd: new Array<ChartEntry[] | undefined>(spanStride)
+      rule, position, ordinal: daughterRetrievals.length, left: keys.left, right: keys.right,
+      byStart: [],
+      byEnd: []
     });
   }
+  const leftPostings = new DaughterTypePostings(daughterRetrievals, "left");
+  const rightPostings = new DaughterTypePostings(daughterRetrievals, "right");
+  const eitherPostings = new DaughterTypePostings(daughterRetrievals, "either");
   const selectedRules = grammar.phraseRules.filter(rule => rule.selectedDaughters);
   const partialRules = grammar.phraseRules.filter(rule => rule.acrossUnparsed);
   const lexicalCoverage = partialRules.length ? new Uint8Array(limit) : undefined;
@@ -896,8 +968,11 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       : cells.get(key);
     const flat = Array.isArray(cell);
     const indexed = flat ? undefined : cell;
-    const hash = indexed ? meaningHashes.hash(synsem) : 0;
-    const bucket = flat ? cell : indexed?.get(hash);
+    let hash = indexed ? meaningHashes.chartPartition(synsem) : 0;
+    const section = indexed?.get(hash);
+    const refined = Array.isArray(section) ? undefined : section;
+    if (refined) hash = meaningHashes.hash(synsem);
+    const bucket = flat ? cell : Array.isArray(section) ? section : refined?.get(hash);
     let slot = signs.length;
     let replacement = -1;
     if (bucket) {
@@ -915,14 +990,14 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       }
     }
 
-    return { phraseSpan, key, flat, indexed, hash, bucket, slot, replacement };
+    return { phraseSpan, key, flat, indexed, refined, hash, bucket, slot, replacement };
   };
 
   const enqueue = (sign: HpsgSign, prepared?: ChartAdmission, created?: AgendaOrder): void => {
     const admission = prepared ?? prepareEnqueue(sign.type, sign.span.start, sign.span.end, sign.synsem,
       sign.consumedTokenIndices.length, sign.score, sign.evidence.length);
     if (!admission) return;
-    const { phraseSpan, key, flat, indexed, hash, bucket, slot, replacement } = admission;
+    const { phraseSpan, key, flat, indexed, refined, hash, bucket, slot, replacement } = admission;
     if (recordingOrder) {
       created ??= { kind: "lexical", index: lexicalOrder++ };
       if (lastOrder && compareAgendaOrder(created, lastOrder) < 0)
@@ -943,7 +1018,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     };
     signs[slot] = sign;
     if (!bucket) {
-      if (indexed) indexed.set(hash, [entry]);
+      if (refined) refined.set(hash, [entry]);
+      else if (indexed) indexed.set(hash, [entry]);
       else if (phraseSpan >= 0) {
         if (flatPhraseCells) flatPhraseCells[phraseSpan] = [entry];
         else phraseCellsMap!.set(phraseSpan, [entry]);
@@ -952,10 +1028,12 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       bucket[replacement] = entry;
     } else {
       bucket.push(entry);
-      // Small cells are cheaper to compare directly than to recursively hash.
-      // Keep at most seven meanings flat; wider cells use exact hash buckets.
-      if (flat && bucket.length === 8) {
+      if (flat && bucket.length === INDEX_WIDTH) {
         promoteBucketToHash(bucket, meaningHashes, phraseSpan, flatPhraseCells, phraseCellsMap, cells, key);
+      } else if (indexed && !refined) {
+        // The section now has two distinct readings. Further lookups
+        // discriminate by the full native hash within that section.
+        indexed.set(hash, groupMeanings(bucket, meaningHashes, true));
       }
     }
     agenda.push(entry);
@@ -964,7 +1042,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     // These lists index actual live daughter references, not constructed
     // meanings or semantic decisions. Replacements leave the same tombstones
     // as the ordinary boundary index; unknown rule keys remain unrestricted.
-    for (const retrieval of daughterRetrievals) {
+    for (const retrieval of eitherPostings.matching(sign.type)) {
       if (typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
         addToSpanIndex(retrieval.byEnd, sign.span.end, entry);
       if (typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
@@ -1064,8 +1142,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     // Snapshot each eligible boundary bucket before constructing a mother,
     // exactly as the original neighbor traversal snapshots its length.
     const boundary = neighborsOnLeft ? currentSign.span.start : currentSign.span.end;
-    for (let i = 0; i < daughterRetrievals.length; i++) {
-      const retrieval = daughterRetrievals[i];
+    const postings = neighborsOnLeft ? rightPostings : leftPostings;
+    const relevant = postings.matching(currentSign.type);
+    for (let i = 0; i < relevant.length; i++) {
+      const retrieval = relevant[i];
       const requiredType = neighborsOnLeft ? retrieval.rule.right : retrieval.rule.left;
       const requiredKey = neighborsOnLeft ? retrieval.right : retrieval.left;
       if (!typeMatches(currentSign.type, requiredType) || requiredKey && !requiredKey(currentSign)) continue;
