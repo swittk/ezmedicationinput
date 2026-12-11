@@ -29,7 +29,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { matchesCadenceArgument } from "../../locale-realization";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, TIMING_CODE_HOURLY_PERIODS, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -1448,13 +1448,14 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   let timingText: string | undefined;
   let richGraphAdministrationSentence: string | undefined;
   if (hasCanonicalAdministration) {
+    const remaining = remainingEventCadence(schedule, instructionPreview.renderedDoseClocks);
     const standaloneOccurrenceCount = describeStandaloneOccurrenceCount(schedule);
     const alternateEventCadence = options?.realizationMode !== "roundtrip"
       ? describeAlternateEventCadenceEnglish(schedule)
       : undefined;
     const cadence =
       alternateEventCadence ??
-      describeFrequency(schedule, words) ??
+      describeFrequency(remaining, words) ??
       standaloneOccurrenceCount ??
       describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
     const eventParts = alternateEventCadence ? [] : collectWhenPhrases(schedule, options);
@@ -1495,7 +1496,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         addLocalizedClock(schedule, eventParts, clockPart, EN_TIMING_GRAMMAR);
       }
     }
-    const timing = combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options);
+    const timing = combineFrequencyAndEvents(remaining, frequencyPart, eventParts, options);
     const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeek(schedule);
     const monthDayPart = describeDayOfMonth(schedule);
     const calendarEventPart = describeCalendarEventsEnglish(schedule);

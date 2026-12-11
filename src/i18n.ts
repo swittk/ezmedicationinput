@@ -26,7 +26,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  frequencyDisplay, companionMethodWording, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
+  remainingEventCadence, frequencyDisplay, companionMethodWording, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "./advice";
 import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, retainedInstructionWording, registerNativeInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -2479,13 +2479,14 @@ function formatLongThai(
     primaryConditions = preview.primaryConditions;
     instructionPreview = preview.instructionPreview;
   }
+  const remaining = remainingEventCadence(schedule, instructionPreview?.renderedDoseClocks);
   const standaloneOccurrenceCount = describeStandaloneOccurrenceCountThai(schedule);
   const alternateEventCadence = options?.realizationMode !== "roundtrip"
     ? describeAlternateEventCadenceThai(schedule)
     : undefined;
   const cadence =
     alternateEventCadence ??
-    describeFrequencyThai(schedule, words) ??
+    describeFrequencyThai(remaining, words) ??
     standaloneOccurrenceCount ??
     describeFrequencyCountThai(inferDailyOccurrenceCount(schedule, options));
   const eventParts = alternateEventCadence ? [] : collectWhenPhrasesThai(schedule, options);
@@ -2508,7 +2509,7 @@ function formatLongThai(
       addLocalizedClock(schedule, eventParts, clockPart, TH_TIMING_GRAMMAR);
     }
   }
-  const timing = combineFrequencyAndEventsThai(schedule, frequencyPart, eventParts, options);
+  const timing = combineFrequencyAndEventsThai(remaining, frequencyPart, eventParts, options);
   const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeekThai(schedule);
   const monthDayPart = describeDayOfMonthThai(schedule);
   const calendarEventPart = describeCalendarEventsThai(schedule);

@@ -94,6 +94,23 @@ export function alternateDayEvent(
   return event === EventTiming.Night || event === EventTiming.Morning ? event : undefined;
 }
 
+/** The amount-bearing Action can already have rendered every daily
+ * clock. Its exact count belongs to those positions. A distinct event
+ * retains the daily period without inheriting that count. */
+export function remainingEventCadence(
+  schedule: CanonicalScheduleExpr, renderedDoseClocks?: readonly string[]
+): CanonicalScheduleExpr {
+  const clocks = schedule.timeOfDay;
+  if (!renderedDoseClocks || !clocks || clocks.length < 2 || !schedule.when?.length ||
+      schedule.frequency !== clocks.length || renderedDoseClocks.length !== clocks.length ||
+      schedule.frequencyMax !== undefined || schedule.period !== 1 || schedule.periodMax !== undefined ||
+      schedule.periodUnit !== FhirPeriodUnit.Day || schedule.frequencyWithinDay ||
+      schedule.timingCode || schedule.timingText) return schedule;
+  const pending = new Set(clocks);
+  for (const time of renderedDoseClocks) if (!pending.delete(time)) return schedule;
+  return { ...schedule, frequency: undefined };
+}
+
 /** Daily recurrence applies to every explicit clock, not one occurrence in total.
  * Presentation may say "daily at ..." without rewriting the stored frequency.
  * Explicit ranges and counts other than one retain their authored summary.
