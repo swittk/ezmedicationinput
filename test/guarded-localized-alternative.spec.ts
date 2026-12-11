@@ -68,3 +68,25 @@ it.each(["Avoid contact with the eyes then rinse with water", "Avoid contact wit
     }
   }
 );
+
+const choice = "1 tablet now, may repeat dose after 6 hours or call the clinic";
+
+it.each([
+  choice,
+  "Take 1 tablet now, can repeat the dose after 6 hours or call the clinic",
+  "1 tablet now may repeat dose after 6 hours or call the clinic",
+  "กิน 1 เม็ดทันที อาจกินซ้ำขนาดยาหลัง 6 ชั่วโมง หรือโทรหาแพทย์"
+])("preserves the selected alternative after a localized modal row in %s", source => {
+  const parsed = parseSig(source);
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const view = structuredClone(input);
+    const before = JSON.stringify(view);
+    const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en).toMatch(/repeat .*dose after 6 hours or call/i);
+    expect(en.split(" or ")).toHaveLength(2);
+    expect(th).toMatch(/ซ้ำ.*6 ชั่วโมง\s*หรือ\s*โทร/u);
+    expect(th.split("หรือ")).toHaveLength(2);
+    expect(JSON.stringify(view)).toBe(before);
+  }
+});
