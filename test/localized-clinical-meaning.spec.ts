@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, FhirPeriodUnit, RouteCode,
-  parseSig, parseSigAsync, formatSig, formatSigBatch, importCanonicalCourse, projectCanonicalCourse,
+  parseSig, parseSigAsync, formatSig, formatSigBatch, hasUntranslatedText, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits, nextDueDoses, buildInstructionGraphExtension, parseInstructionGraphExtension,
   realizeInstructionGraph, type CanonicalInstructionGraph, type FhirR6Dosage,
   type FhirR6DosageInstruction, type ParseOptions
@@ -2820,17 +2820,26 @@ describe("administration delay before independent advice", () => {
 describe("delayed advice-only and current clock realization", () => {
   const offset = { url: ADMINISTRATION_OFFSET_EXTENSION_URL, valueQuantity: { value: 30, code: "min" } };
   const notes = { en: "30 minutes later each time", th: "ช้ากว่าเวลาเดิมแต่ละครั้ง 30 นาที" };
-  it.each(["additional instruction", "instruction graph"])("retains the administration delay before %s without a dose", kind => {
+  it.each(["additional instruction", "translated additional instruction", "instruction graph"])("retains the administration delay before %s without a dose", kind => {
     const graph = parseSig("Do not crush").meta.canonical.clauses[0].instructionGraph!;
+    const translated = kind === "translated additional instruction";
+    const raw = kind === "additional instruction";
     const component: FhirR6Dosage = { modifierExtension: [offset],
       ...(kind === "instruction graph" ? { extension: [buildInstructionGraphExtension(graph)!] }
-        : { additionalInstruction: [{ text: "Do not crush" }] }) };
+        : { additionalInstruction: [{ text: "Do not crush",
+          ...(translated ? { _text: buildTranslationPrimitiveElement({ th: "ห้ามบดเม็ดยา" }) } : {}) }] }) };
     const source = wire(component), saved = JSON.stringify(source);
     for (const input of views(source)) {
       for (const locale of ["en", "th"] as const) {
+        // Free text is not a selected prohibition. Only the graph licenses
+        // terminology, and an explicit translation retains its own wording.
+        const note = notes[locale];
+        const warning = locale === "en" || raw ? "Do not crush" : translated ? "ห้ามบดเม็ดยา" : "ห้ามบด";
+        expect(hasUntranslatedText(input, locale)).toBe(raw || translated && locale === "en");
         for (const realizationMode of ["normalized", "roundtrip"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode });
-          const note = notes[locale], warning = locale === "en" ? "Do not crush" : "ห้ามบด";
+          expect(text.endsWith(". " + warning + ".")).toBe(true);
+          expect(text.split(/Do not crush|ห้ามบด/u)).toHaveLength(2);
           expect(text.split(". ")[0]).toContain("(" + note + ")");
           expect(text.split(note)).toHaveLength(2);
           expect(text.split(warning)).toHaveLength(2);
