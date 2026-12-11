@@ -4640,6 +4640,7 @@ function scheduleTreatmentRelativeCourse(
   const anchor = options.orderedAt !== undefined ? coerceDate(options.orderedAt, "orderedAt") : from;
   if (!collect && !rollingUsage && hasContinuingCap(course, "rolling")) rollingUsage = new Map();
   const doses: Occurrence[] = [];
+  let through: number | undefined;
   let sharedCounts: Map<string, SharedCycleCountAllowance> | undefined;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
   const planner = treatmentStepWindows(course, anchor, timeZone, sourceClock, options, Boolean(collect),
@@ -4717,7 +4718,8 @@ function scheduleTreatmentRelativeCourse(
         if (--pending === 0 && latest) consume(planner.next(latest));
         else if (unresolvedCount) checkUnresolvedCompletion();
       };
-      const scheduleMember = (member: ResolvedAdministrationWindow, memberIndex: number, resumed = false): void => {
+      const scheduleMember = (member: ResolvedAdministrationWindow, memberIndex: number,
+        resumed = false, output = doses): void => {
         const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex, member.administration.sourceMember);
         const trackCompletion = dependencies && member.administration.sourceMember !== undefined &&
           dependencies.waiting.has(member.administration.sourceMember) &&
@@ -4905,7 +4907,8 @@ function scheduleTreatmentRelativeCourse(
         // The resolved member already owns this exact source-prefix search.
         // A later query selects its suffix without re-spending the source count.
         const times = (!collect && !rollingUsage ? member.finiteCandidates : undefined) ??
-          scheduleDue(execution, Object.assign({}, localOptions, { limit }), detail);
+          scheduleDue(execution, Object.assign({}, localOptions, { limit }), detail, undefined,
+            execution.predicate ? through : undefined);
         // Register even an all-partial list so history can exhaust its quota.
         if (eventStatus) collect!(undefined, key, original, quota);
         let history = rollingUsage?.get(key), emitted = 0;
@@ -4917,7 +4920,7 @@ function scheduleTreatmentRelativeCourse(
           const occurrence = detail && ownOccurrence(value, dueOwner(detail, original));
           if (collect) collect(at, key, original, quota, occurrence);
           else {
-            doses.push(occurrence ?? at);
+            output.push(occurrence ?? at);
             if (rollingUsage) {
               if (!history) rollingUsage.set(key, history = []);
               history.push(at);
@@ -4931,7 +4934,38 @@ function scheduleTreatmentRelativeCourse(
       };
       for (let memberIndex = 0; memberIndex < window.administrations.length; memberIndex++) {
         const member = window.administrations[memberIndex];
-        if (!member.appointmentOffered) scheduleMember(member, memberIndex);
+        if (member.appointmentOffered) continue;
+        if (through !== undefined || !options.evaluateCondition || !member.administration.predicate ||
+            collect || rollingUsage || options.quantityEstimation) {
+          scheduleMember(member, memberIndex);
+          continue;
+        }
+        // Resolve independent clocks once, in their own source order. Never
+        // look past another evaluator or let a later failure precede this one.
+        const current = memberIndex;
+        let later: Occurrence[] | undefined;
+        while (doses.length + (later?.length ?? 0) < limit && memberIndex + 1 < window.administrations.length) {
+          const next = window.administrations[memberIndex + 1];
+          if (next.appointmentOffered || next.administration.predicate || next.administration.calendarPredicate ||
+              next.administration.conditionAllocationUnresolved) break;
+          try {
+            scheduleMember(next, ++memberIndex, false, later ??= []);
+          } catch (error) {
+            scheduleMember(member, current);
+            throw error;
+          }
+        }
+        // Any limit confirmed instants suffice. No later time can enter
+        // the final stable prefix. Include ties and retain authored order.
+        if (doses.length + (later?.length ?? 0) >= limit) {
+          through = -Infinity;
+          for (let i = 0; i < limit; i++) {
+            const known = i < doses.length ? doses[i] : later![i - doses.length];
+            through = Math.max(through, Date.parse(occurrenceTime(known)));
+          }
+        }
+        scheduleMember(member, current);
+        if (later) for (const occurrence of later) doses.push(occurrence);
       }
       if (appointment) return;
       if (collect && !window.end && step.repetition + 1 === (stage.count ?? 1) &&
@@ -6372,6 +6406,8 @@ type PhaseCountOptions = NextDueDoseOptions & {
 /** Private admission for an already resolved scalar clock walk. The visitor
  * activates it only when no source-period frequency allowance is required. */
 interface GuardedClockAdmission {
+  /** Inclusive bound on results, separate from the authored treatment end. */
+  through?: number;
   accepts: (at: string) => boolean;
   limit: number;
   handled: boolean;
@@ -6800,7 +6836,7 @@ export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: Ne
 
 function scheduleDue(
   dosage: CanonicalScheduleInput, options: NextDueDoseOptions, detail?: DetailedExecution,
-  initial?: InitialEligibility
+  initial?: InitialEligibility, through?: number
 ): Occurrence[] {
   if (Array.isArray(dosage))
     return scheduleDue(courseFromCanonicalRows(dosage), options, detail);
@@ -7064,7 +7100,7 @@ function scheduleDue(
         (conditionEligibleTimes?.has(Date.parse(at)) || acceptsCondition(at));
       const clockAdmission: GuardedClockAdmission | undefined =
         !quantityCaps.length && !occurrenceCap && !(getAdministrationOffsetMinutes(one) ?? 0)
-          ? { accepts, limit: maximumEligible ?? limit, handled: false } : undefined;
+          ? { accepts, limit: maximumEligible ?? limit, handled: false, through } : undefined;
       const candidateOptions: PhaseCountOptions = {
         ...options, from: eligibleFrom, priorCount: exactCount === undefined ? options.priorCount : undefined, limit: candidateLimit,
         ...(filteredEventStatus ? { explicitEventStatus: filteredEventStatus } : {}),
@@ -8613,6 +8649,8 @@ function collectClockCandidate<T extends Occurrence>(
   date: Date, zone: string, seen: Set<string>, results: T[], limit: number,
   admission?: GuardedClockAdmission, origins?: DueDoseOrigin[]
 ): boolean {
+  // Admission is active only on the chronologically ordered clock walk.
+  if (admission?.handled && admission.through !== undefined && date.getTime() > admission.through) return true;
   const iso = formatZonedIso(date, zone);
   if (!seen.has(iso)) {
     seen.add(iso);
