@@ -316,13 +316,35 @@ export const ADMINISTRATION_OFFSET_EXTENSION_URL = "urn:ezmedicationinput:Struct
 export const CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-condition-allocation-unresolved";
 
-/** Keep the selective site's allowance in its own modifier, never on the whole dose. */
-export function buildConditionAllocationUnresolvedExtension(
-  target?: CanonicalClinicalAdjuncts["conditionTarget"]
-): FhirExtension {
-  if (!target?.site && !target?.condition)
-    return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, valueBoolean: true };
-  const children: FhirExtension[] = [{ url: "allocationUnresolved", valueBoolean: true }];
+type AllocationTarget = NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>;
+
+/** An unresolved target describes the withholding instruction. Its amount
+ * and positions must never become a dose or recurrence on the parent. */
+function writeAllocationTarget(target: AllocationTarget, children: FhirExtension[]): void {
+  const dose = target.dose;
+  if (dose?.range) {
+    const range = buildFhirDoseRange(dose.range, dose.unit);
+    if (range) children.push({ url: "targetDose", valueRange: range });
+  } else if (dose && (dose.unit || dose.value !== undefined)) {
+    const quantity = dose.value !== undefined ? buildFhirDoseQuantity(dose.value, dose.unit, dose.comparator)
+      : { unit: dose.unit, ...getStandardDoseUnitCoding(dose.unit) };
+    children.push({ url: "targetDose", valueQuantity: quantity });
+  }
+  for (const event of target.when ?? []) children.push({ url: "targetEvent", valueCode: event });
+  for (const clock of target.timeOfDay ?? []) children.push({ url: "targetClock", valueTime: clock });
+  for (const range of target.clockRanges ?? []) children.push({ url: "targetDaypart", extension: [
+    { url: "startHour", valueInteger: range.startHour }, { url: "endHour", valueInteger: range.endHour }
+  ] });
+  for (const key of ["offset", "offsetMin", "offsetMax"] as const) {
+    const child = activityTimingOffsetChild(key, target[key]);
+    if (child) children.push(child);
+  }
+  if (target.quantifier) children.push({ url: "quantifier", valueCode: target.quantifier });
+  for (const member of target.members ?? []) {
+    const parts: FhirExtension[] = [];
+    writeAllocationTarget(member, parts);
+    if (parts.length) children.push({ url: "targetMember", extension: parts });
+  }
   if (target.site) {
     const clause = createEmptyCanonicalClause("");
     clause.site = target.site;
@@ -334,7 +356,57 @@ export function buildConditionAllocationUnresolvedExtension(
     setDosageCondition(scoped, target.condition);
     children.push(...(scoped.modifierExtension ?? []));
   }
+}
+
+/** Preserve the legacy flag for a reference with no structured target. */
+export function buildConditionAllocationUnresolvedExtension(
+  target?: CanonicalClinicalAdjuncts["conditionTarget"]
+): FhirExtension {
+  const children: FhirExtension[] = [{ url: "allocationUnresolved", valueBoolean: true }];
+  if (target) writeAllocationTarget(target, children);
+  if (children.length === 1) return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, valueBoolean: true };
   return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, extension: children };
+}
+
+function readAllocationTarget(marker: FhirR6Extension, target: AllocationTarget): void {
+  for (const child of marker.extension ?? []) {
+    const code = child.valueCode;
+    if (child.url === "targetDose" && child.valueQuantity) {
+      const q = child.valueQuantity, unit = q.unit ?? (getDoseQuantityUnit(q) || undefined);
+      if (q.value === undefined && !unit || q.value !== undefined && !Number.isFinite(q.value)) continue;
+      const comparator = getQuantityComparator(q);
+      target.dose = { ...(q.value !== undefined ? { value: q.value } : {}), ...(unit ? { unit } : {}),
+        ...(comparator ? { comparator } : {}) };
+    } else if (child.url === "targetDose" && child.valueRange) {
+      const { low, high } = child.valueRange;
+      if (getQuantityComparator(low) || getQuantityComparator(high)) continue;
+      const range = extractCanonicalDoseRange({ low: simpleQuantityForR5(low), high: simpleQuantityForR5(high) });
+      if (range.range && !range.warning) target.dose = { range: range.range, unit: range.unit };
+    } else if (child.url === "targetEvent" && code && objectValues(EventTiming).indexOf(code as EventTiming) >= 0) {
+      (target.when ??= []).push(code as EventTiming);
+    } else if (child.url === "targetClock" && child.valueTime) {
+      (target.timeOfDay ??= []).push(child.valueTime);
+    } else if (child.url === "targetDaypart") {
+      const startHour = extensionChild(child, "startHour")?.valueInteger;
+      const endHour = extensionChild(child, "endHour")?.valueInteger;
+      if (startHour !== undefined && endHour !== undefined && Number.isInteger(startHour) && Number.isInteger(endHour) &&
+          startHour >= 0 && startHour < 24 && endHour >= 0 && endHour <= 24)
+        (target.clockRanges ??= []).push({ startHour, endHour });
+    } else if (child.url === "offset" || child.url === "offsetMin" || child.url === "offsetMax") {
+      const minutes = activityTimingQuantityMinutes(child);
+      if (minutes !== undefined) target[child.url] = minutes;
+    } else if (child.url === "quantifier" && (code === "both" || code === "all")) {
+      target.quantifier = code;
+    } else if (child.url === "targetMember" && child.extension?.length) {
+      const member: AllocationTarget = {};
+      readAllocationTarget(child, member);
+      if (Object.keys(member).length) (target.members ??= []).push(member);
+    }
+  }
+  const site = marker.extension?.find(child => child.url === "targetSite")?.valueCodeableConcept;
+  if (site) target.site = deserializeCanonicalContext({ site }).site;
+  const condition = getDosageCondition({ modifierExtension: marker.extension });
+  if (condition) target.condition = condition;
 }
 
 export function conditionAllocationTargetFromExtension(
@@ -344,10 +416,7 @@ export function conditionAllocationTargetFromExtension(
       !(marker.valueBoolean === true || marker.extension?.some(child =>
         child.url === "allocationUnresolved" && child.valueBoolean === true))) return undefined;
   const target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]> = { allocationUnresolved: true };
-  const site = marker.extension?.find(child => child.url === "targetSite")?.valueCodeableConcept;
-  if (site) target.site = deserializeCanonicalContext({ site }).site;
-  const condition = getDosageCondition({ modifierExtension: marker.extension });
-  if (condition) target.condition = condition;
+  readAllocationTarget(marker, target);
   return target;
 }
 
