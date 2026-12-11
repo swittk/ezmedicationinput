@@ -873,11 +873,38 @@ function sameEventAdministration(
 
 /** Recompose only the selected event daughters at their action mother.
  * Unrelated clocks, cadence, bounds and source facts remain owned by their daughters. */
+/** A preposed condition can select an Activity schedule even without
+ * a single Action owner. Only the actual reentrant schedule and source
+ * close that dependency. The Event remains available to projection and
+ * ranking, but cannot acquire a recipient in an unrelated conjunct. */
+export function scopedActivityTiming(
+  scope: NonNullable<HpsgSynsem["cont"]["scopedAdministrations"]>[number],
+  event: HpsgEventSelection
+): boolean {
+  const schedule = scope.head.schedule, activity = event.timing?.schedule.activityTiming;
+  if (!schedule || event.owner || event.administration || event.inheritedAdministration ||
+      event.initialActivity || event.condition || event.daughters.length !== 1 ||
+      event.daughters[0].quantity || event.daughters[0].recurring ||
+      activity?.length !== 1 || schedule.activityTiming?.length !== 1 ||
+      schedule.activityTiming[0] !== activity[0] || schedule.sourceRanges?.length !== 1 ||
+      schedule.sourceRanges[0] !== event.source) return false;
+  const guard = scope.condition;
+  return guard.frames.length > 0 && guard.sourceEnd <= guard.targetStart &&
+    guard.targetStart <= event.source.start && event.source.end <= guard.targetEnd;
+}
+
+function selectedInnerTiming(source: HpsgSynsem, event: HpsgEventSelection): boolean {
+  if (!source.cont.scopedAdministrations || event.owner || !event.timing?.schedule.activityTiming) return false;
+  for (const scope of source.cont.scopedAdministrations) if (scopedActivityTiming(scope, event)) return true;
+  return false;
+}
+
 function eventScheduleAtMother(
   source: HpsgSynsem, previous: readonly HpsgEventSelection[], selected: readonly HpsgEventSelection[]
 ): HpsgScheduleFeature | undefined {
   const owned = previous.filter(event => event.timing);
-  const admitted = selected.filter(event => event.timing && event.representation === "schedule");
+  const admitted = selected.filter(event => event.timing && event.representation === "schedule" &&
+    !selectedInnerTiming(source, event));
   let schedule: HpsgScheduleFeature = source.head.schedule ?? {};
   const assign = <K extends keyof HpsgScheduleFeature>(key: K, value: HpsgScheduleFeature[K]) => {
     if (schedule[key] === value) return;
@@ -1009,7 +1036,7 @@ export function selectEventDaughters(
   for (let idx = 0; idx < events.length; idx++) {
     const previousEvent = events[idx];
     let event = previousEvent;
-    if (!event.timing) {
+    if (!event.timing || selectedInnerTiming(source, event)) {
       if (selected) selected[idx] = event;
       continue;
     }

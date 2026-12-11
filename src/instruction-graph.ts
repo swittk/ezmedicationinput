@@ -29,7 +29,8 @@ import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
 import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
-import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
+import { withoutBodySiteNominalArticles } from "./body-site-grammar";
+import { hasRegisteredLocaleDetectors, inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
@@ -1576,8 +1577,16 @@ function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgu
       !(relationHasSemanticClass(relation, "accompaniment") || relationHasSemanticClass(relation, "locative") ||
         arg.role === AdviceArgumentRole.MealState && relationHasSemanticClass(relation, "temporal")))
     return undefined;
-  const target = translatedArgument(arg, c.locale);
+  let target = translatedArgument(arg, c.locale);
   if (!target) return undefined;
+  // Keep the source number and determiner only when the label is
+  // the bare anatomical concept. A more specific translation wins.
+  if (arg.role === AdviceArgumentRole.Site && relation === AdviceRelation.With &&
+      c.frame.force === AdviceForce.Warning && arg.text && target !== arg.text &&
+      target === localizedValue(arg.i18n, c.locale) &&
+      withoutBodySiteNominalArticles(target) === arg.normalized &&
+      !hasRegisteredLocaleDetectors() &&
+      (baseLanguageTag(c.locale) ?? c.locale) === inferMedicationLocale(arg.text)) target = arg.text;
   const relationContext = c.presentation === "adjunct" && arg.role !== AdviceArgumentRole.MealState
     ? undefined : "complement";
   const localized = localizeAdviceRelation(relation, c.locale, relationContext) ?? relation;

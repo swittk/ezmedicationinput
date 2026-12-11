@@ -127,6 +127,7 @@ export interface HpsgClauseContext {
     /** Actual admitted procedure chains within this chart only. */
     selectedProcedureRuns?: import("./procedure-spans").SelectedProcedureRuns;
     procedureSpans?: import("./procedure-spans").ProcedureSpans;
+    scheduleConstituents?: import("./schedule-constituents").ScheduleConstituents;
     closedProcedureCover?: boolean;
     /** Bare Site daughters already discharged by their unique full Action. */
     localProcedureSites?: Set<HpsgSign>;

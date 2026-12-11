@@ -912,6 +912,9 @@ export type HpsgMotherAcceptance = ((
 ) => boolean) & {
   /** Only these consumers compare deferred native relation fields exactly. */
   readonly nativeInstructionRelations?: true;
+  /** Compare a licensed constituent against a previously admitted realization. */
+  readonly improvesKnown?: (type: HpsgType, synsem: HpsgSynsem, consumed: number, score: number,
+    evidenceCount: number, existing: HpsgSign) => boolean;
   readonly resolvesLocalJoins?: true;
   /** Sibling forest alternatives may request the same local scope operation. */
   readonly sharedDaughterDemand?: true;

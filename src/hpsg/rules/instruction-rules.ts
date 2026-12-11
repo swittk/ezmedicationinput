@@ -12,7 +12,7 @@ import { isMedicationDosageFormConcept } from "../../instruction-concept-termino
 import { selectedWithholdingDaughter } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
-import { bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
+import { selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
 import { durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
@@ -1393,6 +1393,12 @@ function matchProceduralActionAt(
           : frame.predicate.semanticClass === "medical_advice" ||
               definition?.adviceClauseHead && (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction)
             ? [selectAdditionalInstructionFromFrames(text, directiveFrames)] : [];
+      // A complete warning with its own Object and coded WITH Site
+      // already owns the full instruction, including authored number
+      // and determiner. It needs no provisional administration row.
+      if (!directiveInstructions.length && directiveFrames.length === 1 && frame.sourceText === text &&
+          selectedWarningSite(frame))
+        directiveInstructions.push({ text, frames: directiveFrames, attachment: "independent" });
       // Preparation, storage and an affirmative avoidance of a selected
       // substance can own a registered row without an overt negative marker.
       // An uncoded positive head retains its original graph-only behavior.

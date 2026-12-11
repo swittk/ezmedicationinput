@@ -1106,7 +1106,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       pendingAdmission = prepareEnqueue(type, start, end, synsem, consumed, score, evidence, relations);
       return pendingAdmission !== undefined;
     };
-    return Object.assign(accept, { nativeInstructionRelations: true as const,
+    return Object.assign(accept, { nativeInstructionRelations: true as const, improvesKnown: isBetterDerivation,
       resolvesLocalJoins: resolve ? true as const : undefined });
   };
   let acceptMother = makeAcceptance();

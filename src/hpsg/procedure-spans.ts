@@ -2,8 +2,8 @@ import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relati
 import type { HpsgSynsem, HpsgCoordinationMarkerFeature } from "./signature";
 import { bindTreatmentSiteDaughters } from "./action-scope";
 import { equalStructuredValues } from "../stable-structure";
-import { AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionOrigin } from "./action-binding";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
+import { selectedActionOrigin, selectedActionPredecessor } from "./action-binding";
 import type { HpsgMotherAcceptance, HpsgSign, HpsgInstructionRelationMarker } from "./signature";
 
 /** Per-chart actual, contiguous directive projections. A chain can be
@@ -14,6 +14,7 @@ interface ProcedureRun {
   lastMarker?: HpsgInstructionRelationMarker;
   tail?: HpsgSign;
   warning?: AdviceFrame;
+  scheduled?: AdviceFrame;
   measured: boolean;
 }
 
@@ -24,6 +25,7 @@ export interface ProcedureSpans {
   pending?: [HpsgSign, HpsgSign][];
   runs: Map<HpsgSign, ProcedureRun | null>;
   admitted: Map<number, ProcedureRun[]>;
+  recipients?: Map<number, HpsgSign[]>;
 }
 
 function onlyFields(source: object, ...keys: string[]): boolean {
@@ -50,6 +52,16 @@ function procedureTail(table: ProcedureSpans, sign: HpsgSign): HpsgSign {
   return sign;
 }
 
+/** A Time may project a new owner without moving its lexical
+ * relation endpoint. Require the actual endpoint in its lineage. */
+function ownsProcedureEndpoint(action: AdviceFrame, endpoint?: AdviceFrame): boolean {
+  if (action === endpoint) return true;
+  if (!endpoint || selectedActionOrigin(action) !== selectedActionOrigin(endpoint)) return false;
+  for (let prior = selectedActionPredecessor(action); prior; prior = selectedActionPredecessor(prior))
+    if (prior === endpoint) return true;
+  return false;
+}
+
 export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRun | undefined {
   const known = table.runs.get(sign);
   if (known !== undefined) return known ?? undefined;
@@ -58,18 +70,33 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
   const actions = valence.instructionActions, directives = valence.instructionDirectives;
   const links = cont.instructionRelations, markers = cont.instructionRelationMarkers;
   const binding = head.dose?.actionBinding;
-  const measured = !!table.shareQualifiedEdges && binding?.preparation === "amount" && !binding.administration &&
+  const measured = !!table.shareQualifiedEdges && binding?.preparation === "amount" &&
     !!actions?.length && actions.indexOf(binding.frame) >= 0 && binding.frame.args.indexOf(binding.argument) >= 0 &&
     valence.instructionAmounts?.length === 1 && valence.instructionAmounts[0].dose === head.dose;
-  const terminal = !measured && !!cont.eventSelections?.length;
+  const terminal = (!measured || !!binding.administration) && !!cont.eventSelections?.length;
+  // A selected administration may close the sequence on the right.
+  // Every scheduled Event must select this actual head and source.
+  const scheduled = table.shareQualifiedEdges && terminal && head.method?.headClass === "administration" &&
+    head.schedule?.attachmentClass === "administration" && actions?.length ? actions[actions.length - 1] : undefined;
+  // A completed Amount is a witness only when the selected administration
+  // owns every schedule daughter and the measured preparation is retained.
+  if (measured && binding.administration) {
+    const method = valence.instructionAmounts![0].method;
+    if (!scheduled || scheduled !== binding.administration || !method ||
+        method.sourceRange !== head.method!.sourceRange || method.sourceRanges?.length !== 1 ||
+        method.sourceRanges[0] !== method.sourceRange || method.verb !== head.method!.verb ||
+        method.headClass !== head.method!.headClass) return;
+  }
   if (sign.warnings?.length || !measured && sign.siteTokenIndices?.length || sign.selectedScheduleDaughters?.length ||
       sign.span.end - sign.span.start !== sign.consumedTokenIndices.length ||
       sign.tokens.length !== sign.consumedTokenIndices.length || nonlocal && !onlyFields(nonlocal) ||
-      !sign.tokens.length || head.method && (!terminal || head.method.headClass !== "procedure") ||
-      (measured ? !onlyFields(head, "dose", "schedule") ||
-        !onlyFields(valence, "site", "temporal", "instructions", "instructionActions", "instructionDirectives", "instructionAmounts")
+      !sign.tokens.length || head.method && !scheduled && (!terminal || head.method.headClass !== "procedure") ||
+      (measured ? !onlyFields(head, "dose", "schedule", "method") ||
+        !scheduled && (head.method || valence.instructionWithholding) ||
+        !onlyFields(valence, "site", "temporal", "instructions", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding")
         : !onlyFields(head, "method", "schedule") ||
-          !onlyFields(valence, "instructions", "temporal", "instructionActions", "instructionDirectives")) ||
+          !onlyFields(valence, "instructions", "temporal", "instructionActions", "instructionDirectives", "instructionWithholding") ||
+          !scheduled && valence.instructionWithholding) ||
       !onlyFields(cont, "clauseKind", "instructionRelations", "instructionRelationMarkers", "eventSelections")) return;
   const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
   for (let i = 0; i < sign.tokens.length; i++)
@@ -79,7 +106,20 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
   // A procedure-local schedule can travel with an instruction when
   // its source is the very same timing daughter. The Event loop below
   // still requires its owner and every argument on this exact chain.
-  if (head.schedule && !measured) {
+  if (scheduled) {
+    const ranges = head.schedule!.sourceRanges;
+    if (!ranges?.length || !onlyFields(head.schedule!, "attachmentClass", "sourceRanges", "when") ||
+        scheduled.span.start !== head.method!.sourceRange?.start ||
+        valence.instructionWithholding?.some(hold => !hold.requiresNegation || !hold.targetComplete ||
+          hold.frame.span.start !== scheduled.span.start || hold.frame.span.end !== scheduled.span.end)) return;
+    let index = 0;
+    for (const event of cont.eventSelections!) if (event.representation === "schedule") {
+      if (event.owner !== scheduled || event.source !== ranges[index++] ||
+          event.administration?.head.start !== scheduled.span.start ||
+          event.administration.head.end !== scheduled.span.end) return;
+    }
+    if (index !== ranges.length) return;
+  } else if (head.schedule && !measured) {
     const ranges = head.schedule.sourceRanges;
     if (!table.shareQualifiedEdges || !terminal || head.schedule.attachmentClass !== "procedure" ||
         ranges?.length !== 1 || !cont.eventSelections?.some(event =>
@@ -96,7 +136,7 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
       // An already selected, independently delimited prohibition is not
       // another THEN target. Preserve this exact warning as part of the
       // immutable right suffix, with no new edge into or through it.
-      if (!table.shareQualifiedEdges || !terminal || linkCount !== actions.length - 2) return;
+      if (!table.shareQualifiedEdges || !cont.eventSelections?.length || linkCount !== actions.length - 2) return;
       const end = actions.length - 1, frame = actions[end], directive = directives[end];
       if (frame.force !== AdviceForce.Warning || frame.polarity !== AdvicePolarity.Negate ||
           !directive.explicit || !onlyFields(directive, "head", "frame", "explicit") ||
@@ -121,18 +161,21 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
           !action.args.length || action.span.start < first || action.span.end > last) return;
       for (const arg of action.args) {
         if (!arg.span || arg.span.start < action.span.start || arg.span.end > action.span.end) return;
+        if (action === scheduled && arg.role === AdviceArgumentRole.Time && !arg.quantity) continue;
         if ((arg.quantity || !arg.conceptId) && !(measured && action === binding.frame && arg === binding.argument)) return;
       }
       if (!i) continue;
       const link = links![i - 1];
       if (link.kind !== AdviceRelation.Then || link.from.administration || link.to.administration ||
           !equalStructuredValues(link.from.sourceRange, selectedActionOrigin(actions[i - 1]).span) ||
-          !equalStructuredValues(link.to.sourceRange, selectedActionOrigin(action).span) || link.from.action !== actions[i - 1] || link.to.action !== action ||
+          !equalStructuredValues(link.to.sourceRange, selectedActionOrigin(action).span) ||
+          link.from.action !== actions[i - 1] || !ownsProcedureEndpoint(action, link.to.action) ||
           link.sourceRange.start < actions[i - 1].span.end || link.sourceRange.end > action.span.start) return;
     }
     for (const event of cont.eventSelections ?? []) {
       if (measured && event.source.end > binding.frame.span.start &&
           (event.source.start < binding.frame.span.end || !event.owner || event.owner.span.start < binding.frame.span.end)) return;
+      if (scheduled && event.representation === "schedule") continue;
       if (!event.owner || event.representation !== "instruction" || actions.indexOf(event.owner) < 0 ||
           !event.arguments?.length || !event.arguments.every(arg => event.owner!.args.indexOf(arg) >= 0)) return;
     }
@@ -146,7 +189,7 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
     sign,
     firstMarker: firstMarker ? markers![0] : undefined,
     lastMarker: lastMarker ? markers![markers!.length - 1] : undefined,
-    tail: terminal ? procedureTail(table, sign) : undefined, warning, measured
+    tail: scheduled ? sign : terminal ? procedureTail(table, sign) : undefined, warning, measured, scheduled
   };
   table.runs.set(sign, run);
   return run;
@@ -176,17 +219,43 @@ function samePartition(actual: readonly unknown[] | undefined,
 
 /** Match every Action and directive in order, and each already closed
  * edge. The sole new edge is fixed by the intervening actual marker. */
-export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: ProcedureRun): boolean {
+export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: ProcedureRun, connector?: HpsgSign): boolean {
   const left = a.sign, right = b.sign, existing = run.sign;
+  if (a.scheduled || b.scheduled !== run.scheduled) return false;
   if (b.measured || a.measured !== run.measured || b.warning && !left.synsem.valence.instructionActions?.length)
     return false;
-  if (existing.score !== left.score + right.score + 1 ||
-      existing.evidence.length !== left.evidence.length + right.evidence.length + 1 ||
+  // A separately supplied connector first marks the right daughter.
+  // Selecting an administration for the preparation adds one more proof.
+  const mark = connector ? 1 : 0;
+  const proofs = 1 + mark + Number(a.measured && !!b.scheduled);
+  if (existing.score !== left.score + right.score + 1 + mark + (connector?.score ?? 0) ||
+      existing.evidence.length !== left.evidence.length + right.evidence.length + proofs + (connector?.evidence.length ?? 0) ||
       a.firstMarker !== run.firstMarker || b.lastMarker !== run.lastMarker ||
-      (!a.tail && !a.measured && b.tail !== run.tail) ||
+      (!a.tail && !a.measured && !b.scheduled && b.tail !== run.tail) ||
       b.warning !== run.warning) return false;
   const s = existing.synsem, l = left.synsem, r = right.synsem;
-  if (a.measured) {
+  // A scheduled terminal is indivisible. A measured projection must
+  // retain its original preparation, select that very terminal and
+  // keep the timing arguments of both heads on their own sides.
+  if (b.scheduled && !a.measured && (a.tail || r.head.schedule !== s.head.schedule ||
+      r.valence.temporal !== s.valence.temporal ||
+      !sameMembers(r.valence.instructions, s.valence.instructions) ||
+      !sameMembers(r.valence.instructionWithholding, s.valence.instructionWithholding) ||
+      !sameMembers(r.cont.eventSelections, s.cont.eventSelections))) return false;
+  if (a.measured && b.scheduled) {
+    const dose = l.head.dose!, bound = s.head.dose!;
+    const before = dose.actionBinding!, after = bound.actionBinding!;
+    if (before.frame !== after.frame || before.argument !== after.argument ||
+        after.administration !== b.scheduled || before.administration ||
+        dose.attachmentClass !== "administration" || bound.attachmentClass !== "administration" ||
+        !onlyFields(dose, "actionBinding", "attachmentClass", "range", "unit", "value") ||
+        !onlyFields(bound, "actionBinding", "attachmentClass", "range", "unit", "value") ||
+        dose.unit !== bound.unit || dose.range !== bound.range || dose.value !== bound.value ||
+        l.head.schedule && l.head.schedule.attachmentClass !== "procedure" ||
+        l.valence.site !== s.valence.site || !equalStructuredValues(left.siteTokenIndices, existing.siteTokenIndices) ||
+        s.head.schedule !== r.head.schedule || s.head.method !== r.head.method ||
+        !sameMembers(s.valence.instructionWithholding, r.valence.instructionWithholding)) return false;
+  } else if (a.measured) {
     // A continuation cannot replace the actual preparation, Destination,
     // or schedule. Preserve all of their original witnesses.
     if (!r.valence.instructionActions?.length || s.head.dose !== l.head.dose ||
@@ -223,7 +292,21 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
     if (expected.start !== observed.start || expected.end !== observed.end) return false;
     if (!i || i === actions.length - 1 && run.warning) continue;
     const edge = s.cont.instructionRelations![i - 1];
-    const part = j ? child.cont.instructionRelations![j - 1] : a.lastMarker ?? b.firstMarker!;
+    const part = j ? child.cont.instructionRelations![j - 1]
+      : a.lastMarker ?? b.firstMarker ?? connector?.synsem.cont.instructionRelationMarkers?.[0];
+    if (!part) return false;
+    // A relation retained from an earlier projection must preserve
+    // the selected predecessor and all its arguments.
+    if (j) {
+      const prior = child.cont.instructionRelations![j - 1].to.action;
+      if (edge.to.action !== prior && (edge.to.action !== actions[i] || prior !== other)) {
+        // A selected projection and its predecessor can coincide at every
+        // argument. Both endpoints have already been checked against their
+        // own Action lineages. Preserve the exact arguments and features.
+        if (!prior || !edge.to.action || !sameMembers(prior.args, edge.to.action.args) ||
+            !equalStructuredValues(prior, edge.to.action)) return false;
+      }
+    } else if (edge.to.action !== actions[i]) return false;
     if (edge.implicit !== part.implicit || edge.sourceRange.start !== part.sourceRange.start ||
         edge.sourceRange.end !== part.sourceRange.end) return false;
   }

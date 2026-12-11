@@ -18,7 +18,7 @@ import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, C
 import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext } from "./unification";
-import { canPlanNativeUnification } from "./native-unification-context";
+import { canPlanNativeUnification, nativeGrammarCallbacks } from "./native-unification-context";
 
 /** A relative clause extends the anatomical complement, without extending
  * the lexical head. A provisional untyped Object is refined only when its
@@ -3144,6 +3144,20 @@ function firstActionPast(actions: readonly AdviceFrame[], position: number, curs
   return low;
 }
 
+/** An explicit warning can own a direct Object and a further Site
+ * selected by WITH. An untyped complementary Event cannot weaken it.
+ * Registered grammar callbacks retain their own selection and wording. */
+export function selectedWarningSite(frame: AdviceFrame): AdviceArgument | undefined {
+  if (frame.force !== AdviceForce.Warning || frame.args.length !== 2 ||
+      frame.args[0].role !== AdviceArgumentRole.Object || frame.args[0].relation) return undefined;
+  const site = frame.args[1];
+  if (site.role !== AdviceArgumentRole.Site || site.relation !== AdviceRelation.With ||
+      !site.span || site.span.end !== frame.span.end ||
+      !site.conceptId && !site.coding && !site.codings?.length) return undefined;
+  const directive = intrinsicActionDirective(frame);
+  return directive?.explicit && directive.safetyScopeTarget && nativeGrammarCallbacks() ? site : undefined;
+}
+
 export function selectedActionEventsCompatible(
   actions: readonly AdviceFrame[] | undefined, events: readonly HpsgEventSelection[] | undefined,
   dose?: HpsgDoseFeature, method?: HpsgMethodFeature,
@@ -3222,6 +3236,19 @@ export function selectedActionEventsCompatible(
         // registered head plus location must not weaken that same source into an
         // opaque Time wrapper; genuinely expanded unknown events remain eligible.
         const eventArguments = event.arguments;
+        // A warning's selected Site cannot be weakened to an opaque
+        // Object or divided into a prefix and a new administration Site.
+        // A wider complement or a typed alternative still competes.
+        if (argument.role === AdviceArgumentRole.Site && argument.relation === AdviceRelation.With &&
+            event.kind === "complement" && !measuredEvent && !event.timing &&
+            (!event.owner || selectedActionOrigin(event.owner) === selectedActionOrigin(action)) &&
+            event.daughters.length === 1 && eventArguments?.length === 1) {
+          const nominal = event.daughters[0].nominal, selected = eventArguments[0];
+          if (nominal.kind === "opaque" && !nominal.argument && !nominal.adjuncts?.length &&
+              selected.role === AdviceArgumentRole.Object && selected.relation === argument.relation &&
+              selected.span?.start === argument.span.start && selected.span.end <= argument.span.end &&
+              selectedWarningSite(action) === argument) return false;
+        }
         if (argument.role === "activity" && !measuredEvent && eventArguments) {
           for (let i = 0, length = eventArguments.length; i < length; i++) {
             if (!(i in eventArguments)) continue;
