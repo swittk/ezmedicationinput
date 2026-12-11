@@ -285,6 +285,9 @@ export function englishDoseUnitPlural(unit: string): string | undefined {
     case "puff":
     case "puffs":
       return "puffs";
+    case "actuation":
+    case "actuations":
+      return "actuations";
     case "spray":
     case "sprays":
       return "sprays";
