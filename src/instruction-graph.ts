@@ -27,7 +27,7 @@ import { lexInput } from "./lexer/lex";
 import { scanSurfaceTokens } from "./lexer/surface";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
-import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
+import { findSymptomDefinitionByCoding, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { withoutBodySiteNominalArticles } from "./body-site-grammar";
 import { hasRegisteredLocaleDetectors, inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
@@ -3202,7 +3202,7 @@ function directFindingSupplement(
   const condition = relation.condition;
   if (!relation.conditionTiming && !relation.restrictive && condition && !("operator" in condition) && !condition.aspect) {
     const body = conditionRelationBody(actual, relation.kind);
-    const alias = body && body !== actual && resolveSymptomDefinition(body);
+    const alias = body && body !== actual && readDefaultSymptomDefinition(body);
     const coding = condition.coding ?? condition.codings?.[0];
     if (alias && coding && codingEquivalent(alias.coding, coding)) return undefined;
   }
