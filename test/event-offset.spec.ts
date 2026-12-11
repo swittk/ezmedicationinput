@@ -2260,6 +2260,37 @@ describe("procedure-relative Stop directions", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
+  it.each([
+    ["3 days before", "before", "before"],
+    ["3 days after", "after", "after"],
+    ["for 3 days after", "for", "after"],
+    ["within 3 days before", "within", "before"]
+  ])("retains the governor of %s a registered Activity with a homographic action", (phrase, measure, anchor) => {
+    const options: ParseOptions = {
+      instructionConceptMap: { filtration: {
+        role: AdviceArgumentRole.Activity, code: "clinic-filtration", display: "filtration"
+      } },
+      instructionActionMap: { filtration: {
+        code: "filter", display: "Filter", semanticClass: "administration", acceptsAmount: true, definesDose: true,
+        administrationMethod: { system: "urn:clinic", code: "flt", display: "Filter" }
+      } }
+    };
+    const source = "Take 1 tablet daily; stop " + phrase + " filtration";
+    const parsed = parsePublicSig(source, options);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const [member] = course.stages[0].administrations;
+      const stop = member.syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "stop");
+      expect(stop?.args).toEqual([
+        expect.objectContaining({ role: "duration", relation: measure, quantity: { value: 3, unit: "d" } }),
+        expect.objectContaining({ role: "activity", relation: anchor, conceptId: "clinic-filtration" })
+      ]);
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(nextDueDoses(input, query)).toEqual(ordinaryDays);
+    }
+  });
+
   it("keeps elapsed and terminal Stop wording independent of an event offset", () => {
     const elapsed = parsePublicSig("Stop for 3 days");
     expect(formatSig(elapsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
