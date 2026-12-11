@@ -6105,7 +6105,10 @@ function fuseReferencedMembers(
   const marked = markedSynsem && clauseMother(connector, second, markedSynsem,
     independentPreparation ? "hpsg.cx.utterance.marked-preparation-administration" : "hpsg.cx.utterance.marked-reference-action");
   const selected = marked && combineSigns(first, marked, context.deps,
-    independentPreparation ? "hpsg.cx.utterance.preparation-administration" : "hpsg.cx.utterance.referenced-action");
+    independentPreparation ? "hpsg.cx.utterance.preparation-administration" : "hpsg.cx.utterance.referenced-action",
+    undefined, undefined, undefined,
+    preparation && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)
+      ? "preparation-use" : undefined);
   const primary = selected?.synsem.head.dose?.actionBinding;
   if (!selected || !closed(selected)) return undefined;
   if (independentPreparation) {

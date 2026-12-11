@@ -7629,6 +7629,35 @@ function excludesAdministrationHead(source: HpsgSynsem): boolean {
   return true;
 }
 
+/** A measured Event may change representation during unification. Its Time
+ * can also acquire the quantity of the actual Event daughter. */
+function otherPreparationAmount(source: HpsgSynsem, dose: HpsgDoseFeature): boolean {
+  const amounts = source.valence.instructionAmounts;
+  if (amounts) for (const member of amounts) if (member.dose !== dose) return true;
+  const events = source.cont.eventSelections;
+  if (events) for (const event of events) {
+    if (event.immediateBase) return true;
+    for (const daughter of event.daughters) if (daughter.quantity) return true;
+    if (event.arguments) for (const arg of event.arguments) if (arg.quantity) return true;
+    if (event.timing) for (const arg of event.timing.arguments) if (arg.quantity) return true;
+  }
+  return false;
+}
+
+/** The consumer requires the prepared Amount to have an administration.
+ * Test the actual daughters after preparation-use and adjunct selection.
+ * An open preparation cannot introduce its own medication reference.
+ * With just this Dose, later owner refinement can only refine an existing
+ * administration. Keep alternate Amounts, references and Events live. */
+function lacksPreparedAdministration(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  const dose = left.head.dose, binding = dose?.actionBinding;
+  const method = right.head.method;
+  return !!dose && !!binding?.preparation && !binding.administration &&
+    !left.head.method && !right.head.dose && !!method?.sourceRange && !method.doseReference &&
+    !hasConditionDaughters(left, right) &&
+    !otherPreparationAmount(left, dose) && !otherPreparationAmount(right, dose);
+}
+
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
@@ -7637,7 +7666,7 @@ export function combineSigns(
   acceptMother?: HpsgMotherAcceptance,
   completeSourceLimit?: number,
   temporal?: import("./schedule-constituents").ScheduleConstituents,
-  requiredHead?: "administration"
+  requiredHead?: "administration" | "preparation-use"
 ): HpsgSign | undefined {
   // Whole-clause daughters close only through their typed utterance constructions.
   if (!generalConstructionDaughter(left) || !generalConstructionDaughter(right)) return undefined;
@@ -7743,6 +7772,8 @@ export function combineSigns(
       !requiresConditionSelection(prepared.selectedLeft, prepared.selectedRight) &&
       excludesAdministrationHead(prepared.selectedLeft) && excludesAdministrationHead(prepared.selectedRight) &&
       canPlanNativeUnification(context)) return undefined;
+  if (requiredHead === "preparation-use" && ordinary && !prepared.hasPreparation &&
+      lacksPreparedAdministration(prepared.selectedLeft, prepared.selectedRight)) return undefined;
   const rawSynsem = ordinary
     ? unifySynsem(prepared.selectedLeft, prepared.selectedRight, context)
     : combineSpecialOperation(selectedConstruction, left, right, target, nonHead, leftHeads,
