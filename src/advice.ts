@@ -2945,6 +2945,21 @@ export function parseAdditionalInstructions(
  * registry. Literal lexical entries and typed frame matchers share this owner;
  * no default predicate or second action parse is introduced.
  */
+/** A bare negative head and its one translated Container form a whole
+ * label only where both terms have wording in the same language. */
+function localizedContainerWarning(frame: AdviceFrame, definition: AdditionalInstructionDefinition) {
+  if (frame.polarity !== AdvicePolarity.Negate || frame.modality || frame.relation || frame.args.length !== 1 ||
+      frame.predicate.semanticComponents?.length || !definition.i18n || !definition.coding?.code) return undefined;
+  const object = frame.args[0], system = codingSystemWithSnomedDefault(definition.coding);
+  if (!object.i18n || object.quantity || object.components?.length || object.relationAlternatives?.length ||
+      system === undefined) return undefined;
+  const rule = findRuleByCoding(system, definition.coding.code);
+  const head = rule?.frames.length === 1 ? rule.frames[0] : undefined;
+  if (!head || head.predicate.lemma !== frame.predicate.lemma || head.polarity !== frame.polarity ||
+      head.modality || head.relation || head.args.length) return undefined;
+  return composeLocalizedRecords([definition.i18n, object.i18n], (parts, locale) => joinLocalizedTokens(locale, parts));
+}
+
 /** Registered codings annotate exact selected occurrences. The same operation
  * serves a native instruction construction and independently supplied graphs.
  * A code never claims uncovered siblings or reconstructs meaning from wording. */
@@ -2968,9 +2983,16 @@ export function partitionSelectedAdviceInstruction(
     if (!frames.length) continue;
     const retainSelectedWording = frames.length === selected.frames.length &&
       adviceTemplateRepresentedActions(frames, definition.coding, sourceLocale).length !== frames.length;
+    // A head code can annotate one member of a directive group without
+    // naming that member's Container. Only its own frame supplies the noun.
+    const completeMember = frames.length === 1 && selected.frames.length > 1 &&
+      frames[0].args.some(arg => arg.role === AdviceArgumentRole.Container && !arg.relation) &&
+      !adviceTemplateRepresentedActions(frames, definition.coding, sourceLocale).length;
+    const labels = completeMember ? localizedContainerWarning(frames[0], definition)
+      : !retainSelectedWording ? definition.i18n : undefined;
     coded.push({ ...selected, frames,
-      text: retainSelectedWording ? selected.text : definition.text ?? selected.text,
-      i18n: !retainSelectedWording && definition.i18n ? { ...selected.i18n, ...definition.i18n } : selected.i18n,
+      text: completeMember ? realize(frames[0]) : retainSelectedWording ? selected.text : definition.text ?? selected.text,
+      i18n: labels ? completeMember ? { ...labels, ...selected.i18n } : { ...selected.i18n, ...labels } : selected.i18n,
       coding: { ...definition.coding, i18n: definition.i18n ? { ...definition.i18n } : undefined } });
     for (const frame of frames) covered.add(frame);
   }

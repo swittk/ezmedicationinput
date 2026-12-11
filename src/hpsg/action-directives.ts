@@ -9,7 +9,7 @@ import { originPosition, selectedActionPredecessor, selectedEventBindingClosed, 
 import { coordinationConnectorKind } from "./lexical-classes";
 import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
 import { localizedValue } from "../localization";
-import { realizeSelectedOpaqueDirective } from "../instruction-graph";
+import { realizeSelectedInstructionAction, realizeSelectedOpaqueDirective } from "../instruction-graph";
 import type { HpsgConditionFeature, HpsgInstructionCoordination, HpsgInstructionDirective, HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem } from "./signature";
 
 /** Only the completed native tail's scope owner supplies its force. Keep its
@@ -1744,7 +1744,9 @@ function completeSelectedDirectiveRows(
     if (!current) { if (result) result.push(row); continue; }
     const scoped = selectedAdviceCodingFrames(frames, selected);
     if (!scoped) { if (result) result.push(row); continue; }
-    const next = partitionSelectedAdviceInstruction(row, locale, scoped);
+    const next = partitionSelectedAdviceInstruction(row, locale, scoped, frame =>
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Container && !arg.relation)
+        ? realizeSelectedInstructionAction(frame) : realizeAdviceFramesText([frame]) ?? frame.sourceText);
     if (!result && (next.length !== 1 || next[0] !== row)) result = rows.slice(0, index);
     if (result) for (const value of next) result.push(value);
   }

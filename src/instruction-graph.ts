@@ -1648,7 +1648,15 @@ const DEFAULT_ACTION_REALIZER = (
   c: ActionRealizationContext, selected = defaultActionArguments(c.frame), clause?: CanonicalSigClause
 ): string => {
   const { objectArg, relationTargetArg, amountArg } = selected;
-  const object = !objectArg ? undefined : objectArg.role === AdviceArgumentRole.Site ? c.site
+  // A direct Container can be the only object, or precede a separately
+  // governed recipient. Keep the recipient's own relation and wording.
+  const target = c.container && c.frame.args.find(arg => arg.role === AdviceArgumentRole.Container);
+  const container = target && !target.relation ? c.container : undefined;
+  const recipient = container && objectArg?.relation && relationHasSemanticClass(objectArg.relation, "locative") &&
+    (objectArg.role === AdviceArgumentRole.Object || objectArg.role === AdviceArgumentRole.Theme)
+    ? objectArg.relation : undefined;
+  const object = container && (!objectArg || recipient) ? container
+    : !objectArg ? undefined : objectArg.role === AdviceArgumentRole.Site ? c.site
     : objectArg.role === AdviceArgumentRole.Substance ? c.substance
     : objectArg.role === AdviceArgumentRole.Material ? c.material : c.theme;
   const amount = c.amount;
@@ -1697,6 +1705,8 @@ const DEFAULT_ACTION_REALIZER = (
   const mannerFollowsTime = c.selectedTime?.quantity && c.selectedTime.span && c.selectedManner?.span &&
     c.selectedManner.span.start >= c.selectedTime.span.end;
   let text = appendLocale(c.label, object);
+  if (recipient && c.theme)
+    text = appendLocale(text, joinLocalizedTokens(c.locale, [localizeAdviceRelation(recipient, c.locale) ?? recipient, c.theme]));
   text = appendQuantity(text, amount);
   if (!mannerFollowsTime) text = appendLocale(text, c.manner);
 
@@ -2093,9 +2103,13 @@ function realizeAction(
   const negated = frame.polarity === AdvicePolarity.Negate;
   const relativeAction = negated && hasRelativeActivityRealization(realizerKey, input)
     ? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input) : undefined;
+  const directContainer = firstArguments[AdviceArgumentRole.Container];
+  const negateContainer = negated && input.container && directContainer && !directContainer.relation &&
+    !hasRegisteredInstructionActionWording(locale, true);
   const genericRealizer = ACTION_REALIZERS[realizerKey];
   const genericText = relativeAction ?? (genericRealizer && (!negated ||
       realizerKey === "amount-material-destination" ||
+      realizerKey === "default" && negateContainer ||
       // A prohibition retains the product and its Site with or without
       // a Manner. The locale supplies the negative head.
       realizerKey === "default" && defaultArguments?.objectArg?.role === AdviceArgumentRole.Material &&
@@ -2112,6 +2126,7 @@ function realizeAction(
   const realized = negated ? adapter.renderNegated(input, genericText ??
       (realizerKey === "mix-substance" || realizerKey === "amount-duration" || realizerKey === "site-relation" ||
         realizerKey === "object-amount-material" ||
+        realizerKey === "container-activity" && negateContainer ||
         // Negate the complete selected container phrase together with its
         // local duration. A registered renderer retains its own context.
         realizerKey === "object-duration" && input.container &&

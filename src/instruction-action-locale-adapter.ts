@@ -1330,6 +1330,9 @@ function transferArgumentContent(c: InstructionActionRealizationInput) {
     if (arg.role === AdviceArgumentRole.Amount) measured ??= arg;
     if (!arg.relation && (arg.role === AdviceArgumentRole.Theme || arg.role === AdviceArgumentRole.Object))
       nominal ??= arg;
+    if (arg.role === AdviceArgumentRole.Container && !destination && relationHasSemanticClass(arg.relation, "locative"))
+      destination = arg === c.frame.args.find(value => value.role === AdviceArgumentRole.Container)
+        ? c.container : c.translateArgumentConcept(arg);
     if (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material) continue;
     if (!arg.relation && !theme) theme = c.translateArgumentConcept(arg);
     if (relationHasSemanticClass(arg.relation, "locative") && !destination)
@@ -1827,9 +1830,9 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return `${word} ${head}`;
   },
   selectLexicalRealization(input) {
-    // Object-duration frames retain a Container as their direct noun.
-    // Keep an authored article only when it selects that exact label.
-    if (input.definition?.realizer === "object-duration" && input.container) {
+    // Keep an authored article only when it selects the same direct noun.
+    const realizer = input.frame.predicate.realizer ?? input.definition?.realizer ?? "default";
+    if (input.container && (realizer === "object-duration" || realizer === "default")) {
       const target = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Container);
       if (target && !target.relation &&
           articleSelectsInstructionObject("en", target.text, input.frame.predicate.lemma, input.container))
