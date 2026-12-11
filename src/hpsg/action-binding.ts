@@ -241,6 +241,24 @@ export function selectedActionAttachment(
   return "procedure";
 }
 
+/** The selected direct Site, one independent cadence and its trailing
+ * manner belong to one affirmative procedure. A different administration
+ * cannot borrow these two temporal daughters across its own delimiter. */
+export function directProcedureIndication(owner: AdviceFrame, v: HpsgSynsem["valence"]): boolean {
+  const { prn, temporal } = v, recurrences = temporal?.recurrenceRanges;
+  if (!prn?.enabled || prn.conditional || !prn.sourceRange ||
+      prn.instructionArguments?.length !== 1 || !temporal?.independentCadence ||
+      recurrences?.length !== 1 || owner.force !== AdviceForce.Sequence ||
+      owner.polarity === AdvicePolarity.Negate || owner.modality ||
+      owner.predicate.semanticClass === "administration" ||
+      owner.args.length !== 1 || selectedActionAttachment(owner, undefined, undefined) !== "procedure") return false;
+  const site = owner.args[0], manner = prn.instructionArguments[0], recurrence = recurrences[0];
+  return site.role === AdviceArgumentRole.Site && !site.relation && site.span?.end === owner.span.end &&
+    owner.span.end <= recurrence.start && recurrence.end <= prn.sourceRange.start &&
+    manner.role === AdviceArgumentRole.Manner && manner.span?.start === prn.sourceRange.start &&
+    manner.span.end === prn.sourceRange.end;
+}
+
 /** Actual PRN, count and cadence daughters fill the adjacent local action's
  * manner valence. Their selected owner determines execution before projection. */
 export function selectedActionAdjunctDaughters(
@@ -356,6 +374,8 @@ export function selectedActionAdjunctDaughters(
         selected = Boolean(prior && prior.span?.end === owner.span.end && owner.args.indexOf(prior) >= 0 ||
           prn?.instructionArguments?.some(arg => arg.role === AdviceArgumentRole.Manner && arg.span &&
             arg.span.end <= cadences[0].start));
+        if (!selected && !target.head.method && !target.head.dose && !target.head.schedule)
+          selected = directProcedureIndication(owner, adjunct.valence);
       }
       if (!selected) return undefined;
     } else if (adjunct.valence.instructionActions?.length) return undefined;
