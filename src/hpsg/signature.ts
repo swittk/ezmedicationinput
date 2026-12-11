@@ -384,6 +384,9 @@ export interface HpsgInstructionDirective {
   /** Actual terminal complement of the longer Method reading when a
    * preposed modifier competes for the same Manner daughter. */
   terminalMethodManner?: AdviceArgument;
+  /** A measured constituent inside an otherwise unidentified direct
+   * Object. It can leave supply open but never licenses an administration. */
+  possibleRepeatAmount?: AdviceArgument;
   /** Own preposed Manner explicitly licensed by this Method. */
   prefixMethodManner?: AdviceArgument;
   /** Intrinsic Amount alternatives of a measured accompaniment. The selected

@@ -1796,6 +1796,39 @@ interface ParsedActionArguments {
   ownsAmount?: true;
 }
 type ActionArgumentParser = (context: ActionArgumentParseContext) => ParsedActionArguments;
+/** A unit-bearing amount can modify an unknown nominal on either
+ * side. The complete Object, not that embedded amount, is selected by
+ * Repeat. Keep this ambiguity local to the licensing lexical daughter. */
+function possibleMeasuredRepeatObject(
+  frame: AdviceFrame, parts: Lexeme[], start: number, input: string, options?: ParseOptions
+): AdviceArgument | undefined {
+  const object = frame.args[0], span = object?.span;
+  if (frame.polarity === AdvicePolarity.Negate || frame.args.length !== 2 ||
+      !isElapsedRepeatReference(frame.args[1]) || !span || object.role !== AdviceArgumentRole.Object ||
+      hasAdviceArgumentFacts(object) || parts[start]?.sourceStart !== span.start) return;
+  const end = partIndexAfterAbsoluteSourceEnd(parts, span.end, 0, start);
+  if (end === undefined || end <= start + 1) return;
+  // Retain the entire source even when the measure only belongs to
+  // one conjunct. The evidence establishes uncertainty, not a total.
+  for (const member of argumentCoordinationMembers(parts, start, end)) {
+    const context = { tokens: parts, options, limit: member.end };
+    for (let i = member.start; i < member.end; i++) {
+      const measure = medicationAmountAt(context, i);
+      if (!measure?.unit || i !== member.start && measure.end !== member.end) continue;
+      if (i === start && measure.end === end) return;
+      const nounStart = i === member.start ? measure.end : member.start;
+      const nounEnd = i === member.start ? member.end : i;
+      if (nounStart < nounEnd) {
+        const noun = argumentFromParts(parts, nounStart, nounEnd, input, undefined, options);
+        if (!noun || !unresolvedObjectArgument(noun) || hasAdviceArgumentFacts(noun)) continue;
+      }
+      const amount = parseQuantityArgument(parts, i, measure.end, input, 0, options);
+      if (amount?.quantity?.unit === measure.unit && amount.span?.start === parts[i].sourceStart &&
+          amount.span.end === parts[measure.end - 1].sourceEnd) return amount;
+    }
+  }
+}
+
 function unresolvedObjectArgument(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Object && !argument.conceptId &&
     !argument.coding?.code && !argument.codings?.length && !argument.i18n && !argument.quantity;
@@ -7430,7 +7463,11 @@ export function instructionActionLexicalCandidates(
         frame.args.find(argument => argument.role === AdviceArgumentRole.Manner && !argument.relation &&
           argument.conceptId === modifier.argument.conceptId &&
           argument.span?.start === parts[modifier.index].sourceStart && argument.span.end === parts[modifier.index].sourceEnd);
+      const possibleRepeatAmount = definition.semanticClass === "repeat" && definition.acceptsAmount !== false &&
+        !directObjectRole && !directObjectCategory
+        ? possibleMeasuredRepeatObject(frame, parts, argumentStart, sourceText, options) : undefined;
       registerIntrinsicActionDirective(frame, {
+        ...(possibleRepeatAmount ? { possibleRepeatAmount } : {}),
         head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },
         ...(prefixMethodManner ? { prefixMethodManner } : {}),
         ...(prefix?.explicitDirective || definition.semanticClass === "avoidance" ? { explicit: true as const } : {}),
