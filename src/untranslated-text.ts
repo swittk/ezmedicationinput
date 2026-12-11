@@ -14,7 +14,7 @@ import { findAdditionalInstructionDefinitionByCoding, selectAdditionalInstructio
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeCodingForDisplay, routeDisplayForFormat, retainedRouteQualification, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeCodingForDisplay, routeDisplayForFormat, routeQualification, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
@@ -98,8 +98,10 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const codedRoute = routeCodeFromCodings(value.coding);
     const route = codedRoute ?? registered?.code;
     // Check the complete selected route wording before the native-code exit.
-    if (!text && !localizedValue(coding?.i18n, locale) && !getPrimitiveTranslation(coding?._display, locale) &&
-        retainedRouteQualification(value.coding, route, locale)) return true;
+    if (!text && !localizedValue(coding?.i18n, locale) && !getPrimitiveTranslation(coding?._display, locale)) {
+      const retained = coding && routeQualification(coding, route);
+      if (retained) return !coding?.display?.trim() || !compatibleLocale(getPrimitiveLanguage(coding._display), locale);
+    }
     complete = Boolean(route && (!label ||
       registered && registered.text === ROUTE_TEXT[registered.code] ||
       key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase()));

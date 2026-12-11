@@ -1166,6 +1166,7 @@ function shouldSuppressRoutePhraseThai(
   explicitDosePart: string | undefined,
   retained: RetainedRouteDisplay | undefined
 ): boolean {
+  if (retained?.kind === "qualified" && retained.text === verb) return true;
   if (
     (clause.route?.code === RouteCode["Sublingual route"] && verb === "อมใต้ลิ้น") ||
     (clause.route?.code === RouteCode["Buccal route"] && verb === "อมกระพุ้งแก้ม")
