@@ -16160,7 +16160,9 @@ describe("opaque and Without constituent boundaries retain independent meaning",
     { source: "Take 1 tablet BID; avoid direct sunlight and wash hands", warning: "avoid direct sunlight", action: "wash",
       objects: [{ text: "direct sunlight" }] },
     { source: "Apply 1 g cream BID; avoid contact with eyes and wash hands", warning: "avoid contact with eyes", action: "wash", unit: "g",
-      objects: [{ text: "contact" }, { text: "eyes", relation: AdviceRelation.With }] }
+      objects: [{ text: "contact", span: { start: 27, end: 34 } }],
+      warningSite: { role: AdviceArgumentRole.Site, text: "eyes", relation: AdviceRelation.With,
+        conceptId: "eye", coding: { system: "http://snomed.info/sct", code: "81745001" }, span: { start: 40, end: 44 } } }
   ])("keeps the independent command after a complete opaque or structured warning: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -16176,8 +16178,22 @@ describe("opaque and Without constituent boundaries retain independent meaning",
         expect(warnings[0]).toMatchObject({
           predicate: { lemma: "avoid", semanticClass: "avoidance" },
           sourceText: fixture.warning, span: { start, end: start + fixture.warning.length },
-          args: fixture.objects.map(object => ({ ...object, role: AdviceArgumentRole.Object }))
+          args: [...fixture.objects.map(object => ({ ...object, role: AdviceArgumentRole.Object })),
+            ...(fixture.warningSite ? [fixture.warningSite] : [])]
         });
+        if (fixture.warningSite) {
+          expect(members[0].target).toBeUndefined();
+          expect(members[0].syntax!.site).toBeUndefined();
+          expect(graph.primaryOwnership).toMatchObject({ administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 1 } });
+          expect(graph.actions[0].predicate.lemma).toBe("apply");
+          expect(graph.actions[1]).toBe(warnings[0]);
+          expect(graph.actions[2]).toMatchObject({
+            predicate: { lemma: "wash" }, sourceText: "wash hands", span: { start: 49, end: 59 },
+            args: [{ role: AdviceArgumentRole.Site, text: "hands", coding: { code: "85562004" }, span: { start: 54, end: 59 } }]
+          });
+          expect(graph.connectorSpans).toMatchObject([{ start: 45, end: 48, coordination: "conjunction",
+            actionEndpoints: { leftActionIndex: 1, rightActionIndex: 2 } }]);
+        }
       } else {
         expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
       }
