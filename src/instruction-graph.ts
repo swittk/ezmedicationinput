@@ -3383,7 +3383,11 @@ function directFindingSupplement(
   const lead = guard ?? (terminal ? row : row.slice(0, after > 0 ? after : medicationGuardClauseBoundary(row)));
   const actual = trimSemanticText(lead).toLowerCase();
   const expected = selected.trim().toLowerCase();
-  if (actual === expected || terminal && !guard && actual.endsWith(" " + expected)) return undefined;
+  // A single translated action may put its originally leading guard at
+  // the end of the same clause. Match the entire selected condition and
+  // the locale's join, even when the translation uses no token separator.
+  if (actual === expected || !guard && (terminal || after === 0) &&
+      actual.endsWith(localeRealizationProfile(locale).tokenSeparator + expected)) return undefined;
   const condition = relation.condition;
   if (!relation.conditionTiming && !relation.restrictive && condition && !("operator" in condition) && !condition.aspect) {
     const body = conditionRelationBody(actual, relation.kind);
@@ -3484,9 +3488,13 @@ function instructionGraphCondition(
       const selected = localizedValue(argument.i18n, targetLocale);
       if (selected) {
         const condition = relation.condition;
-        // The selected edge owns the complete measurement.
-        selectedInlineBody = condition && !("operator" in condition) && condition.measurement
-          ? realizeCodedCondition(condition, targetLocale) : selected;
+        // Only a matched trigger can share its inline and edge wording.
+        // Preserve any qualifier already attached to the inline label,
+        // otherwise use the wording supplied on the selected condition.
+        const leaf = condition && !("operator" in condition) ? condition : undefined;
+        const edge = leaf && !leaf.measurement && !leaf.aspect && localizedValue(leaf.i18n, targetLocale)?.trim();
+        selectedInlineBody = leaf?.measurement ? realizeCodedCondition(leaf, targetLocale)
+          : edge && !selected.includes(edge) ? edge : selected;
         break;
       }
     }
@@ -4871,7 +4879,8 @@ function realizeInstructionGraphInternal(
       const measured = condition && instructionConditionHasMeasurement(condition);
       const finding = !measured && !relation.text?.trim() && condition && !("operator" in condition) &&
         !condition.text.trim() && !condition.normalized?.trim() &&
-        (codedInstructionConditionDefinition(condition) || argumentTextFallback(condition));
+        (codedInstructionConditionDefinition(condition) || argumentTextFallback(condition) ||
+          localizedValue(condition.i18n, locale)?.trim());
       const needsGuard = measured || relation.conditionTiming || finding ||
         condition && !("operator" in condition) && condition.aspect;
       // Shared rows must leave the supplement on the actual target below.
@@ -4905,8 +4914,20 @@ function realizeInstructionGraphInternal(
     const targetNode = !relation.span || mayReplayCondition
       ? nodes.find(node => node.actionIndex === relation.toActionIndex) : undefined;
     const conditionLocale = sourceScopedActions?.has(relation.toActionIndex) ? sourceLocale : locale;
+    // A translated predicate can have no separate source-language label.
+    // Its selected external span still supplies the authored guard. Use
+    // this wording only when the condition would otherwise disappear.
+    const predicate = relation.condition;
     const condition = instructionGraphCondition(relation, target, sourceLocale, conditionLocale,
-      targetNode?.sourceReplayed);
+      targetNode?.sourceReplayed) ?? (
+        targetLanguage === sourceLanguage && !relation.text?.trim() && predicate &&
+        !("operator" in predicate) && predicate.i18n && !predicate.text.trim() &&
+        availableInstructionSourceSpan(relation.span, graph.sourceText.length) &&
+        (relation.span.end <= target.span.start || target.span.end <= relation.span.start)
+          ? { text: trimSemanticText(graph.sourceText.slice(relation.span.start, relation.span.end)),
+              position: relation.span.end <= target.span.start ? "pre" as const : "post" as const,
+              start: relation.span.start, imperative: !target.modality && target.polarity !== AdvicePolarity.Negate }
+          : undefined);
     if (!condition) {
       if (targetNode?.sourceReplayed) {
         if (relation.span) coveredRanges?.push(relation.span);
