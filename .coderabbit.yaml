@@ -156,6 +156,10 @@ reviews:
     # Keep the changed suggestion logic in review. The unchanged cadence
     # suite retains all 74 assertions in complete local qualification.
     - "!test/counted-cadence.spec.ts"
+    # Owner 6088 keeps the current corrections and all production changes in
+    # review. These two unchanged suites run in the full local qualification.
+    - "!test/clinical-output-integrity.spec.ts"
+    - "!test/clinical-wording-selection.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
