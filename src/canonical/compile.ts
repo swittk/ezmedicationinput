@@ -386,10 +386,14 @@ function boundaryForOnset(a: CanonicalAdministration): CanonicalBoundary {
   return boundary;
 }
 /** Transfer a track-owned calendar cut without replacing authored duration. */
-function applyParallelCalendarEnd(a: CanonicalAdministration, end: string | undefined): void {
-  if (!end) return;
+function applyParallelCalendarWindow(
+  a: CanonicalAdministration, end: string | undefined, start?: string
+): void {
+  if (!end && !start) return;
   const recurrence = (a.schedule ??= {}).recurrence ??= {};
-  (recurrence.calendarWindow ??= {}).end = end;
+  const window = recurrence.calendarWindow ??= {};
+  if (start) window.start = start;
+  if (end) window.end = end;
   if (recurrence.courseLength || recurrence.courseLengthRange) {
     a.anchoredLength = { quantity: recurrence.courseLength, range: recurrence.courseLengthRange };
     recurrence.courseLength = undefined;
@@ -408,10 +412,11 @@ export function courseFromParallel(
     const administrations: CanonicalAdministration[] = [];
     for (const item of stage.components) {
       const a = administrationFromClause(item.clause, clauseTexts[item.member], stage.sequence, item.phaseStart, nativeDefaultText);
-      // Preserve the authored clause in syntax; the track owns only this
-      // earlier execution cut, just as in an unresolved parallel course.
-      applyParallelCalendarEnd(a, item.effectiveBoundsEnd);
+      // The selected track supplies the execution window; syntax still
+      // records only the authored dates and lengths.
+      applyParallelCalendarWindow(a, item.effectiveBoundsEnd, item.effectiveBoundsStart);
       a.sourceMember = item.member;
+      if (item.phasePredecessors) a.phasePredecessors = item.phasePredecessors.slice();
       if (item.phaseOrigin) a.phaseOrigin = clinicalBoundary(item.phaseOrigin).displacement;
       administrations.push(a);
     }
@@ -456,7 +461,7 @@ export function courseFromPartialParallel(
         if (!a.phaseEnd && phase.phaseEnd) a.phaseEnd = phase.phaseEnd;
         // Keep the authored clause in syntax; only this owned execution window
         // receives the calendar end inferred within its independent track.
-        applyParallelCalendarEnd(a, item.effectiveBoundsEnd);
+        applyParallelCalendarWindow(a, item.effectiveBoundsEnd);
         if (!a.phaseStart) {
           if (a.onsetReference === "treatment-day-start") a.phaseStart = boundaryForOnset(a);
           else if (isPreviousPhaseAnchor(a.onsetReference) && index > 0) {

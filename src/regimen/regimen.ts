@@ -99,11 +99,11 @@ export function hasExactScheduleDuration(
 
 /**
  * A date-anchored whole-day or calendar-month duration has one inclusive window.
- * Materialize that window on the typed schedule before FHIR projection so the
- * wire layer never has to choose between boundsPeriod and boundsDuration.
+ * Its exclusive end is also the next phase's start on a selected sequence.
  */
 export function anchoredScheduleDurationEnd(
-  schedule: CanonicalSigClause['schedule']
+  schedule: CanonicalSigClause['schedule'],
+  boundary: "inclusive" | "exclusive" = "inclusive"
 ): string | undefined {
   if (!hasExactScheduleDuration(schedule) || !schedule.boundsStart) return undefined;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(schedule.boundsStart) || schedule.duration <= 0) {
@@ -111,6 +111,7 @@ export function anchoredScheduleDurationEnd(
   }
   const date = new Date(`${schedule.boundsStart}T00:00:00Z`);
   if (!Number.isFinite(date.getTime())) return undefined;
+  const lastDayOffset = boundary === "inclusive" ? 1 : 0;
   const months = schedule.durationUnit === 'mo' ? schedule.duration :
     schedule.durationUnit === 'a' ? schedule.duration * 12 : undefined;
   if (months !== undefined) {
@@ -120,11 +121,11 @@ export function anchoredScheduleDurationEnd(
     date.setUTCMonth(date.getUTCMonth() + months);
     const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
     // Clamp the exclusive anniversary before converting it to an inclusive day.
-    date.setUTCDate(Math.min(day, lastDay) - 1);
+    date.setUTCDate(Math.min(day, lastDay) - lastDayOffset);
   } else {
     const factor = schedule.durationUnit === 'd' ? 1 : schedule.durationUnit === 'wk' ? 7 : undefined;
     if (factor === undefined || !Number.isInteger(schedule.duration * factor)) return undefined;
-    date.setUTCDate(date.getUTCDate() + schedule.duration * factor - 1);
+    date.setUTCDate(date.getUTCDate() + schedule.duration * factor - lastDayOffset);
   }
   return date.toISOString().slice(0, 10);
 }

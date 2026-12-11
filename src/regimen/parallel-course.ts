@@ -13,6 +13,9 @@ export interface CanonicalParallelComponent {
   /** Stage-local inclusive end without replacing explicit source semantics. */
   effectiveBoundsEnd?: string;
   boundsEndBasis?: 'next-phase-start' | 'anchored-duration';
+  /** An exact course's exclusive end can supply its own successor's date. */
+  effectiveBoundsStart?: string;
+  phasePredecessors?: number[];
   /** Original track-phase origin retained when copied across global steps. */
   phaseOrigin?: RegimenPosition;
   /** Selected member boundary retained before global cuts can be ordered. */
@@ -104,6 +107,54 @@ function calendarPhaseStart(clause: CanonicalSigClause): string | undefined {
   for (const event of schedule?.calendarEvents ?? [])
     if (earliest === undefined || event.isoDate < earliest) earliest = event.isoDate;
   return earliest;
+}
+
+/** An implicit calendar onset requires a selected sequence and one agreed
+ * completion of the preceding phase. Keep the edge and the source syntax;
+ * a relative cut on another track cannot restart this course. */
+function retainCalendarTrack(
+  phases: CanonicalParallelComponent[][],
+  track: RegimenGraph["phases"],
+  successors: ReadonlySet<number>,
+  choices?: readonly (CanonicalChoice | undefined)[]
+): boolean {
+  let completion: string | undefined;
+  for (let index = 0; index < phases.length; index++) {
+    const members = phases[index];
+    const start = completion && successors.has(track[index].id) &&
+      members.every(item => !item.clause.schedule?.boundsStart && !item.clause.schedule?.boundsEnd)
+      ? completion : undefined;
+    let end: string | undefined;
+    let agreed = true;
+    for (const item of members) {
+      const schedule = item.clause.schedule;
+      if (!schedule) return false;
+      if (schedule.boundsEnd || schedule.boundsStart && schedule.duration === undefined) {
+        agreed = false;
+        continue;
+      }
+      if (item.phaseStart || choices?.[item.member] || item.clause.prn?.enabled ||
+          item.clause.clinicalAdjuncts?.condition || item.clause.clinicalAdjuncts?.calendarDayCondition ||
+          schedule.treatmentStartOffsetDays !== undefined || schedule.administrationOffsetMinutes ||
+          schedule.count !== undefined || schedule.countMax !== undefined || schedule.sharedCount ||
+          schedule.calendarEvents?.length || schedule.repeatCycle || schedule.occurrenceCap) return false;
+      const until = anchoredScheduleDurationEnd(start ? { ...schedule, boundsStart: start } : schedule, "exclusive");
+      if (!until) return false;
+      if (end && end !== until) agreed = false;
+      end = until;
+    }
+    if (start) {
+      const previous = phases[index - 1];
+      for (const item of previous) item.phasePredecessors ??= [];
+      const predecessors = previous.map(item => item.member);
+      for (const item of members) {
+        item.phasePredecessors = predecessors;
+        item.effectiveBoundsStart = start;
+      }
+    }
+    completion = agreed ? end : undefined;
+  }
+  return true;
 }
 
 /** Normalize one already calendar-bound phase using its own successor.
@@ -313,6 +364,7 @@ export function buildCanonicalParallelRegimen(
   if (trackPhases.some(track => track.length === 1 && track[0].repeatCycle))
     return partialParallelRegimen(trackPhases, clauses, choices, memberStarts, 'parallel-regimen-independent-cycles');
 
+  const successors = new Set(graph.sequences.filter(edge => edge.from + 1 === edge.to).map(edge => edge.to));
   const tracks: CanonicalParallelTrack[] = [];
   const relativeTracks: CanonicalParallelPhase[][] = [];
   const calendarComponents: CanonicalParallelComponent[][] = [];
@@ -324,7 +376,6 @@ export function buildCanonicalParallelRegimen(
       clause: clauses[member],
       ...(memberStarts?.[member] ? { phaseStart: memberStarts[member] } : {})
     })));
-    const allMembers: CanonicalParallelComponent[] = [];
     let calendarBounded = false;
     for (const members of sourcePhases) {
       for (const item of members) {
@@ -333,17 +384,13 @@ export function buildCanonicalParallelRegimen(
         if (item.clause.schedule?.phaseStartReference ||
             item.phaseStart && item.phaseStart.anchor !== "treatment-start")
           return partialParallelRegimen(trackPhases, clauses, choices, memberStarts, "parallel-regimen-local-day-origin");
-        allMembers.push(item);
         calendarBounded ||= Boolean(item.clause.schedule?.boundsStart || item.clause.schedule?.boundsEnd ||
           item.clause.schedule?.calendarEvents?.length);
       }
     }
 
     if (calendarBounded) {
-      if (allMembers.some(item =>
-        !item.clause.schedule ||
-        !(item.clause.schedule.boundsStart || item.clause.schedule.boundsEnd) ||
-        item.clause.schedule.duration !== undefined && !item.clause.schedule.boundsEnd)) {
+      if (!retainCalendarTrack(sourcePhases, track, successors, choices)) {
         return partialParallelRegimen(trackPhases, clauses, choices, memberStarts, 'parallel-regimen-mixed-track-bounds');
       }
       const phases: CanonicalParallelPhase[] = sourcePhases.map(members => ({
@@ -356,8 +403,9 @@ export function buildCanonicalParallelRegimen(
         // the selected successor relation in the existing partial compiler.
         if (nextMembers?.length && choices && nextMembers.every(item => choices[item.member]))
           return partialParallelRegimen(trackPhases, clauses, choices, memberStarts, "parallel-regimen-selected-calendar-cut");
+        // An implicit successor follows completion, not a replacement date.
         const normalized = calendarPhaseMembers(phases[index].members,
-          nextMembers, choices);
+          nextMembers?.[0]?.effectiveBoundsStart ? undefined : nextMembers, choices);
         if (typeof normalized === "string") return partialParallelRegimen(trackPhases, clauses, choices, memberStarts, normalized);
         // A replacement date owns its cut independently of the predecessor's
         // displacement. Preserve that track dependency for the existing phase
