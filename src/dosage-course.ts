@@ -2546,8 +2546,6 @@ export function retainedDoseRateMatches(
   return matches;
 }
 
-const CONFLICTING_PHASE_CONTEXT = "conflicting-phase";
-
 /** Phase fields whose disagreement can change administration or supply.
  * IDs and non-modifier annotations remain editable without blocking execution.
  * @param step Local phase metadata without dosage components.
@@ -2556,28 +2554,6 @@ export function executablePhaseMetadata(step: NonNullable<CompactCourseRow["step
   const { start, end, count, safety } = step;
   return { start, end, count, safety };
 }
-
-/** Identify unavailable or contradictory context before numeric execution.
- * Parsing, formatting and editing continue to preserve all surviving data.
- * @param course Reconstructed course with typed context markers on its components.
- */
-export function getCourseContextIssue(
-  course: FhirR6DosageInstruction
-): "missing-course-context" | "conflicting-course-phase" | undefined {
-  let missing = false;
-  for (const step of course.step ?? []) for (const component of step.component) {
-    for (const extension of component.modifierExtension ?? []) {
-      if (extension.url !== DOSAGE_DETAILS_R5_URL) continue;
-      for (const child of extension.extension ?? []) {
-        if (child.url !== "missingContext") continue;
-        if (child.valueString === CONFLICTING_PHASE_CONTEXT) return "conflicting-course-phase";
-        if (child.valueString !== undefined) missing = true;
-      }
-    }
-  }
-  return missing ? "missing-course-context" : undefined;
-}
-
 
 /**
  * Shared typed extension codec for local missing fields and course metadata.

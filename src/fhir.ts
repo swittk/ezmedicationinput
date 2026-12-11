@@ -1481,7 +1481,7 @@ function extractCanonicalTimingBounds(
   durationComparator?: FhirR6Quantity["comparator"];
   durationMaxComparator?: FhirR6Quantity["comparator"]; warning?: string } {
   const repeat = dosage.timing?.repeat;
-  const retained = getAnchoredCourseDuration(dosage);
+  const retained = dosage.modifierExtension?.length ? getAnchoredCourseDuration(dosage) : undefined;
   const boundsDuration = repeat?.boundsDuration ?? retained?.valueQuantity;
   const boundsRange = retained?.valueRange ?? repeat?.boundsRange;
   if (boundsDuration?.value !== undefined) {
@@ -2443,6 +2443,31 @@ function rowInstructionEvidence(graph: CanonicalInstructionGraph | undefined): C
   }];
 }
 
+/** Both R5 clause previews and parser-state imports read the same optional
+ * schedule fields. Leave scalar clocks and current core values with the caller. */
+function readRepeatExtensions(repeat: FhirR6TimingRepeat) {
+  const administrationDurationMarker = repeat.extension?.find(
+    field => field.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
+  return {
+    administrationDurationMarker,
+    administrationDuration: administrationDurationMarker
+      ? parseTimingAdministrationDuration(administrationDurationMarker, repeat) : undefined,
+    frequencyMinExtension: repeat.extension?.find(field => field.url === TIMING_FREQUENCY_MIN_EXTENSION_URL)?.valueInteger,
+    frequencyWithinDay: repeat.extension?.some(field =>
+      field.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && field.valueBoolean === true) ? true as const : undefined,
+    offsetExactExtension: timingOffsetExtensionValue(repeat, TIMING_OFFSET_EXACT_EXTENSION_URL),
+    offsetMinExtension: timingOffsetExtensionValue(repeat, TIMING_OFFSET_MIN_EXTENSION_URL),
+    offsetMaxExtension: timingOffsetExtensionValue(repeat, TIMING_OFFSET_MAX_EXTENSION_URL),
+    activityTiming: parseActivityTimingExtensions(repeat),
+    clockWindow: getTimingClockWindow(repeat),
+    weekdayOrdinal: getTimingWeekdayOrdinal(repeat),
+    dayOfMonth: getTimingMonthDays(repeat),
+    eventWindow: getTimingEventWindow(repeat),
+    occurrenceCap: getTimingOccurrenceCap(repeat),
+    sharedCount: getTimingSharedCount(repeat)
+  };
+}
+
 export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): CanonicalSigClause {
   const clause = deserializeCanonicalContext(dosage, options);
   clause.clinicalAdjuncts = clinicalAdjunctsFromFhir(dosage);
@@ -2452,32 +2477,14 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   const timingText = timingTextFromFhir(dosage, timingCoding);
   const timingTextIsLiteral = (timingCoding ? !isPreviewTimingCoding(timingCoding) :
     dosage.timing?.code?.text === undefined && timingText !== undefined) ? true : undefined;
-  const administrationDurationMarker = repeat?.extension?.find(
-    extension => extension.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
-  const administrationDuration = administrationDurationMarker
-    ? parseTimingAdministrationDuration(administrationDurationMarker, repeat) : undefined;
-  const frequencyMinExtension = repeat?.extension?.find(
-    (extension) => extension.url === TIMING_FREQUENCY_MIN_EXTENSION_URL
-  )?.valueInteger;
-  const frequencyWithinDay = repeat?.extension?.some(extension =>
-    extension.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && extension.valueBoolean === true) ? true : undefined;
-  const offsetExactExtension = timingOffsetExtensionValue(
-    repeat,
-    TIMING_OFFSET_EXACT_EXTENSION_URL
-  );
-  const offsetMinExtension = timingOffsetExtensionValue(repeat, TIMING_OFFSET_MIN_EXTENSION_URL);
-  const offsetMaxExtension = timingOffsetExtensionValue(repeat, TIMING_OFFSET_MAX_EXTENSION_URL);
+  const annotations = repeat?.extension?.length ? readRepeatExtensions(repeat) : undefined;
+  const { administrationDurationMarker, administrationDuration, frequencyMinExtension, frequencyWithinDay,
+    offsetExactExtension, offsetMinExtension, offsetMaxExtension, activityTiming, clockWindow,
+    weekdayOrdinal, dayOfMonth, eventWindow, occurrenceCap, sharedCount } = annotations ?? {};
+  const clocks = repeat?.timeOfDay !== undefined || annotations ? getTimingClocks(repeat) : undefined;
   const timingBounds = extractCanonicalTimingBounds(dosage);
-  const activityTiming = repeat?.extension?.length ? parseActivityTimingExtensions(repeat) : undefined;
-  const clocks = getTimingClocks(repeat);
-  const clockWindow = getTimingClockWindow(repeat);
-  const weekdayOrdinal = getTimingWeekdayOrdinal(repeat);
-  const dayOfMonth = getTimingMonthDays(repeat);
-  const eventWindow = getTimingEventWindow(repeat);
-  const occurrenceCap = getTimingOccurrenceCap(repeat);
-  const sharedCount = getTimingSharedCount(repeat);
   const cycleDayConstraint = dosage.modifierExtension?.length ? getCycleDayConstraint(dosage) : undefined;
-  const maxDosePerPeriod = canonicalDosePeriodMaximums(dosage);
+  const maxDosePerPeriod = dosage.maxDosePerPeriod?.length ? canonicalDosePeriodMaximums(dosage) : undefined;
   const administrationOffsetMinutes = getAdministrationOffsetMinutes(dosage);
   if (
     administrationOffsetMinutes !== undefined ||
@@ -2670,10 +2677,9 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
     };
   }
   const repeat = dosage.timing?.repeat;
-  const administrationDurationMarker = repeat?.extension?.find(
-    extension => extension.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
-  const administrationDuration = administrationDurationMarker
-    ? parseTimingAdministrationDuration(administrationDurationMarker, repeat) : undefined;
+  const annotations = repeat?.extension?.length ? readRepeatExtensions(repeat) : undefined;
+  const { administrationDurationMarker, administrationDuration, clockWindow, dayOfMonth,
+    weekdayOrdinal, eventWindow, sharedCount } = annotations ?? {};
   if (repeat?.duration !== undefined || repeat?.durationMax !== undefined ||
       repeat?.durationUnit !== undefined || administrationDuration) {
     state.primaryClause.schedule = {
@@ -2685,37 +2691,30 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
       administrationDurationComparator: administrationDuration?.comparator
     };
   }
-  state.frequency = repeat?.frequency ?? repeat?.extension?.find(
-    extension => extension.url === TIMING_FREQUENCY_MIN_EXTENSION_URL)?.valueInteger;
+  state.frequency = repeat?.frequency ?? annotations?.frequencyMinExtension;
   state.frequencyMax = dosage.timing?.repeat?.frequencyMax;
-  if (repeat?.extension?.some(extension =>
-      extension.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && extension.valueBoolean === true))
+  if (annotations?.frequencyWithinDay)
     (state.primaryClause.schedule ??= {}).frequencyWithinDay = true;
   state.period = dosage.timing?.repeat?.period;
   state.periodMax = dosage.timing?.repeat?.periodMax;
   state.periodUnit = dosage.timing?.repeat?.periodUnit;
-  state.offset = getExactTimingOffsetMinutes(dosage.timing?.repeat);
-  state.offsetMin = timingOffsetExtensionValue(dosage.timing?.repeat, TIMING_OFFSET_MIN_EXTENSION_URL);
-  state.offsetMax = timingOffsetExtensionValue(dosage.timing?.repeat, TIMING_OFFSET_MAX_EXTENSION_URL);
-  state.activityTiming = parseActivityTimingExtensions(dosage.timing?.repeat);
-  const clockWindow = getTimingClockWindow(dosage.timing?.repeat);
+  state.offset = repeat?.offset ?? annotations?.offsetExactExtension;
+  state.offsetMin = annotations?.offsetMinExtension;
+  state.offsetMax = annotations?.offsetMaxExtension;
+  state.activityTiming = annotations?.activityTiming;
   if (clockWindow) state.primaryClause.schedule = { ...(state.primaryClause.schedule ?? {}), clockWindow };
-  const dayOfMonth = getTimingMonthDays(dosage.timing?.repeat);
   if (dayOfMonth) {
     state.primaryClause.schedule = { ...(state.primaryClause.schedule ?? {}), dayOfMonth };
   }
-  const weekdayOrdinal = getTimingWeekdayOrdinal(dosage.timing?.repeat);
   if (weekdayOrdinal !== undefined) {
     state.primaryClause.schedule = { ...(state.primaryClause.schedule ?? {}), weekdayOrdinal };
   }
-  const eventWindow = getTimingEventWindow(dosage.timing?.repeat);
   if (eventWindow) {
     state.primaryClause.schedule = {
       ...(state.primaryClause.schedule ?? {}), eventWindow
     };
   }
-  state.occurrenceCap = getTimingOccurrenceCap(dosage.timing?.repeat);
-  const sharedCount = getTimingSharedCount(dosage.timing?.repeat);
+  state.occurrenceCap = annotations?.occurrenceCap;
   if (sharedCount) (state.primaryClause.schedule ??= {}).sharedCount = sharedCount;
   const administrationOffsetMinutes = getAdministrationOffsetMinutes(dosage);
   if (administrationOffsetMinutes !== undefined) {

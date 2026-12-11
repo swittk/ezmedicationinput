@@ -92,7 +92,6 @@ import {
   DOSAGE_ALTERNATIVE_CHOICE_URL,
   DOSAGE_EXCLUDED_DATES_R5_URL,
   DOSAGE_EXCLUDED_WEEKDAYS_R5_URL,
-  getCourseContextIssue,
   PARALLEL_COMPONENT_PHASE_ORIGIN_URL,
   conditionToR6,
   setDosageExcludedDates,
@@ -1018,8 +1017,9 @@ export function administrationFromR5(
 }
 export function courseFromR6(raw: FhirR6DosageInstructionInput, sourceContext = false): CanonicalCourse {
   const stages: CanonicalStage[] = [];
-  const retainedSafety = retainedSingleStepSafety(raw);
-  const steps = editableCourseSteps(raw);
+  const retainedSafety = raw.extension?.length ? retainedSingleStepSafety(raw) : undefined;
+  const steps = raw.extension?.length ? editableCourseSteps(raw) : raw.step ?? [];
+  let contextIssue: CanonicalCourse["contextIssue"];
   let sourceStepIndex = 0;
   for (const step of steps) {
     let safetyOwner = false;
@@ -1035,21 +1035,28 @@ export function courseFromR6(raw: FhirR6DosageInstructionInput, sourceContext = 
     }
     const stepSafety = step.safety ?? (safetyOwner ? retainedSafety!.step : undefined);
     const administrations: CanonicalAdministration[] = [];
-    for (const component of step.component)
-      administrations.push(administrationFromR6(component, sourceContext));
+    for (const component of step.component) {
+      const member = administrationFromR6(component, sourceContext);
+      administrations.push(member);
+      // Each active component already decoded its own missing-context markers.
+      // Restored drafts have no components. A conflict outranks any missing input.
+      if (member.contextIssue === "conflicting-course-phase" || !contextIssue)
+        contextIssue = member.contextIssue;
+    }
     stages.push(stageFromFields(safetyOwner && !step.safety ? { ...step, safety: stepSafety } : step,
       administrations));
   }
-  const cycleCount = getCourseCycleCount(raw);
+  const hasModifiers = raw.modifierExtension?.length;
+  const cycleCount = hasModifiers ? getCourseCycleCount(raw) : undefined;
   const course: CanonicalCourse = {
     kind: "course",
     stages,
     instruction: raw.renderedInstruction,
     cycleInterval: measureFromWire(raw.repeatCycle),
     cycleCount: cycleCount ?? undefined,
-    trackCycles: getCourseTrackCycles(raw),
+    trackCycles: hasModifiers ? getCourseTrackCycles(raw) : undefined,
     safety: safetyFromWire(retainedSafety ? retainedSafety.course : raw.safety, true),
-    contextIssue: raw.step ? getCourseContextIssue(raw as FhirR6DosageInstruction) : undefined,
+    contextIssue,
     provenance: { format: "r6", data: record(retainedSafety
       ? { ...raw, safety: retainedSafety.course } : raw) },
   };
@@ -2596,8 +2603,8 @@ export function stageFromFields(
 ): CanonicalStage {
   const stage: CanonicalStage = {
     administrations: members,
-    start: boundaryFromR6(fields.start),
-    end: boundaryFromR6(fields.end),
+    start: fields.start ? boundaryFromR6(fields.start) : undefined,
+    end: fields.end ? boundaryFromR6(fields.end) : undefined,
     count: fields.count,
     safety: safetyFromWire(fields.safety, true),
     provenance: record(fields),

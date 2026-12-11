@@ -2,7 +2,7 @@ import { deserializeCanonicalContext } from "./fhir";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
-import { courseFromR5, hasAgreedSingleMemberHeader } from "./adapters/r5-course";
+import { courseFromR5, hasUneditedSingleMemberHeader } from "./adapters/r5-course";
 import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5Administration } from "./adapters/r5-course";
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
@@ -1351,7 +1351,8 @@ export function formatSig(
   const dosage = oneOrCourse as EzDosage;
   const edit = sourceDisplayEdit(dosage);
   if (typeof edit === "string" && options?.realizationMode === "roundtrip") return edit;
-  if (getDosageSourceTextAgreement(dosage, false) === false || edit !== false) {
+  const agreement = getDosageSourceTextAgreement(dosage, false);
+  if (agreement === false || edit !== false) {
     const course = courseFromR5([dosage], undefined, undefined, undefined, true);
     // Source agreement or the submitted fields rejected retained wording.
     // Carry that result into the generated native view.
@@ -1373,7 +1374,8 @@ export function formatSig(
     if (options?.realizationMode === "normalized" && !dosage.doseAndRate?.length && !dosage.method &&
         !dosage._text && !dosage.timing && !dosage.modifierExtension?.length && !dosage.route &&
         !dosage.site && !dosage.siteReference && !dosage.condition?.length && !dosage.excludedDates?.length &&
-        !dosage.safety && !hasMaximumDoseForDisplay(dosage) && hasAgreedSingleMemberHeader(dosage)) {
+        !dosage.safety && !hasMaximumDoseForDisplay(dosage) && agreement === true &&
+        hasUneditedSingleMemberHeader(dosage)) {
       const localization = resolveSigLocalization(options?.locale, options?.i18n);
       if (!hasClauseFormatOverride(localization, style)) {
         const clause = deserializeCanonicalContext(dosage, options);
@@ -1452,7 +1454,8 @@ export function formatSigBatch(
   // One classification walk. Do not format through an R6 intermediary or
   // repeat a whole-array scan for each independent classification flag.
   for(const dosage of dosages){
-    if((dosage.sequence??1)!==sequence || getTimingSharedCount(dosage.timing?.repeat))hasCourse=true;
+    const repeat = dosage.timing?.repeat;
+    if ((dosage.sequence ?? 1) !== sequence || repeat?.extension?.length && getTimingSharedCount(repeat)) hasCourse = true;
     for(const e of dosage.modifierExtension??[]) {
       if(e.url===DOSAGE_DETAILS_R5_URL||e.url===PARALLEL_COMPONENT_PHASE_ORIGIN_URL)hasCourse=true;
       else if(e.url===DOSAGE_CONDITION_R5_URL)hasCondition=true;

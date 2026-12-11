@@ -1142,9 +1142,10 @@ function instructionBaseline(marker: FhirExtension | undefined): {
   return { instruction, rows, complete: complete && rows.length > 0, sourceAgreement, sourceTextAgreed };
 }
 
-/** A single verified row may render its own graph without an independently
- * authored header. The normal importer retains all other source metadata. */
-export function hasAgreedSingleMemberHeader(row: FhirDosage): boolean {
+/** Called after the source edit and agreement checks. With a single
+ * baseline, those checks already verified the member text and projection.
+ * Fresh parser rows and mixed baselines still require independent proof. */
+export function hasUneditedSingleMemberHeader(row: FhirDosage): boolean {
   if (!row.extension) return false;
   let marker: FhirExtension | undefined, graph = false;
   for (const field of row.extension) {
@@ -1153,10 +1154,14 @@ export function hasAgreedSingleMemberHeader(row: FhirDosage): boolean {
     else return false;
   }
   if (!graph || !marker) return false;
+  let singleBaseline = !getFreshDoseSource(row);
+  for (const field of marker.extension ?? []) {
+    if (field.url === "projectionFingerprint" || field.url === "textFingerprint") singleBaseline = false;
+  }
   const baseline = instructionBaseline(marker);
   if (!baseline.complete || baseline.rows.length !== 1 || baseline.sourceAgreement === false) return false;
   const member = baseline.rows[0];
-  return getDosageSourceTextAgreement(row, false) === true &&
+  return singleBaseline ||
     member.text === dosageTextFingerprint(row) && matchesDosageProjectionFingerprint(row, member.projection);
 }
 
