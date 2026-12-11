@@ -3,6 +3,27 @@ import { nextDueDoses, parseSig } from "../src";
 
 describe("independently measured phases", () => {
   it.each([
+    ["en", "2 tablets QID x2d then TID x3d then BID"],
+    ["th", "2 เม็ด วันละ 4 ครั้ง เป็นเวลา 2 วัน จากนั้น วันละ 3 ครั้ง เป็นเวลา 3 วัน จากนั้น วันละ 2 ครั้ง"]
+  ] as const)("inherits only the measured amount across %s cadence fragments", (locale, source) => {
+    const parsed = parseSig(source, { locale });
+    const stages = parsed.meta.canonical.course!.stages;
+    expect(stages).toHaveLength(3);
+    for (const [i, stage] of stages.entries()) {
+      const syntax = stage.administrations[0].syntax!;
+      expect(syntax.dose).toMatchObject({ value: 2, unit: "tab" });
+      expect(syntax.schedule!.frequency).toBe(4 - i);
+      expect(syntax.schedule!.duration).toBe([2, 3, undefined][i]);
+      expect(source.slice(syntax.raw!.start, syntax.raw!.end)).toBe(syntax.rawText);
+      for (const dose of [parsed.fhir[i], parsed.fhirNext.step![i].component[0]]) {
+        expect(dose.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "tab" });
+        expect(dose.timing?.repeat?.frequency).toBe(4 - i);
+        expect(dose.timing?.repeat?.boundsDuration?.value).toBe([2, 3, undefined][i]);
+      }
+    }
+  });
+
+  it.each([
     ["en", "4 tablets QID for 2 days then 3 tablets TID for 3 days then 2 tablets BID for 4 days then 1 tablet daily for 5 days",
       [[4, 4, 2], [3, 3, 3], [2, 2, 4], [1, 1, 5]]],
     ["en", "Take 2 tablets daily for 5 days then take 1 tablet twice daily for 3 days", [[2, 1, 5], [1, 2, 3]]],
