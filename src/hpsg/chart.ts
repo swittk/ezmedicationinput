@@ -5,7 +5,7 @@ import { AdviceArgumentRole, type CanonicalInstructionCondition } from "../types
 import { hasAdviceArgumentFacts } from "../advice";
 import type { HpsgEventComplement } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
-import { hasOpenActionDose } from "./action-binding";
+import { hasOpenActionDose, provisionalAmountObject } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { equalStructuredValues } from "../stable-structure";
 import { equalNativeRelationMeaning, equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
@@ -145,7 +145,11 @@ export function ownedClinicalSourceRanges(
     if (head.dose) {
       ranges.push(...(valence.temporal?.doseRanges ?? []));
       if (head.dose.actionBinding?.argument.span) ranges.push(head.dose.actionBinding.argument.span);
-      if (head.dose.actionBinding?.nominal?.span) ranges.push(head.dose.actionBinding.nominal.span);
+      // An opaque Object sharing the Amount has only that Amount's clinical
+      // extent. Keep its full lexical binding, as for opaque predicate operands.
+      const binding = head.dose.actionBinding;
+      if (binding?.nominal?.span && !provisionalAmountObject(binding, binding.nominal))
+        ranges.push(binding.nominal.span);
     }
     // A completed temporal daughter owns its whole selected extent, including
     // non-recurring events, course bounds, pauses and calendar exclusions.

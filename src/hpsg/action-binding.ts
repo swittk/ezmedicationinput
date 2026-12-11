@@ -1605,8 +1605,22 @@ function coordinatedRelationChoice(
         daughter.relation === argument.relation)));
 }
 
+/** The Object repeats the selected Amount without a separate typed noun.
+ * Its opaque residue stays in the frame until actual daughters own every token. */
+export function provisionalAmountObject(
+  binding: NonNullable<HpsgDoseFeature["actionBinding"]>, argument: AdviceArgument
+): boolean {
+  const amount = binding.argument;
+  return !binding.preparation && !binding.administration &&
+    amount.role === AdviceArgumentRole.Amount && argument.role === AdviceArgumentRole.Object &&
+    !!amount.quantity && argument.quantity === amount.quantity && !argument.relation &&
+    !!amount.span && argument.span?.start === amount.span.start && amount.span.end < argument.span.end &&
+    unannotatedCoordinatedArgument(argument);
+}
+
 function candidateCoordinatedArgument(
-  argument: AdviceArgument, isDisjunction: boolean, link: TextRange, relationChoice: boolean
+  argument: AdviceArgument, isDisjunction: boolean, link: TextRange, relationChoice: boolean,
+  binding?: NonNullable<HpsgDoseFeature["actionBinding"]>
 ): boolean {
   const span = argument.span;
   if (!span) return false;
@@ -1617,7 +1631,9 @@ function candidateCoordinatedArgument(
     span.start < link.start && link.end < span.end &&
     (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After);
   if (!nominal && !disjunctiveTime && !maybeActivity && !relationChoice) return false;
-  return !argument.quantity && unannotatedCoordinatedArgument(argument);
+  if (!argument.quantity) return unannotatedCoordinatedArgument(argument);
+  return !!binding && !isDisjunction && !binding.nominal &&
+    span.start < link.start && link.end < span.end && provisionalAmountObject(binding, argument);
 }
 
 function unannotatedCoordinatedArgument(argument: AdviceArgument): boolean {
@@ -1766,7 +1782,7 @@ export function selectCoordinatedAdministrationComplements(
     let candidate = false;
     for (const argument of owner.args) {
       if (candidateCoordinatedArgument(argument, isDisjunction, link,
-          isDisjunction && argument.role === AdviceArgumentRole.Time && Boolean(argument.relation))) {
+          isDisjunction && argument.role === AdviceArgumentRole.Time && Boolean(argument.relation), binding)) {
         candidate = true; break;
       }
     }
@@ -1864,7 +1880,7 @@ export function selectCoordinatedAdministrationComplements(
   for (let i = 0; i < owner.args.length; i++) {
     const argument = owner.args[i];
     const relationChoice = coordinatedRelationChoice(argument, isDisjunction, events);
-    if (!candidateCoordinatedArgument(argument, isDisjunction, link, relationChoice)) continue;
+    if (!candidateCoordinatedArgument(argument, isDisjunction, link, relationChoice, binding)) continue;
     const span = argument.span!;
     // A selected registered Event can close a provisional Activity at this
     // same governor/nominal occurrence. Its remaining source must belong to
@@ -1890,6 +1906,8 @@ export function selectCoordinatedAdministrationComplements(
         locativeGovernor, left, connective, right, ownAmount, rightSite)) {
       discharged.push(argument); continue;
     }
+    // A measured Object needs both explicit Site/Amount pairs, not just a Time.
+    if (argument.quantity) continue;
     // These two actual complements exhaust the same provisional direct nominal.
     // Its authored Site and Amount remain in their selected typed daughters.
     if (nominal && !argument.relation && ownSite && ownAmount &&
