@@ -1612,6 +1612,19 @@ export function selectedDoseArgumentBinding(
       return { ...dose, attachmentClass: action.dose.attachmentClass, actionBinding: binding };
     return { ...dose, actionBinding: binding };
   }
+  // A withholding head can select a measured Object instead of an Amount.
+  // That occurrence still needs its own head. An adjacent schedule fragment
+  // cannot borrow the measure as a new positive prescription.
+  if (!binding && action.attachmentClass === "procedure" && dose.unit &&
+      action.definition?.argumentParserConfig?.medicationConditionEffect &&
+      action.frame.polarity !== AdvicePolarity.Negate) {
+    for (const target of action.complements) {
+      if (target.argument.role === AdviceArgumentRole.Object && !target.argument.relation &&
+          target.span?.start === sourceStart && target.span.end === sourceEnd)
+        return { ...dose, attachmentClass: "procedure",
+          actionBinding: { frame: action.frame, argument: target.argument } };
+    }
+  }
   // This actual Amount belongs to a procedure without an administration
   // dose license. Retain its selected quantity locally instead of admitting
   // the independent numeric reading as a medication dose.

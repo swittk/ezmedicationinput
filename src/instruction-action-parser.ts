@@ -3109,7 +3109,18 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // Without a dose head or temporal governor, a meal is the action's
     // physical nominal. A contained meal word cannot prove an omitted dose.
     const physicalMeal = nominalEvent && MEAL_TIMING_BY_RELATION.get("with")?.has(nominalEvent.timing);
-    const timeStart = argumentStart + (nominalEnd ?? 0);
+    // An affirmative withholding head also selects a measured dose before
+    // a bare weekday. Both nominals must be complete, and a registered
+    // whole Object keeps its own meaning.
+    let timeStart = argumentStart + (nominalEnd ?? 0);
+    if (nominalEnd === undefined && !physicalMeal && c.polarity !== AdvicePolarity.Negate) {
+      const context = { tokens: parts, limit: objectEnd, options };
+      const dose = medicationAmountAt(context, argumentStart);
+      if (dose?.unit && !dose.range && dose.end < objectEnd &&
+          weekdayNominalAt(context, dose.end)?.end === objectEnd &&
+          !resolveMedicationInstructionConcept(sourceFor(parts, argumentStart, objectEnd, input), options) &&
+          !resolveMedicationInstructionConcept(words.join(" "), options)) timeStart = dose.end;
+    }
     const whole = !physicalMeal && timeArgumentFromParts(parts, timeStart, objectEnd, input, true, options, true);
     const times = physicalMeal ? undefined : whole ? [{ ...whole, span: rangeFor(parts, timeStart, objectEnd, offset) }]
       : timeArgumentsFromParts(parts, timeStart, objectEnd, input, offset,

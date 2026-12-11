@@ -3753,11 +3753,13 @@ function unifyPreChecksAndConditions(
   const instructionWithholding = left.valence.instructionWithholding?.length && right.valence.instructionWithholding?.length
     ? [...left.valence.instructionWithholding, ...right.valence.instructionWithholding]
     : left.valence.instructionWithholding ?? right.valence.instructionWithholding;
-  // A selected withholding nominal owns its measured source as a target.
-  // The same occurrence cannot also publish an unbound administration Amount.
+  // A withholding Object can bind a numeric daughter to keep it local.
+  // Only a separate licensed Amount is an administration. The target
+  // itself closes as an Object, without a second Dose on the same span.
   if (instructionWithholding?.length) for (const daughter of [left, right]) {
     const dose = daughter.head.dose, sources = daughter.valence.temporal?.doseRanges;
-    if (!dose || dose.actionBinding || !sources?.length) continue;
+    if (!dose || dose.actionBinding && dose.actionBinding.argument.role !== AdviceArgumentRole.Object ||
+        !sources?.length) continue;
     if (instructionWithholding.some(member => !member.requiresNegation && member.target.dose &&
         [left, right].some(owner => owner.valence.instructionActions?.some(action =>
           selectedActionOrigin(action) === selectedActionOrigin(member.frame) &&
@@ -5974,7 +5976,21 @@ export function selectedMedicationCalendarTarget(
 
 /** A complete calendar still selects its actual administration.
  * Generic Action sequencing cannot discharge that target. */
-function pendingMedicationCalendarTarget(synsem: HpsgSynsem): boolean {
+function pendingMedicationCalendarTarget(sign: HpsgSign): boolean {
+  const synsem = sign.synsem;
+  // A measured withholding head still owes its selected weekday. It must
+  // close that Time before the separate Dose can select a calendar target.
+  const slots = sign.selectedScheduleDaughters, withholding = synsem.valence.instructionWithholding;
+  if (slots && withholding) for (const slot of slots) {
+    if (sign.consumedTokenIndices.indexOf(slot.tokenIndices[0]) >= 0) continue;
+    for (const member of withholding) {
+      if (!member.target.dose || member.requiresNegation || member.frame.polarity === AdvicePolarity.Negate) continue;
+      for (const argument of member.frame.args) {
+        if (argument.role === AdviceArgumentRole.Time && argument.span &&
+            slot.sourceRange.start <= argument.span.start && slot.sourceRange.end === argument.span.end) return true;
+      }
+    }
+  }
   const clinical = synsem.cont.clinicalAdjunct, target = clinical?.conditionTarget;
   if (synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
       synsem.valence.instructionCondition || synsem.nonlocal?.scopeRequirements?.length ||
@@ -6754,10 +6770,10 @@ function preselectCombineDaughters(
   right: HpsgSign,
   context: HpsgUnificationContext
 ): PreselectedCombineDaughters | undefined {
-  if ((pendingConditionalTarget(left.synsem) || pendingMedicationCalendarTarget(left.synsem)) &&
-      right.synsem.head.dose && right.synsem.head.dose.attachmentClass !== "procedure" ||
-      (pendingConditionalTarget(right.synsem, true) || pendingMedicationCalendarTarget(right.synsem)) &&
-      left.synsem.head.dose && left.synsem.head.dose.attachmentClass !== "procedure") return undefined;
+  if (right.synsem.head.dose && right.synsem.head.dose.attachmentClass !== "procedure" &&
+      (pendingConditionalTarget(left.synsem) || pendingMedicationCalendarTarget(left)) ||
+      left.synsem.head.dose && left.synsem.head.dose.attachmentClass !== "procedure" &&
+      (pendingConditionalTarget(right.synsem, true) || pendingMedicationCalendarTarget(right))) return undefined;
   // An independent clause boundary selects an utterance daughter. It cannot be
   // discharged as an ordinary modifier of an administration or safety command.
   if (left.span.end === right.span.start) {

@@ -3818,7 +3818,9 @@ function composeAdjunct(
   // The selected target daughter owns this scope operation with or without
   // an authored delimiter. Ordinary adjacency must not reuse its open target.
   const targetScope = linkedCalendar || adjunct.type === "utterance-adjunct-phrase" || Boolean(conditional) ||
-    headSide === "left" && unmarkedCalendarAdjunct(adjunct);
+    // An initial prohibition also selects its recipient through the
+    // utterance. Its own weekday cannot license an administration.
+    unmarkedCalendarAdjunct(adjunct);
   // Scope unifies the selected daughters directly. Apply the same
   // Clock–Event qualification as ordinary adjacency before that step.
   if (targetScope && headSide === "left" && targetDaughter === adjunct.synsem &&
@@ -9028,8 +9030,9 @@ function initialCadenceRecipients(value: HpsgUtterance): boolean {
 }
 /** A complete withholding instruction may precede the dose it selects.
  * The ordinary target binder still proves agreement with that dose. */
-function frontedConditionalHold(sign: HpsgSign): boolean {
-  return Boolean(pendingConditionalTarget(sign.synsem) && closed(sign) && selectedDirectiveClosure(sign).closed);
+function frontedWithholdingDirective(sign: HpsgSign): boolean {
+  return Boolean((pendingConditionalTarget(sign.synsem) || localWithholdingDirective(sign, true)) &&
+    closed(sign) && selectedDirectiveClosure(sign).closed);
 }
 
 function openElapsedComplement(s: HpsgSynsem): boolean {
@@ -9066,8 +9069,11 @@ function applyExtendPendingRight(
   // A completed independent warning retains its own selected Action before
   // the following administration; its delimiter does not extend the prohibition.
   const frontedHold = pending.kind === "independent" && pending.implicit &&
-    frontedConditionalHold(adjunct);
-  const frontedWarning = pending.kind === "independent" && (frontedHold || terminalInstruction(adjunct));
+    frontedWithholdingDirective(adjunct);
+  const calendarWarning = (terminalInstruction(adjunct) || frontedWithholdingDirective(adjunct)) &&
+    unmarkedCalendarAdjunct(adjunct);
+  const frontedWarning = calendarWarning || pending.kind === "independent" &&
+    (frontedHold || terminalInstruction(adjunct));
   // A fronted Course or relative interval owns its actual comma before
   // the selected administration. Neither delimiter introduces another phase.
   const interval = s.valence.relativeInterval;
@@ -9106,7 +9112,9 @@ function applyExtendPendingRight(
   }
   if (!connector || !administration(target) || adjunct.span.end !== connector.span.start ||
       connector.span.end !== target.span.start) return undefined;
-  const synsem = frontedSchedule || frontedInstruction || frontedHold
+  // A selected calendar already belongs to its own prohibition. Keep
+  // the following recipient intact for the actual Amount agreement.
+  const synsem = frontedSchedule || frontedInstruction || frontedHold || calendarWarning
     ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
   const marked = synsem && clauseMother(connector, target, synsem, frontedWarning
     ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
@@ -9347,6 +9355,21 @@ function extend(
   if (!closure.closed && !patternHead) return undefined;
   const cadence = headSide === "right" && !!value.pending && initialCadence(adjunct) && initialCadenceRecipients(value);
   if (value.pending && headSide === "right") {
+    // A measured medication target with a local Clock selects its own
+    // withholding sense. Keep the Clock on that Action as advice.
+    if (value.pending.kind === "independent" && value.pending.implicit &&
+        localWithholdingDirective(adjunct, true)) {
+      const v = adjunct.synsem.valence, action = v.instructionActions![0];
+      const daughter = v.instructionWithholding?.find(member => !member.requiresNegation &&
+        member.target.dose && member.target.timeOfDay?.length &&
+        member.frame.predicate.semanticClass === "withhold-administration" &&
+        selectedActionPredecessor(member.frame) === action);
+      if (daughter && action.predicate.semanticClass !== daughter.frame.predicate.semanticClass) {
+        const synsem = publishSelectedActionOccurrences(adjunct.synsem, undefined, [daughter.frame]);
+        adjunct = { ...adjunct, synsem,
+          fs: { ...adjunct.fs, features: { ...adjunct.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+      }
+    }
     const nextVal = applyExtendPendingRight(value, adjunct, context, cadence);
     if (!nextVal) return undefined;
     value = nextVal;
@@ -9865,7 +9888,7 @@ function terminalInstruction(sign: HpsgSign): boolean {
 
 /** Withhold is an affirmative directive. Its selected Target and Time
  * belong to that same Action even when no administration precedes it. */
-function localWithholdingDirective(sign: HpsgSign, terminal = false): boolean {
+function localWithholdingDirective(sign: HpsgSign, selectedSense = false): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   if (head.method || head.dose || valence.site || valence.prn || cont.utterance ||
       cont.condition || cont.guard || actions?.length !== 1)
@@ -9876,10 +9899,11 @@ function localWithholdingDirective(sign: HpsgSign, terminal = false): boolean {
       !valence.instructionDirectives?.some(directive => selectedActionOrigin(directive.frame) === origin))
     return false;
   if (action.predicate.semanticClass === "withhold-administration") return true;
-  // A local Time may leave the lexical Action on its general reading.
-  // Only the withholding daughter of that very same head supplies the sense.
-  return terminal && Boolean(valence.instructionWithholding?.some(daughter =>
-    !daughter.requiresNegation && daughter.frame.predicate.semanticClass === "withhold-administration" &&
+  // A local Time or a caller-defined predicate can keep the general
+  // Action wording. Require a withholding daughter of that exact head.
+  return selectedSense && Boolean(valence.instructionWithholding?.some(daughter =>
+    !daughter.requiresNegation && (daughter.frame.predicate.semanticClass === "withhold-administration" ||
+      action.polarity !== AdvicePolarity.Negate && daughter.target.dose && !daughter.adviceOnly) &&
     selectedActionOrigin(daughter.frame) === origin));
 }
 
@@ -10739,7 +10763,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
         frontedDuration(s) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
-      completeAffirmedPreparation(sign) || terminalInstruction(sign) || frontedConditionalHold(sign) || frontedInstructionHead(sign)
+      completeAffirmedPreparation(sign) || terminalInstruction(sign) || frontedWithholdingDirective(sign) || frontedInstructionHead(sign)
     );
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
