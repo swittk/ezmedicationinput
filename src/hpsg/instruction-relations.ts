@@ -1,13 +1,13 @@
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { isCadenceArgument } from "./cadence-argument";
-import { isElapsedRepeatReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
+import { isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { LexKind } from "../lexer/token-types";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOrigin, orderedActionOrigins, originPosition } from "./action-binding";
 import type {
   HpsgInstructionRelation, HpsgInstructionRelationEndpoint,
-  HpsgInstructionRelationMarker, HpsgSign, HpsgSynsem
+  HpsgInstructionRelationMarker, HpsgScopedAdministrationFeature, HpsgSign, HpsgSynsem
 } from "./signature";
 
 function contains(outer: TextRange, inner: TextRange): boolean {
@@ -125,6 +125,16 @@ function appendRelation(result: HpsgInstructionRelation[], relation: HpsgInstruc
   result[index] = relation;
 }
 
+/** A single timed Repeat can refer across the boundary to a prior
+ * administration. A separate procedure object blocks this dependency. */
+function timedRepeat(scope: HpsgScopedAdministrationFeature): AdviceFrame | undefined {
+  if (scope.condition.frames.length !== 1) return;
+  const action = scope.condition.frames[0], time = action.args[action.args.length - 1];
+  if (action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
+      action.polarity !== AdvicePolarity.Negate && selectsRepeatDose(action, !!scope.head.dose) &&
+      time && (isElapsedRepeatReference(time) || isCadenceArgument(time))) return action;
+}
+
 /** Punctuation alone does not order independently qualified advice.
  * Overt temporal relations keep their own authority in both views. */
 function independentAdvice(action: AdviceFrame | undefined): boolean {
@@ -145,15 +155,9 @@ function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boole
     // measured antecedent. A delimiter before the whole condition can
     // close that dependency, but cannot sequence two unrelated actions.
     if (!from && to && relation.implicit && relation.kind === AdviceRelation.Then &&
-        relation.sourceRange.end <= condition.sourceStart && condition.frames.length === 1 &&
-        relation.to.action?.predicate.semanticClass === "repeat" &&
-        selectedActionOrigin(condition.frames[0]) === selectedActionOrigin(relation.to.action) &&
-        ownsSelectedAmount(synsem, relation.from)) {
-      const action = condition.frames[0], time = action.args[action.args.length - 1];
-      if (action.force === AdviceForce.Sequence && action.polarity !== AdvicePolarity.Negate &&
-          (action.args.length === 1 || scoped.head.dose) && time &&
-          (isElapsedRepeatReference(time) || isCadenceArgument(time))) continue;
-    }
+        relation.sourceRange.end <= condition.sourceStart && relation.to.action &&
+        timedRepeat(scoped) && selectedActionOrigin(condition.frames[0]) === selectedActionOrigin(relation.to.action) &&
+        ownsSelectedAmount(synsem, relation.from)) continue;
     // A separate conditional consequent is not sequenced by punctuation or
     // by its own THEN marker. An explicit sequence preceding the entire
     // conditional still connects the two selected actions.
@@ -178,6 +182,31 @@ export function completeImplicitProcedureSequence(
       synsem.valence.instructionCondition || synsem.valence.prn ||
       synsem.cont.clinicalAdjunct?.condition)
     return synsem;
+  // An immediate amount can precede a whole guarded Repeat without
+  // punctuation. The condition is the first daughter, so its left edge
+  // closes this sequence. Only a measured antecedent and the selected
+  // timed reference can license it, as for an overt delimiter.
+  const scope = right.synsem.cont.scopedAdministrations;
+  if (scope?.length === 1 && left.synsem.head.dose &&
+      left.synsem.head.schedule?.when?.indexOf(EventTiming.Immediate) === 0) {
+    const guard = scope[0].condition, repeat = timedRepeat(scope[0]);
+    if (repeat && !repeat.modality && guard.relation === AdviceRelation.If &&
+        guard.sourceStart === right.tokens[0]?.sourceStart && guard.sourceEnd <= repeat.span.start) {
+      const from = endpoints(left).find(e => ownsAdministrationAmount(left, e));
+      const end = left.tokens[left.tokens.length - 1]?.sourceEnd;
+      if (from && end <= guard.sourceStart) {
+        const relation: HpsgInstructionRelation = { kind: AdviceRelation.Then, from,
+          to: { action: repeat, sourceRange: selectedActionOrigin(repeat).span }, implicit: true,
+          sourceRange: { start: end, end: guard.sourceStart } };
+        const inherited = inheritedContent ?? mergeInstructionRelationContent(left.synsem, right.synsem);
+        if (!inherited.instructionRelationMarkers?.length && permitted(relation, synsem)) {
+          const relations = inherited.instructionRelations?.slice() ?? [];
+          appendRelation(relations, relation);
+          return { ...synsem, cont: { ...synsem.cont, ...inherited, instructionRelations: relations } };
+        }
+      }
+    }
+  }
   const members = synsem.valence.instructionActions;
   const origins = members && orderedActionOrigins(members);
   const boundaryAction = (sign: HpsgSign, preceding: boolean): AdviceFrame | undefined => {

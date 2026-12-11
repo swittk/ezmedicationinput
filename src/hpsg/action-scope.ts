@@ -1,7 +1,7 @@
 import { isCadenceArgument } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { isElapsedRepeatReference, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
+import { isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -344,7 +344,7 @@ export function selectedReviewOnlyFollowUp(
     const scope = synsem.cont.scopedAdministrations?.find(scope => scope.condition.frames.length === 1 &&
       occurrences.current(scope.condition.frames[0]) === action);
     const argument = action.args[action.args.length - 1];
-    if (!argument || action.args.length !== 1 && !scope?.head.dose ||
+    if (!argument || !selectsRepeatDose(action, !!scope?.head.dose) ||
         !(isElapsedRepeatReference(argument) || (modal || scope) && isCadenceArgument(argument))) continue;
     // An independent sequence already has a second measured member.
     // A local repeat on this same administration has no separate point,

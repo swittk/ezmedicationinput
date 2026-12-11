@@ -1,5 +1,5 @@
 import { prepareInstructionCandidates } from "../procedural-context";
-import { quantityTokenAvailable } from "../quantity-lexicon";
+import { medicationAmountAt, quantityTokenAvailable } from "../quantity-lexicon";
 import { eventOffsetQuantityAt } from "../event-lexicon";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, isElapsedRepeatReference,
   medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -28,7 +28,7 @@ import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstru
 import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { getProceduralFrames } from "../procedural-context";
 import { Token } from "../../parser-state";
-import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, PrnReasonLookupRequest, type InstructionConceptComponent, type TextRange } from "../../types";
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, PrnReasonLookupRequest, type InstructionConceptComponent, type TextRange } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import {
   EVERY_INTERVAL_TOKENS,
@@ -915,7 +915,8 @@ function preposedNeedCondition(
 ): HpsgSign | undefined {
   if (start === 0 || !quantityTokenAvailable(context, start - 1) ||
       !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[start - 1])) &&
-      !/^[;.!?]$/u.test(context.tokens[start - 1].original)) return;
+      EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[start - 1])] !== EventTiming.Immediate &&
+      !/^[,;.!?]$/u.test(context.tokens[start - 1].original)) return;
   if (context.tokens[next]?.original === "," && quantityTokenAvailable(context, next)) next++;
   const head = context.tokens[next];
   if (!head || !quantityTokenAvailable(context, next)) return;
@@ -934,7 +935,11 @@ function preposedNeedCondition(
         frame.polarity === AdvicePolarity.Negate || frame.modality) continue;
     let elapsed = false;
     for (const argument of frame.args) if (isElapsedRepeatReference(argument)) { elapsed = true; break; }
-    if (!elapsed && cadenceNominalEnd(context, next + match.length) === undefined) continue;
+    if (!elapsed) {
+      const argument = next + match.length;
+      const amount = medicationAmountAt(context, argument);
+      if (cadenceNominalEnd(context, amount?.end ?? argument) === undefined) continue;
+    }
     const predicate = { ...argumentFromConceptDefinition(definition, text), span: range };
     const daughter: HpsgInstructionConditionDaughter = {
       relation: AdviceRelation.If, text, sourceStart: range.start, sourceEnd: range.end, predicate,

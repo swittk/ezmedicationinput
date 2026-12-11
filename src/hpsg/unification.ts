@@ -1,3 +1,5 @@
+import { parseQuantityArgument } from "../instruction-action-parser";
+import { frameActionDefinition } from "../instruction-graph-ownership";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
@@ -14,7 +16,7 @@ import { LexKind } from "../lexer/token-types";
 import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { unmeasuredRepeat, modalRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
-import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
+import { ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
@@ -2241,9 +2243,12 @@ function procedureOwnsScopedSite(scope: HpsgScopedAdministrationFeature): boolea
  * explicit PRN administration supplies the measured antecedent. */
 function localRepeatTime(target: HpsgSynsem, condition: HpsgConditionFeature): AdviceFrame | undefined {
   if (condition.frames.length !== 1 ||
-      target.head.dose || target.head.method || target.valence.site || target.valence.prn) return undefined;
+      target.head.method || target.valence.site || target.valence.prn) return undefined;
   const frame = condition.frames[0], schedule = target.head.schedule;
-  if (frame.args.length || !unmeasuredRepeat(frame) || !schedule?.period || !schedule.periodUnit || schedule.sourceRanges?.length !== 1 ||
+  if (frame.predicate.semanticClass !== "repeat" || frame.force !== AdviceForce.Sequence ||
+      frame.polarity === AdvicePolarity.Negate || frame.args.length > 1 ||
+      frame.args.length && frame.args[0].role !== AdviceArgumentRole.Object &&
+        frame.args[0].role !== AdviceArgumentRole.Amount || !schedule?.period || !schedule.periodUnit || schedule.sourceRanges?.length !== 1 ||
       target.valence.instructionActions?.length !== 1 || target.valence.instructionActions[0] !== frame ||
       condition.targetStart !== frame.span.start) return undefined;
   const span = schedule.sourceRanges[0];
@@ -2252,8 +2257,31 @@ function localRepeatTime(target: HpsgSynsem, condition: HpsgConditionFeature): A
   const sourceText = condition.fullText.slice(condition.targetStart - start, span.end - start);
   const time = selectedCadenceTimeArgument(target, span, frame.args, sourceText.slice(span.start - condition.targetStart));
   if (!time.quantity && !time.coding) return undefined;
-  return preserveSelectedActionOrigin(frame, { ...frame, args: [time], sourceText,
+  return preserveSelectedActionOrigin(frame, { ...frame, args: [...frame.args, time], sourceText,
     span: { start: frame.span.start, end: span.end } });
+}
+
+/** A preposed guard licenses a measured Repeat with its own nominal.
+ * Only a complete Amount daughter of the selected object can fill this
+ * slot, leaving registered objects and other procedures intact. */
+function scopedRepeatAmount(
+  frame: AdviceFrame, target: HpsgSign, context: HpsgUnificationContext
+): AdviceFrame | undefined {
+  if (frame.predicate.semanticClass !== "repeat" || frame.args.length !== 2 || frame.modality ||
+      frame.polarity === AdvicePolarity.Negate || frame.force !== AdviceForce.Sequence) return;
+  const nominal = frame.args[0], span = nominal.span, time = frame.args[1];
+  if (!span || nominal.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(nominal) ||
+      !(isElapsedRepeatReference(time) || isCadenceArgument(time)) ||
+      frameActionDefinition(frame, context.options)?.acceptsAmount === false || !context.sourceText) return;
+  const tokens = target.tokens;
+  const start = tokens.findIndex(t => t.sourceStart === span.start);
+  if (start < 0) return;
+  let end = start;
+  while (end < tokens.length && tokens[end].sourceEnd <= span.end) end++;
+  if (end === start || tokens[end - 1].sourceEnd !== span.end) return;
+  const amount = parseQuantityArgument(tokens, start, end, context.sourceText(0, span.end), 0, context.options);
+  if (amount?.quantity?.unit && amount.span?.start === span.start && amount.span.end === span.end)
+    return preserveSelectedActionOrigin(frame, { ...frame, args: [amount, time] });
 }
 
 function scopeSynsem(
@@ -2396,7 +2424,9 @@ function scopeSynsem(
   if (!target.head.dose && target.head.schedule?.countMax !== undefined &&
       condition.frames.length === 1 && unmeasuredRepeat(condition.frames[0]) &&
       condition.frames[0].args.some(isElapsedRepeatReference)) return undefined;
-  const timed = localRepeatTime(target, condition);
+  let timed = localRepeatTime(target, condition);
+  if (condition.frames.length === 1 && condition.sourceEnd <= condition.targetStart)
+    timed = scopedRepeatAmount(timed ?? condition.frames[0], targetSign, context) ?? timed;
   if (timed) {
     target = publishSelectedActionOccurrences(target, target.head.method, [timed]);
     condition = { ...condition, frames: [timed] };
@@ -6837,7 +6867,9 @@ function finalizeCombinedSynsem(
     ? Object.assign({}, left, { synsem: selectedLeft }) : left;
   const relationRight = prepared.hasRelationOverride
     ? Object.assign({}, right, { synsem: selectedRight }) : right;
-  if (selectedConstruction.construction.kind === "procedure-sequence") {
+  if (selectedConstruction.construction.kind === "procedure-sequence" ||
+      relationLeft.synsem.head.dose && relationRight.synsem.cont.scopedAdministrations?.length === 1 &&
+      relationLeft.synsem.head.schedule?.when?.indexOf(EventTiming.Immediate) === 0) {
     const completed = completeImplicitProcedureSequence(relationLeft, relationRight, synsem, inheritedRelations);
     if (completed !== synsem) {
       synsem = completed;
@@ -6923,6 +6955,28 @@ function finalizeCombinedSynsem(
       }
     }
   }
+  // A guard between the selected delimiter and a Repeat belongs to
+  // the consequent. Closing it on the preceding dose would leave the
+  // dependent cadence available as a second standing prescription.
+  const indication = left.synsem.valence.prn?.sourceRange;
+  if (indication && left.synsem.head.dose && left.synsem.valence.instructionConditionAntecedents?.some(c =>
+      c.prnReading && c.targetEnd <= c.sourceStart && c.sourceStart === indication.start &&
+      c.sourceEnd === indication.end)) {
+    const next = right.synsem.valence.instructionActions?.[0];
+    if (next?.predicate.semanticClass === "repeat" && next.polarity !== AdvicePolarity.Negate &&
+        left.synsem.head.schedule?.when?.indexOf(EventTiming.Immediate) === 0 &&
+        left.tokens[left.tokens.length - 1]?.sourceEnd === indication.end &&
+        right.tokens[0]?.sourceStart === next.span.start) return undefined;
+    const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+    for (let i = 0; i < count; i++) {
+      const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
+      if (edge?.implicit && edge.kind === AdviceRelation.Then &&
+          edge.from.sourceRange.end <= edge.sourceRange.start && edge.sourceRange.end <= indication.start &&
+          indication.end <= edge.to.sourceRange.start && edge.to.action?.predicate.semanticClass === "repeat" &&
+          edge.to.action.polarity !== AdvicePolarity.Negate && ownsAdministrationAmount(left, edge.from))
+        return undefined;
+    }
+  }
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
   if (synsem.cont.scopedAdministrations?.length && synsem.cont.eventSelections?.length)
     synsem = extendGuardedEvent(synsem, context);
@@ -6990,7 +7044,8 @@ function finalizeCombinedSynsem(
     // completed frequency prefix cannot export the remaining period
     // to the earlier administration (e.g. Twice + Daily).
     const dependentRepeat = owner.predicate.semanticClass === "repeat" &&
-      (!owner.args.length || owner.args.length === 1 && isCadenceArgument(owner.args[0])) &&
+      (!owner.args.length || owner.args.length === 1 && isCadenceArgument(owner.args[0]) ||
+        owner.args[0].role === AdviceArgumentRole.Object || owner.args[0].role === AdviceArgumentRole.Amount) &&
       (modalRepeat(owner) || owner.polarity === AdvicePolarity.Negate ||
         synsem.cont.scopedAdministrations?.some(scope => scope.condition.frames.length === 1 &&
           scope.condition.targetEnd === owner.span.end &&

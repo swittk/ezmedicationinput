@@ -6724,6 +6724,16 @@ export function instructionActionLexicalCandidates(
         // A measured reference can also close at a selected Time or
         // Duration. Only a complete terminal daughter licenses this cut.
         if (primaryAmount?.unit && primaryAmount.end < index && !PRN_STANDALONE_REASON_LEADS.has(key(parts[index]))) {
+          // A delimiter belongs to the next condition. Let the same
+          // measured Action close on its actual Time before that delimiter.
+          const timeEnd = parts[index - 1].original === "," ? index - 1 : index;
+          if (primaryAmount.end < timeEnd && (
+              primaryAmount.end + 1 === timeEnd &&
+                EVENT_TIMING_TOKENS[key(parts[primaryAmount.end])] === EventTiming.Immediate ||
+              referenceClocksAt(parts, primaryAmount.end, sourceText, 0, options)?.extent === timeEnd)) {
+            end = timeEnd;
+            break;
+          }
           const reference = measuredReference ??
             measuredFirstDoseArgumentFromParts(parts, argumentStart, index, sourceText, 0, options);
           if (reference?.span) {

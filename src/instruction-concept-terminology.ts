@@ -36,6 +36,15 @@ export function isElapsedRepeatReference(argument: AdviceArgument): boolean {
     (argument.relation === AdviceRelation.After || argument.relation === AdviceRelation.In);
 }
 
+/** The final argument is the repeat interval. Only an elided object,
+ * a selected amount or an explicit medication-dose reference can refer
+ * back to the dose. An unrelated object retains its own meaning. */
+export function selectsRepeatDose(action: AdviceFrame, measured: boolean): boolean {
+  return measured || action.args.length === 1 || action.args.length === 2 &&
+    (action.args[0].role === AdviceArgumentRole.Object && action.args[0].conceptId === "medication-dose" ||
+     action.args[0].role === AdviceArgumentRole.Amount && !!action.args[0].quantity);
+}
+
 /** Both quantities must be arguments of this exact selected administration.
  * A course duration, caution, or undosed instruction is not a second dose. */
 export function isMeasuredFollowUpAdministration(action: AdviceFrame): boolean {
