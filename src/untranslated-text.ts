@@ -6,11 +6,11 @@ import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, Cano
 import { standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay } from "./canonical/format-course";
 import { registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
-import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording } from "./instruction-action-locale-adapter";
+import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
-import { findAdditionalInstructionDefinitionByCoding } from "./advice";
+import { findAdditionalInstructionDefinitionByCoding, selectAdditionalInstructionCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage, getPrimitiveTranslation, getTranslationParts } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
@@ -80,6 +80,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   let complete = false;
   let prnWhole: Readonly<SymptomDefinition> | null | undefined;
   if (kind === "advice") {
+    const display = temporalDisplayWording(text, selectAdditionalInstructionCoding(value.coding), locale);
+    if (display) return display.retained;
     complete = adviceUsesStockWording(value);
     definition = coding?.code && system ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
   } else if (kind === "prn") {

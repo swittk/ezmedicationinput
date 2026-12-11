@@ -26,7 +26,8 @@ import {
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { selectPreferredSiteCoding } from "../body-site-spatial";
 import { canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
-import type { FhirR6Coding, RouteCode } from "../types";
+import type { FhirR6Coding, FhirR6CodeableConcept, RouteCode } from "../types";
+import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
@@ -625,13 +626,21 @@ function additionalInstructionsForAdministration(a: CanonicalAdministration): Ca
     const coding = selectAdditionalInstructionCoding(instruction.coding);
     const text = additionalInstructionFallbackText(instruction, coding);
     const view = { text, coding };
-    const original = source?.[index];
-    if (matches(view, original)) return original!;
-    // Reordering/removing an earlier instruction must not attach its source
-    // language evidence to another instruction. Compare typed identities only
-    // after the ordinary same-order path has failed.
-    for (const item of source ?? []) if (matches(view, item)) return item;
-    return view;
+    let original = source?.[index];
+    if (!matches(view, original)) {
+      // Reordering/removing an earlier instruction must not attach its source
+      // language evidence to another instruction.
+      original = undefined;
+      for (const item of source ?? []) if (matches(view, item)) { original = item; break; }
+    }
+    // The selected Time keeps its syntax, but a changed or cleared display
+    // translation belongs to the live Coding. Whole-text translations win.
+    if (((coding as FhirR6Coding | undefined)?._display || original?.coding?._display) &&
+        coding?.code && coding.system && getMedicationInstructionConcept(coding.code, coding.system)?.role === "time") {
+      const textTranslations = getPrimitiveTranslations((instruction as FhirR6CodeableConcept)._text, original?.i18n);
+      return Object.assign({}, original, view, { i18n: textTranslations });
+    }
+    return original ?? view;
   });
 }
 

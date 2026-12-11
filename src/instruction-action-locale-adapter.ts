@@ -1,5 +1,6 @@
 import { isElapsedRepeatReference } from "./instruction-concept-terminology";
 import { nativeCallbackFieldsMatch } from "./native-callbacks";
+import { getPrimitiveTranslation } from "./fhir-translations";
 import { EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
   eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { selectedActionSiteRelation } from "./hpsg/action-complements";
@@ -45,6 +46,7 @@ import {
   type MedicationCondition,
   type MedicationInstructionConceptDefinition,
   type CanonicalAdditionalInstructionExpr,
+  type FhirCoding,
   MedicationInstructionActionRealizer
 } from "./types";
 
@@ -200,6 +202,25 @@ function isGovernedTemporalInstructionText(
     resolveMedicationInstructionConcept(source.slice(boundary).trim()) === concept;
 }
 
+/** A supplied display label covers only the same complete Time. Ignore
+ * sentence-final punctuation, never a decimal, internal mark or qualifier. */
+export function temporalDisplayWording(
+  text: string | undefined, coding: FhirCoding | undefined, locale: string,
+  concept?: MedicationInstructionConceptDefinition
+): { text: string; retained: boolean } | undefined {
+  if (!coding?._display || !coding.display || !coding.code || !coding.system) return undefined;
+  const selected = concept ?? getMedicationInstructionConcept(coding.code, coding.system);
+  if (selected?.role !== AdviceArgumentRole.Time) return undefined;
+  const translation = getPrimitiveTranslation(coding._display, locale);
+  if (!translation) return undefined;
+  const label = text ?? coding.display;
+  const body = label.trim().replace(/[.!?。]+$/u, "").trim();
+  if (!body || body !== coding.display.trim().replace(/[.!?。]+$/u, "").trim() ||
+      isRegisteredTemporalInstructionText(translation, selected) && !isRegisteredTemporalInstructionText(label, selected))
+    return { text: label, retained: true };
+  return { text: translation, retained: false };
+}
+
 /** A registered Time qualifier joins the administration's existing timing
  * phrase. Unknown authored instructions retain their separate source row. */
 export function localizedTemporalInstruction(
@@ -209,7 +230,8 @@ export function localizedTemporalInstruction(
   if (!coding?.code || !coding.system) return undefined;
   const concept = getMedicationInstructionConcept(coding.code, coding.system);
   if (concept?.role !== AdviceArgumentRole.Time) return undefined;
-  const selectedWording = localizedValue(instruction.i18n, locale);
+  const selectedWording = localizedValue(instruction.i18n, locale) ??
+    temporalDisplayWording(instruction.text, coding, locale, concept)?.text;
   // A concept identifies the time head, not every authored qualification.
   // Keep complete supplied wording when exact registered wording does not cover it.
   if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) {

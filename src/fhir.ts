@@ -2565,7 +2565,10 @@ export function deserializeCanonicalContext(
             display: coding.display,
             system: coding.system,
             _system: clonePrimitiveElement(coding._system),
-            version: coding.version
+            version: coding.version,
+            ...(coding._display && coding.system &&
+              getMedicationInstructionConcept(coding.code, coding.system)?.role === "time"
+              ? { _display: clonePrimitiveElement(coding._display) } : {})
           }
           : undefined,
         frames: ownedFrames?.length ? ownedFrames : coding?.code && system !== undefined
