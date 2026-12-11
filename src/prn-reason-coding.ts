@@ -15,7 +15,11 @@ import {
   buildCombinedPrnReasonCanonical, collectPrnReasonLookupCanonicals, matchPrnReasonSelection
 } from "./symptom-terminology";
 import { ParserState } from "./parser-state";
+import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
+import { inferMedicationLocale } from "./locale-detection";
+import { getLocalizedCanonicalPrnReasonText } from "./prn";
 import {
+  AdviceArgumentRole,
   FhirCoding,
   ParseOptions,
   PrnReasonDefinition,
@@ -454,6 +458,28 @@ async function collectSuggestionsForRequestAsync(
   }
 }
 
+/** The whole indication can have its own provider definition. Otherwise
+ * compose the selected daughters without assigning any one child's code
+ * to the conjunction or fabricating a terminology expression. */
+function reasonConjunction(
+  request: PrnReasonLookupRequest, members: readonly PrnReasonLookupRequest[],
+  definitions: readonly (PrnReasonDefinition | undefined)[]
+): PrnReasonDefinition | undefined {
+  const daughters: SelectedInstructionNominal[] = [];
+  for (let index = 0; index < members.length; index++) {
+    const definition = definitions[index], coding = definition?.coding;
+    if (!definition || !coding?.code || members[index].locativeSiteCanonical) return undefined;
+    const i18n = { ...definition.i18n, ...definition.conditionI18n };
+    const english = getLocalizedCanonicalPrnReasonText({ text: members[index].text, coding,
+      i18n: definition.i18n }, undefined, "en");
+    if (english && inferMedicationLocale(english, "en") === "en") i18n.en = english;
+    daughters.push({ connector: index ? "and" : "", argument: { role: AdviceArgumentRole.Object,
+      text: members[index].text, coding, i18n } });
+  }
+  const whole = coordinateInstructionNominals(request.text, daughters);
+  return whole?.i18n ? { text: request.text, i18n: whole.i18n } : undefined;
+}
+
 function runMultiplePrnReasonResolutionSync(
   internal: ParserState,
   requests: PrnReasonLookupRequest[],
@@ -463,7 +489,14 @@ function runMultiplePrnReasonResolutionSync(
   internal.asNeeded = true;
   const reasons = [];
   for (const request of requests) {
-    const definition = resolvePrnReasonDefinitionSyncForRequest(internal, request, options);
+    let definition = resolvePrnReasonDefinitionSyncForRequest(internal, request, options);
+    const members = !definition && internal.prnReasonConjunctions?.get(request);
+    if (members) {
+      const definitions = [];
+      for (const member of members)
+        definitions.push(resolvePrnReasonDefinitionSyncForRequest(internal, member, options));
+      definition = reasonConjunction(request, members, definitions);
+    }
     reasons.push({
       text: request.text,
       i18n: definition?.i18n,
@@ -494,7 +527,14 @@ async function runMultiplePrnReasonResolutionAsync(
   internal.asNeeded = true;
   const reasons = [];
   for (const request of requests) {
-    const definition = await resolvePrnReasonDefinitionAsyncForRequest(internal, request, options);
+    let definition = await resolvePrnReasonDefinitionAsyncForRequest(internal, request, options);
+    const members = !definition && internal.prnReasonConjunctions?.get(request);
+    if (members) {
+      const definitions = [];
+      for (const member of members)
+        definitions.push(await resolvePrnReasonDefinitionAsyncForRequest(internal, member, options));
+      definition = reasonConjunction(request, members, definitions);
+    }
     reasons.push({
       text: request.text,
       i18n: definition?.i18n,

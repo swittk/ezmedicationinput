@@ -427,6 +427,8 @@ export interface HpsgPrnFeature {
     text: string;
     triggerPhase?: "onset";
     lookupRequest?: PrnReasonLookupRequest;
+    /** The selected symptoms are jointly required by one indication. */
+    conjuncts?: PrnReasonLookupRequest[];
   }>;
   lookupRequests?: PrnReasonLookupRequest[];
 }

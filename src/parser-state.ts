@@ -67,6 +67,7 @@ export class ParserState {
   customSiteHints?: Set<string>;
   prnReasonLookupRequest?: PrnReasonLookupRequest;
   prnReasonLookupRequests?: PrnReasonLookupRequest[];
+  prnReasonConjunctions?: Map<PrnReasonLookupRequest, readonly PrnReasonLookupRequest[]>;
   prnReasonLookups: PrnReasonLookupDetail[];
   methodVerb?: string;
   productFormKey?: string;

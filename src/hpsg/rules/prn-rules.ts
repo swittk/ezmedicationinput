@@ -130,6 +130,7 @@ interface ParsedPrnReasonAtom {
   text: string;
   tokens: Token[];
   request: PrnReasonLookupRequest;
+  conjuncts?: PrnReasonLookupRequest[];
   locatedHead?: {
     text: string;
     canonical?: string;
@@ -378,27 +379,6 @@ function selectedPrnReasonEnd(
   return undefined;
 }
 
-function splitPrnReasonParts(tokens: Token[]): Token[][] {
-  const parts: Token[][] = [];
-  let current: Token[] = [];
-  const flush = () => {
-    if (current.length) {
-      parts.push(current);
-      current = [];
-    }
-  };
-  for (const token of tokens) {
-    const lower = normalizeTokenLower(token);
-    if (PRN_REASON_COORDINATORS.has(lower)) {
-      flush();
-      continue;
-    }
-    current.push(token);
-  }
-  flush();
-  return parts;
-}
-
 function createPrnReasonRequest(
   context: HpsgClauseContext,
   text: string,
@@ -577,17 +557,55 @@ function parsePrnReasonAtoms(
     }
   }
 
+  // The wire list denotes alternatives. A conjunction forms ONE
+  // indication. In a homogeneous list an overt conjunction
+  // also governs commas. A comma or slash alone remains OR.
   const atoms: ParsedPrnReasonAtom[] = [];
   let previousLocatedHead: ParsedPrnReasonAtom["locatedHead"];
-  for (const part of splitPrnReasonParts(reasonTokens)) {
-    const atom = parseLocatedPrnAtom(context, part, previousLocatedHead, options);
-    if (!atom) {
-      continue;
+  let sharedConjunction = false;
+  for (const token of reasonTokens) {
+    const lower = normalizeTokenLower(token);
+    if (!PRN_REASON_COORDINATORS.has(lower) || lower === ",") continue;
+    sharedConjunction = coordinationConnectorKind(lower) === "conjunction";
+    if (!sharedConjunction) break;
+  }
+  let group = 0;
+  let conjuncts: PrnReasonLookupRequest[] | undefined;
+  let start = 0;
+  while (start < reasonTokens.length) {
+    let end = start;
+    while (end < reasonTokens.length &&
+        !PRN_REASON_COORDINATORS.has(normalizeTokenLower(reasonTokens[end]))) end++;
+    // Resolve a separator run together (including an Oxford comma).
+    // A trailing separator cannot open another symptom.
+    let next = end, joined = sharedConjunction;
+    while (next < reasonTokens.length) {
+      const lower = normalizeTokenLower(reasonTokens[next]);
+      if (!PRN_REASON_COORDINATORS.has(lower)) break;
+      if (lower !== ",") joined = coordinationConnectorKind(lower) === "conjunction";
+      next++;
     }
-    atoms.push(atom);
-    if (atom.locatedHead) {
-      previousLocatedHead = atom.locatedHead;
-    }
+    const part = start;
+    start = next;
+    if (part === end) continue;
+    const atom = parseLocatedPrnAtom(context, reasonTokens.slice(part, end), previousLocatedHead, options);
+    if (!atom) continue;
+    if (atom.locatedHead) previousLocatedHead = atom.locatedHead;
+    if (joined && next < reasonTokens.length) {
+      if (!conjuncts) {
+        group = part;
+        conjuncts = [];
+      }
+      conjuncts.push(atom.request);
+    } else if (conjuncts) {
+      const tokens = reasonTokens.slice(group, end);
+      const phrase = createPrnReasonRequest(context, context.state.input.slice(
+        tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd), tokens);
+      conjuncts.push(atom.request);
+      phrase.conjuncts = conjuncts;
+      atoms.push(phrase);
+      conjuncts = undefined;
+    } else atoms.push(atom);
   }
   return atoms;
 }
@@ -659,7 +677,8 @@ export function symptomAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContex
               enabled: true,
               reasonText,
               lookupRequest: atoms.length === 1 ? atoms[0].request : undefined,
-              reasons: atoms.map((atom) => ({ text: atom.text, lookupRequest: atom.request })),
+              reasons: atoms.map((atom) => ({ text: atom.text, lookupRequest: atom.request,
+                ...(atom.conjuncts ? { conjuncts: atom.conjuncts } : {}) })),
               lookupRequests: atoms.map((atom) => atom.request)
             },
             instructionActions: adjustment ? [adjustment] : undefined,
@@ -1188,7 +1207,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
               reasons: reasonAtoms.length
                 ? reasonAtoms.map((atom) => ({
                   text: atom.text,
-                  lookupRequest: atom.request
+                  lookupRequest: atom.request,
+                  ...(atom.conjuncts ? { conjuncts: atom.conjuncts } : {})
                 }))
                 : undefined,
               lookupRequests: reasonAtoms.length
