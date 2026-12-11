@@ -7080,6 +7080,21 @@ function preselectCombineDaughters(
     if (left.synsem.head.dose || left.synsem.valence.relativeInterval) right = localMeasureArgument(right, left, false);
   }
   if (implicitBoundaryBlocksDaughter(left, right) || implicitBoundaryBlocksDaughter(right, left)) return undefined;
+  // A fronted instruction and its trailing indication are on the
+  // same side of the delimiter. Neither bracketing can make that PRN
+  // a modifier of the next ordinary administration head.
+  if (left.synsem.valence.patientInstruction && !left.synsem.head.method &&
+      !left.synsem.head.dose && right.synsem.head.method?.headClass === "administration") {
+    const indication = left.synsem.valence.prn ?? right.synsem.valence.prn;
+    const start = right.synsem.head.method.sourceRange?.start;
+    if (indication?.enabled && !indication.conditional && indication.sourceRange && start !== undefined) {
+      const end = indication.sourceRange.end;
+      for (const daughter of [left.synsem, right.synsem])
+        if (daughter.cont.instructionRelationMarkers?.some(link =>
+            link.implicit && link.kind === AdviceRelation.Then &&
+            end <= link.sourceRange.start && link.sourceRange.end <= start)) return undefined;
+    }
+  }
   // A later PRN administration head after an actual Then cannot turn the
   // earlier measured course into a PRN procedure. Its utterance link selects
   // the omitted Amount while preserving the two authored administration phases.

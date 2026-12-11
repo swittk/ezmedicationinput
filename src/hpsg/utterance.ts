@@ -909,6 +909,22 @@ function separateInstructionWarning(sign: HpsgSign): boolean {
   return command && prohibition;
 }
 
+/** Only the full selected indication can take its own delimiter. */
+function completeIndication(right: HpsgSign): boolean {
+  const prn = right.synsem.valence.prn;
+  return Boolean(prn?.enabled && prn.sourceRange && !right.synsem.cont.utterance &&
+    !right.synsem.head.method && !right.synsem.head.dose && !right.synsem.head.schedule &&
+    !right.synsem.valence.site && !right.synsem.valence.instructionActions?.length &&
+    !right.synsem.valence.instructions?.length && !right.synsem.valence.instructionCondition &&
+    !right.synsem.cont.condition && !right.synsem.cont.guard && !right.synsem.cont.clinicalAdjunct &&
+    !right.synsem.cont.scopedAdministrations?.length &&
+    prn.sourceRange.start === sourceRange(right).start && prn.sourceRange.end === sourceRange(right).end);
+}
+
+function initialIndication(sign: HpsgSign): boolean {
+  return sign.span.start === 0 && !sign.synsem.valence.prn?.conditional && completeIndication(sign);
+}
+
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
@@ -948,6 +964,15 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     (pendingSite.excludedWeekdays?.length || pendingSite.excludedDates?.length) &&
     actions?.length === 1 && actions[0].predicate.semanticClass === "withhold-administration";
   const calendarTarget = Boolean(anatomical || eventCalendar || unresolvedSite);
+  // A delimited administration can already include its
+  // own withholding target. Its measured head cannot be the trailing
+  // calendar adjunct of the preceding instruction.
+  if (connective.implicit && calendarTarget) {
+    const { dose, method } = advice.head;
+    const owner = dose?.actionBinding?.administration ?? dose?.actionBinding?.frame;
+    if (owner && !dose?.defaulted && dose?.attachmentClass !== "procedure" &&
+        method?.headClass === "administration" && selectedActionOwnsMethod(owner, method)) return undefined;
+  }
   const schedule = scheduleAdjunct(right);
   const limit = schedule && LIMITS.some(key => right.synsem.head.schedule?.[key] !== undefined);
   const clinical = right.synsem.cont.clinicalAdjunct;
@@ -1020,15 +1045,8 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
         cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length)));
   // A complete authored PRN selects its actual local comma without becoming
   // another administration or reopening the preceding instruction body.
-  const prn = right.synsem.valence.prn;
   const indication = connective.kind === "coordination" && connective.implicit === true &&
-    prn?.enabled && prn.sourceRange && !right.synsem.cont.utterance &&
-    !right.synsem.head.method && !right.synsem.head.dose && !right.synsem.head.schedule &&
-    !right.synsem.valence.site && !right.synsem.valence.instructionActions?.length &&
-    !right.synsem.valence.instructions?.length && !right.synsem.valence.instructionCondition &&
-    !right.synsem.cont.condition && !right.synsem.cont.guard && !clinical &&
-    !right.synsem.cont.scopedAdministrations?.length &&
-    prn.sourceRange.start === sourceRange(right).start && prn.sourceRange.end === sourceRange(right).end;
+    completeIndication(right);
   if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
         (conditional || localSafety || clock || temporal || indication || limit || (calendarTarget || namedCycle || course || instruction || exclusion || support) && connective.implicit)) ||
       !negative && !localSafety && !withholding && !calendarTarget && !conditional && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support || !closed(right)) return undefined;
@@ -9649,7 +9667,9 @@ function applyExtendPendingRight(
   const pending = value.pending!, s = adjunct.synsem;
   if (!allowsFrontedPendingAdjunct(pending, adjunct)) return undefined;
   const frontedInstruction = pending.kind === "coordination" && pending.implicit === true &&
-    frontedAdministrationInstruction(adjunct) && sourceRange(adjunct).end <= pending.sourceRange.start;
+    (frontedAdministrationInstruction(adjunct) || initialIndication(adjunct) &&
+      !!value.members[0].synsem.head.dose && value.members[0].synsem.head.dose.attachmentClass !== "procedure") &&
+    sourceRange(adjunct).end <= pending.sourceRange.start;
   // A completed independent warning retains its own selected Action before
   // the following administration; its delimiter does not extend the prohibition.
   const frontedHold = pending.kind === "independent" && pending.implicit &&
@@ -11369,7 +11389,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 12 : undefined;
     const s = sign.synsem;
     const frontedPendingRight = general && Boolean(
-      frontedAdministrationInstruction(sign) || initialCadence(sign) ||
+      frontedAdministrationInstruction(sign) || initialIndication(sign) || initialCadence(sign) ||
       scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
         frontedDuration(s) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
