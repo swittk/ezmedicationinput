@@ -22,7 +22,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
+import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -4864,6 +4864,7 @@ interface ProcedureMotherConstraints {
   site?: { owner: AdviceFrame; administration: NonNullable<HpsgSynsem["head"]["method"]> };
   arguments?: readonly ProcedureArgumentConstraint[];
   cadence?: HpsgScheduleFeature;
+  localEvent?: HpsgEventSelection;
   course?: { value: HpsgScheduleFeature; recipient: HpsgScheduleFeature | undefined };
   endpoint?: ProcedureEndpointConstraint;
 }
@@ -4968,6 +4969,14 @@ function selectedProcedureMother(
   }
   if (constraint.cadence) for (const key of CADENCE)
     if (constraint.cadence[key] !== undefined && !equalStructuredValues(constraint.cadence[key], synsem.head.schedule?.[key])) return false;
+  if (constraint.localEvent) {
+    const event = constraint.localEvent, schedule = synsem.head.schedule;
+    if (!event.owner || !index.frames.has(event.owner) || (synsem.cont.eventSelections?.indexOf(event) ?? -1) < 0) return false;
+    const recipient = constraint.recipient.synsem.head.schedule;
+    if (schedule?.attachmentClass === "procedure"
+        ? recipient || !nestedProcedureTiming(synsem, event.owner)
+        : !equalStructuredValues(schedule, recipient)) return false;
+  }
   if (constraint.course) {
     if (!equalStructuredValues(synsem.head.schedule, constraint.course.recipient)) return false;
     let retained = false;
@@ -5255,14 +5264,28 @@ function selectedMeasuredProcedure(
   if (!closed(first, false, doseOwner) || !closed(second)) return undefined;
   const localCourse = !fronted && sequence && (b.head.schedule || b.valence.temporal)
     ? bindSelectedProcedureCourse(second, action, context) : undefined;
-  if ((b.head.schedule || b.valence.temporal) && !localCourse) return undefined;
+  // A procedure's sole bound Activity is an argument of the selected Action.
+  // Require that exact Event on the mother, without lending it to the dose.
+  let localEvent: HpsgEventSelection | undefined;
+  if ((b.head.schedule || b.valence.temporal) && !localCourse) {
+    const event = b.cont.eventSelections?.[0], temporal = b.valence.temporal;
+    // A treatment locus can license a separate administration. Only the
+    // procedure's own Site is evidence for this local Activity reading.
+    if (site.treatmentLocus || site.administrationOwner || site.actionOwner !== action ||
+        site.attachmentClass !== "procedure" || method.headClass !== "procedure" ||
+        !b.head.schedule || event?.representation !== "instruction" || event.administration ||
+        event.arguments?.[0]?.role !== AdviceArgumentRole.Activity || !nestedProcedureTiming(b, action) ||
+        temporal && Object.keys(temporal).some(key => temporal[key as keyof typeof temporal] !== undefined))
+      return undefined;
+    localEvent = event;
+  }
   const scoped = scopedProcedureMember(procedure, localCourse ?? b, true, true);
   const sequenceEndpoint = fronted ? localActions[localActions.length - 1] : action;
   const required: ProcedureArgumentConstraint[] = [];
   for (const frame of localActions) required.push({ action: frame, arguments: frame.args, attachment: "procedure" });
   for (const frame of primaryProcedures) required.push({ action: frame, arguments: frame.args, attachment: "procedure" });
   return { first: fronted ? scoped : left, second: fronted ? right : scoped, markLeft: fronted || undefined, doseOwner,
-    alternatives: [{ recipient: primary, amount: { value: dose, exact: true }, arguments: required,
+    alternatives: [{ recipient: primary, amount: { value: dose, exact: true }, arguments: required, localEvent,
       course: localCourse ? { value: b.head.schedule!, recipient: a.head.schedule } : undefined,
       endpoint: sequence || comma || independent ? { from: fronted ? sequenceEndpoint : undefined,
         to: fronted ? preparationList ?? primaryProcedures[0] : sequenceEndpoint, sourceRange: link.sourceRange,

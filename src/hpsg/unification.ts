@@ -6220,7 +6220,7 @@ function hasUnownedMaterialBeforeSequence(source: HpsgSynsem): boolean {
 
 /** The sole timing of a procedure must be anchored to its selected
  * argument and source. It cannot license a separate course. */
-function nestedProcedureTiming(nested: HpsgSynsem, action: AdviceFrame): boolean {
+export function nestedProcedureTiming(nested: HpsgSynsem, action: AdviceFrame): boolean {
   const schedule = nested.head.schedule, events = nested.cont.eventSelections;
   if (!schedule) return true;
   if (schedule.attachmentClass !== "procedure" || !schedule.activityTiming?.length ||
