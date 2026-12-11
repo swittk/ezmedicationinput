@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSig } from "./helpers/r5-parser";
-import { getDosageCondition } from "../src/dosage-course";
+import { getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays } from "../src/dosage-course";
 import { createBoundaryPlan } from "../src/regimen/planner";
 import type { AdviceFrame, ParseOptions } from "../src/types";
 
@@ -243,11 +243,27 @@ describe("HPSG structural ownership before boundary arbitration", () => {
   ])("keeps an owned exclusion list inside one typed clause: %s", text => {
     const plan = createBoundaryPlan(text);
     expect(plan.segments.map(segment => segment.text)).toEqual([text]);
-    expect(plan.claims).toContainEqual(expect.objectContaining({
-      kind: "calendar-exclusion",
-      producer: "lexical.calendar-exclusion"
-    }));
+    const exclusion = plan.selectedHpsgSign?.synsem.cont.clinicalAdjunct;
+    const range = { start: text.indexOf("except"), end: text.length };
+    expect(exclusion?.localRanges).toEqual([range]);
+    expect(exclusion?.evidence).toContainEqual({
+      rule: "hpsg.lex.clinical.calendar-exclusion", kind: "calendar-exclusion", ranges: [range]
+    });
     const parsed = parseSig(text);
+    if (text.includes("1/11")) {
+      const dates = exclusion?.excludedDates;
+      expect(dates).toEqual([
+        expect.stringMatching(/^\d{4}-11-01$/), expect.stringMatching(/^\d{4}-11-02$/),
+        expect.stringMatching(/^\d{4}-11-03$/)
+      ]);
+      expect(new Set(dates!.map(date => date.slice(0, 4))).size).toBe(1);
+      expect(getDosageExcludedDates(parsed.fhir)).toEqual(dates);
+      expect(getDosageExcludedWeekdays(parsed.fhir)).toEqual([]);
+    } else {
+      expect(exclusion?.excludedWeekdays?.slice().sort()).toEqual(["mon", "sun"]);
+      expect(getDosageExcludedWeekdays(parsed.fhir).slice().sort()).toEqual(["mon", "sun"]);
+      expect(getDosageExcludedDates(parsed.fhir)).toEqual([]);
+    }
     expect(parsed.items).toHaveLength(1);
     expect(parsed.fhir.timing?.repeat?.frequency).toBe(2);
   });
