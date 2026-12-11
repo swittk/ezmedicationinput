@@ -106,7 +106,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { coordinatedTimedDuration, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
@@ -2363,6 +2363,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     if (first.invalidFraction) return [];
+    if (coordinatedTimedDuration(context, start + 1)) {
+      const adjuncts = coordinatedElapsedAdjuncts(context, start);
+      if (adjuncts?.length) return adjuncts;
+    }
     // A recognized quantity or cumulative limit owns its complete phrase.
     // Other advice remains an independent sign.
     if (context.clinicalCache.quantityTokenIndices?.has(first.index)) return [];

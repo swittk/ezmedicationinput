@@ -9,7 +9,7 @@ import { prepareInstructionCandidates, selectedActionValenceAt } from "../proced
 import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import lexicalClasses from "../lexical-classes.json";
-import { unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
+import { coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
 import { eventExpressionPartsAt, mealRelationFromToken, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
 import {
@@ -1952,6 +1952,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
         context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
+    if (coordinatedTimedDuration(context, start)) return [];
     const unresolvedEnd = unresolvedTimedMeasureEnd(context, start);
     if (token.invalidFraction || unresolvedEnd !== undefined) {
       const nominal = unresolvedEnd === undefined ? tokens : context.tokens.slice(start, unresolvedEnd);

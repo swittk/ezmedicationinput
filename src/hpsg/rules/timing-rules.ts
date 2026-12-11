@@ -2584,6 +2584,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     const duration = courseDuration ?? elapsedComplement ??
       durationNominalAt(context.tokens, start, context.limit);
     if (duration) {
+      if (coordinatedTimedDuration(context, start)) return [];
       const previous = context.tokens[start - 1];
       const bare = token.kind === LexKind.Number || RANGE_HEAD_CONNECTORS.has(lower);
       const intervalOwned = bare && previous &&
@@ -2793,6 +2794,45 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 const CLOCK_WINDOW_HEADS = new Set(lexicalClasses.clockWindowFrames.map(frame => frame[0]));
 
+/** A list delimiter after a complete lexical Clock. */
+function followsClockSeparator(context: HpsgClauseContext, index: number): boolean {
+  const tokens = context.tokens;
+  if (index < 2 || !quantityTokenAvailable(context, index - 1)) return false;
+  const prior = tokens[index - 2];
+  if (prior.kind !== LexKind.TimeLike && prior.kind !== LexKind.Number &&
+      (index < 3 || tokens[index - 3].kind !== LexKind.TimeLike && tokens[index - 3].kind !== LexKind.Number)) return false;
+  const marker = normalizeTokenLower(tokens[index - 1]);
+  if (!/^[-–—]$/u.test(marker) && !LIST_SEPARATORS.has(marker) &&
+      coordinationConnectorKind(marker) !== "conjunction") return false;
+  return !!parseClockToken(tokens[index - 2]) || index > 2 &&
+    parseClockToken(tokens[index - 3], tokens[index - 2])?.tokens.length === 2;
+}
+
+/** An elapsed measure with a governed clock is one qualifier. A bare
+ * decimal in that Duration cannot supply a Clock, another medication
+ * Amount, or a course length for the preceding administration. */
+export function coordinatedTimedDuration(context: HpsgClauseContext, index: number): boolean {
+  if (index + 1 >= context.limit || !followsClockSeparator(context, index)) return false;
+  const duration = clinicalDurationAt(context, index, true);
+  if (!duration || medicationAmountAt(context, index) || EVENT_TIMING_TOKENS[duration.unitSurface!]) return false;
+  const lead = duration.end < context.limit ? normalizeTokenLower(context.tokens[duration.end]) : undefined;
+  if (lead === undefined || isPunctuation(lead)) {
+    // A complete bare decimal duration cannot be detached as a clock
+    // with an orphaned unit. Explicit clock suffixes retain their reading.
+    const clock = parseClockAt(context.tokens, index, context.limit, context.state.consumed);
+    if (clock?.tokens.length !== 1 || context.tokens[index].kind !== LexKind.Number) return false;
+  } else {
+    const relation = resolveActionRelationSurface(lead, ["temporal"]);
+    if (!quantityTokenAvailable(context, duration.end) ||
+        !CLOCK_LEAD_TOKENS.has(lead) && relation !== AdviceRelation.After && relation !== AdviceRelation.Before ||
+        !parseClockAt(context.tokens, duration.end + 1, context.limit, context.state.consumed)) return false;
+  }
+  const end = precedingMedicationAmountEnd(context, index - 1);
+  if (end === undefined) return false;
+  const owner = context.tokens[end - 1];
+  return selectedActionValenceAt(context, owner.sourceStart, owner.sourceEnd)?.attachmentClass !== "procedure";
+}
+
 /** A number with an unresolved nominal and its own governed Clock
  * cannot take a unit from a previous timed dose. The unresolved Amount retains
  * a provisional Clock. A standalone number can still elide
@@ -2801,11 +2841,7 @@ export function unresolvedTimedMeasureEnd(context: HpsgClauseContext, index: num
   const tokens = context.tokens;
   if (index < 2 || index + 3 >= context.limit || tokens[index]?.kind !== LexKind.Number ||
       !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[index + 2]))) return;
-  const marker = normalizeTokenLower(tokens[index - 1]);
-  if (!/^[-–—]$/u.test(marker) && !LIST_SEPARATORS.has(marker) &&
-      coordinationConnectorKind(marker) !== "conjunction") return;
-  if (!parseClockToken(tokens[index - 2]) && !(index > 2 &&
-      parseClockToken(tokens[index - 3], tokens[index - 2])?.tokens.length === 2)) return;
+  if (!followsClockSeparator(context, index)) return;
   const clock = parseClockAt(tokens, index + 3, context.limit, context.state.consumed);
   if (!clock || medicationAmountAt(context, index) || !quantityTokenAvailable(context, index + 1) ||
       !quantityTokenAvailable(context, index + 2)) return;
@@ -2908,7 +2944,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       // or meridiem already supplies the explicit Time reading.
       if (token.kind === LexKind.Number && parsed.tokens.length === 1 &&
           (timeOfDay.length || !consumed.length) && (medicationAmountAt(context, cursor)?.unit ||
-            unresolvedTimedMeasureEnd(context, cursor) !== undefined)) break;
+            unresolvedTimedMeasureEnd(context, cursor) !== undefined || coordinatedTimedDuration(context, cursor))) break;
       // The lexical relation and clock retain their source as one daughter.
       // Its actual selected action mother determines local or dose timing.
       const governor = context.tokens[cursor - 1];
