@@ -616,9 +616,12 @@ function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
 /** Each conjunct selects a weekday domain and its own Event or Clock. */
 function pairedWeekdayPositions(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const a = left.head.schedule, b = right.head.schedule;
-  return Boolean(left.head.dose && a?.dayOfWeek?.length && b?.dayOfWeek?.length &&
-    (a.when?.length || a.timeOfDay?.length) && (b.when?.length || b.timeOfDay?.length) &&
-    !equalStructuredValues(a.dayOfWeek, b.dayOfWeek));
+  if (!left.head.dose || !(a?.when?.length || a?.timeOfDay?.length) ||
+      !(b?.when?.length || b?.timeOfDay?.length)) return false;
+  // Separate calendar adjuncts establish distinct local attachments
+  // even when the two restrictions happen to name the same day.
+  return hasCalendarRestriction(left) && hasCalendarRestriction(right) ||
+    Boolean(a.dayOfWeek?.length && b.dayOfWeek?.length && !equalStructuredValues(a.dayOfWeek, b.dayOfWeek));
 }
 
 function separateEventOffsets(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
@@ -9164,7 +9167,7 @@ function join(
         if (whole.span.start <= memberSigns.get(leftMembers[index])!.span.start)
           leftMembers[index] = changedMember(leftMembers[index], leftMembers[index].synsem, whole);
       }
-      leftMembers[index] = shareCalendar(leftMembers[index], donor, context);
+      if (!weekdayPair) leftMembers[index] = shareCalendar(leftMembers[index], donor, context);
       if (allowance) leftMembers[index] = selectAllowance(leftMembers[index], donor, allowance);
     }
     if (allowance) rightMembers[0] = selectAllowance(rightMembers[0], donor, allowance);

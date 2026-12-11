@@ -6,7 +6,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { CALENDAR_EXCLUSION_TOKENS, parseClockAt } from "../lexical-classes";
+import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, parseClockAt } from "../lexical-classes";
 import { registeredActivityDayAt } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
@@ -276,18 +276,30 @@ function followingCadenceBoundary(
 }
 
 /** A closed calendar nominal can precede an outer coordinated event complement. */
-function weekdayPrefixBeforeEvent(
+function calendarPrefixBeforeTime(
   context: HpsgClauseContext, exclusionLeadEnd: number, scopeEnd: number
 ): number | undefined {
   const first = context.tokens.findIndex(token => token.sourceStart >= exclusionLeadEnd);
   const nominal = first >= 0 ? weekdayNominalPrefixAt(context, first) : undefined;
-  if (!nominal?.pendingMember) return undefined;
-  const connector = context.tokens[nominal.end], head = context.tokens[nominal.end + 1];
+  // The date lexer and the weekday nominal can each license a complete
+  // prefix. A connector before another temporal head is not a list member.
+  let end = nominal?.pendingMember ? nominal.end : -1;
+  if (end < 0 && first >= 0) {
+    const date = context.dateSpans.find(item => item.start === context.tokens[first].sourceStart);
+    if (!date || date.unresolved || !date.events.length) return undefined;
+    end = first;
+    while (end < context.limit && context.tokens[end].sourceStart < date.end) end++;
+  }
+  if (end < 0 || end + 1 >= context.limit) return undefined;
+  const connector = context.tokens[end], head = context.tokens[end + 1];
   if (!connector || !head || head.sourceStart >= scopeEnd ||
       coordinationConnectorKind(normalizeTokenLower(connector)) === "unknown") return undefined;
+  const start = CLOCK_LEAD_TOKENS.has(normalizeTokenLower(head)) ? end + 2 : end + 1;
+  const clock = parseClockAt(context.tokens, start, context.limit, context.state.consumed);
+  if (clock && clock.tokens[clock.tokens.length - 1].sourceEnd <= scopeEnd) return connector.sourceStart;
   const relation = MEAL_RELATION_BY_TOKEN.get(normalizeTokenLower(head));
   if (!relation) return undefined;
-  const event = eventExpressionPartsAt(context, nominal.end + 2);
+  const event = eventExpressionPartsAt(context, end + 2);
   return relatedEventTimingExpression(event.parts, relation) ? connector.sourceStart : undefined;
 }
 
@@ -1011,7 +1023,7 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
     // A complete configured/list nominal keeps precedence. A pending calendar
     // coordinator before an actual event complement belongs to the outer chart;
     // the permissive weekday text recognizer must not consume that connector.
-    const prefixEnd = weekdayPrefixBeforeEvent(context, cue?.end ?? lead.sourceEnd, clauseEnd);
+    const prefixEnd = calendarPrefixBeforeTime(context, cue?.end ?? lead.sourceEnd, clauseEnd);
     const danglingConnector = prefixEnd !== undefined && context.tokens.some(token =>
       token.sourceStart === prefixEnd && token.sourceEnd === scopeEnd);
     if (prefixEnd !== undefined && (!exclusion || danglingConnector)) {
