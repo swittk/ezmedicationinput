@@ -1098,7 +1098,7 @@ describe("anatomy ownership with omitted counts and retained refinements", () =>
     { site: "bilateral eyes", target: "both eyes", count: undefined, codes: ["40638003"], counts: [2], predicateCodes: ["40638003"], predicates: 1, due: 0, withheld: 0, allowed: 4 },
     { site: "bilateral eyes", target: "both eyes", count: 2, codes: ["40638003"], counts: [2], predicateCodes: ["40638003"], predicates: 1, due: 0, withheld: 0, allowed: 4 },
     // An explicitly different configured count remains authoritative.
-    { site: "bilateral eyes", target: "both eyes", count: 3, codes: ["40638003"], counts: [3], predicateCodes: [], predicates: 0, due: 2, withheld: 6, allowed: 6 },
+    { site: "bilateral eyes", target: "both eyes", count: 3, codes: ["40638003"], counts: [3], predicateCodes: [], predicates: 0, due: 2, withheld: undefined, allowed: 6 },
     { site: "bilateral eyes", target: "the left eye", count: undefined, codes: ["1290031003", "1290032005"], counts: [null, null], predicateCodes: ["1290031003"], predicates: 1, due: 2, withheld: 2, allowed: 4 },
     { site: "the left eye", target: "the left eye", count: undefined, codes: ["1290031003"], counts: [null], predicateCodes: ["1290031003"], predicates: 1, due: 0, withheld: 0, allowed: 2 },
     { site: "the left eye", target: "the right eye", count: undefined, codes: ["1290031003"], counts: [null], predicateCodes: [], predicates: 0, due: 2, withheld: 2, allowed: 2 },
@@ -1124,8 +1124,20 @@ describe("anatomy ownership with omitted counts and retained refinements", () =>
       expect(due).toEqual(fixture.due ? [
         "2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00"
       ] : []);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day,
-        evaluateCondition: () => false })).toMatchObject({ totalUnits: fixture.withheld, unit: "drop" });
+      const supply = { dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day };
+      const withheld = () => calculateTotalUnits({ ...supply, evaluateCondition: () => false });
+      if (fixture.withheld === undefined) {
+        // Both descriptions refer to the same anatomy. The two-target hold
+        // cannot be allocated within the configured three-target dose.
+        expect(members[0].conditionAllocationUnresolved).toBe(true);
+        expect(members[0].conditionTarget).toMatchObject({
+          site: { coding: { code: "40638003" }, administrationTargetCount: 2 },
+          dose: { value: 1, unit: "drop" },
+          condition: { kind: "not", condition: { kind: "state", name: "itchy", expected: true } }
+        });
+        expect(withheld).toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+        expect(() => calculateTotalUnits(supply)).toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      } else expect(withheld()).toMatchObject({ totalUnits: fixture.withheld, unit: "drop" });
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day,
         evaluateCondition: () => true })).toMatchObject({ totalUnits: fixture.allowed, unit: "drop" });
       expect(input).toStrictEqual(before);
