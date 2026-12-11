@@ -1396,6 +1396,18 @@ describe("Thai selected action directive ownership", () => {
             expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", condition: expect.objectContaining({ aspect: "persists" }) }));
             expect(en).toContain("as needed for chest pain");
             expect(en).toMatch(/if pain persists/i);
+            expect(member.asNeeded).toBe(true);
+            const repeatIndex = actions.findIndex(action => action.predicate.lemma === "repeat-suck");
+            expect(repeatIndex).toBeGreaterThanOrEqual(0);
+            expect(graph?.relations).toContainEqual(expect.objectContaining({
+              kind: "if", toActionIndex: repeatIndex, condition: expect.objectContaining({ aspect: "persists" })
+            }));
+            expect(en.match(/every 5 minutes/g)).toHaveLength(1);
+            expect(en).not.toMatch(/[ก-๛]/);
+            expect(en).toContain("up to 3 doses");
+            expect(th.match(/ทุก 5 นาที/g)).toHaveLength(1);
+            expect(th).toContain("ไม่เกิน 3 ครั้ง");
+            expect(th).toContain("ถ้ายังเจ็บให้อมซ้ำ");
           }
         }
       }
