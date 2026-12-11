@@ -3467,6 +3467,49 @@ function selectedModalWarningLabel(row: CanonicalAdditionalInstructionExpr, fram
   }, row.text);
 }
 
+/** The selected target and its own condition can anchor a complete
+ * directive even when its wording occurs elsewhere in the same SIG. */
+function selectedGuardedRange(
+  graph: CanonicalInstructionGraph, edge: CanonicalInstructionRelation,
+  source: string, phrase: string
+): TextRange | undefined {
+  if (edge.fromActionIndex !== undefined || !edge.span ||
+      !relationHasGrammarFeature(edge.kind, "conditionScope")) return undefined;
+  const action = graph.actions[edge.toActionIndex];
+  if (!action?.authoredOccurrenceId) return undefined;
+  const start = Math.min(action.span.start, edge.span.start), end = Math.max(action.span.end, edge.span.end);
+  return source.slice(start, end).trim() === phrase ? { start, end } : undefined;
+}
+
+/** Repeated patient text has no unique row ID. Every occurrence must
+ * be a complete guarded action. Coverage is still checked at emission. */
+function repeatedGuardedPatientRanges(
+  graph: CanonicalInstructionGraph, clause: CanonicalSigClause, source: string, text: string
+): TextRange[] | undefined {
+  if (!graph.relations?.length) return undefined;
+  const phrase = text.trim().toLocaleLowerCase("en");
+  if (!phrase) return undefined;
+  let start = source.indexOf(phrase);
+  if (start < 0 || source.indexOf(phrase, start + 1) === -1) return undefined;
+  const selected = new Map<number, TextRange>();
+  for (const edge of graph.relations) {
+    const range = selectedGuardedRange(graph, edge, source, phrase);
+    if (!range) continue;
+    // A single administration predicate can express several withholding
+    // decisions. It does not itself emit each separately authored directive.
+    if (canonicalWithholdingOccurrence(graph, edge.toActionIndex, clause)) return undefined;
+    selected.set(range.start, range);
+  }
+  const ranges: TextRange[] = [];
+  while (start >= 0) {
+    const range = selected.get(start);
+    if (!range) return undefined;
+    ranges.push(range);
+    start = source.indexOf(phrase, start + 1);
+  }
+  return ranges;
+}
+
 // Complete the existing call-local binding; do not allocate another formatter row.
 function completeInstructionAdviceWordingBinding(
   graph: CanonicalInstructionGraph, binding: InstructionAdviceWordingBinding,
@@ -3494,16 +3537,11 @@ function completeInstructionAdviceWordingBinding(
       const local = instructionSourceRange(graph, instruction.text, source.slice(start, end));
       if (local) range = { start: start + local.start, end: start + local.end };
       else if (instruction.text) {
-        // A repeated directive may include its own external condition.
-        // Its bound Action and condition give the exact occurrence even
-        // when the complete row has no unique document-wide match.
+        const phrase = instruction.text.trim().toLocaleLowerCase("en");
         for (const edge of graph.relations ?? []) {
-          if (edge.fromActionIndex !== undefined || edge.toActionIndex !== actionIndices[0] ||
-              !edge.span || !relationHasGrammarFeature(edge.kind, "conditionScope")) continue;
-          const left = Math.min(start, edge.span.start), right = Math.max(end, edge.span.end);
-          if (source.slice(left, right).trim() !== instruction.text.trim().toLocaleLowerCase("en")) continue;
-          range = { start: left, end: right };
-          break;
+          if (edge.toActionIndex !== actionIndices[0]) continue;
+          range = selectedGuardedRange(graph, edge, source, phrase);
+          if (range) break;
         }
       }
     }
@@ -4097,7 +4135,9 @@ function realizeInstructionGraphInternal(
   if (preview?.clause.patientInstruction) {
     const exact = instructionSourceRange(graph, preview.clause.patientInstruction, preview.source);
     if (exact) patientRanges = [exact];
-    else {
+    else if (!preview.clause.patientInstructionI18n)
+      patientRanges = repeatedGuardedPatientRanges(graph, preview.clause, preview.source, preview.clause.patientInstruction);
+    if (!patientRanges) {
       // HPSG composes selected patient fragments with this existing separator.
       // Locate every complete fragment; no punctuation normalization or clinical
       // interpretation is used to turn an unrelated supplied passage into one.
