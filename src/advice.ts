@@ -1102,6 +1102,18 @@ function completeMedicationMaterial(argument: AdviceArgument): boolean {
     getMedicationInstructionConcept(coding.code, coding.system)?.code));
 }
 
+/** A repeated, qualified medication can license a shared-reference check
+ * without a pronoun. Neither a form code alone nor a shared opaque noun
+ * identifies a medication. The registered matcher still checks identity. */
+export function repeatedMedicationMaterial(left: AdviceFrame, right: AdviceFrame): boolean {
+  if (left.relation || right.relation || left.span.end > right.span.start) return false;
+  const a = materialReferent(left), b = materialReferent(right);
+  return !!a && !!b && a.role === b.role && !a.relation && !b.relation && !a.quantity && !b.quantity &&
+    !!a.components?.some(component => component.role === "qualifier" && component.text) &&
+    completeMedicationMaterial(a) && completeMedicationMaterial(b) &&
+    equalStructuredValues(a.components, b.components);
+}
+
 function framesShareMaterialReferent(
   left: AdviceFrame,
   right: AdviceFrame,
@@ -1275,7 +1287,7 @@ function adviceMatcherRequiresComposedFrames(matcher: AdviceMatcher): boolean {
  */
 export function matchComposedAdviceCodings(
   frames: readonly AdviceFrame[], locale?: string, supportingOccurrences?: AdviceFrame[][],
-  requireSupportAcross?: number
+  requireSupportAcross?: number, sharedReferenceOnly = false
 ): AdditionalInstructionDefinition[] {
   const result: AdditionalInstructionDefinition[] = [];
   if (!frames.length) return result;
@@ -1300,6 +1312,7 @@ export function matchComposedAdviceCodings(
       const bit = mask & -mask;
       mask ^= bit;
       const rule = group.rules[31 - Math.clz32(bit)];
+      if (sharedReferenceOnly && !("allOf" in rule.matcher && rule.matcher.sharedReferent)) continue;
       const supporting: AdviceFrame[] | undefined = supportingOccurrences ? [] : undefined;
       if (!matchesAdviceMatcher(frames, "", rule.matcher, supporting, locale)) continue;
       if (supportingOccurrences && supporting) {

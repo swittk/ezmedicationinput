@@ -20,7 +20,7 @@ import { ownsAdministrationAmount, composeInstructionRelations, completeImplicit
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
-import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
+import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
@@ -753,7 +753,20 @@ function composeMaterialReferenceInstructions(
     right.cont.clinicalAdjunct?.programBoundary?.kind === AdviceRelation.Then ||
     left.valence.instructionCoordinations?.some(link => link.coordination === "conjunction") ||
     right.valence.instructionCoordinations?.some(link => link.coordination === "conjunction");
-  if (!bindings?.length && !complement && !hasJoint) return undefined;
+  // A named medication repeated on adjacent Actions can itself support a
+  // shared-reference rule. It does not supply a connector, an omitted
+  // argument or a relation. Retain both exact occurrences as witnesses.
+  let repeated: readonly [AdviceFrame, AdviceFrame] | undefined;
+  if (!bindings?.length && !complement && !hasJoint) {
+    const previous = leftActions[leftActions.length - 1], next = rightActions[0];
+    const position = split ?? actions.indexOf(next);
+    if (position <= 0 || actions[position - 1] !== previous || actions[position] !== next ||
+        !repeatedMedicationMaterial(previous, next) ||
+        left.valence.instructionCoordinations?.length || right.valence.instructionCoordinations?.length ||
+        left.cont.instructionRelationMarkers?.length || right.cont.instructionRelationMarkers?.length ||
+        left.cont.clinicalAdjunct?.programBoundary || right.cont.clinicalAdjunct?.programBoundary) return undefined;
+    repeated = [previous, next];
+  }
   // Most conjunctions never establish a coding or a reference. Only an
   // actual row lookup needs occurrence and predecessor membership.
   let selectedOccurrences: ReturnType<typeof selectedActionOccurrences> | undefined;
@@ -804,7 +817,9 @@ function composeMaterialReferenceInstructions(
   const witnesses = local ? rows!.concat(local) : rows;
   if (native && (!witnesses || witnesses.length < 2))
     return bindings?.length ? { actions: selected, instructions: rows } : undefined;
-  const codingFrames = selectedAdviceCodingFrames(actions, left, right) ?? actions;
+  const scoped = selectedAdviceCodingFrames(actions, left, right);
+  if (repeated && scoped !== actions) return undefined;
+  const codingFrames = scoped ?? actions;
   if (native && !hasInstructionWitnesses(witnesses, codingFrames !== actions))
     return bindings?.length ? { actions: selected, instructions: rows } : undefined;
   const supportingOccurrences: AdviceFrame[][] = [];
@@ -812,7 +827,7 @@ function composeMaterialReferenceInstructions(
   // Closed nonfinite complements can carry a separate directive frame,
   // so keep the complete matcher there. Scope preserves frame positions.
   const boundary = complement ? undefined : split;
-  const definitions = matchComposedAdviceCodings(codingFrames, locale, supportingOccurrences, boundary);
+  const definitions = matchComposedAdviceCodings(codingFrames, locale, supportingOccurrences, boundary, !!repeated);
   for (let definitionIndex = 0; definitionIndex < definitions.length; definitionIndex++) {
     const definition = definitions[definitionIndex];
     if (!definition.coding) continue;
@@ -837,7 +852,8 @@ function composeMaterialReferenceInstructions(
       if (daughter.cont.instructionRelationMarkers?.some(boundary) ||
           daughter.cont.clinicalAdjunct?.programBoundary && boundary(daughter.cont.clinicalAdjunct.programBoundary)) joined = true;
     }
-    if (!referenced && !complemented && !joined) continue;
+    if (!referenced && !complemented && !joined &&
+        !(repeated && repeated.every(frame => witness.indexOf(frame) >= 0))) continue;
     // An unclosed condition can change the required relation of an
     // otherwise matching Action. Preserve its lexical row until the
     // actual condition has selected its full set of conjuncts.
