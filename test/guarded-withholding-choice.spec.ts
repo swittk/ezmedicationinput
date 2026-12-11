@@ -50,3 +50,19 @@ describe("guarded alternative to withholding", () => {
       }
     });
 });
+
+describe("selected alternative around a guarded action", () => {
+  it.each([
+    ["If dizzy, call the clinic or do not take this dose", "If dizzy, call the clinic or do not take this dose", "หรือ ห้าม"],
+    ["Hold or call the clinic if dizzy", "Hold if dizzy or call the clinic if dizzy", "หรือ โทร"],
+    ["Call the clinic or hold if dizzy", "Call the clinic if dizzy or hold if dizzy", "หรือ งด"],
+    ["Call the clinic or lie down if dizzy", "Call the clinic if dizzy or lie down if dizzy", "หรือ นอน"]
+  ])("retains the selected connective for %s", (source, en, th) => {
+    const p = parseSig("Take 1 tablet daily. " + source + ".");
+    for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const x = JSON.parse(JSON.stringify(view));
+      expect(formatSig(x, "long", { locale: "en", realizationMode: "normalized" })).toContain(en + ".");
+      expect(formatSig(x, "long", { locale: "th", realizationMode: "normalized" })).toContain(th);
+    }
+  });
+});
