@@ -1,4 +1,4 @@
-import { getRelationLocalePhrases } from "../../relation-terminology";
+import { eventOffsetOperatorNames, getRelationLocalePhrases } from "../../relation-terminology";
 import { EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES } from "../../hpsg/lexical-classes";
 import lexicalSource from "../../hpsg/lexical-classes.json";
 import { mergeLexicalSourceSpan } from "../surface";
@@ -21,6 +21,8 @@ for (const phrase of getRelationLocalePhrases("en")) {
   if (entries) entries.push(phrase);
   else RELATION_PHRASES.set(phrase.parts[0], [phrase]);
 }
+for (const word of eventOffsetOperatorNames())
+  RELATION_PHRASES.set(word, [{ parts: [word], canonical: word }]);
 // These English event spellings use the same provider cursor and source-span
 // projection as other registered phrases; shared grammar sees canonical codes.
 for (const [surface, canonical] of [

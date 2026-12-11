@@ -20,7 +20,8 @@ export interface MedicationLocaleLexeme {
 
 export interface MedicationLexerLocalePack {
   locale: string;
-  apply(tokens: readonly LexToken[], input: string): LexToken[];
+  /** A bounded suffix probe retains original offsets but needs no full-input date scan. */
+  apply(tokens: readonly LexToken[], input: string, clockSuffixProbe?: boolean): LexToken[];
   /** Provider-owned canonical token completion retained by vocabulary replacements. */
   completeTokens?(tokens: readonly LexToken[], input: string): LexToken[];
   listLexemes?(): MedicationLocaleLexeme[];
@@ -114,8 +115,7 @@ export function applyLocaleLexicon(
   const resolvedLocale = baseLanguageTag(locale) ?? inferMedicationLocale(input, "en");
   const pack = getMedicationLexerLocalePack(resolvedLocale) ?? getMedicationLexerLocalePack("en");
   if (!pack) return cloneAndReindex(tokens);
-  const applied = clockSuffixProbe && pack.apply === applyThaiLocaleLexicon
-    ? applyThaiLocaleLexicon(tokens, input, true) : pack.apply(tokens, input);
+  const applied = clockSuffixProbe ? pack.apply(tokens, input, true) : pack.apply(tokens, input);
   return pack.completeTokens && pack.completeTokens !== pack.apply
     ? pack.completeTokens(applied, input) : applied;
 }

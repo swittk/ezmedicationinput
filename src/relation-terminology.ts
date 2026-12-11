@@ -596,7 +596,11 @@ export function getRelationSplitPrefixes(locale: string): string[] {
   return Array.from(result).sort((left, right) => right.length - left.length);
 }
 
-/** A displacement operator is meaningful only in the shared event-duration constituent. */
-export function resolveEventOffsetRelationSurface(surface: string): AdviceRelation | undefined {
-  return EVENT_OFFSET_RELATION_BY_SURFACE.get(normalize(surface));
+/** Providers select canonical operators before the grammar binds a duration. */
+export function eventOffsetOperatorNames(): IterableIterator<string> {
+  return EVENT_OFFSET_RELATION_BY_SURFACE.keys();
+}
+
+export function resolveEventOffsetRelationSurface(canonical: string | undefined): AdviceRelation | undefined {
+  return canonical === undefined ? undefined : EVENT_OFFSET_RELATION_BY_SURFACE.get(normalize(canonical));
 }

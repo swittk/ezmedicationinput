@@ -1132,7 +1132,8 @@ export function regimenMemberSequences(graph: RegimenGraph): number[] {
  * @param graph Source-licensed phase relations before wire projection.
  */
 export function expandRegimenAdjustmentPhases(
-  states: ParserState[], segments: HpsgSigSegment[], graph: RegimenGraph
+  states: ParserState[], segments: HpsgSigSegment[], graph: RegimenGraph,
+  graphOrigins?: Map<ParserState, number>
 ): { states: ParserState[]; segments: HpsgSigSegment[]; graph: RegimenGraph } {
   if (!states.some(state => state.primaryClause.regimenAdjustment === "add" ||
       state.primaryClause.regimenAdjustment === "replace-target")) {
@@ -1160,6 +1161,8 @@ export function expandRegimenAdjustmentPhases(
     replacement.relativePhaseStart = current.relativePhaseStart;
     replacement.eventAlternativeProjection = projection;
     replacement.primaryClause.sourceProjectionVerified = false;
+    const origin = graphOrigins?.get(current);
+    if (origin !== undefined) graphOrigins!.set(replacement, origin);
     return replacement;
   };
   const outputStates: ParserState[] = [];
@@ -1493,6 +1496,10 @@ export function expandRegimenAdjustmentPhases(
                 : "The typed ADD operation continues this preceding administration in the new phase."
             });
             members.push(outputStates.length);
+            // The diagnostic graph can come from an earlier coordinated
+            // preparation even though the clock belongs to this donor.
+            const origin = graphOrigins?.get(donor);
+            if (origin !== undefined) graphOrigins!.set(clone, origin);
             outputStates.push(clone); outputSegments.push(outputSegments[donorIndex]);
           }
         }

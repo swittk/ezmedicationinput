@@ -933,7 +933,7 @@ function composeParsedStates(
   const outputRegimenGraph = hasComposedTiming
     ? buildRegimenGraph(boundaryPlan, outputSegments)
     : regimenGraph;
-  const expanded = expandRegimenAdjustmentPhases(outputStates, outputSegments, outputRegimenGraph);
+  const expanded = expandRegimenAdjustmentPhases(outputStates, outputSegments, outputRegimenGraph, graphOrigins);
   const phaseSequences = regimenMemberSequences(expanded.graph);
   return { regimenGraph, outputStates: expanded.states, outputSegments: expanded.segments,
     outputRegimenGraph: expanded.graph, phaseSequences, coordinationScopes, graphOrigins };

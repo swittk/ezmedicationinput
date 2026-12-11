@@ -1534,7 +1534,7 @@ export function eventRelativeTimeAt(
   const offsetLimit = qualified ? limit : eventEnd + 1;
   for (let index = eventEnd; index < offsetLimit; index++) {
     if (index > eventEnd && (!qualified || index <= qualifierStart + 1)) continue;
-    const relation = resolveEventOffsetRelationSurface(normalizeTokenLower(tokens[index]));
+    const relation = resolveEventOffsetRelationSurface(tokens[index].canonical);
     if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
       const duration = clinicalDurationAt(context, index + 1, true);
       if (duration && (duration.end === limit || allowTrailingQualifier)) return {
