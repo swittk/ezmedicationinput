@@ -5173,7 +5173,8 @@ describe("selected withholding occurrence realization", () => {
   it.each([
     { source: "1 tab po PC PRN constipation, take with plenty of water, do not take when having fever", label: "Take 1 tablet orally after meals as needed for constipation unless fever. Take with plenty of water.", kind: "state", needle: "fever", stateName: "having fever", expected: 1, water: true },
     { source: "1 tab po PC PRN constipation, do not take if you have a fever", label: "Take 1 tablet orally after meals as needed for constipation unless fever.", kind: "state", needle: "fever", stateName: "you have a fever", expected: 1 },
-    { source: "1 tab po daily, do not take if rash develops", label: "Take 1 tablet orally once daily unless rash.", kind: "state", needle: "rash", stateName: "rash develops", expected: 1 },
+    // Retain onset in the label as well as the observation key. A bare rash can predate treatment.
+    { source: "1 tab po daily, do not take if rash develops", label: "Take 1 tablet orally once daily unless rash develops.", kind: "state", needle: "rash", stateName: "rash develops", expected: 1 },
     { source: "1 tab po daily, hold if systolic BP below 90", label: "Take 1 tablet orally once daily unless SBP < 90.", kind: "measurement", needle: "sbp", expected: 1 },
     { source: "1 tab po daily, do not take on Sunday", label: "Take 1 tablet orally once daily except Sunday.", kind: "calendar", needle: "sunday", expected: 1 },
     { source: "1 tab po daily, do not take if fever; call clinic if fever", label: "Take 1 tablet orally once daily unless fever. Call clinic if fever.", kind: "state", needle: "fever", expected: 2, callback: true }
