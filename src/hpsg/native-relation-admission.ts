@@ -174,7 +174,7 @@ type CompleteEventAnchorFields = AssertNoMissingFields<
 type CompleteMethodFeatureFields = AssertNoMissingFields<
   Exclude<keyof HpsgMethodFeature,
     "defaultRoute" | "usesSiteRoute" | "verb" | "productFormKey" | "actionOwner" | "lexicalHeadLength" |
-    "sourceRange" | "sourceRanges" | "doseReference" | "durationValence" | "supportVerb" |
+    "sourceRange" | "sourceRanges" | "requiresPreparation" | "doseReference" | "durationValence" | "supportVerb" |
     "applicationVerb" | "procedureHead" | "headClass" | "text" | "textElement" | "coding">
 >;
 type CompleteRouteFeatureFields = AssertNoMissingFields<
@@ -375,6 +375,7 @@ const K_LEXICAL_ARGUMENT = hashKey("lexicalArgument");
 const K_REFINES = hashKey("refines");
 const K_DEFAULT_ROUTE = hashKey("defaultRoute"), K_USES_SITE_ROUTE = hashKey("usesSiteRoute"), K_VERB = hashKey("verb");
 const K_PROD_FORM_KEY = hashKey("productFormKey"), K_LEX_HEAD_LEN = hashKey("lexicalHeadLength");
+const K_REQUIRES_PREPARATION = hashKey("requiresPreparation");
 const K_SOURCE_RANGES = hashKey("sourceRanges"), K_DOSE_REF = hashKey("doseReference"), K_DUR_VALENCE = hashKey("durationValence");
 const K_SUPPORT_VERB = hashKey("supportVerb"), K_APP_VERB = hashKey("applicationVerb"), K_PROC_HEAD = hashKey("procedureHead");
 const K_HEAD_CLASS = hashKey("headClass"), K_TEXT_EL = hashKey("textElement"), K_ATTACH_CLASS = hashKey("attachmentClass");
@@ -619,6 +620,7 @@ function equalMethodFeature(a: HpsgMethodFeature | undefined, b: HpsgMethodFeatu
   if (!a || !b) return false;
   if (a.verb !== b.verb || a.defaultRoute !== b.defaultRoute || a.usesSiteRoute !== b.usesSiteRoute ||
       a.productFormKey !== b.productFormKey || a.lexicalHeadLength !== b.lexicalHeadLength ||
+      a.requiresPreparation !== b.requiresPreparation ||
       a.supportVerb !== b.supportVerb || a.applicationVerb !== b.applicationVerb ||
       a.procedureHead !== b.procedureHead || a.headClass !== b.headClass || a.text !== b.text) return false;
   if (!equalRange(a.sourceRange, b.sourceRange) || !equalRangeList(a.sourceRanges, b.sourceRanges) ||
@@ -1581,6 +1583,7 @@ export class NativeRelationAdmissionHash {
     if (m.lexicalHeadLength !== undefined) { hash = (hash + Math.imul(K_LEX_HEAD_LEN ^ hashNumber(m.lexicalHeadLength), 0x01000193)) >>> 0; count++; }
     if (m.sourceRange !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGE ^ hashRange(m.sourceRange), 0x01000193)) >>> 0; count++; }
     if (m.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ hashRangeList(m.sourceRanges), 0x01000193)) >>> 0; count++; }
+    if (m.requiresPreparation !== undefined) { hash = (hash + Math.imul(K_REQUIRES_PREPARATION ^ hashBool(m.requiresPreparation), 0x01000193)) >>> 0; count++; }
     if (m.doseReference !== undefined) {
       const dr = m.doseReference;
       let dh = (0x6a09e667 + Math.imul(K_FRAME ^ this.hashAdviceFrame(dr.frame), 0x01000193) +
