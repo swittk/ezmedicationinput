@@ -7057,10 +7057,10 @@ export function instructionActionLexicalCandidates(
         const limit = maximumConstituentAt({ tokens: parts, options, limit: end }, index);
         if (limit?.kind === "occurrence" && limit.occurrenceScope === "medication") {
           const stop = semanticArgumentBounds(parts, argumentStart, index).endExclusive;
-          const selected = buildActionFrame(parts, start, stop, argumentStart, sourceText, 0, 0,
-            options, prefix, undefined, undefined, elapsed, match)?.frame;
-          if (selected?.args.length === 1 && isElapsedRepeatReference(selected.args[0]) &&
-              selected.args[0].span?.end === parts[stop - 1].sourceEnd) {
+          const complete = buildActionFrame(parts, start, stop, argumentStart, sourceText, 0, 0,
+            options, prefix, undefined, undefined, elapsed, match);
+          const args = complete?.frame.args, time = args?.[args.length - 1];
+          if (args && time && isElapsedRepeatReference(time) && time.span?.end === parts[stop - 1].sourceEnd) {
             end = stop;
             break;
           }

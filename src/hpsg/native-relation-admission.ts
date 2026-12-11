@@ -163,7 +163,7 @@ type CompleteClockDaughterFields = AssertNoMissingFields<
   Exclude<keyof HpsgClockDaughter, "sourceRange" | "values" | "arguments" | "relation" | "owner" | "selectedScope">
 >;
 type CompleteScheduleConstraintDaughterFields = AssertNoMissingFields<
-  Exclude<keyof HpsgScheduleConstraintDaughter, "sourceRange" | "argument" | "value" | "owner" | "selectedScope">
+  Exclude<keyof HpsgScheduleConstraintDaughter, "occurrenceScope" | "sourceRange" | "argument" | "value" | "owner" | "selectedScope">
 >;
 type HpsgEventAnchor = NonNullable<HpsgTemporalValence["eventAnchors"]>[number];
 type CompleteEventAnchorFields = AssertNoMissingFields<
@@ -303,6 +303,7 @@ const K_INST_COND_ANT = hashKey("instructionConditionAntecedents"), K_INST_WITHH
 const K_INST_SUPPORTS = hashKey("instructionSupports"), K_INST_MANNERS = hashKey("instructionManners");
 const K_REL_INTERVAL = hashKey("relativeInterval"), K_SITE_ELLIPSIS = hashKey("instructionSiteEllipsis");
 const K_INSTRUCTIONS = hashKey("instructions"), K_PATIENT_INST = hashKey("patientInstruction");
+const K_OCCURRENCE_SCOPE = hashKey("occurrenceScope");
 const K_CONSTRAINTS = hashKey("constraints"), K_CLOCKS = hashKey("clocks");
 const K_WEEKLY_FREQ = hashKey("weeklySelectorFrequency"), K_INDEP_FREQ = hashKey("independentFrequency");
 const K_DAILY_FREQ_DEFAULT = hashKey("dailyFrequencyDefault"), K_INDEP_CADENCE = hashKey("independentCadence");
@@ -770,7 +771,7 @@ function equalClockList(a: readonly HpsgClockDaughter[] | undefined, b: readonly
 
 function equalScheduleConstraint(a: HpsgScheduleConstraintDaughter, b: HpsgScheduleConstraintDaughter): boolean {
   if (a === b) return true;
-  return a.selectedScope === b.selectedScope &&
+  return a.selectedScope === b.selectedScope && a.occurrenceScope === b.occurrenceScope &&
     a.sourceRange.start === b.sourceRange.start && a.sourceRange.end === b.sourceRange.end &&
     equalAdviceFrame(a.owner, b.owner) && equalAdviceArgument(a.argument, b.argument) &&
     equalScheduleFeature(a.value, b.value);
@@ -1815,6 +1816,7 @@ export class NativeRelationAdmissionHash {
       let ch = (0x6a09e667 + Math.imul(K_SOURCE_RANGE ^ hashRange(c.sourceRange), 0x01000193) +
         Math.imul(K_VALUE ^ this.hashScheduleFeature(c.value), 0x01000193)) >>> 0;
       let cnt = 2;
+      if (c.occurrenceScope !== undefined) { ch = (ch + Math.imul(K_OCCURRENCE_SCOPE ^ hashStr(c.occurrenceScope), 0x01000193)) >>> 0; cnt++; }
       if (c.argument !== undefined) { ch = (ch + Math.imul(K_ARGUMENT ^ this.hashAdviceArgument(c.argument), 0x01000193)) >>> 0; cnt++; }
       if (c.owner !== undefined) { ch = (ch + Math.imul(K_OWNER ^ this.hashAdviceFrame(c.owner), 0x01000193)) >>> 0; cnt++; }
       if (c.selectedScope !== undefined) { ch = (ch + Math.imul(K_SELECTED_SCOPE ^ hashStr(c.selectedScope), 0x01000193)) >>> 0; cnt++; }

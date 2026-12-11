@@ -301,8 +301,11 @@ export function selectedActionAdjunctDaughters(
     // A medication occurrence ceiling after a completed Repeat limits
     // the administered dose. It cannot be a second Time on the procedure.
     if (owner.predicate.semanticClass === "repeat" && owner.polarity !== AdvicePolarity.Negate &&
-        owner.args.length === 1 && (isElapsedRepeatReference(owner.args[0]) || isCadenceArgument(owner.args[0])) &&
-        constraints?.some(value => !value.owner && value.value.countMax !== undefined)) return undefined;
+        owner.args.length && constraints?.some(value => !value.owner &&
+          (value.value.countMax !== undefined && owner.args.length === 1 || value.occurrenceScope === "medication"))) {
+      const time = owner.args[owner.args.length - 1];
+      if (isElapsedRepeatReference(time) || isCadenceArgument(time)) return undefined;
+    }
     // A reference makes this measured Action dependent on another actual
     // administration. Ordinary procedures can accompany a separately scheduled
     // medication; proximity alone never moves their neighboring cadence.

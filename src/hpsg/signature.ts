@@ -175,6 +175,8 @@ export interface HpsgClockDaughter {
 /** A measured Activity keeps its exact lexical timing contribution through composition. */
 /** A selected bound/calendar daughter retains its existing schedule value. */
 export interface HpsgScheduleConstraintDaughter {
+  /** A medication occurrence noun binds a dose ceiling, even next to a procedure. */
+  occurrenceScope?: "medication" | "generic";
   sourceRange: TextRange;
   /** The complete authored count nominal can attach to a selected local action. */
   argument?: AdviceArgument;

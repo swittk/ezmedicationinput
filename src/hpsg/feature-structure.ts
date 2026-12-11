@@ -403,7 +403,7 @@ function hasTemporalDaughters(synsem: HpsgSynsem): boolean {
 
 function temporalSourceDaughtersFeature(
   values: readonly ({ sourceRange: { start: number; end: number }; owner?: AdviceFrame;
-    selectedScope?: "administration" | "procedure"; value?: unknown; event?: unknown;
+    selectedScope?: "administration" | "procedure"; occurrenceScope?: string; value?: unknown; event?: unknown;
     lexicalArgument?: AdviceArgument })[]
 ): HpsgFeatureNode {
   let members = featureNode("temporal-source-list-end");
@@ -411,7 +411,8 @@ function temporalSourceDaughtersFeature(
     const value = values[index];
     members = featureNode("temporal-source-list-cell", { FIRST: featureNode("temporal-source-feature", {
       SOURCE_START: featureAtom(value.sourceRange.start, "number"), SOURCE_END: featureAtom(value.sourceRange.end, "number"),
-      VALUE: featureAtom(value.value ?? value.event, "json"),
+      VALUE: featureAtom(value.occurrenceScope
+        ? { value: value.value, occurrenceScope: value.occurrenceScope } : value.value ?? value.event, "json"),
       ...(value.lexicalArgument ? { LEXICAL_ARGUMENT: selectedActionArgumentFeature(value.lexicalArgument) } : {}),
       ...(value.owner ? { OWNER: selectedActionFeature(value.owner) } : {}),
       ...(value.selectedScope ? { SCOPE: featureAtom(value.selectedScope, "string") } : {})

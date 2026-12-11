@@ -16,7 +16,7 @@ import { LexKind } from "../lexer/token-types";
 import { hasNeedRecipient, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { unmeasuredRepeat, modalRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
-import { ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
+import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
@@ -2344,10 +2344,10 @@ function localRepeatTime(target: HpsgSynsem, condition: HpsgConditionFeature): A
     span: { start: frame.span.start, end: span.end } });
 }
 
-/** A preposed guard licenses a measured Repeat with its own nominal.
+/** A guard or a dependent follow-up licenses a measured Repeat with its own nominal.
  * Only a complete Amount daughter of the selected object can fill this
  * slot, leaving registered objects and other procedures intact. */
-function scopedRepeatAmount(
+function selectedRepeatAmount(
   frame: AdviceFrame, target: HpsgSign, context: HpsgUnificationContext
 ): AdviceFrame | undefined {
   if (frame.predicate.semanticClass !== "repeat" || frame.args.length !== 2 || frame.modality ||
@@ -2365,6 +2365,27 @@ function scopedRepeatAmount(
   const amount = parseQuantityArgument(tokens, start, end, context.sourceText(0, span.end), 0, context.options);
   if (amount?.quantity?.unit && amount.span?.start === span.start && amount.span.end === span.end)
     return preserveSelectedActionOrigin(frame, { ...frame, args: [amount, time] });
+}
+
+/** When a single measured administration takes an elapsed Repeat as a
+ * dependent Action, its complete direct nominal can fill the Repeat's
+ * Amount. A separate sequence point selects its own Dose independently. */
+function dependentRepeatAmount(
+  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem, context: HpsgUnificationContext
+): HpsgSynsem {
+  const actions = synsem.valence.instructionActions, dose = synsem.head.dose;
+  if (actions?.length !== 2 || !dose?.actionBinding || dose.attachmentClass === "procedure" ||
+      dose.actionBinding.preparation || synsem.cont.scopedAdministrations?.length ||
+      synsem.valence.instructionCondition ||
+      synsem.valence.instructionCoordinations?.some(edge => edge.coordination !== "conjunction")) return synsem;
+  const primary = dose.actionBinding.administration ?? dose.actionBinding.frame;
+  const [owner, repeat] = actions;
+  if (selectedActionOrigin(owner) !== selectedActionOrigin(primary) ||
+      owner.polarity === AdvicePolarity.Negate || owner.span.end > repeat.span.start ||
+      repeat.args.length !== 2 || !isElapsedRepeatReference(repeat.args[1])) return synsem;
+  const target = repeat.span.start >= right.tokens[0].sourceStart ? right : left;
+  const selected = selectedRepeatAmount(repeat, target, context);
+  return selected ? publishSelectedActionOccurrences(synsem, synsem.head.method, [owner, selected]) : synsem;
 }
 
 function scopeSynsem(
@@ -2509,17 +2530,25 @@ function scopeSynsem(
       condition.targetEnd <= condition.sourceStart && target.head.dose &&
       unmeasuredRepeat(condition.frames[condition.frames.length - 1]) &&
       !target.valence.instructionCoordinations?.some(edge => !edge.implicit)) return undefined;
-  // A bare repeated reference does not supply the administration for
-  // a medication ceiling. Close the guard before selecting that bound.
-  if (!target.head.dose && target.head.schedule?.countMax !== undefined &&
-      condition.frames.length === 1 && unmeasuredRepeat(condition.frames[0]) &&
-      condition.frames[0].args.some(isElapsedRepeatReference)) return undefined;
   let timed = localRepeatTime(target, condition);
   if (condition.frames.length === 1 && condition.sourceEnd <= condition.targetStart)
-    timed = scopedRepeatAmount(timed ?? condition.frames[0], targetSign, context) ?? timed;
+    timed = selectedRepeatAmount(timed ?? condition.frames[0], targetSign, context) ?? timed;
   if (timed) {
     target = publishSelectedActionOccurrences(target, target.head.method, [timed]);
     condition = { ...condition, frames: [timed] };
+  }
+  // Close a guarded Repeat before the independent medication ceiling.
+  // The limit is a selected occurrence bound or a provisional Amount.
+  // The lexical head has already closed at its elapsed complement.
+  if (condition.frames.length === 1) {
+    const frame = condition.frames[0];
+    if (frame.predicate.semanticClass === "repeat" && frame.polarity !== AdvicePolarity.Negate) {
+      const time = frame.args.find(arg => isElapsedRepeatReference(arg) || isCadenceArgument(arg));
+      if (time?.span && (target.head.schedule?.countMax !== undefined || target.head.dose?.occurrenceMaximum ||
+          target.head.schedule?.occurrenceCap && target.valence.temporal?.constraints?.some(c =>
+            c.occurrenceScope === "medication" && c.value.occurrenceCap)))
+        return undefined;
+    }
   }
   const closedDaughter: HpsgClosedInstructionCondition | undefined = predicateDaughter && {
     ...predicateDaughter, text: condition.text, sourceEnd: condition.sourceEnd,
@@ -7204,6 +7233,9 @@ function finalizeCombinedSynsem(
       !selectedEventImmediacyCompatible(left, right, synsem)) return undefined;
   if (operation === "unify" && synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Until)
     synsem = selectTerminalTimeArgument(left, right, synsem, context.sourceText, context.sourceTokens);
+  if ((operation === "unify" || operation === "coordinate-actions") &&
+      synsem.valence.instructionActions?.[1]?.predicate.semanticClass === "repeat")
+    synsem = dependentRepeatAmount(left, right, synsem, context);
   // Ordinary unification already merged these exact source relations. Reuse
   // that immutable content when daughter selection left both relation lists
   // unchanged; specialized constructions still compose from their daughters.
@@ -7322,18 +7354,23 @@ function finalizeCombinedSynsem(
       (next.predicate.semanticClass === "repeat" || right.synsem.valence.instructionDirectives?.some(d =>
         d.directObjectCategory === "recipient" && selectedActionOrigin(d.frame) === selectedActionOrigin(next) &&
         hasNeedRecipient(next)))) {
-    if (indication && left.synsem.head.dose &&
-        left.synsem.head.schedule?.when?.indexOf(EventTiming.Immediate) === 0 &&
-        left.tokens[left.tokens.length - 1]?.sourceEnd === indication.end &&
-        right.tokens[0]?.sourceStart === next.span.start && guards.some(c => c.prnReading &&
-          c.targetEnd <= c.sourceStart && c.sourceStart === indication.start && c.sourceEnd === indication.end))
-      return undefined;
+    if (right.tokens[0]?.sourceStart === next.span.start &&
+        endsInImmediateDoseGuard(left.synsem, left.tokens[left.tokens.length - 1]?.sourceEnd)) return undefined;
     const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
     for (let i = 0; i < count; i++) {
       const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
       if (!edge?.implicit || edge.kind !== AdviceRelation.Then ||
           !edge.to.action || selectedActionOrigin(edge.to.action) !== selectedActionOrigin(next) ||
           edge.from.sourceRange.end > edge.sourceRange.start) continue;
+      // The delimiter may be attached to either daughter. A comma
+      // introducing the consequent still belongs to the adjacent IF.
+      const last = left.tokens[left.tokens.length - 1], first = right.tokens[0];
+      const marker = last?.sourceStart === edge.sourceRange.start ? last : first;
+      if (next.predicate.semanticClass === "repeat" && marker?.original === "," &&
+          marker.sourceStart === edge.sourceRange.start && marker.sourceEnd === edge.sourceRange.end &&
+          (marker === last ? first : right.tokens[1])?.sourceStart === next.span.start &&
+          endsInImmediateDoseGuard(left.synsem, marker === last
+            ? left.tokens[left.tokens.length - 2]?.sourceEnd : last?.sourceEnd)) return undefined;
       for (const guard of guards) {
         if (guard.relation !== AdviceRelation.If || guard.targetEnd > guard.sourceStart ||
             guard.sourceStart < edge.sourceRange.end || guard.sourceEnd > edge.to.sourceRange.start) continue;

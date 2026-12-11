@@ -9,7 +9,7 @@ import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./sig
 import { equalStructuredValues } from "../stable-structure";
 import { registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass } from "../relation-terminology";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
 import { selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
@@ -335,9 +335,11 @@ export function selectedReviewOnlyFollowUp(
   for (const action of actions) {
     if (action === primary || binding && action.args.indexOf(binding.argument) >= 0) continue;
     if (primary && isMeasuredFollowUpAdministration(action)) return true;
-    // An explicit PRN head with its own total count already bounds the
-    // shared Amount. A per-period rate on a scheduled dose does not.
-    if (dose.defaulted || synsem.valence.prn?.enabled && synsem.head.schedule?.countMax !== undefined ||
+    // A PRN cadence with its own total count bounds the shared Amount.
+    // A single immediate opportunity cannot account for a dependent
+    // Repeat even when there is a ceiling on the total number of doses.
+    if (dose.defaulted || synsem.valence.prn?.enabled && synsem.head.schedule?.countMax !== undefined &&
+        synsem.head.schedule.when?.[0] !== EventTiming.Immediate ||
         action.predicate.semanticClass !== "repeat" || action.polarity === AdvicePolarity.Negate) continue;
     const modal = modalRepeat(action);
     if (!modal && action.force !== AdviceForce.Sequence) continue;
@@ -1971,12 +1973,15 @@ export function selectedProcedurePrnDaughtersCompatible(
     // delimiter remains a separate boundary.
     const prn = antecedent.prnReading?.conditional &&
       mother.valence.prn?.sourceRange?.start === antecedent.sourceStart;
+    const repeatGuard = antecedent.prnReading?.conditional && mother.valence.prn && prior &&
+      left.synsem.head.schedule?.when?.[0] === EventTiming.Immediate;
     const clinicalIf = antecedent.relation === AdviceRelation.If && antecedent.clinicalCondition;
-    if (antecedent.targetEnd <= antecedent.sourceStart && (prn || clinicalIf)) {
+    if (antecedent.targetEnd <= antecedent.sourceStart && (prn || clinicalIf || repeatGuard)) {
       for (const directive of mother.valence.instructionDirectives ?? []) {
         if (directive.head.start <= antecedent.sourceEnd ||
             directive.frame.polarity === AdvicePolarity.Negate ||
-            !prn && !directive.safetyScopeTarget) continue;
+            !prn && !directive.safetyScopeTarget &&
+              !(repeatGuard && directive.frame.predicate.semanticClass === "repeat")) continue;
         const tokens = left.tokens.concat(right.tokens);
         const head = tokens.findIndex(token => token.sourceStart === directive.head.start);
         if (head < 1) continue;

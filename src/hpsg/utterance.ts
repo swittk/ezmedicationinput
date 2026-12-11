@@ -29,7 +29,7 @@ import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresShar
 import { referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
-import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
+import { endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { elapsedComplement, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
@@ -345,20 +345,24 @@ function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
   if (!action || action.span.start !== sign.tokens[0].sourceStart ||
       action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || !closed(sign)) return undefined;
   if (!head.dose) return action.args.length === 1 ? action : undefined;
+  return selectsElapsedAmount(sign.synsem, action) ? action : undefined;
+}
+
+function selectsElapsedAmount({ head, valence }: HpsgSynsem, action: AdviceFrame): boolean {
+  if (!head.dose || !valence.relativeInterval) return false;
   // The separate Amount daughter discharges only a coextensive untyped
   // direct object. A registered nominal retains independent meaning.
   const object = action.args[0], range = valence.temporal?.doseRanges;
-  return action.args.length === 2 && head.dose.unit && !head.dose.defaulted && head.dose.value !== undefined &&
+  return action.args.length === 2 && !!head.dose.unit && !head.dose.defaulted && head.dose.value !== undefined &&
     range?.length === 1 && object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) &&
     object.span?.start === range[0].start && object.span.end === range[0].end &&
-    object.span.end <= interval.sourceRange.start ? action : undefined;
+    object.span.end <= valence.relativeInterval.sourceRange.start;
 }
 
-/** Only the omitted Amount needs an unambiguous source at closure. */
-function selectedRepeatPoint(member: HpsgUtteranceMember): boolean {
-  if (!member.synsem.valence.relativeInterval) return false;
-  const action = selectedElapsedRepeat(memberSigns.get(member)!);
-  return action?.args.length === 1;
+/** After inheritance the selected directive still identifies the source
+ * of the relative point, with either a supplied or an omitted Amount. */
+function selectedRepeatPoint(member: HpsgUtteranceMember): AdviceFrame | undefined {
+  return member.synsem.valence.relativeInterval && selectedElapsedRepeat(memberSigns.get(member)!);
 }
 
 /** A single affirmative administration supplies the omitted Amount.
@@ -6590,8 +6594,26 @@ function composeUtteranceDaughters(
     if (!selected) return undefined;
     value = closeSequenceCadence(selected, context);
     for (const link of value.links) {
-      if (link.kind !== "sequence") continue;
-      if (selectedRepeatPoint(value.members[link.to]) && !immediateRepeatSource(value.members[link.from], value.members)) return undefined;
+      // A Repeat cannot supply both a dependent instruction and an
+      // independent scheduled point. The latter requires a definite
+      // predecessor and one unqualified interval, even for a stated dose.
+      const successor = value.members[link.to], repeat = selectedRepeatPoint(successor);
+      if (!repeat) continue;
+      const prior = value.members[link.from];
+      if (repeat.args.length === 1) {
+        if (link.kind === "sequence" && !immediateRepeatSource(prior, value.members)) return undefined;
+        continue;
+      }
+      // A PRN fragment may inherit an Amount without having a Method.
+      // It cannot then supply a definite time for another dose.
+      if (prior.synsem.valence.prn?.enabled && !prior.synsem.valence.instructionActions?.length) return undefined;
+      // A separate procedure or an unbound Amount supplies no selecting
+      // administration Action for this direct dependency.
+      if (!measuredAdministrationOwner(prior.synsem) ||
+          prior.synsem.valence.instructionActions?.length !== 1) continue;
+      if (link.kind !== "sequence" || !selectsElapsedAmount(successor.synsem, repeat) ||
+          !immediateRepeatSource(prior, value.members) || successor.synsem.head.schedule?.occurrenceCap ||
+          !unboundedPoint(successor) && !unboundedPoint(successor, 1)) return undefined;
     }
     value = closeCalendarRecipient(value, context);
     value = closeSharedEventFrequency(value, context);
@@ -8375,6 +8397,17 @@ function join(
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
   const occurrence = next.synsem.head.dose, administered = prior.synsem.head.dose;
+  // The comma after a governing IF can introduce its measured Repeat.
+  // It cannot simultaneously create an independent medication member.
+  if (occurrence && administered && boundary?.implicit && connective.kind === "coordination" &&
+      endsInImmediateDoseGuard(prior.synsem, prior.sourceRange.end) &&
+      connectiveSigns.get(connective)?.tokens[0]?.original === "," &&
+      next.synsem.valence.instructionActions?.length === 1) {
+    const action = next.synsem.valence.instructionActions[0];
+    if (action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
+        action.polarity !== AdvicePolarity.Negate && action.span.start === next.sourceRange.start &&
+        !action.modality) return undefined;
+  }
   if (occurrence && administered && connective.implicit && !connective.condition &&
       (connective.kind === "independent" || connective.kind === "coordination") &&
       (complementaryAdministrationFlow(prior.synsem, next.synsem) ||

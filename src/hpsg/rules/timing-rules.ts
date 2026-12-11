@@ -2694,7 +2694,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
                 }
               }
             },
-            valence: { temporal: { constraints: [{ sourceRange, argument,
+            valence: { temporal: { constraints: [{ sourceRange, argument, occurrenceScope: maximum.occurrenceScope,
               value: { occurrenceCap: { max: countValue, period: period.period, periodUnit: period.periodUnit } } }] } },
             cont: { clauseKind: "administration" }
           },
@@ -2708,7 +2708,8 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         tokens: matched,
         synsem: {
           head: { schedule: { countMax: countValue, sourceRanges: [sourceRange] } },
-          valence: { temporal: { constraints: [{ sourceRange, value: { countMax: countValue }, argument }] } },
+          valence: { temporal: { constraints: [{ sourceRange, value: { countMax: countValue },
+            occurrenceScope: maximum.occurrenceScope, argument }] } },
           cont: { clauseKind: "administration" }
         },
         score: 18 + matched.length

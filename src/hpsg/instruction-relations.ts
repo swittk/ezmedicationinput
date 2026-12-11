@@ -14,6 +14,19 @@ function contains(outer: TextRange, inner: TextRange): boolean {
   return outer.start <= inner.start && inner.end <= outer.end;
 }
 
+/** The merged PRN retains its first range. The last conditional
+ * daughter still owns its own edge immediately before a consequent. */
+export function endsInImmediateDoseGuard(synsem: HpsgSynsem, end: number): boolean {
+  if (!synsem.valence.prn || !synsem.head.dose ||
+      synsem.head.schedule?.when?.[0] !== EventTiming.Immediate) return false;
+  for (const guard of synsem.valence.instructionConditionAntecedents ?? []) {
+    const source = guard.prnReading?.sourceRange;
+    if (source && guard.targetEnd <= guard.sourceStart && guard.sourceStart === source.start &&
+        guard.sourceEnd === source.end && source.end === end) return true;
+  }
+  return false;
+}
+
 /** A measured clause endpoint owns its selected Amount occurrence, including
  * an omitted administration head. A procedure or prepared material does not
  * become a second administration merely by carrying a quantity. */
@@ -179,8 +192,7 @@ export function completeImplicitProcedureSequence(
   if (left.span.end !== right.span.start ||
       left.consumedTokenIndices.length !== left.span.end - left.span.start ||
       right.consumedTokenIndices.length !== right.span.end - right.span.start ||
-      synsem.valence.instructionCondition || synsem.valence.prn ||
-      synsem.cont.clinicalAdjunct?.condition)
+      synsem.valence.instructionCondition || synsem.cont.clinicalAdjunct?.condition)
     return synsem;
   // An immediate amount can precede a whole guarded Repeat without
   // punctuation. The condition is the first daughter, so its left edge
@@ -188,6 +200,7 @@ export function completeImplicitProcedureSequence(
   // timed reference can license it, as for an overt delimiter.
   const scope = right.synsem.cont.scopedAdministrations;
   if (scope?.length === 1 && left.synsem.head.dose &&
+      (!synsem.valence.prn || left.synsem.valence.prn && !right.synsem.valence.prn) &&
       left.synsem.head.schedule?.when?.indexOf(EventTiming.Immediate) === 0) {
     const guard = scope[0].condition, repeat = timedRepeat(scope[0]);
     if (repeat && !repeat.modality && guard.relation === AdviceRelation.If &&
@@ -207,6 +220,9 @@ export function completeImplicitProcedureSequence(
       }
     }
   }
+  // A local PRN on the immediate dose does not cancel the selected
+  // timed reference above. It still blocks ordinary procedure ordering.
+  if (synsem.valence.prn) return synsem;
   const members = synsem.valence.instructionActions;
   const origins = members && orderedActionOrigins(members);
   const boundaryAction = (sign: HpsgSign, preceding: boolean): AdviceFrame | undefined => {
