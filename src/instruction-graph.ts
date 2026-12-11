@@ -5294,8 +5294,20 @@ function realizeInstructionGraphInternal(
           const opaqueBoundary = (previous.actionIndex === undefined && previous.conditionTargetActionIndex === undefined ||
             node.actionIndex === undefined && node.conditionTargetActionIndex === undefined) &&
             previous.end <= node.start && /[.;!?]/u.test(graph.sourceText.slice(previous.end, node.start));
-          const sentence = !sequence && (previous.rowIndex !== undefined || node.rowIndex !== undefined || opaqueBoundary);
-          output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation, preview ? explicitRelation?.implicit : undefined) : sentence ? ". " : "; ";
+          // An unchanged prohibition next to an unowned source fragment
+          // does not license a new sentence or a new polarity for that text.
+          const gap = !sequence && !opaqueBoundary && previous.warning && previous.actionIndex !== undefined &&
+            graph.actions[previous.actionIndex].polarity === AdvicePolarity.Negate &&
+            !node.understood && node.rowIndex === undefined && node.conditionTargetActionIndex === undefined &&
+            previous.end <= node.start && graph.sourceText.slice(previous.start, previous.end) === previous.text &&
+            graph.opaqueSpans?.some(span => span.start === node.start && span.end === node.end && span.text === node.text) &&
+            graph.sourceText.slice(node.start, node.end) === node.text
+            ? graph.sourceText.slice(previous.end, node.start) : undefined;
+          const retainGap = gap !== undefined && !gap.trim();
+          const sentence = !sequence && !retainGap &&
+            (previous.rowIndex !== undefined || node.rowIndex !== undefined || opaqueBoundary);
+          output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation, preview ? explicitRelation?.implicit : undefined)
+            : retainGap ? gap : sentence ? ". " : "; ";
           const text = sentence && presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "")
             : sentence && node.actionIndex === undefined && node.conditionTargetActionIndex === undefined &&
