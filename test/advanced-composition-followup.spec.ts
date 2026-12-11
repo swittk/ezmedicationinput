@@ -876,20 +876,32 @@ describe("nominal prohibition and recurring procedural adjuncts", () => {
     expect(parsed.fhir.timing?.repeat?.boundsDuration).toBeUndefined();
   });
 
-  it.each(["งดอาหารและน้ำ 30 นาที", "งดอาหารน้ำ 30 นาที"])(
-    "keeps the Thai nominal restriction readable in both languages: %s", (input) => {
-      const parsed = parseSig(input, { locale: "th" });
+  it.each([["งดอาหารและน้ำ 30 นาที", "อาหารและน้ำ"], ["งดอาหารน้ำ 30 นาที", "อาหารน้ำ"]])(
+    "keeps the Thai nominal restriction readable in both languages: %s", (input, substance) => {
+      const parsed = parseProductionSig(input, { locale: "th" });
       expect(parsed.longText).toContain("อาหาร");
       expect(parsed.longText).toContain("น้ำ");
       expect(parsed.longText).not.toMatch(/meal|water|food/iu);
-      for (const current of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-        expect(formatSig(current, "long", { locale: "en" })).toContain("food and water");
-        expect(formatSig(current, "long", { locale: "th" })).toContain("อาหารและน้ำ");
+      expect(parsed.fhir).toHaveLength(1);
+      for (const current of [parsed.meta.canonical.course!, structuredClone(parsed.fhir),
+        structuredClone(parsed.fhir[0]), structuredClone(parsed.fhirNext)]) {
+        const course = importCanonicalCourse(current);
+        expect(course.instruction).toBe(input);
+        const member = course.stages[0].administrations[0];
+        expect(member.schedule).toBeUndefined();
+        expect(member.syntax?.instructionGraph?.actions).toMatchObject([{
+          predicate: { lemma: "avoid" }, sourceText: input,
+          args: [{ role: AdviceArgumentRole.Substance, text: substance },
+            { role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "min" } }]
+        }]);
+        expect(formatSig(current, "long", { locale: "en" })).toBe("Avoid food and water for 30 minutes.");
+        expect(formatSig(current, "long", { locale: "th" })).toBe("งดอาหารและน้ำ 30 นาที.");
       }
-      expect(parsed.fhir.additionalInstruction).toContainEqual(expect.objectContaining({ text: input }));
+      // R5 generates this label from the selected warning. The original
+      // spelling belongs to its action and to the full course instruction.
+      expect(parsed.fhir[0].additionalInstruction).toMatchObject([{ text: "งดอาหารและน้ำ 30 นาที" }]);
       expect(parsed.fhirNext.renderedInstruction).toBe(input);
-      expect(parsed.fhir.timing?.repeat?.when).toBeUndefined();
+      expect(parsed.fhir[0].timing?.repeat?.when).toBeUndefined();
     }
   );
 
