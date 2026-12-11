@@ -1,0 +1,60 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+
+const start = "2026-12-05T00:00:00+07:00";
+const query = { orderedAt: start, from: start, timeZone: "Asia/Bangkok", limit: 12,
+  config: { eventClock: { CM: "08:00", CV: "18:30" } } };
+
+function check(source: string, due: string[], exclusions: string[][], thai = false) {
+  const parsed = thai ? parseSig(source, { locale: "th" }) : parseSig(source);
+  const saved = JSON.stringify(parsed);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const copy = JSON.stringify(view);
+    const course = importCanonicalCourse(view);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].administrations.map(m => [...(m.excludedDates ?? []), ...(m.excludedWeekdays ?? [])]))
+      .toEqual(exclusions);
+    expect(nextDueDoses(view, query)).toEqual(due.map(point => "2026-12-" + point + ":00+07:00"));
+    expect(calculateTotalUnits({ dosage: view, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 2, unit: "tab" });
+    expect(JSON.stringify(view)).toBe(copy);
+  }
+  expect(JSON.stringify(parsed)).toBe(saved);
+}
+
+it("allows a second clock to own a different excluded weekday", () => {
+  check("Take 1 tablet at 08:00 except Saturday and at 20:00 except Sunday for 2 days",
+    ["05T20:00", "06T08:00"], [["sat"], ["sun"]]);
+});
+
+it("keeps each Thai clock with its own weekday exception", () => {
+  check("กินยา 1 เม็ด เวลา 08:00 ยกเว้นวันเสาร์ และเวลา 20:00 ยกเว้นวันอาทิตย์ เป็นเวลา 2 วัน",
+    ["05T20:00", "06T08:00"], [["sat"], ["sun"]], true);
+});
+
+it("preserves both Thai meals even when their exclusions are equal", () => {
+  check("กินยา 1 เม็ด ก่อนอาหารเช้ายกเว้นวันเสาร์ และพร้อมอาหารเย็นยกเว้นวันเสาร์ เป็นเวลา 2 วัน",
+    ["06T08:00", "06T18:30"], [["sat"], ["sat"]], true);
+});
+
+it("retains different dates for two meals and the offset from breakfast", () => {
+  check("Take 1 tablet 30 minutes before breakfast except 2026-12-05 and with dinner except 2026-12-06 for 2 days",
+    ["05T18:30", "06T07:30"], [["2026-12-05"], ["2026-12-06"]]);
+});
+
+it("preserves a dated exclusion before a weekday exemption", () => {
+  check("Take 1 tablet 30 minutes before breakfast except 2026-12-05 and with dinner except Sunday for 2 days",
+    ["05T18:30", "06T07:30"], [["2026-12-05"], ["sun"]]);
+});
+
+it("keeps a named breakfast day with the opposite restriction at dinner", () => {
+  check("Take 1 tablet before breakfast on Saturday and with dinner except Saturday for 2 days",
+    ["05T08:00", "06T18:30"], [[], ["sat"]]);
+});
+
+it("accepts a list of dates as one calendar when there is only one clock", () => {
+  check("Take 1 tablet at 08:00 except 2026-12-05 and 2026-12-06 for 7 days",
+    ["07T08:00", "08T08:00", "09T08:00", "10T08:00", "11T08:00"], [["2026-12-05", "2026-12-06"]]);
+});
