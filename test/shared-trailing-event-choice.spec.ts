@@ -468,3 +468,51 @@ describe("FULL621388 complete recurrence and governor ownership", () => {
     }
   });
 });
+
+describe("FULL6292439675 meal replacement and bounded observations", () => {
+  function orders(source: string) {
+    const parsed = parseSig(source);
+    return [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
+  }
+
+  it("counts the surviving breakfast after an after-dinner dose increase", () => {
+    const source = "Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast and dinner for 7 days, " +
+      "then increase only the after-dinner dose to 2 tablets for 7 days";
+    for (const input of orders(source)) {
+      const saved = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const next = course.stages[1].administrations;
+      expect(next.map(m => [m.schedule?.recurrence?.anchors, m.schedule?.recurrence?.frequency,
+        m.amounts[0].quantity?.value])).toEqual([[["ACM", "ACV"], 2, 1], [["PCM"], 1, 1], [["PCV"], 1, 2]]);
+      for (const branch of course.stages[0].administrations) {
+        const choice = branch.choice!, after = branch.schedule?.recurrence?.anchors?.[0] === "PCM";
+        const options = { ...query, eventClock: { CM: "08:00", CV: "18:00" },
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(input, { ...options, from: "2027-01-08T00:00:00Z" })
+          .map(dose => [dose.time, dose.administration.amounts[0].quantity?.value])).toEqual([
+          ["2027-01-08T" + (after ? "09:00" : "07:30") + ":00+00:00", 1],
+          ["2027-01-08T" + (after ? "19:00" : "17:30") + ":00+00:00", after ? 2 : 1]
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: "d" }).totalUnits)
+          .toBe(after ? 35 : 28);
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it("separates a prospective course from the observation duration without inventing a scalar condition", () => {
+    for (const suffix of [" for the next 2 days", ""]) {
+      const source = "Give 5 mL every 6 hours if temperature is over 38 C for 24 hours" + suffix;
+      for (const input of orders(source)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0], repeat = member.schedule?.recurrence;
+        expect(member.amounts[0].quantity).toMatchObject({ value: 5 });
+        expect(member.predicate).toMatchObject({ kind: "text", text: "temperature is over 38 C for 24 hours" });
+        expect(repeat).toMatchObject({ period: 6, periodUnit: "h" });
+        expect(repeat?.anchors).toBeUndefined();
+        if (suffix) expect(repeat?.courseLength).toMatchObject({ value: 2 });
+        else expect(repeat?.courseLength).toBeUndefined();
+      }
+    }
+  });
+});
