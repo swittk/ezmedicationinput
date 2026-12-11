@@ -7681,6 +7681,46 @@ export function unfilledModalAdministration({ head, valence, cont }: HpsgSynsem)
   return false;
 }
 
+/** A fronted predicate governs the selected measured administration. Its
+ * target includes an adjoining lexical complement that actually survives in
+ * the mother's features, regardless of when the predicate attached. */
+function completeGuardedAdministrationTarget(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem): HpsgSynsem {
+  const guards = synsem.valence.instructionConditionAntecedents;
+  const guard = guards?.length === 1 ? guards[0] : undefined;
+  const method = synsem.head.method, binding = synsem.head.dose?.actionBinding;
+  const frame = guard?.frames.length === 1 ? guard.frames[0] : undefined;
+  if (!guard?.clinicalGuard || guard.alternative || !frame || !binding || binding.preparation ||
+      !left.synsem.cont.scopeClosed || left.synsem.cont.utterance || left.synsem.cont.scopedAdministrations?.length ||
+      method?.headClass !== "administration" || method.sourceRange?.start !== guard.targetStart ||
+      guard.sourceEnd > guard.targetStart || frame.span.start !== guard.targetStart || frame.span.end > guard.targetEnd ||
+      selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(frame) ||
+      synsem.valence.instructionActions?.length !== 1 ||
+      selectedActionOrigin(synsem.valence.instructionActions[0]) !== selectedActionOrigin(frame) ||
+      left.span.end !== right.span.start || left.tokens[left.tokens.length - 1]?.sourceEnd !== guard.targetEnd)
+    return synsem;
+  const first = right.tokens[0], last = right.tokens[right.tokens.length - 1];
+  if (!first || !last) return synsem;
+  const exact = (range: TextRange | undefined) => range?.start === first.sourceStart && range.end === last.sourceEnd;
+  let retained: boolean;
+  if (right.type === "route-sign") {
+    const route = synsem.head.route;
+    retained = !!route && route.attachmentClass !== "procedure" &&
+      exact(right.synsem.head.route?.sourceRange) && (exact(route.sourceRange) || !!route.sourceRanges?.some(exact));
+  } else if (right.type === "site-sign") {
+    const site = synsem.valence.site;
+    retained = !!site && site.attachmentClass !== "procedure" && exact(right.synsem.valence.site?.range) && exact(site.range);
+  } else {
+    const schedule = synsem.head.schedule;
+    retained = !!schedule && schedule.attachmentClass !== "procedure" &&
+      !!right.synsem.head.schedule?.sourceRanges?.some(exact) && !!schedule.sourceRanges?.some(exact);
+  }
+  if (!retained) return synsem;
+  const complete = { ...guard, targetEnd: last.sourceEnd };
+  const predicate = selectedConditionPredicateSign(guard);
+  if (predicate) CONDITION_PREDICATE_SIGNS.set(complete, predicate);
+  return { ...synsem, valence: { ...synsem.valence, instructionConditionAntecedents: [complete] } };
+}
+
 function finalizeCombinedSynsem(
   left: HpsgSign,
   right: HpsgSign,
@@ -7695,6 +7735,9 @@ function finalizeCombinedSynsem(
 ): FinalizedCombinedSynsem | undefined {
   const operation = selectedConstruction.construction.operation;
   const { selectedLeft, selectedRight } = prepared;
+  if (operation === "unify" && left.synsem.valence.instructionConditionAntecedents &&
+      (right.type === "route-sign" || right.type === "schedule-sign" || right.type === "site-sign"))
+    synsem = completeGuardedAdministrationTarget(left, right, synsem);
   if (operation === "unify" && synsem.head.dose?.actionBinding?.preparation === "amount" &&
       synsem.valence.temporal?.clocks?.length)
     synsem = completePreparedMaterialClock(left, right, synsem, context.sourceText);
