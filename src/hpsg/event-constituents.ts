@@ -28,7 +28,7 @@ import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRe
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
 import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext, type PendingActivity } from "./rule-context";
-import { quantityTokenAvailable } from "./quantity-lexicon";
+import { doseNumberValue, hasPrecedingMedicationAmount, quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentSpan, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
   EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
@@ -1755,6 +1755,18 @@ function combineEventTail(
         r.daughter.selection.representation === "schedule") return undefined;
     const first = asComplements(l), following = asComplements(r.daughter);
     if (!first || !following) return undefined;
+    // A coordinated cardinal with its own recurring Event cannot
+    // project a count backwards across another selected medication Time.
+    // Retain the local counted phrase and the alternative unitless Amount.
+    const next = following[0];
+    if (r.coordination === "conjunction" && first.length === 1 && following.length === 1 &&
+        next.cadence?.frequency !== undefined && next.cadence.frequencyMax === undefined &&
+        next.recurring && !first[0].cadence && selectedTiming(first[0]) && selectedTiming(next) &&
+        next.nominal.start === next.start + 2 &&
+        EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(context.tokens[next.start + 1])) &&
+        !INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(context.tokens[next.start])) &&
+        doseNumberValue(context.tokens[next.start]) === next.cadence.frequency &&
+        hasPrecedingMedicationAmount(context, left.span.start)) return undefined;
     // A Time nominal without an Event anchor is instruction content.
     // A separately governed scheduled Event keeps its own anchor under AND.
     // Combining the two as a single Event list would erase the local Time.
