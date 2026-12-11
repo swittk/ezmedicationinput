@@ -483,3 +483,28 @@ it("keeps a counted PRN procedure on its own site before the separately held cap
     expect(bedtime.excludedWeekdays).toBeUndefined();
   }
 });
+
+it("retains the initial Manner and measured transfer through a final timed PRN procedure", () => {
+  const p = parseSig("Shake well. Pour 2 mL into the palm. " +
+    "Rub into the scalp, then rinse the scalp once daily as needed.", { locale: "en" });
+  for (const input of [p.meta.canonical.course!, JSON.parse(JSON.stringify(p.fhir)),
+    JSON.parse(JSON.stringify(p.fhirNext))]) {
+    const actions = [];
+    let timed = false;
+    for (const stage of importCanonicalCourse(input).stages) {
+      for (const row of stage.administrations) {
+        for (const action of row.syntax?.instructionGraph?.actions ?? []) {
+          actions.push(action);
+          if (action.predicate.lemma === "rinse" && row.target?.text === "scalp" &&
+              row.asNeeded && row.schedule?.recurrence?.frequency === 1 &&
+              row.schedule.recurrence.period === 1 && row.schedule.recurrence.periodUnit === "d") timed = true;
+        }
+      }
+    }
+    expect(actions.map(a => a.predicate.lemma)).toEqual(["shake", "pour", "rub", "rinse"]);
+    expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, text: "well" }));
+    expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount, text: "2 mL" }));
+    expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Destination, text: "the palm" }));
+    expect(timed).toBe(true);
+  }
+});
