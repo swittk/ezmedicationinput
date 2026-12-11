@@ -15014,6 +15014,75 @@ describe("bounded duration semantic owner admission", () => {
     }
     expect(JSON.stringify(parsed)).toBe(saved);
   });
+  it.each([
+    "Take 1 tablet daily; drink 150 mL water within 20 minutes after taking medication",
+    "รับประทาน 1 เม็ด วันละครั้ง ดื่มน้ำ 150 มล. ภายใน 20 นาทีหลังรับประทานยา",
+    "รับประทาน 1 เม็ด วันละครั้ง ดื่มน้ำ 150 มล ภายใน 20 นาทีหลังรับประทานยา"
+  ])("binds the measured drink to its medication reference across locales: %s", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const drinks = members[0].syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "drink") ?? [];
+      expect(drinks).toHaveLength(1);
+      const args = drinks[0].args;
+      expect(args.filter(arg => arg.role === AdviceArgumentRole.Amount)).toEqual([
+        expect.objectContaining({ quantity: expect.objectContaining({ value: 150, unit: "mL" }) })
+      ]);
+      expect(args.filter(arg => arg.role === AdviceArgumentRole.Duration)).toMatchObject([
+        { relation: AdviceRelation.Within, quantity: { value: 20, unit: "min" } }
+      ]);
+      expect(args.filter(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject([
+        { relation: AdviceRelation.After, conceptId: "medication-administration" }
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.match(/within 20 minutes after taking/gu)).toHaveLength(1);
+      expect(en.match(/20 minutes/gu)).toHaveLength(1);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th.match(/ภายใน\s*20 นาที\s*หลัง/gu)).toHaveLength(1);
+      for (const label of [en, th]) expect(label.match(/150/gu)).toHaveLength(1);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains the measured drink qualification with a configured English action label", () => {
+    const original = getInstructionActionLocaleAdapter("en");
+    try {
+      registerInstructionActionLocaleAdapter({ ...original, selectLexicalRealization(input) {
+        return input.frame.predicate.lemma === "drink" ? { ...input, label: "Sip" }
+          : original.selectLexicalRealization?.(input) ?? input;
+      } });
+      const parsed = parsePublicSig("รับประทาน 1 เม็ด วันละครั้ง ดื่มน้ำ 150 มล. ภายใน 20 นาทีหลังรับประทานยา");
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(text).toContain("Sip 150 mL water within 20 minutes after taking medication");
+      }
+    } finally { registerInstructionActionLocaleAdapter(original); }
+  });
+
+  it.each(["at 08:00", "at bedtime", "after meals", "twice daily", "within 20 minutes after exercise",
+    "daily after taking"])("keeps an independent measured drink with its own schedule: %s", schedule => {
+    const source = "Take 1 tablet daily; drink 150 mL water " + schedule;
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[1].amounts?.[0]?.quantity).toMatchObject({ value: 150, unit: "mL" });
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" })).toThrow();
+    }
+  });
+
 });
 
 describe("authored anchors of measured procedural bounds", () => {
