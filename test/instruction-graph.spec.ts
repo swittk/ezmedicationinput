@@ -13608,21 +13608,70 @@ describe("selected canonical argument coverage", () => {
     const actions = parseInstructionActions(source);
     const snapshot = JSON.stringify({ clause, actions });
     expect(actions).toHaveLength(1);
-    expect(actions[0].args.some(arg => arg.role === AdviceArgumentRole.Object)).toBe(true);
+    const english = source === "Take the medicine 1 tablet daily";
+    const marker = english ? "the medicine" : "ครั้งละ";
+    const start = source.indexOf(marker);
+    expect(clause.evidence).toContainEqual(expect.objectContaining({
+      lexicalCategory: "connector", spans: [{ start, end: start + marker.length, text: marker }]
+    }));
+    const amount = { role: AdviceArgumentRole.Amount, text: english ? "1 tablet" : "1 เม็ด",
+      quantity: { value: 1, unit: "tab" } };
+    if (english) {
+      expect(actions[0].args).toMatchObject([
+        { role: AdviceArgumentRole.Object, text: "the medicine 1 tablet" }, amount
+      ]);
+    } else {
+      // The per-dose marker introduces the measured Amount without a second Object.
+      expect(actions[0].args).toMatchObject([amount]);
+    }
     expect(primaryActionCoveredByCanonicalClause(actions[0], clause, actions[0])).toBe(true);
     const graph = { sourceText: source, actions };
     // An independently supplied graph has no selected primary binding. Keep
     // its action instead of choosing one to suppress from method/source order.
-    for (const preferSourceText of [false, true])
-      expect(realizeInstructionGraph(graph, "en", {
-        omitCanonicalAdministration: clause, preferSourceText
-      })).toMatch(/1 tablet|1 เม็ด/u);
+    const imported = parseInstructionGraphExtension(
+      [JSON.parse(JSON.stringify(buildInstructionGraphExtension(graph)))])!;
+    expect(imported.primaryOwnership).toBeUndefined();
+    for (const current of [graph, imported]) {
+      for (const preferSourceText of [false, true])
+        expect(realizeInstructionGraph(current, "en", {
+          omitCanonicalAdministration: clause, preferSourceText
+        })).toMatch(/1 tablet|1 เม็ด/u);
+    }
     for (const input of [parsed.meta.canonical.course,
       JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       expect(formatSig(input, "long", { locale: "en" }).match(/1 tablet/gu)).toHaveLength(1);
       expect(formatSig(input, "long", { locale: "th" })).toContain("1 เม็ด");
     }
     expect(JSON.stringify({ clause, actions })).toBe(snapshot);
+  });
+
+  it("keeps the medication connector bound to its registered lexical reading", () => {
+    const source = "Take the clinicmed 1 tablet daily";
+    const original = getMedicationLexerLocalePack("en")!;
+    const check = (registered: boolean) => {
+      const clause = parsePublicSig(source).meta.canonical.clauses[0];
+      const actions = parseInstructionActions(source);
+      expect(actions).toHaveLength(1);
+      expect(actions[0].args).toMatchObject([
+        { role: AdviceArgumentRole.Object, text: "the clinicmed 1 tablet" },
+        { role: AdviceArgumentRole.Amount, text: "1 tablet", quantity: { value: 1, unit: "tab" } }
+      ]);
+      expect(clause.evidence.filter(item => item.lexicalCategory === "connector").flatMap(item => item.spans))
+        .toEqual(registered ? [{ start: 5, end: 18, text: "the clinicmed" }] : []);
+      expect(primaryActionCoveredByCanonicalClause(actions[0], clause, actions[0])).toBe(registered);
+      expect(realizeInstructionGraph({ sourceText: source, actions }, "en", {
+        omitCanonicalAdministration: clause
+      })).toContain("the clinicmed 1 tablet");
+    };
+    registerMedicationLexerLocalePack({ ...original, apply: (tokens, input) =>
+      original.apply(tokens, input).map(token =>
+        token.lower === "clinicmed" ? { ...token, canonical: "medicine" } : token) });
+    try {
+      check(true);
+    } finally {
+      registerMedicationLexerLocalePack(original);
+    }
+    check(false);
   });
 
   it.each(["2 tablets", "ophthalmic", "every 2 hours"])(
