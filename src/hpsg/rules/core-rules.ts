@@ -56,7 +56,7 @@ import {
   COMPACT_LIST_SEPARATORS,
   INSTRUCTION_LEADING_SEPARATORS,
   HARD_SEGMENT_BOUNDARY_TOKENS,
-  INSTRUCTION_NOMINAL_ARTICLES,
+  INSTRUCTION_NOMINAL_ARTICLES, EVENT_ARTICLE_TOKENS,
   CONNECTORS,
   COORDINATED_NOUN_METHOD_VERBS,
   COUNT_CONNECTOR_WORDS_DATA,
@@ -929,6 +929,23 @@ export function hasGovernedRouteAt(tokens: readonly Token[], start: number, opti
   return false;
 }
 
+function medicationObjectFiller(tokens: Token[]): HpsgSign {
+  return lexicalSign({
+    type: "connector-sign",
+    rule: "hpsg.lex.filler.medicationObject",
+    tokens, synsem: emptySynsem(), score: 0
+  });
+}
+
+/** The article selects a registered medication noun. Only the measured
+ * nominal construction requests this complete dependent, never a free article. */
+export function determinedMedicationFiller(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+  const tokens = tokensAvailable(context, start, 2);
+  return tokens && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(tokens[0])) &&
+    MEDICATION_OBJECT_FILLERS.has(normalizeTokenLower(tokens[1]))
+    ? medicationObjectFiller(tokens) : undefined;
+}
+
 export function fillerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.filler.medicationObject", (context, start) => {
     const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -940,15 +957,7 @@ export function fillerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!MEDICATION_OBJECT_FILLERS.has(lower) && !externalProductModifier) {
       return [];
     }
-    return [
-      lexicalSign({
-        type: "connector-sign",
-        rule: "hpsg.lex.filler.medicationObject",
-        tokens: [token],
-        synsem: emptySynsem(),
-        score: 0
-      })
-    ];
+    return [medicationObjectFiller([token])];
   });
 }
 

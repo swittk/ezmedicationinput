@@ -70,7 +70,7 @@ import {
   doseLexicalRule,
   mealPatternLexicalRule,
   perTargetCountDoseRule,
-  fillerLexicalRule,
+  fillerLexicalRule, determinedMedicationFiller,
   methodLexicalRule,
   productLexicalRule,
   routeLexicalRule
@@ -538,8 +538,20 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
     const governor = selectedActionOrigin(binding.administration ?? binding.frame);
     if (!owner.synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === governor))
       return undefined;
-    // The governor and its exact Amount are the two selected daughters. Any
-    // intervening nominal remains source evidence, not an inferred relation.
+    // Preserve the neutral introductory nominal as a daughter of this
+    // exact Amount. Qualified or independent objects keep their full scope.
+    if (owner.span.end + 2 === daughter.span.start && owner.synsem.head.method?.headClass === "administration" &&
+        !binding.preparation && !binding.administration && binding.frame === owner.synsem.valence.instructionActions[0] &&
+        binding.argument.role === AdviceArgumentRole.Amount && binding.argument.quantity &&
+        binding.frame.args.indexOf(binding.argument) >= 0) {
+      const marker = determinedMedicationFiller(context, owner.span.end);
+      if (marker && binding.frame.args.some(arg => arg.role === AdviceArgumentRole.Object &&
+          arg.span?.start === marker.tokens[0].sourceStart && arg.span.end === source.end &&
+          !hasAdviceArgumentFacts(arg) && !arg.authoredPhrase && !arg.sourceId && !arg.sourceExtensions?.length)) {
+        const marked = combineSigns(marker, daughter, context.deps, "hpsg.phrase.unify-adjacent");
+        if (marked) daughter = marked;
+      }
+    }
     return combineSigns(owner, daughter, context.deps, "hpsg.phrase.selected-amount-daughter");
   }
 };
