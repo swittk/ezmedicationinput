@@ -8906,7 +8906,6 @@ describe("independent instruction sentence boundaries", () => {
       "Skip the drops in the right eye on Fridays", "Do not drive", "Arrange a ride home"];
     const patient = instructions.join(". ");
     const source = prefix + patient + ".";
-    const clauseSource = source.slice(source.indexOf("1 drop in the left eye"));
     const parsed = parsePublicSig(source);
     const parsedBefore = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
@@ -8915,14 +8914,30 @@ describe("independent instruction sentence boundaries", () => {
       const graph = graphsFrom(input).find(candidate => candidate.actions.some(action => action.predicate.lemma === "drive"))!;
       expect(graph.actions.map(action => action.predicate.lemma))
         .toEqual(["withhold-administration", "withhold-administration", "drive"]);
-      expect(graph.sourceText).toBe(clauseSource);
-      expect(graph.actions[2]).toMatchObject({ predicate: { lemma: "drive" },
+      expect(graph.sourceText).toBe(source);
+      expect(graph.actions.map(action => action.span)).toEqual(instructions.slice(0, 3).map(text => ({
+        start: source.indexOf(text), end: source.indexOf(text) + text.length
+      })));
+      expect(graph.actions[2]).toMatchObject({ predicate: { lemma: "drive" }, polarity: AdvicePolarity.Negate,
         sourceText: "Do not drive", args: [],
-        span: { start: clauseSource.indexOf("Do not drive"), end: clauseSource.indexOf("Do not drive") + 12 } });
+        span: { start: source.indexOf("Do not drive"), end: source.indexOf("Do not drive") + 12 } });
       expect(graph.opaqueSpans).toEqual([{ text: instructions[3],
-        start: clauseSource.indexOf(instructions[3]),
-        end: clauseSource.indexOf(instructions[3]) + instructions[3].length }]);
-      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+        start: source.indexOf(instructions[3]),
+        end: source.indexOf(instructions[3]) + instructions[3].length }]);
+      const course = importCanonicalCourse(input);
+      expect(course.stages.flatMap(stage => stage.administrations)).toMatchObject([
+        { target: { text: "right eye" }, excludedWeekdays: ["fri"],
+          schedule: { recurrence: { clocks: ["08:00:00"], courseLength: { value: 7 } } },
+          amounts: [{ quantity: { value: 1, unit: "drop" } }] },
+        { target: { text: "left eye" }, excludedWeekdays: ["mon"],
+          schedule: { recurrence: { clocks: ["20:00:00"], courseLength: { value: 7 } } },
+          amounts: [{ quantity: { value: 1, unit: "drop" } }] }
+      ]);
+      for (const member of course.stages[0].administrations) {
+        const duration = member.schedule?.recurrence?.courseLength;
+        expect(duration?.code ?? duration?.unit).toBe("d");
+      }
+      const projected = projectCanonicalCourse(course);
       for (const rows of [projected.fhir, toFhirR5Dosages(projected.fhirNext)]) {
         const row = rows.find(candidate => candidate.patientInstruction === patient);
         expect(row).toBeDefined();
