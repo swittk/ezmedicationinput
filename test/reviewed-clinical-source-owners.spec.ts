@@ -153,6 +153,47 @@ describe("complete clinical owners after measured and selected nominals", () => 
           .toMatchObject({ totalUnits: state.nausea ? 0 : omitMorning ? 2 : 3, unit: "tab" });
       }
       for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
+      // FULL625273 B13: one explicit both-dose exception or complete local exceptions.
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const clauses = text.split(/[.;\n]+/u).filter(Boolean);
+        const nausea = locale === "en" ? /\bnausea\b/iu : /คลื่นไส้/u;
+        const exception = locale === "en" ? /\b(?:unless|not|hold|omit|skip)\b/iu : /เว้นแต่|งด|ห้าม|ไม่/u;
+        const breakfast = clauses.filter(clause => (locale === "en" ? /\bbreakfast\b/iu : /อาหารเช้า/u).test(clause));
+        const bedtime = clauses.filter(clause => (locale === "en" ? /\bbedtime\b/iu : /ก่อนนอน/u).test(clause));
+        const nauseaTriggersHold = locale === "en"
+          ? /\b(?:if|when)\s+(?:you\s+(?:have|feel)\s+)?nausea(?:\s+is\s+present)?\s*(?=$|,\s*(?:hold|omit|skip)\b)/iu
+          : /(?:หาก|ถ้า|เมื่อ)\s*(?:มี(?:อาการ)?)?\s*คลื่นไส้\s*(?=$|,?\s*(?:งด|ห้าม))/u;
+        expect(locale === "en" ? "Hold both doses when nausea is present" : "งดทั้งสองมื้อเมื่อมีอาการคลื่นไส้")
+          .toMatch(nauseaTriggersHold);
+        expect(locale === "en" ? "Hold both doses when nausea resolves" : "งดทั้งสองมื้อเมื่อคลื่นไส้หายแล้ว")
+          .not.toMatch(nauseaTriggersHold);
+        const shared = clauses.some(clause => nauseaTriggersHold.test(clause) &&
+          (locale === "en" ? /\b(?:hold|omit|skip)\s+both\s+doses\b/iu : /(?:งด|ห้าม)[^.;\n]*ทั้ง(?:สอง|2)/u).test(clause));
+        expect(breakfast.length).toBeGreaterThan(0);
+        expect(bedtime.length).toBeGreaterThan(0);
+        expect(bedtime.some(clause => (locale === "en" ? /(?<![\d.])2\s+tablets?\b/iu : /(?<![\d.])2\s*เม็ด/u).test(clause))).toBe(true);
+        expect(shared || [...breakfast, ...bedtime].every(clause => nausea.test(clause) && exception.test(clause))).toBe(true);
+        // An affirmative hold must never turn into an instruction not to hold.
+        const negatedHold = locale === "en"
+          ? /\b(?:do\s+not|don't|must\s+not|never)\s+(?:hold|omit|skip)\b/iu
+          : /(?:อย่า|ห้าม|ไม่ต้อง|ไม่ควร)\s*งด/u;
+        expect(clauses.some(clause => nausea.test(clause) && negatedHold.test(clause))).toBe(false);
+        const affirmativeShared = clauses.some(clause => nauseaTriggersHold.test(clause) &&
+          !negatedHold.test(clause) && (locale === "en"
+            ? /\b(?:hold|omit|skip)\s+both\s+doses\b/iu
+            : /(?:งด|ห้ามรับประทาน)[^.;\n]*ทั้ง(?:สอง|2)/u).test(clause));
+        const positiveNauseaException = locale === "en"
+          ? /\bunless\s+(?:you\s+(?:have|experience)\s+)?\(?\s*nausea\s*\)?\s*(?=[,.;]|$)/iu
+          : /เว้นแต่\s*(?:มี(?:อาการ)?\s*)?\(?\s*คลื่นไส้\s*\)?\s*(?=[,.;]|$)/u;
+        const nauseaAbsentAdmission = locale === "en"
+          ? /\bonly\s+if\s+(?:not\s*\(\s*dizziness\s*\)\s+and\s+)?not\s*\(\s*nausea\s*\)/iu
+          : /เฉพาะเมื่อ\s*(?:ไม่\s*\(\s*เวียนศีรษะ\s*\)\s*และ\s*)?ไม่\s*\(\s*คลื่นไส้\s*\)/u;
+        // Separate each admission even when R5 joins bedtime with a comma.
+        const admissions = text.split(locale === "en" ? /\bTake\b/iu : /รับประทาน(?:ครั้งละ)?/u).slice(1);
+        expect(affirmativeShared || admissions.length === 3 && admissions.every(admission =>
+          positiveNauseaException.test(admission) || nauseaAbsentAdmission.test(admission))).toBe(true);
+      }
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }

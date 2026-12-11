@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculateTotalUnits, evaluateMedicationCondition, importCanonicalCourse,
+  calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
   nextDueDosesDetailed, parseSig, toFhirR5Dosages
 } from "../src";
+
+function expectRightEyeException(option: string, locale: "en" | "th") {
+  expect(option).toMatch(locale === "en"
+    ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)(?=\s*(?:[.;)]|$))/iu
+    : /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา(?=\s*(?:[.;)]|$))/u);
+}
+
+function q622901Alternatives(text: string, locale: "en" | "th") {
+  const prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
+  expect(text.split(prefix)).toHaveLength(2);
+  return text.split(prefix)[1].split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+}
 
 const source = "Instill 1 drop in both eyes 30 minutes before or 60 minutes after breakfast";
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -47,6 +59,13 @@ describe("provider O02 selected anatomical condition", () => {
           expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
             .toMatchObject({ totalUnits: painful ? 1 : 2, unit: "drop" });
         }
+      }
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.match(locale === "en" ? /Choose one:/g : /เลือกอย่างใดอย่างหนึ่ง:/g)).toHaveLength(1);
+        const options = q622901Alternatives(text, locale);
+        expect(options).toHaveLength(2);
+        for (const option of options) expectRightEyeException(option, locale);
       }
       expect(course.instruction).toBe(authored);
       expect(JSON.stringify(input)).toBe(before);

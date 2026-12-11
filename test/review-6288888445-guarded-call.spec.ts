@@ -127,6 +127,10 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
           expect(branches).toHaveLength(2);
           expect(branches[0]).toMatch(preBreakfastHold);
           expect(branches[1]).toContain("1 hour after breakfast");
+          const afterBreakfast = /^Take 1 tablet(?: orally)? 1 hour after breakfast(?=[.;]|$)/iu;
+          expect("Do not take 1 tablet orally 1 hour after breakfast.").not.toMatch(afterBreakfast);
+          expect("Take 2 tablets orally 1 hour after breakfast.").not.toMatch(afterBreakfast);
+          expect(branches[1]).toMatch(afterBreakfast);
           expect(branches[1]).not.toMatch(/\b(?:hold|unless)\b/iu);
           for (const branch of branches) expect(affirmativeCall(branch)).toBe(true);
           const graphs = course.stages.flatMap(stage => stage.administrations)

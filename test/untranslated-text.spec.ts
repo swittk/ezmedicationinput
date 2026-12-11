@@ -906,6 +906,12 @@ describe("authored headers and safety wording coverage", () => {
         const dailyAtEight = locale === "th" ? /วันละครั้ง\s+(?:เวลา\s+)?08:00(?![\d:])/u
           : style === "long" ? /\bonce daily at 8:00 am\b/iu : /\b1x\/d\s+08:00(?![\d:])/u;
         for (const direction of [leftDirections[0], rightDirections[0]]) expect(direction).toMatch(dailyAtEight);
+        const clock = locale === "en" && style === "long" ? "8:00 am" : "08:00";
+        const clocks = /\d+:\d+(?::\d+)?(?:\s*[ap]m)?/giu;
+        expect(text.match(clocks)).toEqual([clock, clock]);
+        for (const direction of [leftDirections[0], rightDirections[0]]) {
+          expect(direction.match(clocks)).toEqual([clock]);
+        }
       }
     }
     expect(hasUntranslatedText(directR5, "th")).toBe(false);

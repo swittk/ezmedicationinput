@@ -633,6 +633,20 @@ function full621331WeeklyViews(row: FhirDosage) {
   return [importCanonicalCourse(copy([row])), copy([row]), copy(toDosageDetails([copy(row)]))];
 }
 
+function expectPositiveWeekdays(en: string, th: string, style: "short" | "long") {
+  const [days] = en.split(/\bexcept\b/iu), [thaiDays] = th.split("ยกเว้น");
+  for (const day of style === "short" ? ["Mon", "Tue", "Wed", "Thu", "Fri"]
+    : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) expect(days).toContain(day);
+  for (const day of ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์"]) expect(thaiDays).toContain(day);
+  expect(days).not.toMatch(/\b(?:sat(?:urday)?|sun(?:day)?)s?\b/iu);
+  expect(thaiDays).not.toMatch(/เสาร์|อาทิตย์/u);
+}
+
+function expectWeekendExclusion(en: string, th: string) {
+  expect(en.split(/\bexcept\b/iu).slice(1)).toEqual([expect.stringMatching(/^\s*Saturday and Sunday\.?$/u)]);
+  expect(th.split("ยกเว้น").slice(1)).toEqual([expect.stringMatching(/^\s*วันเสาร์\s*และ\s*วันอาทิตย์\.?$/u)]);
+}
+
 describe("FULL621331 weekly positions and daily complement", () => {
   it.each([undefined, 5] as const)("keeps weekly Monday-Friday positions with frequency %s", frequency => {
     const row: FhirDosage = {
@@ -657,6 +671,16 @@ describe("FULL621331 weekly positions and daily complement", () => {
         expect(en).toContain("except"); expect(th).toContain("ยกเว้น");
         expect(en).toContain("except Saturday and Sunday");
         expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u);
+        expectPositiveWeekdays(en, th, style);
+        expectWeekendExclusion(en, th);
+        if (frequency === 5) {
+          expect(en).toContain(style === "short" ? "5x/1wk" : "5 times weekly");
+          expect(en).toMatch(style === "short" ? /08:00/u : /8:00 am/u);
+          expect(th).toMatch(/สัปดาห์ละ\s*5\s*ครั้ง/u);
+          expect(th).toContain("08:00");
+          expect(en).not.toMatch(/(?:5|five) (?:times|doses) (?:daily|(?:each|per) day)|5x\/d/iu);
+          expect(th).not.toMatch(/วันละ\s*5\s*ครั้ง/u);
+        }
       }
       expect(input).toStrictEqual(before);
     }
@@ -670,6 +694,7 @@ describe("FULL621331 weekly positions and daily complement", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain("daily"); expect(en).toContain("except Saturday and Sunday"); expect(en).not.toContain("Monday");
       expect(th).toContain("วันละครั้ง"); expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u); expect(th).not.toContain("จันทร์");
+      expectWeekendExclusion(en, th);
       expect(input).toStrictEqual(before);
     }
   });
