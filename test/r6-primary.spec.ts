@@ -1594,10 +1594,20 @@ describe("typed within-phase duration sharing for Parkinsonian schedules", () =>
       clause.schedule?.when?.length === 2
     );
     expect(secondPhase?.schedule).toMatchObject({ duration: 7, durationUnit: "d" });
+    // The selected coordination link and duration nominal have distinct
+    // source spans. Require both on the actual two-anchor administration.
     expect(secondPhase?.evidence).toContainEqual(expect.objectContaining({
-      rule: "hpsg.cx.coordination.dosed-head-ellipsis-with-trailing-course-duration",
-      spans: [{ start: 103, end: 106, text: "and" }],
+      rule: "hpsg.cx.coordination.trailing-shared-course-duration",
+      spans: [{ start: 103, end: 106, text: "and" }]
+    }));
+    expect(secondPhase?.evidence).toContainEqual(expect.objectContaining({
+      rule: "hpsg.lex.schedule.duration.for",
+      spans: [{ start: 129, end: 139, text: "for 7 days" }],
       scheduleFields: ["duration", "durationUnit"]
+    }));
+    expect(secondPhase?.evidence).toContainEqual(expect.objectContaining({
+      rule: "hpsg.cx.regimen.coordinated-timing-anchors",
+      spans: [{ start: 77, end: 140, text: "one tablet in the morning and one tablet at bedtime for 7 days." }]
     }));
 
     const strict = toFhirR5Dosages(result.fhirNext);
