@@ -1124,15 +1124,27 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       // A registered indication ends at another marked action condition.
       // Exact provider wording spanning that marker has precedence.
-      if (reasonTokens.length &&
-          relationHasGrammarFeature(resolveActionRelationSurface(normalizeTokenLower(candidate)), "conditionalTail") &&
-          isKnownPrnReasonText(context, joinTokenText(reasonTokens)) &&
-          followingInstructionPredicate(context, cursor) &&
-          selectedPrnReasonEnd(context, reasonTokens, cursor) === undefined) break;
-      // The actual measured lexical atom also licenses a preceding nominal
-      // extent. Retain the opaque continuation; only the chart can complete
-      // an Event daughter and choose its attachment beside this PRN.
-      if (reasonTokens.length && eventOffsetQuantityAt(context, cursor))
+      let predicateBoundary = false;
+      if (reasonTokens.length) {
+        const marker = relationHasGrammarFeature(
+          resolveActionRelationSurface(normalizeTokenLower(candidate)), "conditionalTail");
+        const closed = marker && isKnownPrnReasonText(context, joinTokenText(reasonTokens)) &&
+          followingInstructionPredicate(context, cursor);
+        // Two predicates can flank a sequence marker. Its connective
+        // belongs to the link, so offer the prefix before the link.
+        const nextPredicate = hasConditionalReasonLead &&
+          !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(reasonTokens[reasonTokens.length - 1])) &&
+          (marker || ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(candidate)) && cursor + 1 < context.limit &&
+            relationHasGrammarFeature(
+              resolveActionRelationSurface(normalizeTokenLower(context.tokens[cursor + 1])), "conditionalTail"));
+        if ((closed || nextPredicate) && selectedPrnReasonEnd(context, reasonTokens, cursor) === undefined) {
+          if (closed) break;
+          predicateBoundary = true;
+        }
+      }
+      // Keep the full nominal alongside its possible prefix. The chart
+      // must still bind the next predicate or Event to an actual target.
+      if (reasonTokens.length && (predicateBoundary || eventOffsetQuantityAt(context, cursor)))
         prefixes.push({ tokens: tokens.slice(), reasonTokens: reasonTokens.slice() });
       if (
         hasConditionalReasonLead &&

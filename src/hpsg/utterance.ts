@@ -3247,10 +3247,10 @@ function immediateMeasuredAntecedent(s: HpsgSynsem): boolean {
  * the selected guard to target this Amount, not an embedded instruction
  * or a free indication beside another dose. A guard can include the comma
  * after its predicate in the antecedent span. */
-function measuredGuardPosition(sign: HpsgSign, amount: TextRange): "before" | "after" | undefined {
+function measuredGuardOwnsDose(sign: HpsgSign, amount: TextRange): boolean {
   const { prn, instructionConditionAntecedents } = sign.synsem.valence;
   const source = prn?.sourceRange;
-  if (!source || !instructionConditionAntecedents || !qualifiedMeasuredDirective(sign)) return undefined;
+  if (!source || !instructionConditionAntecedents || !qualifiedMeasuredDirective(sign)) return false;
   for (const guard of instructionConditionAntecedents) {
     if (!guard.prnReading?.conditional || guard.sourceStart !== source.start ||
         guard.sourceEnd < source.end || guard.targetStart > amount.start || amount.end > guard.targetEnd) continue;
@@ -3258,11 +3258,11 @@ function measuredGuardPosition(sign: HpsgSign, amount: TextRange): "before" | "a
     // An exterior connector must instead supply its own relation.
     const range = sourceRange(sign);
     if (guard.sourceStart === range.start && guard.sourceEnd <= guard.targetStart &&
-        guard.targetEnd === range.end) return "before";
+        guard.targetEnd === range.end) return true;
     if (guard.targetStart === range.start && guard.targetEnd <= guard.sourceStart &&
-        guard.sourceEnd === range.end) return "after";
+        guard.sourceEnd === range.end) return true;
   }
-  return undefined;
+  return false;
 }
 
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
@@ -3274,8 +3274,9 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   const followUp = immediateMeasuredAntecedent(first.synsem) && qualifiedMeasuredDirective(second);
   // Parallel conditionals introduce distinct administration slots even
   // without a comma. Neither predicate is an alternative for the other dose.
-  const position = measuredGuardPosition(first, from);
-  const parallel = position && position === measuredGuardPosition(second, to);
+  // Each predicate has already closed over its own dose. Its position
+  // relative to that dose is independent of the other conjunct.
+  const parallel = measuredGuardOwnsDose(first, from) && measuredGuardOwnsDose(second, to);
   if (!followUp && !parallel && (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
       !indexedAdministrationPair(first, second)) {
     if (!independentlyTargetedCadence(first) || !independentlyTargetedCadence(second)) return false;
