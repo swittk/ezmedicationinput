@@ -4968,6 +4968,14 @@ function realizeInstructionGraphInternal(
     for (const group of groups) emitGroup(group);
   }
   let output = "";
+  // Complete generated instructions take the finite relation form.
+  // Replayed clauses and nominal complements retain their own syntax.
+  function temporalProfile(node: typeof nodes[number] | undefined, action: AdviceFrame | undefined) {
+    return node?.completeAction && !node.sourceReplayed && node.rowIndex === undefined && !node.warning &&
+      (action?.force === AdviceForce.Instruction || action?.force === AdviceForce.Sequence) &&
+      action.polarity !== AdvicePolarity.Negate && !action.modality
+      ? "temporalAction" : "temporal";
+  }
   let previous: typeof nodes[number] | undefined;
   let emittedGuards: CanonicalInstructionRelation[] | undefined;
   let preOutput = "";
@@ -5172,7 +5180,8 @@ function realizeInstructionGraphInternal(
             relationHasSemanticClass(explicitRelation.kind, "temporal") &&
             !relationHasSemanticClass(explicitRelation.kind, "sequence")) {
           output = joinLocalizedTokens(locale, [output,
-            localizeAdviceRelation(explicitRelation.kind, locale, "temporal") ?? explicitRelation.kind,
+            localizeAdviceRelation(explicitRelation.kind, locale, explicitRelation.kind === AdviceRelation.Before
+              ? temporalProfile(node, owner) : "temporal") ?? explicitRelation.kind,
             localeAdapter.continuationText(node.text, true)]);
           node.temporalReferenceSource = explicitRelation.fromActionIndex;
         } else if (node.sharedGuardContinuation && previous.emittedGuard &&
@@ -5267,14 +5276,7 @@ function realizeInstructionGraphInternal(
           if (preview.result.preAdministrationSeparator) preview.result.preFlowsIntoAdministration = true;
         }
         const firstPostAction = firstPost?.actionIndex === undefined ? undefined : graph.actions[firstPost.actionIndex];
-        // A generated Instruction or Sequence Action is an imperative clause, not an
-        // Activity nominal. The relation supplies its finite clause wording;
-        // authored/source-replayed rows retain their own grammatical form.
-        const postBeforeProfile = firstPost?.completeAction && !firstPost.sourceReplayed &&
-          firstPost.rowIndex === undefined && !firstPost.warning &&
-          (firstPostAction?.force === AdviceForce.Instruction || firstPostAction?.force === AdviceForce.Sequence) &&
-          firstPostAction.polarity !== AdvicePolarity.Negate && !firstPostAction.modality
-          ? "temporalAction" : "temporal";
+        const postBeforeProfile = temporalProfile(firstPost, firstPostAction);
         // Without a bound primary Action, overlapping source spans give
         // no order between the administration and a separate graph Action.
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
