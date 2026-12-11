@@ -3117,13 +3117,15 @@ function completeWeekdayPositions(
   };
   const first = local(source, next), second = local(next, source);
   // The shared head supplies the selected Dose and its preparation.
-  // The second conjunct supplies its own schedule through ordinary unification.
+  // Each weekday position owns its schedule and local adjuncts. A shared
+  // calendar is licensed separately by the coordination, never by the head.
   const donor: HpsgSynsem = { ...second, head: { ...second.head, schedule: undefined },
     valence: { ...second.valence, temporal: { ...second.valence.temporal,
       constraints: second.valence.temporal?.constraints?.filter(c => !c.value.dayOfWeek?.length || c.selectedScope === "procedure"),
       eventAnchors: second.valence.temporal?.eventAnchors?.filter(t => t.selectedScope === "procedure"),
       clocks: second.valence.temporal?.clocks?.filter(t => t.selectedScope === "procedure") } },
-    cont: { ...second.cont, eventSelections: second.cont.eventSelections?.filter(e => e.representation !== "schedule") } };
+    cont: { ...second.cont, clinicalAdjunct: undefined,
+      eventSelections: second.cont.eventSelections?.filter(e => e.representation !== "schedule") } };
   const completed = unifySynsem(donor, next, context.deps);
   const mother = completed && clauseMother(memberSigns.get(left)!, memberSigns.get(right)!, completed,
     "hpsg.cx.utterance.shared-weekday-time");
