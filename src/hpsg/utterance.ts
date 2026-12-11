@@ -5032,9 +5032,21 @@ function eventCalendarTargetMatches(
 ): boolean {
   if (adjunct?.cont.eventSelections?.some(event => directionalTargetEvent(target, adjunct, event))) return false;
   const dose = member.synsem.head.dose, site = member.synsem.valence.site;
-  if (!dose || target.hasUnconsumedSource || target.allocationUnresolved) return false;
+  if (target.hasUnconsumedSource || target.allocationUnresolved) return false;
+  if (!dose) {
+    // A calendar exclusion can select an actual scheduled administration
+    // even when its Amount is absent. Site and Amount references, quantifiers
+    // and procedures still require their own independently licensed targets.
+    const method = member.synsem.head.method;
+    if (target.dose || target.site || target.quantifier || target.condition || target.durationBounded ||
+        !(target.excludedWeekdays?.length || target.excludedDates?.length) ||
+        !(target.when?.length || target.timeOfDay?.length || target.clockRanges?.length) ||
+        schedule?.attachmentClass !== "administration" || method?.headClass !== "administration" ||
+        method.procedureHead || !member.synsem.valence.instructionActions?.some(action =>
+          action.polarity !== AdvicePolarity.Negate && selectedActionOwnsMethod(action, method))) return false;
+  }
   if (target.site && (!site || !selectsAnatomicalSite(target.site, site))) return false;
-  if (target.dose) {
+  if (target.dose && dose) {
     const sameDose = sameScalarTargetDose(target.dose, dose);
     if (sameDose === undefined && adjunct && (target.excludedWeekdays?.length || target.excludedDates?.length) &&
         selectedMedicationCalendarTarget(target, adjunct)) return false;
