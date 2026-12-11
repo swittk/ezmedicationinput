@@ -1,7 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src/index";
+import { importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src/index";
 
 describe("procedural arguments and their source", () => {
+  it("keeps the needle dwell on the procedure and executes the authored injection time", () => {
+    const now = "2026-12-01T00:00:00Z";
+    const query = { orderedAt: now, from: now, timeZone: "UTC", limit: 1 };
+    const parsed = parseSig("Inject 2 units subcutaneously at 08:00, keep needle in 10 seconds");
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      const member = course.stages[0].administrations[0];
+      const keep = member.syntax!.instructionGraph!.actions.find(action => action.predicate.lemma === "keep")!;
+      expect(keep.args).toMatchObject([{ role: "object", text: "needle" },
+        { role: "duration", text: "10 seconds", quantity: { value: 10, unit: "s" } }]);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "U" });
+      expect(nextDueDoses(course, query)).toEqual(["2026-12-01T08:00:00+00:00"]);
+    }
+    const timed = parseSig("Inject 2 units subcutaneously in 10 minutes");
+    for (const input of [timed.meta.canonical.course!, timed.fhir, timed.fhirNext])
+      expect(nextDueDoses(JSON.parse(JSON.stringify(input)), query)).toEqual(["2026-12-01T00:10:00+00:00"]);
+  });
+
   it("keeps coordinated skin preparation and the post-application hand wash on their own actions", () => {
     const source = "Clean the skin and let dry. Apply 1 g to the affected area once daily. Wash hands after applying.";
     const parsed = parseSig(source);
