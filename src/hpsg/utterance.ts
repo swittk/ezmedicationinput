@@ -630,6 +630,10 @@ function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
       ? { kind, sourceRange: coordination.sourceRange, implicit: true }
       : { kind, sourceRange: coordination.sourceRange });
   }
+  // An exclamation can close a command between independent utterance
+  // members. It supplies no action-level sequencing relation.
+  if (sign.tokens.length === 1 && sign.tokens[0].original === "!")
+    return selectedConnective(sign, { kind: "independent", sourceRange: sourceRange(sign), implicit: true });
   const relation = sign.synsem.cont.instructionRelationMarkers;
   if (relation?.length !== 1 || relation[0].kind !== AdviceRelation.Then) return undefined;
   const kind = relation[0].implicit ? "independent" as const : "sequence" as const;
@@ -8399,6 +8403,12 @@ function initialCadenceRecipients(value: HpsgUtterance): boolean {
   }
   return true;
 }
+/** A complete withholding instruction may precede the dose it selects.
+ * The ordinary target binder still proves agreement with that dose. */
+function frontedConditionalHold(sign: HpsgSign): boolean {
+  return Boolean(pendingConditionalTarget(sign.synsem) && closed(sign) && selectedDirectiveClosure(sign).closed);
+}
+
 function applyExtendPendingRight(
   value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext, cadence: boolean
 ): HpsgUtterance | undefined {
@@ -8407,7 +8417,9 @@ function applyExtendPendingRight(
     frontedAdministrationInstruction(adjunct) && sourceRange(adjunct).end <= pending.sourceRange.start;
   // A completed independent warning retains its own selected Action before
   // the following administration; its delimiter does not extend the prohibition.
-  const frontedWarning = pending.kind === "independent" && terminalInstruction(adjunct);
+  const frontedHold = pending.kind === "independent" && pending.implicit &&
+    frontedConditionalHold(adjunct);
+  const frontedWarning = pending.kind === "independent" && (frontedHold || terminalInstruction(adjunct));
   // A fronted Course or relative interval owns its actual comma before
   // the selected administration. Neither delimiter introduces another phase.
   const interval = s.valence.relativeInterval;
@@ -8457,7 +8469,7 @@ function applyExtendPendingRight(
   }
   if (!connector || !administration(target) || adjunct.span.end !== connector.span.start ||
       connector.span.end !== target.span.start) return undefined;
-  const synsem = frontedSchedule || frontedInstruction
+  const synsem = frontedSchedule || frontedInstruction || frontedHold
     ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
   const marked = synsem && clauseMother(connector, target, synsem, frontedWarning
     ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
@@ -9760,7 +9772,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
         s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
-      completeAffirmedPreparation(sign) || terminalInstruction(sign) || frontedInstructionHead(sign)
+      completeAffirmedPreparation(sign) || terminalInstruction(sign) || frontedConditionalHold(sign) || frontedInstructionHead(sign)
     );
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
