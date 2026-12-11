@@ -768,6 +768,27 @@ describe("selected advice evidence and supporting occurrences", () => {
     }
   });
 
+  it("FULL6300431421 I01 requires an unguarded prohibition to code swallow whole and do not chew", () => {
+    for (const suffix of [" if you have trouble swallowing", ""]) {
+      const source = "Swallow the capsule whole. Do not chew it" + suffix + ".";
+      const parsed = parsePublicSig(source);
+      const codes = parsed.fhir.flatMap(row => row.additionalInstruction?.flatMap(item =>
+        item.coding?.map(c => c.code) ?? []) ?? []);
+      expect(codes.filter(code => code === "418693002")).toHaveLength(suffix ? 0 : 1);
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const saved = structuredClone(input);
+        const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+        expect(graph.actions.find(action => action.predicate.lemma === "chew")?.args)
+          .toContainEqual(expect.objectContaining({ text: "it" }));
+        const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(preview).toContain("Do not chew it" + suffix + ".");
+        expect(preview.match(/do not chew/giu)).toHaveLength(1);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
   it("retains both actual witnesses of a shared medication at a disjoint Action boundary", () => {
     const actions = parseInstructionActions("Swallow the tablet whole. Do not chew. Do not chew gum.");
     const supporting: AdviceFrame[][] = [];
