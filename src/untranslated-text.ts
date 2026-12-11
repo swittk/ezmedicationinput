@@ -1,6 +1,6 @@
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement, retainedMedicationMeasurementWording, usesNativeMeasurementComparison } from "./instruction-action-locale-adapter";
-import { inheritedFrameTimeRelation } from "./instruction-graph-ownership";
+import { inheritedFrameTimeRelation, translatedProductMethod } from "./instruction-graph-ownership";
 import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
@@ -32,7 +32,7 @@ import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-su
 import { relationHasGrammarFeature } from "./relation-terminology";
 import { inlineTranslationCoversCondition, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
-  AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
+  AdviceArgument, AdviceFrame, CanonicalSigClause, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
 } from "./types";
 
@@ -320,7 +320,7 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
 
 function untranslatedFrame(
   frame: AdviceFrame, locale: string, sourceLocale?: string,
-  graph?: CanonicalInstructionGraph, actionIndex?: number
+  graph?: CanonicalInstructionGraph, actionIndex?: number, method?: CanonicalSigClause["method"]
 ): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
   if (instructionFrameRetainsAuthoredCondition(frame, graph?.relations, actionIndex, graph?.sourceText)) return true;
@@ -328,8 +328,11 @@ function untranslatedFrame(
   const definition = getMedicationInstructionAction(predicate.lemma);
   if (!suppliedTranslation(locale, undefined, predicate.i18n) &&
       (!definition || !registeredTranslation(locale, definition.i18n))) return true;
-  for (const argument of frame.args) if (untranslatedArgument(argument, locale, undefined,
-      argument.role === "time" ? argument.relation ?? inheritedFrameTimeRelation(frame) : argument.relation)) return true;
+  for (const argument of frame.args) {
+    if (method && translatedProductMethod(frame, argument, method, locale)) continue;
+    if (untranslatedArgument(argument, locale, undefined, argument.role === "time"
+        ? argument.relation ?? inheritedFrameTimeRelation(frame) : argument.relation)) return true;
+  }
   return false;
 }
 
@@ -508,7 +511,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       if (span.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(span.text)) return true;
     for (let index = 0; index < graph.actions.length; index++) {
       const frame = graph.actions[index];
-      if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale, graph, index)) return true;
+      if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale, graph, index,
+          graph.primaryOwnership?.administrationActionIndex === index ? syntax?.method : undefined)) return true;
     }
     for (const relation of graph.relations ?? []) {
       if (relation.text && patientCovers(relation.text)) continue;

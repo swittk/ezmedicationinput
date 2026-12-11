@@ -1648,9 +1648,11 @@ export function isAdviceNegativeNominalLead(surface: string): boolean {
 export function resolveAdviceMannerModifier(surface: string):
   { lemma: string; i18n?: Record<string, string> } | undefined {
   const entry = findNormalizedLexeme(surface, "modifier");
-  return entry?.semanticClass === "amount_style"
-    ? { lemma: entry.lemma, i18n: entry.i18n ? { ...entry.i18n } : undefined }
-    : undefined;
+  if (entry?.semanticClass !== "amount_style") return;
+  // A modifier attached to its verb takes the registered suffix,
+  // not the standalone imperative of the advice row.
+  const wording = entry.i18n ?? REGISTERED_ADVICE_BY_TEXT.get(entry.lemma)?.definition.verbSuffixI18n;
+  return { lemma: entry.lemma, i18n: wording ? { ...wording } : undefined };
 }
 
 function findContainedConcept(normalized: string): AdviceConceptEntry | undefined {

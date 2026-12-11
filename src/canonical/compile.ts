@@ -298,7 +298,9 @@ export function administrationFromClause(
       ? { text: clause.route.text, ...(clause.route.code ? { coding: [{ code: clause.route.code }] } : {}) }
       : undefined,
     method: clause.method
-      ? { text: clause.method.text, ...(clause.method.coding ? { coding: [clause.method.coding] } : {}) }
+      ? { text: clause.method.text,
+          ...(clause.method._text ? { _text: clause.method._text } : {}),
+          ...(clause.method.coding ? { coding: [clause.method.coding] } : {}) }
       : undefined,
     asNeeded: clause.prn?.enabled,
     predicate: clause.clinicalAdjuncts?.condition,

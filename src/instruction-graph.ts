@@ -126,7 +126,7 @@ import {
   codingEquivalent,
   selectedAdviceFrameMatchesGraph,
   normalizedInstructionSurface,
-  actionMatchesCanonicalMethod,
+  translatedProductMethod, actionMatchesCanonicalMethod,
   quantityCoveredByDose,
   sameAdviceArgumentMeaning,
   instructionGraphRichPrimaryAction as selectRichPrimaryAction,
@@ -1519,16 +1519,19 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
 
 /** Ask the selected provider whether this nominal complement is completely
  * represented. Source eligibility and grammatical force stay with the caller. */
-function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
-  return getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument) ?? false;
+function prefersAuthoredAction(frame: AdviceFrame, locale: string, method?: CanonicalSigClause["method"]): boolean {
+  // Test the same compound wording that will consume the Object below.
+  return getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, method?._text
+    ? (arg, target) => translatedProductMethod(frame, arg, method, target) ?? translatedArgument(arg, target)
+    : translatedArgument) ?? false;
 }
 
 /** The actual source-return branch and its display coverage share one licence.
  * Scoped prohibition or modality is always composed from the current frame. */
-function usesAuthoredActionSource(frame: AdviceFrame, locale: string): boolean {
+function usesAuthoredActionSource(frame: AdviceFrame, locale: string, method?: CanonicalSigClause["method"]): boolean {
   return Boolean(frame.sourceText && !frame.modality &&
     frame.polarity !== AdvicePolarity.Negate && frame.polaritySource !== "shared" &&
-    prefersAuthoredAction(frame, locale));
+    prefersAuthoredAction(frame, locale, method));
 }
 
 function actionLabel(
@@ -1906,7 +1909,7 @@ function realizeAction(
   let adjunctLocale = locale;
   const retainedObject = frame.predicate.semanticClass === "repeat" && !hasRegisteredAdviceWording(locale)
     ? elapsedRepeatObject(frame, locale) : undefined;
-  if (usesAuthoredActionSource(frame, locale) &&
+  if (usesAuthoredActionSource(frame, locale, clause?.method) &&
       !(retainedObject && localizedValue(frame.predicate.i18n, locale))) {
     if (sourceTextCoversFrameMeaning(frame)) return trimSemanticText(frame.sourceText);
     // Keep the token boundary of the retained nominal when adjoining
@@ -2013,7 +2016,9 @@ function realizeAction(
     const arg = firstArguments[role];
     return arg ? argumentText(arg) : undefined;
   };
-  const label = actionLabel(frame, locale, definition, roundtripSafe);
+  const product = clause?.method && defaultArguments?.objectArg &&
+    translatedProductMethod(frame, defaultArguments.objectArg, clause.method, locale);
+  const label = product ?? actionLabel(frame, locale, definition, roundtripSafe);
   let amount = first(AdviceArgumentRole.Amount);
   const amountArgument = firstArguments[AdviceArgumentRole.Amount];
   // A dose-defining procedure can use the measured companion as its dose.
@@ -2022,7 +2027,7 @@ function realizeAction(
   if (amount && (realizerKey === "amount-duration" || realizerKey === "site-relation") && amountArgument &&
       amountSharesMeasuredAccompaniment(frame, amountArgument)) amount = undefined;
   const objectArg = defaultArguments?.objectArg;
-  let objectText = objectArg ? argumentText(objectArg) : undefined;
+  let objectText = objectArg && !product ? argumentText(objectArg) : undefined;
   // Even an unmeasured nominal may have a complete registered unit label.
   // Preserve source spelling only for the normalized fallback itself.
   if (retainedObject && objectArg === retainedObject && objectText === retainedObject.normalized)

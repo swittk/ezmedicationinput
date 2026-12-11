@@ -1,3 +1,4 @@
+import { getPrimitiveTranslation } from "./fhir-translations";
 import { LETTER_OR_NUMBER } from "./unicode-patterns";
 import { selectedActionSiteRelation, frameRelationNamesTemporalArgument, isClockTimeArgument } from "./hpsg/action-complements";
 import { equalStructuredValues } from "./stable-structure";
@@ -15,11 +16,11 @@ import { EVENT_TIMING_TOKENS } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
-  getInstructionActionLocaleAdapter,
+  getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording,
   instructionActionDefinitionForRealization
 } from "./instruction-action-locale-adapter";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
-import { coordinationConnectorKind, ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+import { PRODUCT_METHOD_REALIZATIONS, coordinationConnectorKind, ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import {
   getMedicationInstructionAction,
   normalizeActionSurface,
@@ -338,6 +339,19 @@ export function siteArgumentCoveredByClause(arg: AdviceArgument, clause: Canonic
   const left = normalizeActionSurface(arg.normalized ?? arg.text);
   const right = normalizeActionSurface(clause.site.text ?? "");
   return Boolean(left && right && left === right);
+}
+
+/** A selected compound Method names both the action and its product.
+ * Only its exact unqualified Object is covered by that translation. */
+export function translatedProductMethod(
+  frame: AdviceFrame, object: AdviceArgument, method: CanonicalSigClause["method"], locale: string
+): string | undefined {
+  if (!method?._text || !method.text || object.role !== AdviceArgumentRole.Object ||
+      object.relation || object.quantity || object.conceptId || object.coding || object.codings?.length ||
+      object.components?.length || object.i18n || frame.polarity === AdvicePolarity.Negate) return;
+  const product = PRODUCT_METHOD_REALIZATIONS[frame.predicate.lemma]?.[normalizeActionSurface(object.text)];
+  if (product?.en !== method.text || hasRegisteredInstructionActionWording(locale, false)) return;
+  return getPrimitiveTranslation(method._text, locale);
 }
 
 export function actionMatchesCanonicalMethod(
