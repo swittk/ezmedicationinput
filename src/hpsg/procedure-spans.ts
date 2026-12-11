@@ -1,6 +1,6 @@
 import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import type { HpsgSynsem, HpsgCoordinationMarkerFeature } from "./signature";
-import { bindTreatmentSiteDaughters } from "./action-scope";
+import { bindTreatmentSiteDaughters, scopeSelectedSite } from "./action-scope";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin, selectedActionPredecessor } from "./action-binding";
@@ -228,7 +228,8 @@ function samePartition(actual: readonly unknown[] | undefined,
 
 /** Match every Action and directive in order, and each already closed
  * edge. The sole new edge is fixed by the intervening actual marker. */
-export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: ProcedureRun, connector?: HpsgSign): boolean {
+export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: ProcedureRun, connector?: HpsgSign,
+  recipient?: HpsgSynsem): boolean {
   const left = a.sign, right = b.sign, existing = run.sign;
   if (a.scheduled || b.scheduled !== run.scheduled) return false;
   if (b.measured || a.measured !== run.measured || b.warning && !left.synsem.valence.instructionActions?.length)
@@ -243,30 +244,50 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
       (!a.tail && !a.measured && !b.scheduled && b.tail !== run.tail) ||
       b.warning !== run.warning) return false;
   const s = existing.synsem, l = left.synsem, r = right.synsem;
+  if (recipient && recipient !== s) return false;
   if (l.cont.clinicalAdjunct || (s.cont.clinicalAdjunct || r.cont.clinicalAdjunct) &&
-      (!connector || !a.measured || !b.warning || !b.scheduled ||
+      (!b.warning || !b.scheduled || !(connector && a.measured || recipient && a.lastMarker) ||
        !equalStructuredValues(s.cont.clinicalAdjunct, r.cont.clinicalAdjunct))) return false;
   // A scheduled terminal is indivisible. A measured projection must
   // retain its original preparation, select that very terminal and
   // keep the timing arguments of both heads on their own sides.
-  if (b.scheduled && !a.measured && (a.tail || r.head.schedule !== s.head.schedule ||
-      r.valence.temporal !== s.valence.temporal ||
-      !sameMembers(r.valence.instructions, s.valence.instructions) ||
-      !sameMembers(r.valence.instructionWithholding, s.valence.instructionWithholding) ||
-      !sameMembers(r.cont.eventSelections, s.cont.eventSelections))) return false;
+  if (b.scheduled && !a.measured) {
+    if (r.head.schedule !== s.head.schedule || r.valence.temporal !== s.valence.temporal ||
+        !sameMembers(r.valence.instructionWithholding, s.valence.instructionWithholding)) return false;
+    if (a.tail) {
+      if (!recipient || l.head.schedule || l.valence.temporal ||
+          !samePartition(s.valence.instructions, l.valence.instructions, r.valence.instructions) ||
+          !samePartition(s.cont.eventSelections, l.cont.eventSelections, r.cont.eventSelections)) return false;
+    } else if (!sameMembers(r.valence.instructions, s.valence.instructions) ||
+        !sameMembers(r.cont.eventSelections, s.cont.eventSelections)) return false;
+  }
   if (a.measured && b.scheduled) {
     const dose = l.head.dose!, bound = s.head.dose!;
     const before = dose.actionBinding!, after = bound.actionBinding!;
     if (before.frame !== after.frame || before.argument !== after.argument ||
         after.administration !== b.scheduled || before.administration ||
-        dose.attachmentClass !== "administration" || bound.attachmentClass !== "administration" ||
+        dose.attachmentClass === "procedure" || bound.attachmentClass !== "administration" ||
         !onlyFields(dose, "actionBinding", "attachmentClass", "range", "unit", "value") ||
         !onlyFields(bound, "actionBinding", "attachmentClass", "range", "unit", "value") ||
         dose.unit !== bound.unit || dose.range !== bound.range || dose.value !== bound.value ||
         l.head.schedule && l.head.schedule.attachmentClass !== "procedure" ||
-        l.valence.site !== s.valence.site || !equalStructuredValues(left.siteTokenIndices, existing.siteTokenIndices) ||
+        !equalStructuredValues(left.siteTokenIndices, existing.siteTokenIndices) ||
         s.head.schedule !== r.head.schedule || s.head.method !== r.head.method ||
         !sameMembers(s.valence.instructionWithholding, r.valence.instructionWithholding)) return false;
+    if (dose.attachmentClass !== "administration" || l.valence.site !== s.valence.site) {
+      // Binding an Amount to a later administration can close its
+      // Destination as a procedure Site. Prove the actual scoped Site
+      // and preserve every Time, Amount source and instruction in order.
+      const site = l.valence.site;
+      if (!recipient || !site || site.actionOwner !== before.frame || site.administrationOwner ||
+          !site.range || !site.coding?.code || s.valence.site?.attachmentClass !== "procedure" ||
+          s.valence.site.actionOwner !== before.frame || !b.tail ||
+          !before.frame.args.some(arg => arg.role === AdviceArgumentRole.Destination && arg.span &&
+            arg.span.start <= site.range!.start && arg.span.end === site.range!.end &&
+            arg.coding?.code === site.coding!.code && arg.coding!.system === site.coding!.system) ||
+          !equalStructuredValues(scopeSelectedSite(site, s.valence.instructionActions, bound, s.head.method),
+            s.valence.site)) return false;
+    }
   } else if (a.measured) {
     // A continuation cannot replace the actual preparation, Destination,
     // or schedule. Preserve all of their original witnesses.
@@ -275,7 +296,8 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
         !sameMembers(s.valence.instructionAmounts, l.valence.instructionAmounts) ||
         s.valence.site !== l.valence.site ||
         !equalStructuredValues(existing.siteTokenIndices, left.siteTokenIndices)) return false;
-    if (!b.tail && (s.valence.temporal !== l.valence.temporal ||
+    if (!b.tail && (s.valence.temporal !== l.valence.temporal &&
+        (!recipient || !equalStructuredValues(s.valence.temporal, l.valence.temporal)) ||
         !sameMembers(s.valence.instructions, l.valence.instructions) ||
         !sameMembers(s.cont.eventSelections, l.cont.eventSelections))) return false;
   }
@@ -287,7 +309,7 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
         !equalStructuredValues(l.valence.temporal, s.valence.temporal) ||
         !samePartition(s.valence.instructions, l.valence.instructions, undefined) ||
         !samePartition(s.cont.eventSelections, l.cont.eventSelections, undefined)) return false;
-  } else if (a.tail || a.measured && b.tail) {
+  } else if (a.tail && !b.scheduled || a.measured && b.tail) {
     if (!b.tail || a.warning || !a.measured && (!run.tail || l.head.schedule || r.head.schedule || s.head.schedule) ||
         l.head.method && r.head.method || s.head.method !== (l.head.method ?? r.head.method)) return false;
     // Disjoint temporal projections may each arrive only on their own
@@ -301,7 +323,8 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
         !samePartition(s.cont.eventSelections, l.cont.eventSelections, r.cont.eventSelections)) return false;
   }
   const actions = s.valence.instructionActions!, n = l.valence.instructionActions?.length ?? 0;
-  if (actions.length !== n + (r.valence.instructionActions?.length ?? 0) || !a.tail && s.head.method !== r.head.method) return false;
+  if (actions.length !== n + (r.valence.instructionActions?.length ?? 0) ||
+      (!a.tail || b.scheduled) && s.head.method !== r.head.method) return false;
   for (let i = 0; i < actions.length; i++) {
     const child = i < n ? l : r, j = i < n ? i : i - n;
     const other = child.valence.instructionActions![j];

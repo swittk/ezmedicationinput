@@ -1427,8 +1427,8 @@ function recipientWarning(value: HpsgUtterance, index: number): HpsgSign | undef
 
 function singleRecipient(value: HpsgUtterance): HpsgSign | undefined {
   if (value.members.length !== 1 || value.links.length || value.mealPattern ||
-      value.members[0].phase !== 0 || !value.members[0].synsem.head.dose?.actionBinding ||
-      value.adjuncts && !recipientWarning(value, 0)) return;
+      value.members[0].phase !== 0) return;
+  if (value.adjuncts ? !recipientWarning(value, 0) : !value.members[0].synsem.head.dose?.actionBinding) return;
   return simpleMember(value.members[0]);
 }
 
@@ -1438,7 +1438,8 @@ function admittedRecipient(context: HpsgClauseContext, phrase: HpsgSign, adjunct
   if (!table?.recipients || table.accept !== accept || !table.shareQualifiedEdges) return false;
   const cell = table.recipients.get(phrase.span.start * (context.limit + 1) + adjunct.span.end);
   if (!cell) return false;
-  const value = joined ?? phrase.synsem.cont.utterance!;
+  const prefix = !joined && !phrase.synsem.cont.utterance;
+  const value = joined ?? (prefix ? adjunct : phrase).synsem.cont.utterance!;
   let head: HpsgSign | undefined, tail: HpsgSign | undefined, connector: HpsgSign | undefined;
   let warning: HpsgSign | undefined;
   if (joined) {
@@ -1461,18 +1462,30 @@ function admittedRecipient(context: HpsgClauseContext, phrase: HpsgSign, adjunct
     tail = simpleMember(joined.members[1]);
     if (!tail || tail.span.start !== connector.span.end || tail.span.end !== adjunct.span.end ||
         connector.span.start !== adjunct.span.start) return false;
+  } else if (prefix) {
+    // A preposed procedure may join a selected terminal with its
+    // own independent warning. Keep that actual adjunct and its scope.
+    if (value.kind || value.pending || !value.adjuncts) return false;
+    warning = recipientWarning(value, 0);
+    if (!warning) return false;
+    head = phrase;
+    tail = singleRecipient(value);
   } else {
     if (value.kind || value.adjuncts) return false;
     head = singleRecipient(value);
     tail = adjunct;
   }
-  if (!head || head.span.end !== adjunct.span.start) return false;
+  if (!head || !tail || head.span.end !== adjunct.span.start) return false;
   const a = procedureRun(table, head);
-  if (!a?.measured || a.lastMarker || a.scheduled || a.warning) return false;
+  if (!a || a.scheduled || a.warning || (prefix ? !a.lastMarker || a.firstMarker : !a.measured || a.lastMarker))
+    return false;
   const b = procedureRun(table, tail);
   if (!b || b.lastMarker || b.measured) return false;
-  if (joined ? b.firstMarker || !b.scheduled || !!b.warning !== !!warning || a.firstMarker || head.span.start !== phrase.span.start
-      : !b.firstMarker || !b.scheduled && (b.sign.synsem.head.schedule || b.sign.synsem.head.method)) return false;
+  if (prefix || joined) {
+    if (b.firstMarker || !b.scheduled || !!b.warning !== !!warning || a.firstMarker ||
+        head.span.start !== phrase.span.start || prefix && (tail.span.start !== adjunct.span.start ||
+          tail.span.end !== adjunct.span.end)) return false;
+  } else if (!b.firstMarker || !b.scheduled && (tail.synsem.head.schedule || tail.synsem.head.method)) return false;
   for (const existing of cell) {
     const prior = existing.synsem.cont.utterance!;
     if (prior.kind !== value.kind || prior.pending !== value.pending ||
@@ -1482,7 +1495,7 @@ function admittedRecipient(context: HpsgClauseContext, phrase: HpsgSign, adjunct
         existing.consumedTokenIndices.length !== phrase.consumedTokenIndices.length + adjunct.consumedTokenIndices.length)
       continue;
     const current = procedureRun(table, memberSigns.get(prior.members[0])!);
-    if (current && hasProcedureSpan(a, b, current, connector)) return true;
+    if (current && hasProcedureSpan(a, b, current, connector, prior.members[0].synsem)) return true;
   }
   return false;
 }
@@ -8892,13 +8905,12 @@ function distinctMeasuredAdministrations(a: HpsgSynsem, b: HpsgSynsem): boolean 
   const second = first && measuredAdministrationOwner(b);
   return Boolean(second && second !== first);
 }
-/** An exterior Then requires a subsequent Action or administration
- * in the right daughter. Check actual lexical origins before unifying
- * the recipient. Gapped covers, conditions and coordination have
- * separate marker discharge rules. A complete anatomical Calendar
- * selects an existing recipient, never a new Action beyond the edge.
- * Its delimiter remains available after the action sequence closes. */
-function unfilledExteriorLink(adjunct: HpsgSign, context: HpsgClauseContext,
+/** A relation needs a left endpoint before its marker and a right
+ * endpoint after it. An exterior Then on the adjunct's far edge
+ * cannot take either endpoint from the opposite daughter. Test the
+ * lexical origins used by relation composition. Gaps, open guards
+ * and coordination have separate marker discharge rules. */
+function unfilledExteriorLink(adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right",
   anatomical: readonly SelectedCalendarTarget[] | undefined): boolean {
   const { head, valence, cont } = adjunct.synsem;
   const links = cont.instructionRelationMarkers, actions = valence.instructionActions;
@@ -8906,11 +8918,15 @@ function unfilledExteriorLink(adjunct: HpsgSign, context: HpsgClauseContext,
       cont.coordinationMarker || valence.instructionCondition || valence.instructionConditionAntecedents ||
       cont.clinicalAdjunct && (!anatomical || cont.clinicalAdjunct.condition || cont.clinicalAdjunct.programBoundary) ||
       cont.scopedAdministrations || pendingConditionalTarget(adjunct.synsem)) return false;
-  const end = adjunct.tokens[adjunct.tokens.length - 1].sourceEnd;
+  const before = headSide === "right";
+  const edge = before ? adjunct.tokens[0].sourceStart : adjunct.tokens[adjunct.tokens.length - 1].sourceEnd;
   for (const link of links) {
-    if (!link.implicit || link.kind !== AdviceRelation.Then || link.sourceRange.end !== end) continue;
-    for (const action of actions)
-      if (selectedActionOrigin(action).span.end > link.sourceRange.start) return false;
+    if (link.kind !== AdviceRelation.Then ||
+        (before ? link.sourceRange.start : link.sourceRange.end) !== edge) continue;
+    for (const action of actions) {
+      const origin = selectedActionOrigin(action).span;
+      if (before ? origin.end <= link.sourceRange.start : origin.start >= link.sourceRange.end) return false;
+    }
     return canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
   }
   return false;
@@ -9209,9 +9225,9 @@ function extend(
     }
     if (preparedCourse && index === edge) { changed = true; continue; }
     const original = memberSigns.get(members[index])!;
-    if (headSide === "left" && index === edge && !completedCourseEdge && !mealRelation &&
-        original.span.end === adjunct.span.start &&
-        unfilledExteriorLink(adjunct, context, anatomical)) return undefined;
+    if (index === edge && !completedCourseEdge && !mealRelation &&
+        (headSide === "left" ? original.span.end === adjunct.span.start : adjunct.span.end === original.span.start) &&
+        unfilledExteriorLink(adjunct, context, headSide, anatomical)) return undefined;
     const selected = index === edge && completedCourseEdge ? completedCourseEdge
       : anatomical && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
@@ -10332,7 +10348,8 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         left.span.start === 0 && right.span.end === context.limit);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
-    if (acceptMother && left.synsem.cont.utterance && right.synsem.cont.instructionRelationMarkers?.length &&
+    if (acceptMother && (left.synsem.cont.utterance && right.synsem.cont.instructionRelationMarkers?.length ||
+        right.synsem.cont.utterance?.adjuncts && left.synsem.cont.instructionRelationMarkers?.length) &&
         admittedRecipient(context, left, right, acceptMother)) return undefined;
     const scope = acceptMother?.sharedDaughterDemand ? composeSharedAdjunct : composeAdjunct;
     const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" ||
