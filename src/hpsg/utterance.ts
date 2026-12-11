@@ -12,7 +12,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
-import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
+import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, disjointBodySiteSelections, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { normalizeBodySiteKey } from "../maps";
@@ -2005,7 +2005,15 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
           target.sourceRange.start <= constraint.sourceRange.start && constraint.sourceRange.end <= target.sourceRange.end);
       const countedEvent = link.phaseBoundary && countedEventContinuation(donor, target) &&
         !members.some(peer => peer !== donor && peer.phase === donor.phase);
-      let selected = delayedPoint || localClock || localWeekday || !schedule || target.synsem.valence.prn?.enabled
+      // When this phase already retains the donor administration, that
+      // donor's cadence stays there. The added dose owns its selected Event.
+      const retained = link.to > link.from + 1 ? members[link.to - 1] : undefined;
+      const localEvent = retained?.authored === false && retained.phase === phase &&
+        retained.sourceRange === donor.sourceRange && target.synsem.cont.eventSelections?.some(event =>
+          event.representation === "schedule" && event.timing?.anchors?.some(anchor =>
+            schedule?.when && schedule.when.indexOf(anchor.event) >= 0 && anchor.sourceRange.start >= target.sourceRange.start &&
+            anchor.sourceRange.end <= target.sourceRange.end));
+      let selected = delayedPoint || localClock || localEvent || localWeekday || !schedule || target.synsem.valence.prn?.enabled
         ? target : shareSchedule(target, donor, monthly ? MONTHLY_CADENCE : countedEvent ? [...CADENCE, "when"] : CADENCE, context);
       if (unboundedPoint(selected) && (selected.synsem.valence.relativeInterval ||
           selected.synsem.head.schedule?.relativeAdministrationInterval))
@@ -2812,19 +2820,39 @@ function closeGovernedAmountHead(
   const donor = source.head.dose?.actionBinding, amount = next.head.dose, provisional = amount?.actionBinding;
   if (!amount || !provisional || connective.condition) return undefined;
   const addition = connective.kind === "sequence" && next.cont.regimenAdjustment === "add";
+  const events = addition && !next.valence.temporal?.clocks?.length ? next.cont.eventSelections : undefined;
   if (addition) {
     // The operator changes the preceding regimen. Its own Amount and
-    // Clock daughters fill the inherited administration, not an extra Action.
+    // Clock or Event daughters fill the inherited administration.
     const operator = provisional.frame, clocks = next.valence.temporal?.clocks;
+    const boundary = next.cont.clinicalAdjunct;
+    const covered = (argument: AdviceArgument) => {
+      const span = argument.span;
+      if (!span || !events?.length) return false;
+      const onset = boundary?.courseStart?.contextCode?.coding;
+      const start = onset && boundary!.evidence.find(item => item.kind === "course-boundary")?.ranges[0];
+      // The lexical Time can run into the selected onset marker. Require
+      // the exact nominal and complete coverage by the signed boundary.
+      if (argument.role === AdviceArgumentRole.Activity)
+        return start && start.start <= span.start && span.end <= start.end &&
+          onset!.some(code => codingEquivalent(code, argument.coding));
+      return argument.role === AdviceArgumentRole.Time && events.some(event =>
+        event.timing!.arguments.some(value => value.span?.start === span.start &&
+          (value.span.end === span.end || start && !argument.quantity && !argument.coding &&
+            value.span.end <= start.start && start.start < span.end && span.end <= start.end)));
+    };
     if (operator.predicate.semanticClass !== "regimen-adjustment" || operator.polarity === AdvicePolarity.Negate ||
         operator.modality || next.head.method || provisional.preparation || next.valence.site || source.valence.site ||
         next.valence.instructionActions?.length !== 1 || next.valence.instructionActions[0] !== operator ||
-        next.valence.instructionCoordinations?.length || !clocks?.length ||
-        !clocks.every(clock => clock.arguments?.length) || !administrationHeadCompatible(next, source) ||
-        operator.args.some(argument => argument !== provisional.argument &&
+        next.valence.instructionCoordinations?.length || !clocks?.length && !events?.length ||
+        clocks?.some(clock => !clock.arguments?.length) ||
+        events?.some(event => event.owner !== operator || event.representation !== "schedule" ||
+          !event.timing?.arguments.length || !event.timing.arguments.every(value => eventNominalArgument(value, event, context))) ||
+        !administrationHeadCompatible(next, source) ||
+        operator.args.some(argument => argument !== provisional.argument && !covered(argument) &&
           !(argument.role === AdviceArgumentRole.Object && argument.span &&
             argument.span.start === provisional.argument.span?.start && argument.span.end === provisional.argument.span.end) &&
-          !(argument.role === AdviceArgumentRole.Time && clocks.some(clock =>
+          !(argument.role === AdviceArgumentRole.Time && clocks?.some(clock =>
             clock.arguments?.some(value => value.span?.start === argument.span?.start))))) return undefined;
   } else {
     if (connective.kind !== "coordination" || connective.implicit || !pendingCalendarAmount(original)) return undefined;
@@ -2847,10 +2875,12 @@ function closeGovernedAmountHead(
       head.args.some(value => value !== donor.argument && !(value.role === AdviceArgumentRole.Time && value.span &&
         previous?.some(clock => clock.arguments?.some(argument => argument.role === value.role && argument.span &&
           argument.span.start === value.span!.start && argument.span.end === value.span!.end))))) return undefined;
-  const clocks = next.valence.temporal!.clocks ?? [], argument = provisional.argument;
+  const clocks = next.valence.temporal?.clocks ?? [], argument = provisional.argument;
   const args = clocks.reduce((values, clock) => values.concat(clock.arguments!), [] as AdviceArgument[]);
+  for (const event of events ?? []) args.push(...event.timing!.arguments);
   args.push(argument);
-  const span = { start: head.span.start, end: Math.max(argument.span!.end, ...clocks.map(clock => clock.sourceRange.end)) };
+  const span = { start: head.span.start, end: Math.max(argument.span!.end, ...clocks.map(clock => clock.sourceRange.end),
+    ...args.map(value => value.span?.end ?? 0)) };
   const frame = preserveSelectedActionOrigin(head, { ...head, args, span,
     sourceText: context.state.input.slice(span.start, span.end) });
   const dose = { ...amount, actionBinding: { frame, argument } };
@@ -2860,6 +2890,10 @@ function closeGovernedAmountHead(
         selectedActionOrigin(value.frame) === origin).map(value => ({ ...value, frame })),
       temporal: { ...next.valence.temporal, clocks: selectClockDaughters(clocks, [frame], dose, method) } } };
   synsem = publishSelectedAdministrationAction(synsem, method, frame, [frame]);
+  if (events?.length) {
+    synsem.cont = { ...synsem.cont, eventSelections: events.map(event => ({ ...event, owner: frame })) };
+    synsem = selectEventDaughters(synsem, [frame], dose, method);
+  }
   // Only the head is inherited. The preceding clause retains its own
   // Amount evidence, which cannot become evidence for the new quantity.
   if (addition) {
@@ -6910,6 +6944,20 @@ function retainedAntecedent(
   const schedule: HpsgScheduleFeature = { ...before, when, timeOfDay: times,
     phaseStartReference: onset === undefined ? "previous-phase-end" : "treatment-day-start" };
   if (onset !== undefined) schedule.treatmentStartOffsetDays = onset;
+  // A retained administration has the old local source but the new
+  // phase's boundaries. Keep other clinical facts and evidence local.
+  let clinicalAdjunct = previous.cont.clinicalAdjunct;
+  const current = target.cont.clinicalAdjunct;
+  if (clinicalAdjunct?.courseStart || clinicalAdjunct?.courseEnd || current?.courseStart || current?.courseEnd) {
+    if (onset === undefined && (clinicalAdjunct?.courseStart || current?.courseStart)) {
+      delete schedule.phaseStartReference;
+      delete schedule.treatmentStartOffsetDays;
+    }
+    const evidence = clinicalAdjunct?.evidence.filter(item => item.kind !== "course-boundary") ?? [];
+    for (const item of current?.evidence ?? []) if (item.kind === "course-boundary") evidence.push(item);
+    clinicalAdjunct = { ...clinicalAdjunct, localRanges: clinicalAdjunct?.localRanges ?? [], evidence,
+      courseStart: current?.courseStart, courseEnd: current?.courseEnd };
+  }
   for (const field of COURSE) {
     delete schedule[field];
     if (after?.[field] !== undefined) (schedule as Record<string, unknown>)[field] = after[field];
@@ -6946,7 +6994,7 @@ function retainedAntecedent(
   let synsem: HpsgSynsem = { ...previous, head: { ...previous.head, schedule },
     valence: { ...previous.valence, temporal: { ...previous.valence.temporal, eventAnchors: anchors,
       durations: target.valence.temporal?.durations, clocks } },
-    cont: { ...previous.cont, regimenAdjustment: undefined, eventSelections: selections } };
+    cont: { ...previous.cont, clinicalAdjunct, regimenAdjustment: undefined, eventSelections: selections } };
   const cadence = adjustedClockCadence(previous, synsem);
   if (cadence) synsem = { ...synsem, head: { ...synsem.head, schedule: { ...schedule, ...cadence } } };
   else if (operation === "replace-target") synsem.head.schedule = adjustedEventSchedule(previous, schedule);
