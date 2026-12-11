@@ -605,6 +605,24 @@ const TH_TIMES_PER_DAY: Record<number, string> = {
   4: "วันละ 4 ครั้ง"
 };
 
+/** Alternate written forms of the stock daily counts. A full match can
+ * cover a generated label, never the frequency of a different schedule. */
+const TH_WRITTEN_DAILY_COUNT: Readonly<Record<number, string>> = {
+  1: "วันละหนึ่งครั้ง", 2: "วันละสองครั้ง", 3: "วันละสามครั้ง", 4: "วันละสี่ครั้ง"
+};
+
+function frequencyBesideThaiLabel(
+  schedule: CanonicalScheduleExpr, frequency: string | undefined, label: string | undefined
+): string | undefined {
+  const count = schedule.frequency;
+  if (frequency && schedule.timingTextIsLiteral && label && count !== undefined &&
+      frequency === TH_TIMES_PER_DAY[count]) {
+    const written = TH_WRITTEN_DAILY_COUNT[count];
+    if (written && label.startsWith(written)) return undefined;
+  }
+  return frequencyBesideTimingLabel(schedule, frequency, label, true);
+}
+
 const SLOWLY_QUALIFIER_CODE = "419443000";
 
 export const THAI_SITE_TRANSLATIONS: Record<string, string> = {
@@ -2259,7 +2277,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : schedule.timingText === undefined ? codeText : independentTimingText(schedule.timingText, schedule);
   if (timing) {
-    if (frequencyBesideTimingLabel(schedule, timing, timingText, true)) parts.push(timing);
+    if (frequencyBesideThaiLabel(schedule, timing, timingText)) parts.push(timing);
   } else if (previewCode && !codeText && timingCodeMatchesRecurrence(schedule)) {
     parts.push(previewCode);
   } else if (schedule.period && schedule.periodUnit &&
@@ -2515,7 +2533,7 @@ function formatLongThai(
   if (temporalQualifiers) for (const phrase of temporalQualifiers.values()) if (phrase) eventParts.push(phrase);
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
-  const frequencyPart = frequencyBesideTimingLabel(schedule, cadence, timingText, true);
+  const frequencyPart = frequencyBesideThaiLabel(schedule, cadence, timingText);
   if (timingText) eventParts.push(timingText);
   const eventWindowPart = describeEventWindowThai(schedule, words);
   let clockPart: string | undefined;
