@@ -908,29 +908,17 @@ function prnBoundAt(context: HpsgClauseContext, start: number, lower: string): b
       (maximumOccurrenceAt(context, start + 1) || clinicalDurationAt(context, start + 1, true)));
 }
 
-/** A complete PRN can govern a timed Repeat or a recipient directive.
- * Its selected complement licenses the boundary. Registered indications
- * and ordinary reason nouns retain their own text. */
-function preposedNeedCondition(
-  context: HpsgClauseContext, tokens: Token[], start: number, next: number
-): HpsgSign | undefined {
-  if (start === 0 || !quantityTokenAvailable(context, start - 1) ||
-      !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[start - 1])) &&
-      EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[start - 1])] !== EventTiming.Immediate &&
-      !/^[,;.!?]$/u.test(context.tokens[start - 1].original)) return;
-  if (context.tokens[next]?.original === "," && quantityTokenAvailable(context, next)) next++;
+/** A registered predicate with its own selected complement can
+ * follow a complete PRN. A bare ambiguous noun cannot establish this
+ * boundary, and an exact configured indication retains precedence. */
+function needConsequentAt(context: HpsgClauseContext, next: number): boolean {
   const head = context.tokens[next];
-  if (!head || !quantityTokenAvailable(context, next)) return;
+  if (!head || !quantityTokenAvailable(context, next)) return false;
   const match = actionMatchAt(context.tokens, next, context.options);
-  if (!match?.definition.procedural || isKnownPrnReasonText(context, head.original)) return;
+  if (!match?.definition.procedural || isKnownPrnReasonText(context, head.original)) return false;
   const repeat = match.definition.semanticClass === "repeat";
-  if (!repeat && match.definition.argumentParserConfig?.directObjectCategory !== "recipient") return;
-  const range = rangeFromTokens(tokens)!;
-  const text = context.state.input.slice(range.start, range.end);
-  const definition = resolveMedicationInstructionConcept(text, context.options) ??
-    (tokens.length === 1 && PRN_LEADS.has(normalizeTokenLower(tokens[0])) ? getMedicationInstructionConcept("needed") : undefined);
-  if (definition?.code !== "needed" || definition.role !== AdviceArgumentRole.Condition ||
-      selectedPrnReasonEnd(context, [], next, true) !== undefined) return;
+  if (!repeat && match.definition.argumentParserConfig?.directObjectCategory !== "recipient") return false;
+  if (selectedPrnReasonEnd(context, [], next, true) !== undefined) return false;
   for (const action of prepareInstructionCandidates(context).actions) {
     const frame = action.frame;
     if (frame.span.start !== head.sourceStart || frame.predicate.lemma !== match.definition.code ||
@@ -943,15 +931,35 @@ function preposedNeedCondition(
       const amount = medicationAmountAt(context, argument);
       if (cadenceNominalEnd(context, amount?.end ?? argument) === undefined) continue;
     }
-    const predicate = { ...argumentFromConceptDefinition(definition, text), span: range };
-    const daughter: HpsgInstructionConditionDaughter = {
-      relation: AdviceRelation.If, text, sourceStart: range.start, sourceEnd: range.end, predicate,
-      clinicalCondition: { kind: "state", name: definition.code, expected: true, text }
-    };
-    return lexicalSign({ type: "conditional-sign", rule: "hpsg.lex.prn.need-condition", tokens,
-      synsem: { head: {}, valence: { instructionCondition: daughter }, cont: {} } });
+    return true;
   }
-  return;
+  return false;
+}
+
+/** A complete PRN can govern a timed Repeat or a recipient directive.
+ * Its selected complement licenses the boundary. Registered indications
+ * and ordinary reason nouns retain their own text. */
+function preposedNeedCondition(
+  context: HpsgClauseContext, tokens: Token[], start: number, next: number
+): HpsgSign | undefined {
+  if (start === 0 || !quantityTokenAvailable(context, start - 1) ||
+      !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[start - 1])) &&
+      EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[start - 1])] !== EventTiming.Immediate &&
+      !/^[,;.!?]$/u.test(context.tokens[start - 1].original)) return;
+  if (context.tokens[next]?.original === "," && quantityTokenAvailable(context, next)) next++;
+  if (!needConsequentAt(context, next)) return;
+  const range = rangeFromTokens(tokens)!;
+  const text = context.state.input.slice(range.start, range.end);
+  const definition = resolveMedicationInstructionConcept(text, context.options) ??
+    (tokens.length === 1 && PRN_LEADS.has(normalizeTokenLower(tokens[0])) ? getMedicationInstructionConcept("needed") : undefined);
+  if (definition?.code !== "needed" || definition.role !== AdviceArgumentRole.Condition) return;
+  const predicate = { ...argumentFromConceptDefinition(definition, text), span: range };
+  const daughter: HpsgInstructionConditionDaughter = {
+    relation: AdviceRelation.If, text, sourceStart: range.start, sourceEnd: range.end, predicate,
+    clinicalCondition: { kind: "state", name: definition.code, expected: true, text }
+  };
+  return lexicalSign({ type: "conditional-sign", rule: "hpsg.lex.prn.need-condition", tokens,
+    synsem: { head: {}, valence: { instructionCondition: daughter }, cont: {} } });
 }
 
 function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -1035,6 +1043,19 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         tokens.push(predicate);
         cursor++;
       }
+    }
+    // A complete PRN need not name an indication. A marked Action can
+    // follow it directly, just as after an overt indication. Without
+    // that marker require the selected predicate and its own complement.
+    // A compound lead can include its own need predicate (when needed).
+    // An open conditional lead (use when) still requires the reason.
+    if (!closedNeed && cursor < context.limit && quantityTokenAvailable(context, cursor) &&
+        (!hasConditionalReasonLead || tokens.length > 1 &&
+          resolveMedicationInstructionConcept(tokens[tokens.length - 1].original, context.options)?.code === "needed")) {
+      const next = normalizeTokenLower(context.tokens[cursor]);
+      closedNeed = ACTION_SEQUENCE_MARKERS.has(next)
+        ? endsPrnReasonAt(context, cursor, true) && selectedPrnReasonEnd(context, [], cursor, true) === undefined
+        : needConsequentAt(context, cursor);
     }
     while (!closedNeed && cursor < context.limit) {
       const leadIn = context.tokens[cursor];
