@@ -59,10 +59,13 @@ export function inferMedicationLocale(text: string, fallback = "en"): string {
 /** Registered source providers retain authored wording. Undetected default
  * terminology keeps its existing lexical display. */
 export function withMedicationSourceI18n(
-  sourceText: string, i18n: Record<string, string> | undefined
+  sourceText: string, i18n: Record<string, string> | undefined, registeredOnly = false
 ): Record<string, string> | undefined {
+  if (registeredOnly && !registeredCallbackLocales.size) return i18n;
   const detector = matchingMedicationLocaleDetector(sourceText);
-  return !detector || detector.preserveSourceI18n === false ? i18n : { ...(i18n ?? {}), [detector.locale]: sourceText };
+  if (!detector || detector.preserveSourceI18n === false ||
+      registeredOnly && !registeredCallbackLocales.has(detector.locale)) return i18n;
+  return { ...(i18n ?? {}), [detector.locale]: sourceText };
 }
 
 // Built-in Thai detector preserves historical auto-detection. Other languages can

@@ -1454,6 +1454,14 @@ function matchProceduralActionAt(
           } else instruction.text = frame.modality && directiveFrames.length === 1 ? realizeSelectedInstructionAction(frame, "en")
             : initial.toLowerCase() === text.charAt(0).toLowerCase()
               ? initial + text.slice(1) : text;
+          // A complete, uncoded prohibition may already be the registered
+          // source label. Preserve the selected row's own initial casing.
+          if (!frame.modality && !instruction.coding?.code && directiveFrames.length === 1 &&
+              directiveHead?.explicit && frame.polarity === AdvicePolarity.Negate &&
+              frame.polaritySource !== "shared" && frame.sourceText === text && sourceTextCoversFrameMeaning(frame)) {
+            const labels = withMedicationSourceI18n(instruction.text, undefined, true);
+            if (labels) instruction.i18n = { ...labels, ...instruction.i18n };
+          }
         }
       }
       if (hasPartialCodedDirective) for (const sibling of directiveFrames) {
