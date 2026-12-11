@@ -1381,8 +1381,9 @@ function matchProceduralActionAt(
       }
       const text = context.state.input.slice(directiveRange.start, directiveRange.end).trim();
       if (!text) continue;
-      // A registered advice head can itself express a warning. Its selected
-      // frame owns the row even without an overt modal or negative marker.
+      // An advice head can itself express a warning or direct instruction.
+      // Its selected frame owns the row without a modal or negative marker.
+      // An ordinary procedural sequence still belongs to its action graph.
       const directiveInstructions: CanonicalAdditionalInstructionExpr[] =
         frame.polarity === AdvicePolarity.Negate || frame.modality
           ? [{
@@ -1390,7 +1391,7 @@ function matchProceduralActionAt(
             attachment: "independent"
           }]
           : frame.predicate.semanticClass === "medical_advice" ||
-              definition?.adviceClauseHead && frame.force === AdviceForce.Warning
+              definition?.adviceClauseHead && (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction)
             ? [selectAdditionalInstructionFromFrames(text, directiveFrames)] : [];
       // Preparation, storage and an affirmative avoidance of a selected
       // substance can own a registered row without an overt negative marker.

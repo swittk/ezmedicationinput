@@ -2502,6 +2502,23 @@
       }]
     },
     {
+      "code": "sit-down",
+      "semanticClass": "position",
+      "display": "Sit down",
+      "i18n": {
+        "th": "นั่งลง"
+      },
+      "aliases": [
+        "sit down",
+        "นั่งลง"
+      ],
+      "adviceClauseHead": true,
+      "defaultForce": "instruction",
+      "safetyScopeTarget": true,
+      "argumentParser": "duration-activity",
+      "realizer": "duration-activity"
+    },
+    {
       "code": "lie-down",
       "semanticComponents": [{"role":"target-state","coding":{"system":"http://snomed.info/sct","code":"102538003","display":"Recumbent body position"}}],
       "semanticClass": "position",
