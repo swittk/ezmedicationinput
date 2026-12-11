@@ -239,20 +239,34 @@ function cadenceFragment(sign: HpsgSign): boolean {
     directive.head.end <= cadence.start &&
     selectedActionAttachment(directive.frame, s.head.dose, s.head.method) === "procedure");
 }
-/** A Repeat can head a single relative point. The interval must be
- * the complete selected Duration of the same affirmative Action.
- * The only other argument licensed is the actual local Dose. */
-function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
-  const { head, valence, cont } = sign.synsem, interval = valence.relativeInterval;
-  if (!interval || !head.schedule?.relativeAdministrationInterval || head.method ||
-      valence.site || valence.prn || valence.instructionCondition || cont.utterance || cont.condition ||
-      cont.scopedAdministrations?.length || valence.instructionActions?.length !== 1) return undefined;
+/** The same directive and its own elapsed complement must still be
+ * present after the member inherits its administration head. Schedule
+ * evidence can be shared with other members and cannot establish this. */
+function selectedElapsedRepeat(sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence } = sign.synsem, interval = valence.relativeInterval;
+  const delay = head.schedule?.relativeAdministrationInterval;
+  if (!interval || !delay || valence.instructionActions?.length !== 1) return undefined;
   const action = valence.instructionActions[0], argument = action.args[action.args.length - 1];
   if (!argument || action.modality || action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate ||
       action.predicate.semanticClass !== "repeat" || !isElapsedRepeatReference(argument) ||
       argument.relation !== interval.relation || argument.span?.end !== interval.sourceRange.end ||
-      argument.span.start < interval.sourceRange.start || action.span.start !== sign.tokens[0].sourceStart ||
-      interval.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || !closed(sign)) return undefined;
+      argument.span.start < interval.sourceRange.start || action.span.start > interval.sourceRange.start ||
+      action.span.end !== interval.sourceRange.end || argument.quantity?.value !== delay.value ||
+      argument.quantity?.unit !== delay.unit || argument.quantity?.range || argument.quantity?.comparator) return undefined;
+  const closure = selectedDirectiveClosure(sign);
+  return closure.closed && closure.heads.length === 1 &&
+    selectedActionOrigin(closure.heads[0].frame) === selectedActionOrigin(action) ? action : undefined;
+}
+
+/** Only a complete, unguarded point can head a new administration.
+ * Its only other argument may be the actual local Dose. */
+function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence, cont } = sign.synsem, interval = valence.relativeInterval;
+  if (!interval || head.method || valence.site || valence.prn || valence.instructionCondition ||
+      cont.utterance || cont.condition || cont.scopedAdministrations?.length) return undefined;
+  const action = selectedElapsedRepeat(sign);
+  if (!action || action.span.start !== sign.tokens[0].sourceStart ||
+      action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || !closed(sign)) return undefined;
   if (!head.dose) return action.args.length === 1 ? action : undefined;
   // The separate Amount daughter discharges only a coextensive untyped
   // direct object. A registered nominal retains independent meaning.
@@ -263,12 +277,11 @@ function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
     object.span.end <= interval.sourceRange.start ? action : undefined;
 }
 
-/** A selected sequence point owns the full Repeat and its interval. */
-function selectedRepeatPoint(s: HpsgSynsem): boolean {
-  if (!s.valence.relativeInterval) return false;
-  const frame = s.valence.instructionActions?.[0];
-  return Boolean(frame && unmeasuredRepeat(frame) && s.head.schedule?.sourceRanges?.some(range =>
-    range.start === frame.span.start && range.end === frame.span.end));
+/** Only the omitted Amount needs an unambiguous source at closure. */
+function selectedRepeatPoint(member: HpsgUtteranceMember): boolean {
+  if (!member.synsem.valence.relativeInterval) return false;
+  const action = selectedElapsedRepeat(memberSigns.get(member)!);
+  return action?.args.length === 1;
 }
 
 /** A single affirmative administration supplies the omitted Amount.
@@ -5617,8 +5630,7 @@ function composeUtteranceDaughters(
     value = closeSequenceCadence(selected, context);
     for (const link of value.links) {
       if (link.kind !== "sequence") continue;
-      const target = value.members[link.to].synsem;
-      if (selectedRepeatPoint(target) && !immediateRepeatSource(value.members[link.from], value.members)) return undefined;
+      if (selectedRepeatPoint(value.members[link.to]) && !immediateRepeatSource(value.members[link.from], value.members)) return undefined;
     }
   }
   if (value.pending || value.members.length < 2) return value;
@@ -8304,7 +8316,7 @@ function extend(
   // A predicate must select its Repeat before an omitted Amount can
   // be supplied. A lexical guard cannot reopen an ordered point.
   if (headSide === "left" && (adjunct.synsem.valence.instructionCondition || adjunct.synsem.valence.prn ||
-      adjunct.synsem.cont.clinicalAdjunct?.condition) && selectedRepeatPoint(adjacent)) return undefined;
+      adjunct.synsem.cont.clinicalAdjunct?.condition) && selectedRepeatPoint(value.members[edge])) return undefined;
   const event = headSide === "left" && adjunct.synsem.cont.eventSelections?.length === 1
     ? adjunct.synsem.cont.eventSelections[0] : undefined;
   const repeat = event?.timing && event.daughters.length === 1 && event.daughters[0].quantity &&
