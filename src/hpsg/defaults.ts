@@ -4,6 +4,7 @@ import { mergeI18nRecords } from "../fhir-translations";
 import { EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode } from "../types";
 import { enforceHouseholdUnitPolicy, isDiscreteUnit } from "../unit-lexicon";
 import { signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
+import { selectedClauseDose } from "./action-binding";
 import type {
   HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature,
   HpsgSign, HpsgSiteFeature, HpsgSynsem, HpsgTemporalValence
@@ -418,7 +419,7 @@ export function selectHpsgClauseDefaults(sign: HpsgSign | undefined, options?: P
   };
   const route = selectRouteDefault(source.head.route, source.head.method, source.head.dose,
     source.valence.site, options?.context ?? undefined, warn);
-  const dose = selectDoseDefault(source.head.dose, route, options);
+  const dose = selectDoseDefault(sign && selectedClauseDose(sign), route, options);
   const site = selectSiteDefault(source.valence.site, route);
   const schedule = selectScheduleDefaults(source.head.schedule, source.valence.temporal, route, options);
   const unchanged = route === source.head.route && dose === source.head.dose &&

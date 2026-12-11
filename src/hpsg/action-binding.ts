@@ -3,6 +3,7 @@ import { localAsNeededLabels } from "../locale-realization";
 import { defaultSymptomTextTranslations } from "../symptom-terminology";
 import { isCadenceArgument, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
+import { selectedUnitPeriod } from "./quantity-lexicon";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { defaultAccompanimentWording, realizeSelectedInstructionAction } from "../instruction-graph";
 import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
@@ -166,6 +167,33 @@ export function methodOwnerPosition(
   }
   for (let i = 0; i < origins.length; i++) if (originOwnsMethod(origins[i], method)) return i;
   return -1;
+}
+
+/** The complete clause has selected both the Method's lexical Amount
+ * and its numeric daughter. A registered unit period may belong only to
+ * the latter. Consult the actual owner after sentence scope has closed. */
+export function selectedClauseDose(sign: HpsgSign): HpsgDoseFeature | undefined {
+  const { head: { dose, method }, valence } = sign.synsem;
+  if (!dose?.unit || dose.actionBinding || dose.defaulted || dose.attachmentClass === "procedure" ||
+      dose.clinicalQuantity || dose.divisionCount !== undefined || method?.headClass !== "administration" ||
+      !method.sourceRange || !valence.instructionActions?.length) return dose;
+  const ranges = valence.temporal?.doseRanges;
+  if (ranges?.length !== 1) return dose;
+  for (const frame of valence.instructionActions) {
+    if (!selectedActionOwnsMethod(frame, method)) continue;
+    const lexical = actionLexicalValences.get(selectedActionOrigin(frame))?.dose;
+    const binding = lexical?.actionBinding, arg = binding?.argument;
+    if (frame.polarity !== AdvicePolarity.Negate && frame.force !== AdviceForce.Warning &&
+        frame.force !== AdviceForce.Caution && lexical && lexical.attachmentClass !== "procedure" &&
+        binding && !binding.preparation && arg?.role === AdviceArgumentRole.Amount &&
+        arg.span?.start === ranges[0].start && frame.args.indexOf(arg) >= 0 &&
+        selectedUnitPeriod(sign, dose.unit, arg.span.end, ranges[0].end) &&
+        lexical.unit === dose.unit && lexical.value === dose.value &&
+        lexical.comparator === dose.comparator && equalStructuredValues(lexical.range, dose.range)) {
+      return { ...dose, actionBinding: binding };
+    }
+  }
+  return dose;
 }
 
 /** Intrinsic Duration valence belongs to the selected authored head. */
