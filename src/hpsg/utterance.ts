@@ -877,15 +877,8 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an
   // executable calendar target. Its selected Action owns the whole daughter.
-  const withholding = connective.kind === "independent" &&
-    !advice.head.method && !advice.head.dose && !advice.head.schedule && !advice.valence.site &&
-    !advice.valence.prn && !advice.cont.utterance && !advice.cont.condition &&
-    !advice.cont.guard && !advice.cont.clinicalAdjunct && actions?.length === 1 &&
-    actions[0].predicate.semanticClass === "withhold-administration" &&
-    actions[0].span.start === right.tokens[0].sourceStart &&
-    actions[0].span.end === right.tokens[right.tokens.length - 1].sourceEnd &&
-    advice.valence.instructionDirectives?.some(directive =>
-      selectedActionOrigin(directive.frame) === selectedActionOrigin(actions[0]));
+  const withholding = connective.kind === "independent" && !advice.cont.clinicalAdjunct &&
+    !advice.head.schedule && localWithholdingDirective(right);
   const anatomical = anatomicalCalendarTargets(right);
   const eventCalendar = eventCalendarTargets(right), conditional = pendingConditionalTarget(right.synsem);
   // A complete calendar target may select its local punctuation daughter.
@@ -9715,15 +9708,36 @@ function terminalInstruction(sign: HpsgSign): boolean {
   return negativeAdjunct(sign) && closed(sign) && selectedDirectiveClosure(sign).closed;
 }
 
+/** Withhold is an affirmative directive. Its selected Target and Time
+ * belong to that same Action even when no administration precedes it. */
+function localWithholdingDirective(sign: HpsgSign, terminal = false): boolean {
+  const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
+  if (head.method || head.dose || valence.site || valence.prn || cont.utterance ||
+      cont.condition || cont.guard || actions?.length !== 1)
+    return false;
+  const action = actions[0], origin = selectedActionOrigin(action);
+  if (action.span.start !== sign.tokens[0].sourceStart ||
+      action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !valence.instructionDirectives?.some(directive => selectedActionOrigin(directive.frame) === origin))
+    return false;
+  if (action.predicate.semanticClass === "withhold-administration") return true;
+  // A local Time may leave the lexical Action on its general reading.
+  // Only the withholding daughter of that very same head supplies the sense.
+  return terminal && Boolean(valence.instructionWithholding?.some(daughter =>
+    !daughter.requiresNegation && daughter.frame.predicate.semanticClass === "withhold-administration" &&
+    selectedActionOrigin(daughter.frame) === origin));
+}
+
 /** A procedure can own a measured quantity without prescribing it.
  * An implicit utterance boundary closes that sign with its daughter
  * bindings intact. It does not introduce an administration or a link. */
 function closedTerminalInstruction(sign: HpsgSign): boolean {
   if (terminalInstruction(sign)) return true;
   const { head, valence } = sign.synsem;
-  return head.dose?.attachmentClass === "procedure" &&
-    (!head.schedule || head.schedule.attachmentClass === "procedure") &&
-    !!valence.instructionActions?.length && closed(sign) && selectedDirectiveClosure(sign).closed;
+  if (!valence.instructionActions?.length || head.schedule && head.schedule.attachmentClass !== "procedure")
+    return false;
+  return (head.dose?.attachmentClass === "procedure" || localWithholdingDirective(sign, true)) &&
+    closed(sign) && selectedDirectiveClosure(sign).closed;
 }
 /** The selected terminal delimiter closes the last authored constituent's source. */
 function closeTerminalSource(
