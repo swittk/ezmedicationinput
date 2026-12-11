@@ -4052,9 +4052,17 @@ function bindPrnRepeatCadence(left: HpsgSynsem, right: HpsgSynsem, result: HpsgS
       (cadence.frequency ?? 1) !== 1 || cadence.frequencyMax !== undefined ||
       scope.condition.frames.length !== 1 || frame?.args.length !== 1 || time?.role !== AdviceArgumentRole.Time ||
       !time.span || time.span.start !== cadence.sourceRanges[0].start || time.span.end !== cadence.sourceRanges[0].end ||
-      scope.condition.relation !== AdviceRelation.If ||
-      !scope.condition.predicate || !("conceptId" in scope.condition.predicate) ||
-      scope.condition.predicate.conceptId !== "needed") return result;
+      scope.condition.relation !== AdviceRelation.If) return result;
+  const guard = scope.condition.predicate;
+  if (!guard || "operator" in guard) return result;
+  // A persistence guard can qualify a repeat of the same PRN technique.
+  // Keep the guard on Repeat. Only its interval belongs to the medication.
+  if (guard.conceptId !== "needed") {
+    const method = left.head.method?.coding;
+    if (guard.aspect !== "persists" || !method?.code || !method.system ||
+        !frame.predicate.semanticComponents?.some(component => component.role === "technique" &&
+          sameCoding(component.coding, method))) return result;
+  }
   const head = selectedActionPredecessor(frame), actions = result.valence.instructionActions;
   if (!head || head.args.length || !unmeasuredRepeat(head) || (!actions || actions.indexOf(frame) < 0)) return result;
   const schedule = mergeSchedule(result.head.schedule, cadence);
@@ -4063,8 +4071,15 @@ function bindPrnRepeatCadence(left: HpsgSynsem, right: HpsgSynsem, result: HpsgS
     condition: { ...scope.condition, frames: [head] } };
   result = publishSelectedActionOccurrences(result, result.head.method,
     actions.map(action => action === frame ? head : action));
+  // The complete predicate keeps the interval in its authored extent.
+  // Only the retained command contributes wording to the patient instruction.
+  const { sourceStart, sourceEnd, targetStart, targetEnd, fullText } = scope.condition;
+  let patientInstruction = result.valence.patientInstruction;
+  if (sourceEnd <= targetStart && targetEnd === time.span.end && head.span.end <= time.span.start &&
+      patientInstruction?.text === fullText && !left.valence.patientInstruction)
+    patientInstruction = { text: fullText.slice(0, head.span.end - sourceStart) };
   return { ...result, head: { ...result.head, schedule },
-    valence: { ...result.valence, temporal: { ...result.valence.temporal,
+    valence: { ...result.valence, patientInstruction, temporal: { ...result.valence.temporal,
       recurrenceRanges: cadence.sourceRanges, independentCadence: true } },
     cont: { ...result.cont, scopedAdministrations: [selected] } };
 }
