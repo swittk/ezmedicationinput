@@ -5287,6 +5287,42 @@ describe("PR16 6286757495 observation keys and accepted administration history",
       }
     }
   });
+
+  it("INC6291747763 I01 requires a final start for an uncounted infusion phase with partial history", () => {
+    const morning = "2027-01-02T08:00:00Z", evening = "2027-01-02T20:00:00Z";
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{ kind: "administration", sourceMember: 0,
+        amounts: [{ quantity: { value: 250, unit: "mL" } }],
+        schedule: { explicitEvents: [morning, evening], recurrence: {
+          courseLength: clip(1), occurrenceDuration: 12, occurrenceDurationUnit: hour } } }] },
+      { start: { anchor: "previous-phase-next-day" }, administrations: [{
+        kind: "administration", sourceMember: 1, amounts: [{ quantity: { value: 500, unit: "mL" } }],
+        schedule: { recurrence: { ...daily, clocks: ["09:00:00"], count: 1 } }
+      }] }
+    ] };
+    const original = structuredClone(course);
+    for (const input of views(course)) {
+      const before = structuredClone(input);
+      const history = { ...utc, from: "2027-01-02T21:00:00Z", priorCount: 2 };
+      const complete = { ...history, priorDoseTimes: [morning, evening] };
+      const partial = { ...history, priorDoseTimes: [morning] };
+      const saved = structuredClone([complete, partial]);
+      // The evening infusion runs until 08:00 on January 3. The next day starts on January 4.
+      const next = "2027-01-04T09:00:00+00:00";
+      expect(nextDueDoses(input, complete)).toStrictEqual([next]);
+      expect(nextDueDosesDetailed(input, complete).map(dose => [dose.time, dose.administration.amounts?.[0].quantity?.value]))
+        .toStrictEqual([[next, 500]]);
+      expect(calculateTotalUnits({ dosage: input, ...complete, durationValue: 48, durationUnit: hour }))
+        .toMatchObject({ totalUnits: 500, unit: "mL" });
+      expect(nextDueDoses(input, partial)).toStrictEqual([]);
+      expect(nextDueDosesDetailed(input, partial)).toStrictEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...partial, durationValue: 48, durationUnit: hour }))
+        .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+      expect([complete, partial]).toStrictEqual(saved);
+      expect(input).toStrictEqual(before);
+    }
+    expect(course).toStrictEqual(original);
+  });
 });
 
 import * as Q628888 from "../src";

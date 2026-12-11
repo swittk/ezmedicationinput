@@ -722,13 +722,14 @@ function suppliedTimeDurationMatches(
 
 /** Retained source wording is shared by measured-Time realization and audit. */
 export function retainedTimeArgumentWording(
-  selected: AdviceArgument, locale: string, time: string, relation = selected.relation
+  selected: AdviceArgument, locale: string, time: string, relation: AdviceArgument["relation"],
+  requested: string | undefined
 ): string | undefined {
   if (!selected.quantity || !selected.normalized ||
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
       !getQuantityDurationUnit(selected.quantity) ||
-      !localizedTimeArgument(selected.normalized, locale) && !CLOCK_ARGUMENT.test(selected.normalized) ||
-      localizedValue(selected.i18n, locale) !== undefined) return undefined;
+      !localizedTimeArgument(selected.normalized, locale) && !CLOCK_ARGUMENT.test(selected.normalized)) return undefined;
+  if (requested !== undefined) return qualifiedMeasuredSource(selected, requested, locale);
   const sourceLocale = inferMedicationLocale(selected.text) ?? locale;
   const source = localizedValue(selected.i18n, sourceLocale) ?? selected.text;
   const stock = localizedTimeArgument(selected.normalized, sourceLocale);
@@ -1011,9 +1012,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) {
       const requested = localizedValue(selected.i18n, c.locale);
-      const retained = requested === undefined
-        ? retainedTimeArgumentWording(selected, c.locale, c.time, relation)
-        : qualifiedMeasuredSource(selected, requested, c.locale);
+      const retained = retainedTimeArgumentWording(selected, c.locale, c.time, relation, requested);
       const supplied = retained ?? requested;
       const suppliedLocale = retained !== undefined ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
       const suppliedAnchor = supplied === anchor ? supplied

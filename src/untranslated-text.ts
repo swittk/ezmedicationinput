@@ -27,7 +27,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -235,7 +235,8 @@ function untranslatedArgument(
     }
     if (instructionArgumentNeedsAuthoredDirections(argument, locale)) return true;
     if ((argument.role === "time" || argument.role === "activity") &&
-        untranslatedWording({ text: retainedTimeArgumentWording(argument, locale, translatedArgument(argument, locale, timeRelation), timeRelation) },
+        untranslatedWording({ text: retainedTimeArgumentWording(argument, locale,
+          translatedArgument(argument, locale, timeRelation), timeRelation, localizedValue(argument.i18n, locale)) },
           locale, "concept", undefined, sourceLocale)) return true;
     const nominal = argument.normalized;
     const entity = argument.role === "destination" || argument.role === "substance" ||
@@ -315,7 +316,7 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
   if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);
   const definition = codedInstructionConditionDefinition(condition);
   const finiteForm = condition.aspect !== "worsens" && localizedValue(definition?.conditionI18n, locale);
-  const body = translatedArgumentConcept(condition, locale).trim();
+  const body = sharedConditionDisplay(condition) ?? translatedArgumentConcept(condition, locale).trim();
   // Default terminology labels are English, but retained wording may be in
   // another language or contain an independently authored qualifier.
   const defaultEnglish = baseLanguageTag(locale) === "en" && definition &&

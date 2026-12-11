@@ -12320,6 +12320,69 @@ describe("FULL6290763737 independent actions and condition fields", () => {
     }
   });
 
+  const thaiLabel = (label: string) => group("translation", code("locale", "th"), str("text", label));
+  function thaiCallViews(time?: Field, condition?: Field) {
+    const action = group("action", code("force", "instruction"), str("predicateLemma", "call"),
+      str("predicateDisplay", "Call"), str("semanticClass", "communication"),
+      { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: 15 },
+      str("sourceText", "Call the clinic"),
+      group("argument", code("role", "object"), str("text", "the clinic"), thaiLabel("คลินิก")),
+      ...(time ? [time] : []));
+    const row = { ...dose(), extension: [group("urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+      code("sourceLocale", "en"), action, ...(condition ? [guard(condition)] : []))] };
+    return [fresh<FhirDosage[]>([row]), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })];
+  }
+
+  it("INC6291747763 I02 audits the dialysis-day restriction retained beside a bare Thai clock", () => {
+    const source = "15 minutes before 08:00 on dialysis days";
+    const complete = "15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต";
+    for (const label of [complete, "08:00"]) {
+      const time = group("argument", code("role", "time"), code("relation", "before"), str("text", source),
+        str("normalized", "08:00"), group("quantity", { url: "value", valueDecimal: 15 }, str("unit", "min")),
+        thaiLabel(label));
+      for (const input of thaiCallViews(time)) {
+        const before = structuredClone(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.syntax!.instructionGraph!.actions[0].args[1]).toMatchObject({
+          role: "time", relation: AdviceRelation.Before, normalized: "08:00", text: source,
+          quantity: { value: 15, unit: "min" }, i18n: { th: label }
+        });
+        const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(preview.split(label === complete ? complete : source)).toHaveLength(2);
+        expect(preview.split("08:00")).toHaveLength(2);
+        if (label === complete) expect(preview).not.toContain("on dialysis days");
+        expect(hasUntranslatedText(input, "th")).toBe(label !== complete);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("INC6291747763 I03 audits the shared standing qualifier and keeps both annotated Codings", () => {
+    const display = "Dizziness on standing", translated = "เวียนศีรษะเมื่อยืนขึ้น";
+    const entries: Field[] = ["first", "second"].map(id => ({ id, url: "argumentCoding",
+      valueCoding: { system: "http://snomed.info/sct", code: "404640003", display } }));
+    for (const supplied of [true, false]) {
+      const condition = group("condition", code("role", "condition"), ...entries,
+        ...(supplied ? [thaiLabel(translated)] : []));
+      for (const input of thaiCallViews(undefined, condition)) {
+        const before = structuredClone(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        const leaf = member.syntax!.instructionGraph!.relations![0].condition!;
+        if ("operator" in leaf) throw new Error("Expected a single finding");
+        expect(leaf.codings).toMatchObject(entries.map(field => field.valueCoding!));
+        expect(leaf.sourceExtensions?.filter(field => field.url === "argumentCoding").map(field => field.id))
+          .toEqual(["first", "second"]);
+        const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(preview.split(supplied ? translated : display)).toHaveLength(2);
+        if (supplied) expect(preview).not.toContain(display);
+        expect(hasUntranslatedText(input, "th")).toBe(!supplied);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
   function procedure(source: string, check: (action: AdviceFrame) => void) {
     const parsed = parseSig(source);
     const inputs = [parsed.meta.canonical.course!, fresh<FhirDosage[]>(release626347.toFhirR5Dosages(parsed.fhir, parsed.course)),

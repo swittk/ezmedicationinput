@@ -11830,13 +11830,17 @@ function explicitAdministrationCompletion(
   const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
   // A recorded start owns occupancy independently of any finite allowance.
   // The chronological collector still owns all of its own history.
-  const query = localAdmission && (options.priorDoseTimes?.length || count !== undefined && options.priorCount !== undefined)
+  const query = localAdmission && (options.priorDoseTimes?.length || options.priorCount !== undefined)
     ? coerceDate(options.from, "from") : undefined;
   const recorded = query && options.priorCount !== 0
     ? recordedUseInWindow(options.priorDoseTimes, eligibleFrom > start ? eligibleFrom : start,
         ownedEnd && ownedEnd < query ? ownedEnd : query) : undefined;
-  const priorCount = count !== undefined && query ? options.priorCount ?? recorded?.count : undefined;
-  const from = query && (recorded || priorCount !== undefined) && query > eligibleFrom ? query : eligibleFrom;
+  // Actual usage needs dated coverage even without a finite allowance.
+  // Only a declared cap consumes this count in the scheduling probe.
+  const used = query ? options.priorCount ?? recorded?.count : undefined;
+  const consumed = Math.floor(used ?? 0);
+  const priorCount = count !== undefined ? used : undefined;
+  const from = query && (consumed > 0 || priorCount !== undefined) && query > eligibleFrom ? query : eligibleFrom;
   const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
     candidateOnly: true, explicitEventStatus: eventStatus,
     priorCount, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
@@ -11845,7 +11849,6 @@ function explicitAdministrationCompletion(
   // opportunities determine its completion; a final finite tail has no fence.
   let ownedCount = due.length;
   if (ownedEnd) while (ownedCount && new Date(due[ownedCount - 1]) >= ownedEnd) ownedCount--;
-  const consumed = Math.floor(priorCount ?? 0);
   if (eventStatus.possible && (count === undefined || ownedCount < count - consumed)) return undefined;
   // Later admitted starts follow all history. Without one, the recorded
   // maximum proves completion only if the timestamps cover the consumed count.

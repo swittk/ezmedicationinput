@@ -3175,6 +3175,22 @@ function sameCountedInstructionConditionScope(
     equalStructuredValues(left.conditionTiming, right.conditionTiming));
 }
 
+/** Annotated copies can supply one display while retaining their individual metadata. */
+export function sharedConditionDisplay(
+  condition: Extract<CanonicalInstructionCondition, { text: string }>
+): string | undefined {
+  const entries = condition.codings;
+  if (condition.coding || condition.text.trim() || condition.normalized?.trim() || !entries?.length) return undefined;
+  const first = entries[0], display = first.display?.trim();
+  if (!display) return undefined;
+  for (let index = 1; index < entries.length; index++) {
+    const other = entries[index];
+    if (!codingEquivalent(first, other) || first.version !== other.version || other.display?.trim() !== display)
+      return undefined;
+  }
+  return display;
+}
+
 /** Only the same coded finding supplies the realizer's registered finite form. */
 export function codedInstructionConditionDefinition(condition: Extract<CanonicalInstructionCondition, { text: string }>) {
   // A code-only leaf has no authored qualifier to discard. Reuse the existing
@@ -3311,19 +3327,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   // The selected finite condition form is not the nominal that an aspect
   // modifies. Recover that registered noun only for the same coded finding
   // and exact retained form; independently supplied wording stays selected.
-  // Repeated annotated copies can supply one unambiguous display. Keep the
-  // original Coding entries and their annotations independently addressable.
-  let suppliedDisplay: string | undefined;
-  if (selectedForm === undefined && !condition.coding && !condition.text.trim() &&
-      !condition.normalized?.trim() && condition.codings?.length) {
-    const entries = condition.codings, first = entries[0];
-    suppliedDisplay = first.display?.trim();
-    for (let index = 1; suppliedDisplay && index < entries.length; index++) {
-      const other = entries[index];
-      if (!codingEquivalent(first, other) || first.version !== other.version ||
-          other.display?.trim() !== suppliedDisplay) suppliedDisplay = undefined;
-    }
-  }
+  const suppliedDisplay = selectedForm === undefined ? sharedConditionDisplay(condition) : undefined;
   const base = registeredForm !== undefined && selectedForm === registeredForm
     ? localizedValue(definition!.i18n, locale) ?? definition!.text ?? translatedArgumentConcept(condition, locale)
     : !selectedForm && condition.coding && !definition
