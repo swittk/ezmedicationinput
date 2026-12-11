@@ -13,7 +13,7 @@ import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
 import { LexKind, SurfaceTokenKind } from "./lexer/token-types";
-import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, routeCodeFromCodings, TIMING_ABBREVIATIONS } from "./maps";
+import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, routeCodeFromCodings, TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "./maps";
 import {
   getAdviceRelationDefinition,
   getRelationSplitPrefixes,
@@ -27,7 +27,7 @@ import {
 import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { inferMedicationLocale } from "./locale-detection";
-import { isStandardTimingCoding } from "./timing-coding";
+import { hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
 import { joinLocalizedTokens, localizedTimeArgument, localizedCadenceArgument, localeRealizationProfile } from "./locale-realization";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
@@ -615,8 +615,16 @@ function selectedTimeEnd(
   return selectedTimeAnchorEnd(context, wording, start, selected, locale);
 }
 
-/** A translation of just the anchor cannot attest to independent wording
- * following the measured anchor. Keep that wording with its original Time. */
+function suppliedTimeIsMeasure(
+  context: ReturnType<typeof suppliedTimeContext>, quantity: AdviceArgument["quantity"]
+): boolean {
+  if (!quantity) return false;
+  const duration = clinicalDurationAt(context, 0, true);
+  return duration?.end === context.limit && suppliedTimeDurationMatches(duration, quantity);
+}
+
+/** A translation of just the measure or anchor cannot attest to independent
+ * wording following the measured anchor. Keep that wording with its Time. */
 function selectedTimeQualifier(
   selected: AdviceArgument, locale: string, label = localizedValue(selected.i18n, locale)
 ): string | undefined {
@@ -624,14 +632,13 @@ function selectedTimeQualifier(
       selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After) return undefined;
   if (!label || label === selected.text) return undefined;
   if (label !== selected.normalized && label !== localizedTimeArgument(selected.normalized, locale)) {
-    if (CLOCK_ARGUMENT.test(selected.normalized)) {
-      // Match the whole supplied clock, including an optional registered governor.
-      if (suppliedTimeAnchor(label, selected.normalized, locale, undefined, selected.relation) === undefined)
-        return undefined;
-    } else {
-      const point = suppliedTimeContext(label, locale);
-      if (!point.limit || selectedTimeAnchorEnd(point, label, 0, selected, locale, false) !== point.limit)
-        return undefined;
+    const point = suppliedTimeContext(label, locale);
+    if (!point.limit) return undefined;
+    if (!suppliedTimeIsMeasure(point, selected.quantity)) {
+      if (CLOCK_ARGUMENT.test(selected.normalized)) {
+        if (suppliedTimeAnchor(label, selected.normalized, locale, undefined, selected.relation, point) === undefined)
+          return undefined;
+      } else if (selectedTimeAnchorEnd(point, label, 0, selected, locale, false) !== point.limit) return undefined;
     }
   }
   const language = inferMedicationLocale(selected.text) ?? locale;
@@ -681,15 +688,12 @@ function suppliedCadenceQualifier(
 }
 
 function suppliedTimeAnchor(
-  label: string, normalized: string, locale: string, quantity?: AdviceArgument["quantity"], relation?: AdviceRelation
+  label: string, normalized: string, locale: string, quantity?: AdviceArgument["quantity"], relation?: AdviceRelation,
+  context = suppliedTimeContext(label, locale)
 ): string | undefined {
-  const context = suppliedTimeContext(label, locale);
   const { tokens, limit } = context;
-  if (quantity) {
-    const duration = clinicalDurationAt(context, 0, true);
-    if (duration?.end === limit && suppliedTimeDurationMatches(duration, quantity))
-      return localizedTimeArgument(normalized, locale) ?? (CLOCK_ARGUMENT.test(normalized) ? normalized : undefined);
-  }
+  if (suppliedTimeIsMeasure(context, quantity))
+    return localizedTimeArgument(normalized, locale) ?? (CLOCK_ARGUMENT.test(normalized) ? normalized : undefined);
   if (!CLOCK_ARGUMENT.test(normalized)) {
     const start = (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
       resolveActionRelationSurface(normalizeTokenLower(tokens[0])) === relation ? 1 : 0;
@@ -798,9 +802,7 @@ function completeAuthoredTime(
 ): string | undefined {
   const durationOnly = (wording: string) => {
     const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? locale);
-    const duration = clinicalDurationAt(context, 0, true);
-    return duration && duration.end === context.limit && selected.quantity &&
-      suppliedTimeDurationMatches(duration, selected.quantity);
+    return suppliedTimeIsMeasure(context, selected.quantity);
   };
   if (requested && !durationOnly(requested)) return requested;
   return durationOnly(selected.text) ? undefined : selected.text;
@@ -821,7 +823,8 @@ export function retainedTimeArgumentWording(
       !localizedTimeArgument(selected.normalized, locale) && !CLOCK_ARGUMENT.test(selected.normalized)) return undefined;
   if (requested !== undefined) return selectedTimeQualifier(selected, locale, requested) ? selected.text : undefined;
   const sourceLocale = inferMedicationLocale(selected.text) ?? locale;
-  const source = localizedValue(selected.i18n, sourceLocale) ?? selected.text;
+  const label = localizedValue(selected.i18n, sourceLocale);
+  const source = label && !selectedTimeQualifier(selected, sourceLocale, label) ? label : selected.text;
   const stock = localizedTimeArgument(selected.normalized, sourceLocale);
   // A complete source label owns its qualifiers when the target wording is
   // absent. A stock event or the duration alone still uses the code.
@@ -890,8 +893,15 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       getQuantityDurationUnit(selected.quantity)) {
     const anchor = localizedTimeArgument(selected.normalized, c.locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
+    const requested = localizedValue(selected.i18n, c.locale);
+    if (!anchor && requested && selected.text && requested !== selected.text &&
+        completeAuthoredTime(selected, requested, c.locale) === selected.text) {
+      // There is no separate stock label for this anchor. A translated
+      // measure alone cannot displace the complete authored Time.
+      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      return selected.text;
+    }
     if (anchor) {
-      const requested = localizedValue(selected.i18n, c.locale);
       const retained = retainedTimeArgumentWording(selected, c.locale, c.time, relation, requested);
       if (requested !== undefined && retained !== undefined) {
         if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
@@ -1174,12 +1184,26 @@ function directCadenceTime(
     const prefix = localizedValue(selected.i18n, locale) ?? localizedTimeArgument(selected.normalized, locale);
     return prefix ? prefix + localeRealizationProfile(locale).quantitySeparator + time : selected.text;
   }
-  if (relation || selected?.authoredPhrase || selected?.quantity || !selected?.normalized ||
-      selected.coding?.code !== selected.normalized ||
-      !isStandardTimingCoding(selected.coding)) return undefined;
-  const cadence = TIMING_ABBREVIATIONS[selected.normalized.toLowerCase()];
-  return cadence?.period && cadence.periodUnit && !cadence.when?.length
-    ? localizedValue(selected.i18n, locale) ?? localizedCadenceArgument(selected.normalized, locale) ?? time : undefined;
+  const code = selected?.coding?.code;
+  if (!code || relation || selected.authoredPhrase || selected.quantity ||
+      selected.normalized && selected.normalized !== code) return undefined;
+  if (!isStandardTimingCoding(selected.coding)) {
+    // An identifier from another namespace is not itself the supplied
+    // wording, even when the normalized slot repeats that identifier.
+    return !hasStandardTimingSystem(selected.coding) && selected.normalized === code && selected.text.trim()
+      ? localizedValue(selected.i18n, locale) ?? selected.text : undefined;
+  }
+  const cadence = TIMING_ABBREVIATIONS[code.toLowerCase()];
+  if (!cadence?.period || !cadence.periodUnit || cadence.when?.length) return undefined;
+  const supplied = localizedValue(selected.i18n, locale);
+  if (supplied) return supplied;
+  // A standard code selects cadence wording, not a license to drop a
+  // qualifier. Only a complete registered abbreviation or label can stand in.
+  const text = selected.text.trim().toLowerCase();
+  const word = WORD_FREQUENCIES[text];
+  const bare = TIMING_ABBREVIATIONS[text]?.code === cadence.code ||
+    word && word.frequency === cadence.frequency && cadence.period === 1 && word.periodUnit === cadence.periodUnit;
+  return localizedCadenceArgument(code, locale, bare ? undefined : selected.text) ?? time;
 }
 
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
@@ -1572,7 +1596,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const delay = c.duration && c.frame.args.find(isElapsedRepeatReference);
       const duration = delay ? (localizeAdviceRelation(delay.relation!, c.locale, "duration") ?? delay.relation) +
         thaiAsciiSeparated(c.duration) : c.duration ? " " + realizeDurationArgument(c, "") : "";
-      return `${c.label}${object ?? ""}${c.manner ?? ""}${renderThaiAccompaniment(c)}${duration}${time ?? ""}`;
+      return `${c.label}${thaiAsciiSeparated(object)}${c.manner ?? ""}${renderThaiAccompaniment(c)}${duration}${thaiAsciiSeparated(time)}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;

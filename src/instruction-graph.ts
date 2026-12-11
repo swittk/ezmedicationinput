@@ -1885,6 +1885,19 @@ function realizeAction(
 ): string {
   if (presentation === "adjunct" && frame.args.length && frame.args.every(argument => argument.authoredPhrase))
     return frame.args.map(argument => argument.text).join(" ");
+  // An opaque nominal can keep its authored action, but a short action
+  // surface cannot stand in for an independently supplied argument.
+  let adjunctLocale = locale;
+  if (usesAuthoredActionSource(frame, locale)) {
+    if (sourceTextCoversFrameMeaning(frame)) return trimSemanticText(frame.sourceText);
+    // Keep the token boundary of the retained nominal when adjoining
+    // a separate Time, including a supplied translation of that Time.
+    adjunctLocale = graph?.sourceLocale ?? locale;
+    // When the entire frame is untranslated, compose it in the declared
+    // source locale. A supplied target label still belongs to its argument.
+    if (graph?.sourceLocale && !localizedValue(frame.predicate.i18n, locale) &&
+        !frame.args.some(arg => localizedValue(arg.i18n, locale))) locale = graph.sourceLocale;
+  }
   const registeredWording = useAdviceWording && hasRegisteredAdviceWording(locale);
   const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);
   const customSite = registeredWording && hasRegisteredAdviceWording(locale, "siteArgument");
@@ -1892,11 +1905,6 @@ function realizeAction(
     const text = translatedArgument(arg, locale, relation);
     return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
   };
-  // Never discard inherited prohibition or modality: its governing words may
-  // occur outside this frame's exact source span.
-  if (usesAuthoredActionSource(frame, locale)) {
-    return trimSemanticText(frame.sourceText);
-  }
   const definition = instructionActionDefinitionForRealization(frame);
   const realizerKey = frame.predicate.realizer ?? definition?.realizer ?? "default";
   const relationChoices = frame.args.filter(argument => argument.relationAlternatives?.length);
@@ -2180,7 +2188,7 @@ function realizeAction(
       complete = complete && timeArg?.quantity && temporalAdjuncts.some(arg =>
         arg.role === AdviceArgumentRole.Time && !arg.relation)
         ? complete + localeRealizationProfile(locale).quantitySeparator + phrase
-        : joinLocalizedTokens(locale, [complete, phrase]);
+        : joinLocalizedTokens(adjunctLocale, [complete, phrase]);
     }
   }
   for (const argument of relationChoices) {
@@ -3173,6 +3181,32 @@ function directTimedGuard(wording: string, relation: SelectedInstructionConditio
   const label = condition && !("operator" in condition) && localizedValue(condition.i18n, locale)?.trim();
   const lead = label && localizeAdviceRelation(relation.kind, locale);
   return lead && label ? locate(lead + spaced + label) : undefined;
+}
+
+/** Source offsets locate the supplied row, but its translation may name
+ * only a broad trigger. Count a finding only in its own guard clause. */
+function directFindingSupplement(
+  relation: SelectedInstructionCondition, target: AdviceFrame, sourceLocale: string, locale: string,
+  row: string, guard: string | undefined, terminal: boolean
+): string | undefined {
+  const selected = instructionGraphCondition(relation, target, sourceLocale, locale)?.text;
+  if (!selected) return undefined;
+  // A translated action need not preserve the original surrounding
+  // words. Its own selected verb can still delimit the guard.
+  const verb = !guard && localizedValue(target.predicate.i18n, locale);
+  const after = verb ? row.indexOf(verb) : -1;
+  const lead = guard ?? (terminal ? row : row.slice(0, after > 0 ? after : medicationGuardClauseBoundary(row)));
+  const actual = trimSemanticText(lead).toLowerCase();
+  const expected = selected.trim().toLowerCase();
+  if (actual === expected || terminal && !guard && actual.endsWith(" " + expected)) return undefined;
+  const condition = relation.condition;
+  if (!relation.conditionTiming && !relation.restrictive && condition && !("operator" in condition) && !condition.aspect) {
+    const body = conditionRelationBody(actual, relation.kind);
+    const alias = body && body !== actual && resolveSymptomDefinition(body);
+    const coding = condition.coding ?? condition.codings?.[0];
+    if (alias && coding && codingEquivalent(alias.coding, coding)) return undefined;
+  }
+  return "(" + selected + ")";
 }
 
 /** Direct rows and replayed actions retain their own wording. Only a
@@ -4483,12 +4517,16 @@ function realizeInstructionGraphInternal(
         !inRequestedPosition(relation.span.start, relation.span.end, relation.toActionIndex)) continue;
     const direct = rowByAction?.get(relation.toActionIndex)?.find(binding => directRowCoversRelation!(binding, relation));
     if (direct) {
-      const measured = relation.condition && instructionConditionHasMeasurement(relation.condition);
+      const condition = relation.condition;
+      const measured = condition && instructionConditionHasMeasurement(condition);
+      const finding = !measured && !relation.text?.trim() && condition && !("operator" in condition) &&
+        !condition.text.trim() && !condition.normalized?.trim() && codedInstructionConditionDefinition(condition);
+      const needsGuard = measured || relation.conditionTiming || finding;
       // Shared rows must leave the supplement on the actual target below.
-      const node = (measured || relation.conditionTiming) && direct.actionIndices.length === 1
+      const node = needsGuard && direct.actionIndices.length === 1
         ? nodes.find(item => item.rowIndex === direct.rowIndex && item.actionIndex === relation.toActionIndex)
         : undefined;
-      if (!measured && !relation.conditionTiming || node) {
+      if (!needsGuard || node) {
         if (node) {
           const span = relation.span!;
           // Anchor the guard by its unchanged surroundings. Its displayed
@@ -4500,8 +4538,9 @@ function realizeInstructionGraphInternal(
           const terminal = span.end === node.end && span.start > target.span.start;
           const selected = terminal && relation.conditionTiming
             ? directTimedGuard(node.text, relation, locale) : undefined;
-          const supplement = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
-            guard, terminal, selected);
+          const supplement = finding
+            ? directFindingSupplement(relation, target, sourceLocale, locale, node.text, guard, terminal)
+            : coveredConditionSupplement(relation, target, sourceLocale, locale, locale, guard, terminal, selected);
           if (supplement) node.text = joinLocalizedTokens(locale, [node.text, supplement]);
         }
         coveredRanges?.push(relation.span!);
