@@ -333,7 +333,7 @@ function selectedElapsedRepeat(sign: HpsgSign): AdviceFrame | undefined {
   // An independently selected count can end after the measured
   // interval without supplying a second administration point.
   if (action.span.end !== interval.sourceRange.end &&
-      !(selectsElapsedAmount(sign.synsem, action) && valence.temporal?.constraints?.some(limit => !limit.owner && limit.occurrenceScope === "generic" &&
+      !(selectsElapsedAmount(sign, action) && valence.temporal?.constraints?.some(limit => !limit.owner && limit.occurrenceScope === "generic" &&
         (limit.value.countMax !== undefined || limit.value.occurrenceCap) &&
         interval.sourceRange.end <= limit.sourceRange.start && limit.sourceRange.start < action.span.end &&
         action.span.end <= limit.sourceRange.end))) return undefined;
@@ -352,10 +352,23 @@ function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
   if (!action || action.span.start !== sign.tokens[0].sourceStart ||
       action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || !closed(sign)) return undefined;
   if (!head.dose) return action.args.length === 1 ? action : undefined;
-  return selectsElapsedAmount(sign.synsem, action) ? action : undefined;
+  return selectsElapsedAmount(sign, action) ? action : undefined;
 }
 
-function selectsElapsedAmount({ head, valence }: HpsgSynsem, action: AdviceFrame): boolean {
+/** A numeric daughter can include the final punctuation of a registered
+ * unit even when its governing argument ends at the unit itself. */
+function selectedUnitPeriod(sign: HpsgSign, unit: string | undefined, end: number, doseEnd: number): boolean {
+  if (!unit || doseEnd !== end + 1) return false;
+  const tokens = sign.tokens;
+  for (let i = 1; i < tokens.length; i++) {
+    if (tokens[i].sourceEnd === doseEnd && tokens[i - 1].sourceEnd === end)
+      return dottedDoseUnitAt(tokens, i - 1) === unit;
+  }
+  return false;
+}
+
+function selectsElapsedAmount(sign: HpsgSign, action: AdviceFrame): boolean {
+  const { head, valence } = sign.synsem;
   if (!head.dose || !valence.relativeInterval) return false;
   // The separate Amount daughter must match the whole direct nominal.
   // A registered Object retains independent meaning.
@@ -365,7 +378,8 @@ function selectsElapsedAmount({ head, valence }: HpsgSynsem, action: AdviceFrame
   if (object.role === AdviceArgumentRole.Amount)
     return head.dose.attachmentClass !== "procedure" && head.dose.actionBinding?.argument === object;
   return range?.length === 1 && object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) &&
-    object.span.start === range[0].start && object.span.end === range[0].end;
+    object.span.start === range[0].start && (object.span.end === range[0].end ||
+      selectedUnitPeriod(sign, head.dose.unit, object.span.end, range[0].end));
 }
 
 /** After inheritance the selected directive still identifies the source
@@ -3245,14 +3259,11 @@ function selectedCalendarAmount(member: HpsgUtteranceMember): boolean {
       method.headClass !== "administration" || sources?.length !== 1 || !valence.instructionActions) return false;
   const owner = selectedMethodAction(valence.instructionActions, method);
   if (!owner || owner.polarity === AdvicePolarity.Negate) return false;
-  const source = sources[0], tokens = memberSigns.get(member)!.tokens;
+  const source = sources[0], sign = memberSigns.get(member)!;
   for (const argument of owner.args) {
     if (argument.role !== AdviceArgumentRole.Amount || argument.span?.start !== source.start ||
         argument.quantity?.value !== dose.value || argument.quantity.unit !== dose.unit) continue;
-    for (let i = 1; i < tokens.length; i++) {
-      if (tokens[i].sourceEnd === source.end && tokens[i - 1].sourceEnd === argument.span.end &&
-          dottedDoseUnitAt(tokens, i - 1) === dose.unit) return true;
-    }
+    if (selectedUnitPeriod(sign, dose.unit, argument.span.end, source.end)) return true;
   }
   return false;
 }
@@ -6788,11 +6799,12 @@ function composeUtteranceDaughters(
         source.valence.temporal?.doseRanges?.length === 1 && target.head.dose &&
         target.valence.temporal?.doseRanges?.some(range =>
           (object.role === AdviceArgumentRole.Object || object.role === AdviceArgumentRole.Amount) &&
-            object.span && object.span.start <= range.start && range.end <= object.span.end ||
+            object.span && object.span.start <= range.start && (range.end <= object.span.end ||
+              selectedUnitPeriod(memberSigns.get(successor)!, target.head.dose?.unit, object.span.end, range.end)) ||
           target.head.dose?.comparator && range.start >= repeat.span.end);
       if (!anonymous && (!measuredAdministrationOwner(source) ||
           source.valence.instructionActions?.length !== 1)) continue;
-      if (link.kind !== "sequence" || !selectsElapsedAmount(successor.synsem, repeat) ||
+      if (link.kind !== "sequence" || !selectsElapsedAmount(memberSigns.get(successor)!, repeat) ||
           context.options?.instructionActionMap && frameActionDefinition(repeat, context.options)?.acceptsAmount === false ||
           !immediateRepeatSource(prior, value.members) || successor.synsem.head.schedule?.occurrenceCap ||
           !unboundedPoint(successor) && !unboundedPoint(successor, 1)) return undefined;

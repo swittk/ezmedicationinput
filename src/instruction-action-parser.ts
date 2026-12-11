@@ -6576,6 +6576,21 @@ export function instructionActionLexicalCandidates(
         const connector = end + 2 < parts.length ? key(parts[end + 1]) : undefined;
         if (connector && definition.argumentParser === "mix-substance" &&
             isInstructionQuantityNominalConnector(connector)) { end++; continue; }
+        // An abbreviated quantity can end a longer direct nominal.
+        // The Repeat still licenses its own measured interval across
+        // that period, up to the next independent instruction.
+        if (connector && definition.semanticClass === "repeat") {
+          const relation = actionArgumentRelation(connector);
+          if (relation === AdviceRelation.After || relation === AdviceRelation.In) {
+            const interval = durationArgumentAt(parts, end + 2, parts.length, sourceText, 0);
+            const stop = interval?.span && partIndexAfterAbsoluteSourceEnd(parts, interval.span.end, 0, end + 2);
+            if (stop !== undefined && !heads[stop] &&
+                (elapsedArgumentEndsAt(parts, stop, options) || MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[stop])))) {
+              end++;
+              continue;
+            }
+          }
+        }
         if (end !== explicitDoseLexicalEnd(parts, argumentStart, options, end)) break;
         if (connector && definition.argumentParser === "theme-destination-amount" &&
             relationHasSemanticClass(actionArgumentRelation(connector), "locative")) { end++; continue; }
