@@ -257,6 +257,9 @@ export const BODY_SITE_BARE_NOMINAL_PREFIX_I18N = source.bodySiteBareNominalPref
   Record<string, Record<string, string>>;
 export const BODY_SITE_ATTRIBUTIVE_MODIFIERS = setOf(source.bodySiteAttributiveModifiers);
 export const BODY_SITE_POSTPOSITIVE_MODIFIERS = setOf(source.bodySitePostpositiveModifiers);
+/** Selected Result states have their own wording, independent of any
+ * homographic imperative. They do not add aliases to the action inventory. */
+export const RESULT_STATE_I18N = new Map<string, Record<string, string>>(objectEntries(source.resultStateI18n));
 export const BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N = source.bodySiteAttributiveModifierI18n as
   Record<string, Record<string, string>>;
 export const OTIC_SITE_WORDS = setOf(source.oticSiteWords);

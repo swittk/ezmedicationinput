@@ -2201,7 +2201,20 @@ function realizeAction(
               !selectedCoordinationBetween(selectedGraph, prior.span.end, clock.span.start))) firstClock = index;
       }
       let phrase: string | undefined;
-      if (firstClock) {
+      const criterion = temporalAdjuncts[0], event = temporalAdjuncts[1];
+      // A result and the event qualifying the same action are successive
+      // adjuncts. Preserve an authored coordinator when the graph has one.
+      if (!registeredWording && temporalPhrases.length === 2 && temporalAdjuncts.length === 2 &&
+          criterion.role === AdviceArgumentRole.Result && criterion.relation === AdviceRelation.Until &&
+          (event.role === AdviceArgumentRole.Activity || event.role === AdviceArgumentRole.Time && !event.quantity) &&
+          (event.relation === AdviceRelation.Before || event.relation === AdviceRelation.After) &&
+          criterion.span && event.span &&
+          frame.span.start <= criterion.span.start && criterion.span.end <= event.span.start &&
+          event.span.end <= frame.span.end && selectedGraph &&
+          !selectedGraph.connectorSpans?.some(span =>
+            criterion.span!.end <= span.start && span.end <= event.span!.start)) {
+        phrase = joinLocalizedTokens(locale, temporalPhrases);
+      } else if (firstClock) {
         const event = firstClock === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases.slice(0, firstClock));
         const clocks = firstClock + 1 === temporalPhrases.length ? temporalPhrases[firstClock]
           : advice.joinArguments(temporalPhrases.slice(firstClock));

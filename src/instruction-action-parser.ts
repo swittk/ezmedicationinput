@@ -7,7 +7,7 @@ import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, negatesConditionLead } from "./medication-condition";
-import { sequenceConnectorEnd, isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { RESULT_STATE_I18N, sequenceConnectorEnd, isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -931,6 +931,9 @@ function argumentFromParts(
   if (preferredRole === AdviceArgumentRole.Result) {
     const result = knownResolutionResult(text, options);
     if (result) return result;
+    const normalized = text.toLowerCase();
+    const labels = RESULT_STATE_I18N.get(normalized);
+    if (labels) return { role: AdviceArgumentRole.Result, text, normalized, i18n: labels };
   }
   // A selected dosage-form head can retain one unclassified label daughter.
   // Only the head is coded; the complete labeled product keeps its own source
@@ -3850,7 +3853,8 @@ const RESULT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const retainResultGovernor = (argument: AdviceArgument | undefined): AdviceArgument | undefined => {
     if (argument && governedResult) {
       argument.relation = c.relation;
-      argument.span = rangeFor(parts, resultStart, resultEnd, c.offset);
+      const bounds = semanticArgumentBounds(parts, resultStart, resultEnd);
+      argument.span = rangeFor(parts, bounds.start, bounds.endExclusive, c.offset);
     }
     return argument;
   };
@@ -6334,14 +6338,36 @@ function governedNominalOwnsHead(
  * Explicit directives remain separate unless their existing ability license
  * already marks them as a governed finite predicate. */
 function governedResultOwnsHead(
-  frame: AdviceFrame, parts: Lexeme[], start: number, end: number,
-  prefix: ReturnType<typeof prefixedActionAt> | undefined
+  frame: AdviceFrame, parts: Lexeme[], argumentStart: number, start: number, end: number,
+  prefix: ReturnType<typeof prefixedActionAt> | undefined, input: string, options?: ParseOptions
 ): boolean {
   if (prefix && !((prefix.modality === AdviceModality.Can || prefix.modality === AdviceModality.Could) &&
       actionDirectiveLicenseAt(parts, prefix.actionIndex) === false)) return false;
-  return frame.args.some(argument => argument.role === AdviceArgumentRole.Result &&
-    argument.relation === AdviceRelation.Until && argument.span &&
-    argument.span.start <= parts[start].sourceStart && parts[end - 1].sourceEnd <= argument.span.end);
+  for (const result of frame.args) {
+    if (result.role !== AdviceArgumentRole.Result || result.relation !== AdviceRelation.Until || !result.span) continue;
+    if (result.span.start <= parts[start].sourceStart && parts[end - 1].sourceEnd <= result.span.end) return true;
+    // The second governor can select a registered Activity whose entire
+    // nominal also spells an imperative. Require both adjacent daughters
+    // to cover the valence. A direct Site or Material needs its own owner.
+    if (prefix || start < argumentStart + 3 || frame.args.length !== 2 ||
+        ACTION_COORDINATION_CONNECTORS.has(key(parts[start - 2])) ||
+        result.span.start !== parts[argumentStart + 1].sourceStart) continue;
+    const bounds = semanticArgumentBounds(parts, argumentStart + 1, start - 1);
+    if (bounds.endExclusive <= bounds.start || result.span.end !== parts[bounds.endExclusive - 1].sourceEnd) continue;
+    const event = frame.args.find(argument => argument.role === AdviceArgumentRole.Activity);
+    if (event?.conceptId &&
+        (event.relation === AdviceRelation.Before || event.relation === AdviceRelation.After) &&
+        actionArgumentRelation(key(parts[start - 1])) === event.relation &&
+        event.span?.start === parts[start].sourceStart && event.span.end === parts[end - 1].sourceEnd &&
+        event.span.end === frame.span.end) {
+      // A single registered nominal can include the second governor. Its
+      // own role takes precedence over the two separate nominal readings.
+      const first = argumentStart + 1;
+      return !resolveMedicationInstructionConcept(sourceFor(parts, first, end, input), options) &&
+        !resolveMedicationInstructionConcept(canonicalTokenRange(parts, first, end), options);
+    }
+  }
+  return false;
 }
 
 // A registered medium can include the apparent adjunct. Its authored
@@ -6757,8 +6783,8 @@ export function instructionActionLexicalCandidates(
           let ownsHeads = Boolean(complete);
           if (complete) for (const other of heads) {
             if (!other || other.actionStart <= actionStart || other.start >= end) continue;
-            const owned = governedResultOwnsHead(complete.frame, parts,
-                other.start, other.argumentStart, other.prefix) ||
+            const owned = governedResultOwnsHead(complete.frame, parts, argumentStart,
+                other.start, other.argumentStart, other.prefix, sourceText, options) ||
               (definition.argumentParser === "mix-substance" || accompanimentRelationStart !== undefined) &&
                 governedNominalOwnsHead(complete.frame, definition, parts,
                   other.start, other.argumentStart, sourceText, options, Boolean(other.prefix));
