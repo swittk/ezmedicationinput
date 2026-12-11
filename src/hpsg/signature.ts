@@ -865,6 +865,8 @@ export interface HpsgSynsem {
     guard?: HpsgGuardFeature;
     scopedAdministrations?: HpsgScopedAdministrationFeature[];
     scopeClosed?: true;
+    /** Overt affirmative prefix with an actual licensed Action head. */
+    affirmativeDirective?: HpsgInstructionDirective;
     coordinationMarker?: HpsgCoordinationMarkerFeature;
     instructionRelationMarkers?: readonly HpsgInstructionRelationMarker[];
     instructionRelations?: readonly HpsgInstructionRelation[];

@@ -5078,7 +5078,9 @@ function prefixedActionAt(
     return {
       actionIndex,
       match,
-      explicitDirective: true,
+      // A coordinated nominalizer supplies no directive of its own.
+      explicitDirective: prefix.requiresCoordination && !prefix.polarity && !prefix.modality && !prefix.force
+        ? undefined : true,
       polarity: prefix.polarity,
       modality: prefix.modality,
       force: prefix.force,

@@ -7588,6 +7588,20 @@ export function combineSigns(
   const target = leftHeads ? selectedLeftSign : selectedRightSign;
   const nonHead = leftHeads ? selectedRightSign : selectedLeftSign;
   const ls = left.synsem, rs = right.synsem;
+  // An empty marker cannot erase the overt prefix of the very same
+  // complete Action. Other readings of either daughter remain available.
+  // The left conjunct already carries its coordinator. A following
+  // affirmative prefix selects its own rightward head, not that conjunct.
+  if (rs.cont.affirmativeDirective && ls.cont.coordinationMarker && leftHeads &&
+      selectedConstruction.motherType === "head-marker-phrase") return undefined;
+  const prefix = ls.cont.affirmativeDirective;
+  if (prefix && !leftHeads && selectedConstruction.motherType === "head-marker-phrase" &&
+      rs.valence.instructionDirectives?.some(d => !d.explicit && !d.dependent &&
+        d.head.start === prefix.head.start && d.head.end === prefix.head.end &&
+        d.frame.span.end === prefix.frame.span.end && d.frame.polarity === prefix.frame.polarity &&
+        d.frame.modality === prefix.frame.modality &&
+        equalStructuredValues(d.frame.predicate, prefix.frame.predicate) &&
+        equalStructuredValues(d.frame.args, prefix.frame.args))) return undefined;
   const ordinary = operation === "unify" && selectedConstruction.motherType !== "site-coordination-phrase";
   if (ordinary && ls.valence.site?.coding && rs.valence.site?.coding && !requiresPreparationUse &&
       !sameCoding(ls.valence.site.coding, rs.valence.site.coding) &&

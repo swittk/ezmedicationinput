@@ -118,6 +118,17 @@ interface ActionValenceState {
 }
 const ACTION_VALENCE_CACHE = new WeakMap<object, ActionValenceState>();
 
+/** A direct anatomical object can complete a procedural Result head on its
+ * own. Only a locative or a further operand licenses its Site as evidence of
+ * administration. An actual selected dose can still promote the Method. */
+export function licensesAdministrationSite(
+  frame: AdviceFrame, definition: ActionValenceSelection["definition"]
+): boolean {
+  if (definition?.procedural && definition.applicationVerb && definition.argumentParser === "result" &&
+      !definition.primaryAdministrationHead && frame.args.length === 1 && !frame.args[0].relation) return false;
+  return frame.args.some(argument => argument.role === AdviceArgumentRole.Site);
+}
+
 function lexicalActionAttachment(
   frame: AdviceFrame, definition: ReturnType<typeof frameActionDefinition>
 ): Pick<ActionValenceSelection, "attachmentClass"> {
@@ -128,7 +139,7 @@ function lexicalActionAttachment(
       hasMeasuredFirstAdministrationReference(frame)) return { attachmentClass: "procedure" };
   return { attachmentClass: definition && (!definition.procedural ||
     definition.primaryAdministrationHead || definition.semanticClass === "administration_pattern") ||
-    frame.args.some(argument => argument.role === AdviceArgumentRole.Site)
+    licensesAdministrationSite(frame, definition)
     ? "administration" : "procedure" };
 }
 

@@ -46,7 +46,8 @@ type ProjectedField = "instructionRelations" | "instructionRelationMarkers";
 const CONTENT_FIELDS = [
   "utterance", "eventSyntax", "eventSelections", "regimenAdjustment", "clauseKind",
   "condition", "clinicalAdjunct", "guard", "scopedAdministrations", "scopeClosed",
-  "coordinationMarker", "administrationTechnique", "siteRelativeMarker", "sitePredicate", "siteRestriction"
+  "coordinationMarker", "administrationTechnique", "siteRelativeMarker", "sitePredicate", "siteRestriction",
+  "affirmativeDirective"
 ] as const;
 // New grammar fields cannot silently escape this typed admission contract.
 type AssertNoMissingFields<T extends never> = T;
@@ -1246,6 +1247,7 @@ function equalContentNonProjected(
   if (ec.guard !== cc.guard && !equalStructuredValues(ec.guard, cc.guard)) return false;
   if (ec.scopedAdministrations !== cc.scopedAdministrations && !equalStructuredValues(ec.scopedAdministrations, cc.scopedAdministrations)) return false;
   if (!equalCoordMarker(ec.coordinationMarker, cc.coordinationMarker)) return false;
+  if (ec.affirmativeDirective !== cc.affirmativeDirective && !equalStructuredValues(ec.affirmativeDirective, cc.affirmativeDirective)) return false;
   if (!equalAdminTechnique(ec.administrationTechnique, cc.administrationTechnique)) return false;
   if (ec.siteRelativeMarker !== cc.siteRelativeMarker && !equalStructuredValues(ec.siteRelativeMarker, cc.siteRelativeMarker)) return false;
   if (ec.sitePredicate !== cc.sitePredicate && !equalStructuredValues(ec.sitePredicate, cc.sitePredicate)) return false;
@@ -2398,6 +2400,7 @@ export class NativeRelationAdmissionHash {
     if (value.siteRelativeMarker !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[12] ^ hashStructuredValue(value.siteRelativeMarker, this.values), 0x01000193)) >>> 0; count++; }
     if (value.sitePredicate !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[13] ^ hashStructuredValue(value.sitePredicate, this.values), 0x01000193)) >>> 0; count++; }
     if (value.siteRestriction !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[14] ^ hashStructuredValue(value.siteRestriction, this.values), 0x01000193)) >>> 0; count++; }
+    if (value.affirmativeDirective !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[15] ^ hashStructuredValue(value.affirmativeDirective, this.values), 0x01000193)) >>> 0; count++; }
     this.lastContentCount = count;
     return hash;
   }

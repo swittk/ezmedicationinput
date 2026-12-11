@@ -2347,6 +2347,7 @@
     {"parts":["no"],"polarity":"negate","complement":"activity","requiresDirectiveBoundary":true},
     { "parts": ["not"], "polarity": "negate", "requiresCoordination": true },
     { "parts": ["ไม่"], "polarity": "negate", "requiresCoordination": true },
+    { "parts": ["การ"], "requiresCoordination": true },
     {
       "parts": [
         "ระวัง",
@@ -2530,6 +2531,7 @@
       ],
       "polarity": "negate"
     },
+    { "parts": ["avoid", "การ"], "polarity": "negate" },
     {
       "parts": [
         "avoid"

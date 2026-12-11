@@ -142,6 +142,15 @@ export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
     // An unrelated prose row cannot discharge that actual local obligation.
     if (directive.unresolvedCoordinationTail && !directive.unresolvedCoordinationTail.closed &&
         actions.indexOf(directive.frame) >= 0) return true;
+    // A dependent bare head can inherit a directive only as the actual
+    // right daughter of an overt Action coordination. Its coordinator
+    // decides whether a negative directive is shared.
+    if (directive.dependent && !directive.explicit) {
+      const occurrences = selectedActionOccurrences(actions);
+      const target = occurrences.current(directive.frame);
+      if (target && !synsem.valence.instructionCoordinations?.some(edge =>
+          !edge.implicit && occurrences.current(edge.right) === target && occurrences.current(edge.left))) return true;
+    }
     const reqPol = directive.requiredPolarity;
     const isRecipient = directive.directObjectCategory === "recipient" && Boolean(directive.directObjectCoordinations?.length);
     if (!reqPol && !isRecipient) continue;

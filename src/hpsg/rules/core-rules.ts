@@ -5,7 +5,7 @@ import { mealPatternValues, mealPatternSign } from "../meal-pattern";
 import { doseUnitIndexAfter, hasPrecedingMedicationAmount, quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
-import { prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
+import { licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
 import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
@@ -484,7 +484,7 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
       const headClass = actionValence?.frame.polarity === AdvicePolarity.Negate ||
         methodDefinition.adviceClauseHead ||
         methodDefinition.procedural && !methodDefinition.primaryAdministrationHead &&
-          !actionValence?.frame.args.some(argument => argument.role === AdviceArgumentRole.Site)
+          (!actionValence || !licensesAdministrationSite(actionValence.frame, actionValence.definition))
         ? "procedure" : "administration";
       const selectedAction = actionValence?.definition?.code === (actionHead?.definition.code ?? methodDefinition.code)
         ? actionValence.frame : undefined;
@@ -2426,6 +2426,19 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (relation) synsem.cont.instructionRelationMarkers = [{ kind: relation,
       sourceRange: { start: token.sourceStart, end: tokens[tokens.length - 1].sourceEnd },
       ...(punctuation && !sequence ? { implicit: true as const } : {}) }];
+    // Keep the independent connector. Its licensed affirmative reading
+    // is available only to the matching Action in a head-marker phrase.
+    if (ordinary && tokens.length === 1 && start > 0 && start + 1 < context.limit && CONNECTORS.has(lower) &&
+        ACTION_COORDINATION_CONNECTORS.has(normalizeTokenLower(context.tokens[start - 1])) &&
+        ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts.length === 1 && prefix.parts[0] === lower &&
+          !prefix.polarity && !prefix.requiresCoordination)) {
+      const next = context.tokens[start + 1];
+      const action = selectedActionValenceAt(context, token.sourceStart, next.sourceEnd);
+      const directive = action && intrinsicActionDirective(action.frame);
+      if (action?.frame.span.start === token.sourceStart && directive?.explicit &&
+          action.frame.polarity !== AdvicePolarity.Negate && directive.head.start === next.sourceStart)
+        synsem.cont.affirmativeDirective = directive;
+    }
     const signs = ordinary ? [lexicalSign({
       type: "connector-sign",
       rule: "hpsg.lex.connector",

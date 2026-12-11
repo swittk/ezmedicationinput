@@ -549,6 +549,16 @@ function renderThaiAccompaniment(c: InstructionActionRealizationInput, includeMa
   return text;
 }
 
+// An unresolved Result still owns its entire text. A negative head can
+// retain that text without supplying an unlicensed formation or time lead.
+function opaqueResultText(c: InstructionActionRealizationInput): string | undefined {
+  if (!c.result || c.frame.relation || c.frame.args.length !== 1) return undefined;
+  const arg = c.frame.args[0];
+  return arg.role === AdviceArgumentRole.Result && !arg.relation && !arg.conceptId &&
+    !arg.coding && !arg.codings?.length && !arg.components?.length && !arg.quantity
+    ? c.result : undefined;
+}
+
 /** Preserve both typed participants of a negated relational action. */
 function negatedAttachmentArguments(c: InstructionActionRealizationInput): {
   theme?: string; target?: string;
@@ -1896,7 +1906,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   render: renderEnglish,
   renderNegated(c: InstructionActionRealizationInput & SelectedTimeInput, completeAction) {
     if (c.completeActionNegated && completeAction) return completeAction;
-    let object = c.site ?? c.theme ?? c.substance ?? c.material;
+    let object = c.site ?? c.theme ?? c.substance ?? c.material ?? opaqueResultText(c);
     const relationTarget = c.activity ?? c.time;
     const prefix = c.modalityText ? c.modalityText + " not " :
       (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
@@ -2177,7 +2187,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   render: renderThai,
   renderNegated(c: InstructionActionRealizationInput & SelectedTimeInput, completeAction) {
     if (c.completeActionNegated && completeAction) return completeAction;
-    let object = c.site ?? c.theme ?? c.substance ?? c.material;
+    let object = c.site ?? c.theme ?? c.substance ?? c.material ?? opaqueResultText(c);
     const relationTarget = c.activity ?? c.time;
     const prefix = c.modalityText
       ? c.frame.modality === AdviceModality.Must ? c.modalityText + "ไม่" : "ไม่" + c.modalityText
