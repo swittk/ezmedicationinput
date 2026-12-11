@@ -23,7 +23,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
+import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsScopedHead, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -114,8 +114,8 @@ function administrationDaughter(sign: HpsgSign): boolean {
  * itself establish an independent medication recipient. An actual selected
  * Amount, Time, administration reference, route or treatment relation still
  * licenses the ordinary medication readings. */
-function closedDirectProcedure(sign: HpsgSign): boolean {
-  const { head, valence, cont } = sign.synsem;
+function closedDirectProcedure(synsem: HpsgSynsem, paired = false): boolean {
+  const { head, valence, cont } = synsem;
   const method = head.method, site = valence.site;
   const owner = site?.actionOwner;
   if (!method?.procedureHead || !site || !owner || method.doseReference || head.dose || head.schedule ||
@@ -124,9 +124,9 @@ function closedDirectProcedure(sign: HpsgSign): boolean {
       !selectedActionOwnsMethod(owner, method) || owner.predicate.semanticClass === "administration") return false;
   const range = site.nominalRange ?? site.range, route = head.route, anchor = site.range;
   if (!range || !anchor) return false;
-  if (route) {
-    // An inferred route from this same anatomical daughter is not a
-    // second authored medication witness. Independently sourced routes are.
+  if (route && !(paired && procedureOwnsScopedHead(head, [owner], site))) {
+    // A Route supplied by the anatomical daughter is not independent.
+    // With a measured recipient, check the joint Method scope as well.
     if (route.code !== site.routeHint || route.productFormKey ||
         route.sourceRange?.start !== anchor.start || route.sourceRange.end !== anchor.end) return false;
     for (const source of route.sourceRanges ?? [])
@@ -149,7 +149,7 @@ function administration(sign: HpsgSign): boolean {
   if (head.method && valence.instructionActions?.some(frame =>
       frame.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(frame, head.method!))) return false;
   if (!closed(sign) || head.method?.headClass === "procedure" || head.dose?.attachmentClass === "procedure") return false;
-  if (closedDirectProcedure(sign)) return false;
+  if (closedDirectProcedure(sign.synsem)) return false;
   if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.unresolvedAmount) ||
       head.method && (head.schedule || valence.site || repeatedEventHeadAdjunct(sign.synsem))) return true;
   const reference = head.method?.doseReference;
@@ -8578,12 +8578,15 @@ function join(
       sourceRange(right).start === boundary.sourceRange.start &&
       requiresSharedNegativeCoordination(prior.synsem, next.synsem, boundary.sourceRange,
         boundary.coordination, prior.sourceRange, next.sourceRange)) return undefined;
-  // An implicit delimiter cannot turn the selected Amount owner's unmeasured,
-  // untimed procedure into a second administration. The same Action/Amount
-  // scope used by ordinary unification must admit this independent daughter.
+  // Use the same Action/Amount scope across the selected link as in
+  // ordinary unification. A procedure may participate in composition but
+  // its own Method and direct anatomical object are not a second dose.
   const nextMethod = next.synsem.head.method;
-  if (connective.kind === "independent" && connective.implicit && rightValue.members.length === 1 &&
-      !next.choice && !next.allowance && nextMethod?.procedureHead &&
+  if (nextMethod?.procedureHead && rightValue.members.length === 1 &&
+      !next.choice && !next.allowance &&
+      (connective.kind === "independent" && connective.implicit ||
+        !connective.condition && (connective.kind === "sequence" || connective.kind === "coordination") &&
+        administered?.actionBinding && closedDirectProcedure(next.synsem, true)) &&
       !next.synsem.head.dose && (!next.synsem.head.schedule ||
         next.synsem.head.schedule.attachmentClass === "procedure") && !next.synsem.valence.prn &&
       // A later warning can leave just its delimiter on the procedure.
