@@ -25,7 +25,7 @@ import {
   relationHasSemanticClass,
   resolveActionRelationSurfaceByGrammarFeature, resolveActionRelationSurface, resolveEventOffsetRelationSurface
 } from "./relation-terminology";
-import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
+import { baseLanguageTag, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { inferMedicationLocale } from "./locale-detection";
 import { hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
@@ -686,6 +686,36 @@ function suppliedEventStart(tokens: ReturnType<typeof suppliedTimeContext>["toke
     resolveActionRelationSurface(normalizeTokenLower(tokens[0])) === relation ? 1 : 0;
 }
 
+export function translatedQuantity(
+  quantity: NonNullable<AdviceArgument["quantity"]>,
+  locale: string
+): string {
+  // Amounts without any numeric bound remain editable facts, not an
+  // administration quantity. Realizers must fall back to source argument
+  // text, rather than producing 'at most mg' without a number.
+  if (quantity.value === undefined && quantity.range?.low === undefined &&
+      quantity.range?.high === undefined) return "";
+  const singular = quantity.range
+    ? quantity.range.low === undefined && quantity.range.high === 1 ||
+      quantity.range.high === undefined && quantity.range.low === 1
+    : quantity.value === 1;
+  const labels = quantity.unit ? INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit) : undefined;
+  const localizedLabels = labels ? localizedConfig(labels.locales, locale, "en") : undefined;
+  const unit = localizedLabels
+    ? (singular ? localizedLabels.one : localizedLabels.other)
+    : (quantity.unit ?? "");
+  const qualifier = quantityComparatorText(quantity.comparator, locale);
+  if (quantity.range) {
+    const { low, high } = quantity.range;
+    if (low === undefined || high === undefined) {
+      const bound = quantityComparatorText(low === undefined ? "<=" : ">=", locale);
+      return `${qualifier}${bound}${low ?? high} ${unit}`.trim();
+    }
+    return `${qualifier}${low}-${high} ${unit}`.trim();
+  }
+  return `${qualifier}${quantity.value ?? ""} ${unit}`.trim();
+}
+
 interface QualifiedTimePoint {
   anchor: string;
   qualifier: string;
@@ -700,22 +730,13 @@ function selectedTimeQualifier(
   if (!selected.quantity || !selected.normalized || !selected.text ||
       relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   if (!label || label === selected.text) return undefined;
-  let qualifiedClock: string | undefined;
   if (label !== selected.normalized && label !== localizedTimeArgument(selected.normalized, locale)) {
     const point = suppliedTimeContext(label, locale);
     if (!point.limit) return undefined;
     if (!suppliedTimeIsMeasure(point, selected.quantity)) {
       if (CLOCK_ARGUMENT.test(selected.normalized)) {
-        const anchor = suppliedTimeAnchor(label, selected.normalized, locale, selected.quantity, relation, point);
-        if (anchor === undefined) {
-          // A complete measured label can still be an exact, shorter prefix
-          // of this measured clock with an independently authored restriction.
-          if (!selected.text.startsWith(label + " ") ||
-              selectedTimeEnd(point, label, 0, selected, locale, relation) === undefined) return undefined;
-        } else if (anchor !== selected.normalized &&
-            suppliedTimeAnchor(label, selected.normalized, locale, undefined, relation, point) === undefined) {
-          qualifiedClock = anchor;
-        }
+        if (suppliedTimeAnchor(label, selected.normalized, locale, undefined, relation, point) === undefined)
+          return undefined;
       } else {
         const start = suppliedEventStart(point.tokens, relation);
         if (selectedTimeAnchorEnd(point, label, start, selected, locale, false) !== point.limit) return undefined;
@@ -725,16 +746,8 @@ function selectedTimeQualifier(
   const language = inferMedicationLocale(selected.text) ?? locale;
   const source = suppliedTimeContext(selected.text, language);
   const end = source.limit ? selectedTimeEnd(source, selected.text, 0, selected, language, relation) : undefined;
-  if (end !== undefined) {
-    if (end === source.limit) return undefined;
-    const qualifier = selected.text.slice(source.tokens[end].sourceStart, source.tokens[source.limit - 1].sourceEnd);
-    if (!qualifiedClock) return qualifier;
-    // Preserve directTime's existing qualified anchor call. Only supplement
-    // a matching partial anchor, never a provider's independent wording.
-    const start = clinicalDurationAt(source, 0, true)!.end + 1;
-    const anchor = selected.text.slice(source.tokens[start].sourceStart, source.tokens[source.limit - 1].sourceEnd);
-    return anchor.startsWith(qualifiedClock + " ") ? { anchor, qualifier } : undefined;
-  }
+  if (end !== undefined) return end < source.limit
+    ? selected.text.slice(source.tokens[end].sourceStart, source.tokens[source.limit - 1].sourceEnd) : undefined;
 
   // Quantity and governor can be separate fields. Only the selected point
   // with an independently licensed qualifier is still a nominal here.
@@ -762,6 +775,31 @@ function selectedTimeQualifier(
   return (anchor + tail).trim() || undefined;
 }
 
+/** Check literal coverage of a qualified point using only the chosen
+ * measure, relation and clock. No second locale or lexer dispatch. */
+function coveredClockPrefix(
+  selected: AdviceArgument, locale: string, relation = selected.relation, label = localizedValue(selected.i18n, locale)
+): QualifiedTimePoint | undefined {
+  if (!label || !selected.quantity || !selected.normalized || !CLOCK_ARGUMENT.test(selected.normalized) ||
+      !getQuantityDurationUnit(selected.quantity) ||
+      relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
+  const measure = translatedQuantity(selected.quantity, locale);
+  if (!measure) return undefined;
+  const relative = (value: string) => joinLocalizedTokens(locale, [
+    measure, localizeAdviceRelation(relation, locale, "temporal") ?? relation, value
+  ]);
+  const point = selected.normalized;
+  const full = relative(point);
+  const text = selected.text;
+  const offset = text.startsWith(full + " ") ? full.length - point.length : 0;
+  const anchor = text.slice(offset);
+  if (!anchor.startsWith(point + " ")) return undefined;
+  if (label.startsWith(point + " ") && anchor.startsWith(label + " ") ||
+      offset && label.startsWith(full + " ") && text.startsWith(label + " "))
+    return { anchor, qualifier: anchor.slice(point.length).trim() };
+  return undefined;
+}
+
 /** An undefined remainder requires the whole Time. An empty remainder means
  * the guard already covers it. Otherwise only the independent qualifier is missing. */
 export function conditionTimeRemainder(
@@ -772,7 +810,7 @@ export function conditionTimeRemainder(
   for (let i = 0; i < limit && (!whole || i === 0); i++) {
     const end = selectedTimeEnd(context, wording, i, selected, locale);
     if (end === undefined) continue;
-    const retained = selectedTimeQualifier(selected, locale);
+    const retained = selectedTimeQualifier(selected, locale) ?? coveredClockPrefix(selected, locale);
     const qualifier = typeof retained === "string" ? retained : retained?.qualifier;
     if (end === limit) return qualifier ?? "";
     if (qualifier && wording.slice(tokens[end].sourceStart, tokens[limit - 1].sourceEnd) === qualifier) return "";
@@ -914,12 +952,14 @@ function suppliedTimeDurationMatches(
 function completeAuthoredTime(
   selected: AdviceArgument, requested: string | undefined, locale: string
 ): string | undefined {
-  const label = requested && suppliedTimeContext(requested, inferMedicationLocale(requested) ?? locale);
+  const language = requested ? inferMedicationLocale(requested) ?? locale : locale;
+  const label = requested && suppliedTimeContext(requested, language);
   if (requested && label && !suppliedTimeIsMeasure(label, selected.quantity)) {
     // Without a normalized anchor the selected wording is authoritative,
     // except when it is just the governed tail of this exact measured Time.
     if (selected.quantity && isAuthoredMeasuredTime(selected) && selected.text !== requested) {
-      const source = suppliedTimeContext(selected.text, inferMedicationLocale(selected.text) ?? locale);
+      const sourceLanguage = inferMedicationLocale(selected.text) ?? locale;
+      const source = suppliedTimeContext(selected.text, sourceLanguage);
       const duration = clinicalDurationAt(source, 0, true);
       if (duration && duration.end + 1 < source.limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
           resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) === selected.relation &&
@@ -933,7 +973,21 @@ function completeAuthoredTime(
         };
         const original = selected.text.slice(source.tokens[duration.end + 1].sourceStart, source.tokens[source.limit - 1].sourceEnd);
         const supplied = requested.slice(label.tokens[1].sourceStart, label.tokens[label.limit - 1].sourceEnd);
-        if (head(original).toLowerCase() === head(supplied).toLowerCase()) return selected.text;
+        const nominal = head(original).toLowerCase(), translated = head(supplied).toLowerCase();
+        if (nominal === translated) return selected.text;
+        // A translation need not repeat the source noun. Within one language
+        // require the very same nominal before retaining an independent tail.
+        const translatedLead = baseLanguageTag(language) !== baseLanguageTag(sourceLanguage) &&
+          label.tokens[0].lower !== source.tokens[duration.end].lower;
+        if (translatedLead || translated.startsWith(nominal + " ")) {
+          for (let i = 1; i < label.limit; i++) {
+            const token = normalizeTokenLower(label.tokens[i]);
+            const offset = resolveEventOffsetRelationSurface(token) ?? resolveActionRelationSurface(token);
+            if (offset === AdviceRelation.Before || offset === AdviceRelation.After ||
+                clinicalDurationAt(label, i, true)) return requested;
+          }
+          return joinLocalizedTokens(locale, [translatedQuantity(selected.quantity, locale), requested]);
+        }
       }
     }
     return requested;
@@ -942,18 +996,60 @@ function completeAuthoredTime(
   return suppliedTimeIsMeasure(source, selected.quantity) ? undefined : selected.text;
 }
 
+/** An unnormalized Before still carries a complete reference when its
+ * typed measure and governor already introduce a longer authored argument. */
+function measuredReferenceBefore(
+  selected: AdviceArgument, locale: string, time: string, requested = localizedValue(selected.i18n, locale)
+): string | undefined {
+  if (selected.role !== AdviceArgumentRole.Time || selected.normalized || selected.conceptId ||
+      !selected.quantity || !getQuantityDurationUnit(selected.quantity) || selected.authoredPhrase ||
+      selected.relation !== AdviceRelation.Before || !time) return undefined;
+  if (!requested) {
+    // A guard can retain a single source-language label when the target
+    // lacks one. Never select among several independent translations.
+    const keys = Object.keys(selected.i18n ?? {});
+    if (keys.length !== 1) return undefined;
+    const label = localizedValue(selected.i18n, keys[0]);
+    return label ? measuredReferenceBefore(selected, keys[0], translatedQuantity(selected.quantity, keys[0]), label) : undefined;
+  }
+  const marker = localizeAdviceRelation(selected.relation, locale, "temporal") ?? selected.relation;
+  const prefix = joinLocalizedTokens(locale, [time, marker]) + " ";
+  if (!selected.text.startsWith(prefix)) return undefined;
+  const complete = requested.startsWith(prefix);
+  const lead = complete ? prefix : marker + " ";
+  if (!requested.startsWith(lead)) return undefined;
+  const reference = requested.slice(lead.length);
+  if (!reference) return undefined;
+  if (selected.text !== prefix + reference) {
+    // Require complete agreement with an existing nominal realization. An
+    // ordinal change or unrelated event must never be treated as coverage.
+    const adapter = NATIVE_ADAPTERS.get(baseLanguageTag(locale) ?? locale);
+    const noun = adapter?.qualifiedObjectNominal?.(reference, "");
+    if (!noun || noun.productReference ||
+        noun.determiner !== "addressee" && noun.determiner !== "definite") return undefined;
+    const definite = adapter?.realizeObjectDeterminer?.(noun.head, "definite");
+    if (!definite) return undefined;
+    if (selected.text !== prefix + definite && !getMedicationInstructionConcept("medication-administration")?.aliases?.some(
+        alias => selected.text === prefix + joinLocalizedTokens(locale, [alias, definite]))) return undefined;
+  }
+  return complete ? requested : selected.text;
+}
+
 /** Share retained wording between realization and translation audit. */
 export function retainedTimeArgumentWording(
   selected: AdviceArgument, locale: string, time: string, relation = selected.relation,
   requested = localizedValue(selected.i18n, locale)
 ): string | undefined {
   const retained = retainedTimeWording(selected, locale, time, relation, requested);
-  return typeof retained === "string" ? retained : retained?.anchor;
+  return coveredClockPrefix(selected, locale, relation, requested)?.anchor ??
+    (typeof retained === "string" ? retained : retained?.anchor);
 }
 
 function retainedTimeWording(
   selected: AdviceArgument, locale: string, time: string, relation: AdviceRelation | undefined, requested: string | undefined
 ): string | QualifiedTimePoint | undefined {
+  if (relation === AdviceRelation.Before && !selected.normalized)
+    return measuredReferenceBefore(selected, locale, time, requested);
   if (isAuthoredMeasuredTime(selected)) {
     const chosen = completeAuthoredTime(selected, requested, locale);
     return chosen !== requested ? chosen : undefined;
@@ -1070,8 +1166,11 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       // The exact bare offset covers the point but omits its qualifier.
       // Keep independent provider wording and never call the provider twice.
       const bare = suppliedAnchor ?? supplied ?? anchor;
-      const complete = point !== undefined && (rendered === undefined || rendered === relative(bare))
-        ? relative(point) : rendered ?? relative(bare);
+      const covered = !point && supplied && coveredClockPrefix(selected, suppliedLocale, relation, supplied);
+      const qualified = point ?? (covered ? covered.anchor : undefined);
+      const complete = covered && suppliedAnchor === undefined && rendered === supplied
+        ? selected.text : qualified !== undefined && (rendered === undefined || rendered === relative(bare))
+          ? relative(qualified) : rendered ?? relative(bare);
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
       return complete;
     }
@@ -1086,6 +1185,13 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
     if (prefix) {
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
       return joinLocalizedTokens(c.locale, [prefix, c.time]);
+    }
+  }
+  if (selected && relation === AdviceRelation.Before) {
+    const reference = measuredReferenceBefore(selected, c.locale, c.time);
+    if (reference) {
+      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      return reference;
     }
   }
   const direct = !relation || relationHasGrammarFeature(relation, "directTimeRealization");

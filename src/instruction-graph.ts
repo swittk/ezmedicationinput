@@ -30,12 +30,13 @@ import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { PRODUCT_FORM_HINTS } from "./maps";
 import { conditionFindingSelection } from "./prn";
 import { findSymptomDefinitionByCoding, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
-import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
+import { baseLanguageTag, localeKeys, localizedValue, type CourseLanguage } from "./localization";
 import { withoutBodySiteNominalArticles } from "./body-site-grammar";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
+  translatedQuantity,
   matchesNativeNegatedWording,
   hasRegisteredInstructionActionCallbacks,
   hasRegisteredInstructionActionWording,
@@ -76,7 +77,6 @@ import {
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_TOKENS,
-  INSTRUCTION_QUANTITY_UNIT_LABELS,
   MEAL_TIMING_BY_RELATION
 } from "./hpsg/lexical-classes";
 import { isAuthoredMeasuredTime, isFirstAdministrationReference, resolveMedicationInstructionConcept,
@@ -1418,36 +1418,6 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
     const after = precedes(to, from);
     return before === after ? 0 : before ? -1 : 1;
   } };
-}
-
-function translatedQuantity(
-  quantity: NonNullable<AdviceArgument["quantity"]>,
-  locale: string
-): string {
-  // Amounts without any numeric bound remain editable facts, not an
-  // administration quantity. Realizers must fall back to source argument
-  // text, rather than producing 'at most mg' without a number.
-  if (quantity.value === undefined && quantity.range?.low === undefined &&
-      quantity.range?.high === undefined) return "";
-  const singular = quantity.range
-    ? quantity.range.low === undefined && quantity.range.high === 1 ||
-      quantity.range.high === undefined && quantity.range.low === 1
-    : quantity.value === 1;
-  const labels = quantity.unit ? INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit) : undefined;
-  const localizedLabels = labels ? localizedConfig(labels.locales, locale, "en") : undefined;
-  const unit = localizedLabels
-    ? (singular ? localizedLabels.one : localizedLabels.other)
-    : (quantity.unit ?? "");
-  const qualifier = quantityComparatorText(quantity.comparator, locale);
-  if (quantity.range) {
-    const { low, high } = quantity.range;
-    if (low === undefined || high === undefined) {
-      const bound = quantityComparatorText(low === undefined ? "<=" : ">=", locale);
-      return `${qualifier}${bound}${low ?? high} ${unit}`.trim();
-    }
-    return `${qualifier}${low}-${high} ${unit}`.trim();
-  }
-  return `${qualifier}${quantity.value ?? ""} ${unit}`.trim();
 }
 
 function argumentTextFallback(arg: AdviceArgument): string {
