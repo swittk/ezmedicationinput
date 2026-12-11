@@ -2510,8 +2510,9 @@ function scopeSynsem(
         if (edge.coordination !== "disjunction" || edge.implicit) continue;
         const occurrences = selectedActionOccurrences(condition.frames);
         const left = occurrences.current(edge.left), right = occurrences.current(edge.right);
-        if (!left || !right || left.polarity === AdvicePolarity.Negate &&
-            right.polarity === AdvicePolarity.Negate) continue;
+        // Only an inherited prohibition closes the list. A second
+        // explicit negative is an independent alternative in its own right.
+        if (!left || !right || right.polaritySource === "shared") continue;
         alternatives ??= new Set();
         alternatives.add(selectedActionOrigin(left));
         alternatives.add(selectedActionOrigin(right));
