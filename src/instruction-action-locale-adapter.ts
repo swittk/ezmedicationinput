@@ -674,12 +674,17 @@ function suppliedEventStart(tokens: ReturnType<typeof suppliedTimeContext>["toke
     resolveActionRelationSurface(normalizeTokenLower(tokens[0])) === relation ? 1 : 0;
 }
 
+interface QualifiedTimePoint {
+  anchor: string;
+  qualifier: string;
+}
+
 /** A translation of just the measure or anchor cannot attest to independent
  * wording qualifying the measured anchor. Keep that wording with its Time. */
 function selectedTimeQualifier(
   selected: AdviceArgument, locale: string, label = localizedValue(selected.i18n, locale),
   relation = selected.relation
-): string | undefined {
+): string | QualifiedTimePoint | undefined {
   if (!selected.quantity || !selected.normalized || !selected.text ||
       relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   if (!label || label === selected.text) return undefined;
@@ -701,6 +706,18 @@ function selectedTimeQualifier(
   const end = source.limit ? selectedTimeEnd(source, selected.text, 0, selected, language, relation) : undefined;
   if (end !== undefined) return end < source.limit
     ? selected.text.slice(source.tokens[end].sourceStart, source.tokens[source.limit - 1].sourceEnd) : undefined;
+
+  // Quantity and governor can be separate fields. Only the selected point
+  // with an independently licensed qualifier is still a nominal here.
+  const start = suppliedEventStart(source.tokens, relation);
+  const point = selectedTimeAnchorEnd(source, selected.text, start, selected, language, false);
+  if (point !== undefined && point < source.limit) {
+    const anchor = suppliedTimeAnchor(selected.text, selected.normalized, language, selected.quantity, relation, source);
+    if (anchor !== undefined) return {
+      anchor,
+      qualifier: selected.text.slice(source.tokens[point].sourceStart, source.tokens[source.limit - 1].sourceEnd)
+    };
+  }
 
   // Event-first offsets may qualify the anchor, the displacement, or both.
   // Require the same registered event, direction and complete measure before
@@ -726,7 +743,8 @@ export function conditionTimeRemainder(
   for (let i = 0; i < limit && (!whole || i === 0); i++) {
     const end = selectedTimeEnd(context, wording, i, selected, locale);
     if (end === undefined) continue;
-    const qualifier = selectedTimeQualifier(selected, locale);
+    const retained = selectedTimeQualifier(selected, locale);
+    const qualifier = typeof retained === "string" ? retained : retained?.qualifier;
     if (end === limit) return qualifier ?? "";
     if (qualifier && wording.slice(tokens[end].sourceStart, tokens[limit - 1].sourceEnd) === qualifier) return "";
   }
@@ -871,7 +889,19 @@ function completeAuthoredTime(
     const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? locale);
     return suppliedTimeIsMeasure(context, selected.quantity);
   };
-  if (requested && !durationOnly(requested)) return requested;
+  if (requested && !durationOnly(requested)) {
+    // Without a normalized anchor the selected wording is authoritative,
+    // except when it is just the governed tail of this exact measured Time.
+    if (selected.quantity && isAuthoredMeasuredTime(selected) && selected.text !== requested) {
+      const source = suppliedTimeContext(selected.text, inferMedicationLocale(selected.text) ?? locale);
+      const duration = clinicalDurationAt(source, 0, true);
+      if (duration && duration.end + 1 < source.limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
+          resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) === selected.relation &&
+          selected.text.slice(source.tokens[duration.end].sourceStart, source.tokens[source.limit - 1].sourceEnd)
+            .toLowerCase() === requested.trim().toLowerCase()) return selected.text;
+    }
+    return requested;
+  }
   return durationOnly(selected.text) ? undefined : selected.text;
 }
 
@@ -880,6 +910,13 @@ export function retainedTimeArgumentWording(
   selected: AdviceArgument, locale: string, time: string, relation = selected.relation,
   requested = localizedValue(selected.i18n, locale)
 ): string | undefined {
+  const retained = retainedTimeWording(selected, locale, time, relation, requested);
+  return typeof retained === "string" ? retained : retained?.anchor;
+}
+
+function retainedTimeWording(
+  selected: AdviceArgument, locale: string, time: string, relation: AdviceRelation | undefined, requested: string | undefined
+): string | QualifiedTimePoint | undefined {
   if (isAuthoredMeasuredTime(selected)) {
     const chosen = completeAuthoredTime(selected, requested, locale);
     return chosen !== requested ? chosen : undefined;
@@ -888,11 +925,17 @@ export function retainedTimeArgumentWording(
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
       !getQuantityDurationUnit(selected.quantity) ||
       !localizedTimeArgument(selected.normalized, locale) && !CLOCK_ARGUMENT.test(selected.normalized)) return undefined;
-  if (requested !== undefined) return selectedTimeQualifier(selected, locale, requested, relation) ? selected.text : undefined;
+  if (requested !== undefined) {
+    const retained = selectedTimeQualifier(selected, locale, requested, relation);
+    return typeof retained === "string" ? selected.text : retained;
+  }
   const sourceLocale = inferMedicationLocale(selected.text) ?? locale;
   const label = localizedValue(selected.i18n, sourceLocale);
   // The frame can govern this Time even when the argument has no marker.
-  if (label && selectedTimeQualifier(selected, sourceLocale, label, relation)) return selected.text;
+  if (label) {
+    const retained = selectedTimeQualifier(selected, sourceLocale, label, relation);
+    if (retained) return typeof retained === "string" ? selected.text : retained;
+  }
   const source = label || selected.text;
   const stock = localizedTimeArgument(selected.normalized, sourceLocale);
   // A complete source label owns its qualifiers when the target wording is
@@ -971,21 +1014,27 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       return selected.text;
     }
     if (anchor) {
-      const retained = retainedTimeArgumentWording(selected, c.locale, c.time, relation, requested);
-      if (requested !== undefined && retained !== undefined) {
+      const retained = retainedTimeWording(selected, c.locale, c.time, relation, requested);
+      if (requested !== undefined && typeof retained === "string") {
         if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
         return retained;
       }
-      const supplied = requested ?? retained;
-      const suppliedLocale = retained !== undefined ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
+      const point = typeof retained === "string" ? undefined : retained?.anchor;
+      const supplied = requested ?? (typeof retained === "string" ? retained : undefined);
+      const suppliedLocale = typeof retained === "string" ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
       const suppliedAnchor = supplied === anchor ? supplied
         : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale, selected.quantity, relation) : undefined;
       const rendered = supplied && supplied !== anchor && suppliedAnchor === undefined
         ? supplied : supplied !== undefined && requested === undefined ? undefined
           : getInstructionActionLocaleAdapter(c.locale).directTime?.(c.time, selected, relation, c.locale);
-      const complete = rendered ?? joinLocalizedTokens(c.locale, [
-        c.time, localizeAdviceRelation(relation, c.locale, "temporal") ?? relation, suppliedAnchor ?? supplied ?? anchor
+      const relative = (event: string) => joinLocalizedTokens(c.locale, [
+        c.time, localizeAdviceRelation(relation, c.locale, "temporal") ?? relation, event
       ]);
+      // The exact bare offset covers the point but omits its qualifier.
+      // Keep independent provider wording and never call the provider twice.
+      const bare = suppliedAnchor ?? supplied ?? anchor;
+      const complete = point !== undefined && (rendered === undefined || rendered === relative(bare))
+        ? relative(point) : rendered ?? relative(bare);
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
       return complete;
     }
