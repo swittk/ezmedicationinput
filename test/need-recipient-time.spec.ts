@@ -67,3 +67,73 @@ describe("a preposed need predicate on a communication directive", () => {
     }
   });
 });
+
+describe("explicit need modifiers on affirmative procedures", () => {
+  const configured = { instructionActionMap: { page: { code: "page-practitioner", display: "Page",
+    i18n: { th: "เรียก" }, semanticClass: "communicate", procedural: true, argumentParser: "object-duration",
+    argumentParserConfig: { directObjectCategory: "recipient" }, realizer: "object-duration" } } } as const;
+
+  it.each([
+    ["then rinse mouth PRN for pain", "rinse_mouth", undefined],
+    ["then rinse mouth as needed for pain", "rinse_mouth", undefined],
+    [", rinse mouth PRN for pain", "rinse_mouth", undefined],
+    ["then call clinic PRN for pain", "call", undefined],
+    ["then page clinic PRN for pain", "page-practitioner", configured]
+  ] as const)("keeps the reason local without another tablet in %s", (suffix, lemma, options) => {
+    const source = "Take 1 tablet now" + (suffix.startsWith(",") ? "" : " ") + suffix;
+    for (const input of views(source, options)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].asNeeded).not.toBe(true);
+      const actions = members[0].syntax?.instructionGraph?.actions ?? [];
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.lemma).toBe(lemma);
+      const manners = actions[0].args.filter(arg => arg.role === "manner");
+      expect(manners).toHaveLength(1);
+      expect(manners[0].components).toContainEqual(expect.objectContaining({
+        role: "qualifier", text: "pain", coding: expect.objectContaining({ code: "22253000" })
+      }));
+      expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 1, unit: "tab" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.match(/1 tablet/gu)).toHaveLength(1);
+      expect(en.match(/for pain/gu)).toHaveLength(1);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).match(/เมื่อปวด/gu))
+        .toHaveLength(1);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps a subsequent recurrence on the action that selected the need modifier", () => {
+    for (const input of views("Take 1 tablet now then rinse mouth PRN every 6 hours")) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].asNeeded).not.toBe(true);
+      expect(members[0].schedule?.recurrence?.period).toBeUndefined();
+      expect(members[0].syntax?.instructionGraph?.actions).toMatchObject([{
+        predicate: { lemma: "rinse_mouth" },
+        args: [{ role: "manner", text: "PRN" }, { role: "time", text: "every 6 hours" }]
+      }]);
+      expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("rinse mouth as needed every 6 hours");
+    }
+  });
+
+  it("preserves an uncoded local qualifier and a genuinely omitted medication head", () => {
+    for (const input of views("Take 1 tablet now then rinse mouth PRN foxgrass")) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].asNeeded).not.toBe(true);
+      for (const locale of ["en", "th"])
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("foxgrass");
+    }
+    for (const input of views("Take 1 tablet now then PRN for pain")) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(m => [m.amounts?.[0]?.quantity?.value, !!m.asNeeded])).toEqual([[1, false], [1, true]]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+});
