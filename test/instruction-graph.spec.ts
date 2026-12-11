@@ -9114,13 +9114,16 @@ describe("review51 selected instruction facts and native defaults", () => {
   it.each([["en", "Take 1 tablet"], ["th", "รับประทาน 1 เม็ด"]] as const)(
     "keeps an independently supplied clock window beside %s graph source", (locale, source) => {
       const graph: CanonicalInstructionGraph = {
-        actions: parseInstructionActions(source), sourceText: source, sourceLocale: locale
+        actions: parseInstructionActions(source), sourceText: source, sourceLocale: locale,
+        primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 0 } }
       };
       const window: FhirExtension = { url: TIMING_CLOCK_WINDOW_EXTENSION_URL, extension: [
         { url: "start", valueTime: "08:00:00" }, { url: "end", valueTime: "20:00:00" },
         { url: "endInclusive", valueBoolean: false }
       ] };
-      const clause = { ...parsePublicSig(source).meta.canonical.clauses[0], method: undefined,
+      const clause: CanonicalSigClause = { kind: "administration", rawText: source,
+        raw: { start: 0, end: source.length, text: source }, confidence: 1, evidence: [], leftovers: [],
+        dose: { value: 1, unit: "tab" },
         instructionGraph: graph, schedule: { clockWindow: { start: "08:00", end: "20:00", endInclusive: false } } };
       const nativeDefault = formatCanonicalClause(clause, "long", resolveSigLocalization(locale),
         { locale, realizationMode: "roundtrip" });
@@ -9133,6 +9136,9 @@ describe("review51 selected instruction facts and native defaults", () => {
       const row: FhirDosage = { ...plain, timing: { repeat: { extension: [window] } } };
       for (const input of [fresh([row]), fresh(toDosageDetails([row]))]) {
         const before = fresh(input), text = formatSig(input, "long", { locale, realizationMode: "roundtrip" });
+        expect(text.split(source)).toHaveLength(2);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.primaryOwnership)
+          .toEqual(graph.primaryOwnership);
         expect(text.split("08:00")).toHaveLength(2);
         expect(text.split("20:00")).toHaveLength(2);
         expect(text).toContain(locale === "en" ? "end excluded" : "ไม่รวมเวลาสิ้นสุด");
