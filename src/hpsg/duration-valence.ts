@@ -1,6 +1,7 @@
 import { AdviceRelation, EventTiming, FhirPeriodUnit } from "../types";
 import type { HpsgEventSelection } from "./event-constituents";
 import { licensesAdministrationDuration } from "../instruction-action-terminology";
+import { INFUSION_DURATION_LEADS } from "./lexical-classes";
 import { elapsedDurationInUnit } from "./rule-context";
 import { hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { synsemFeatureStructure } from "./feature-structure";
@@ -65,6 +66,17 @@ export function bindCivilDayOnset(source: HpsgSynsem, duration: HpsgDurationComp
       independentPhaseOrigin: true, dayOnset: { sourceRange: duration.sourceRange } } } };
 }
 
+/** The lexical elapsed complement may precede its measured administration.
+ * A relative delay or a course introduced by FOR has a different valence. */
+export function elapsedComplement(d: HpsgDurationComplement): boolean {
+  return d.kind === "duration" && Boolean(d.introducer && INFUSION_DURATION_LEADS.get(d.introducer)?.unheaded);
+}
+
+export function frontedElapsedComplement(d: HpsgDurationComplement, temporal: HpsgTemporalValence): boolean {
+  return elapsedComplement(d) && Boolean(temporal.doseRanges?.length &&
+    temporal.doseRanges.every(amount => d.sourceRange.end <= amount.start));
+}
+
 /** Bind the already selected temporal daughter to its local or inherited head.
  * Quantities stay on the selected schedule; lexical text and provenance rule
  * names play no part in this construction.
@@ -83,7 +95,8 @@ export function bindAdministrationDuration<T extends HpsgScheduleFeature>(
     temporal.recurrenceRanges?.some(range => range.end <= duration.sourceRange.start);
   // An inherited head has no local source position; its selected complement
   // may precede the amount while retaining the same introducer license.
-  const ownedDuration = duration && (head.inherited || duration.sourceRange.start > head.end) &&
+  const ownedDuration = duration && (head.inherited || duration.sourceRange.start > head.end ||
+    head.hasDose && frontedElapsedComplement(duration, temporal)) &&
     duration.introducer && schedule.duration !== undefined && schedule.durationUnit &&
     licensesAdministrationDuration(head.valence, duration.introducer, schedule.durationUnit) && !courseBound;
   const interval = singleComplement(temporal, "relative-interval");

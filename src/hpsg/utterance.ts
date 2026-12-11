@@ -29,7 +29,7 @@ import { unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEve
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
-import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
+import { elapsedComplement, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -8079,6 +8079,10 @@ function join(
       : prnEllipsis && index === 0
       ? selectSequenceAmount(rightMembers[index], a.members.filter(item => item.phase === predecessor.phase), predecessor)
       : inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
+    // A leading elapsed complement awaiting a head must be discharged
+    // by this actual antecedent. It cannot default to a course instead.
+    const recipient = rightMembers[index].synsem;
+    if (recipient.head.schedule?.duration !== undefined && openElapsedComplement(recipient)) return undefined;
     if (eventEllipsis && index === 0 && connective.kind === "alternative")
       rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context);
   }
@@ -8517,6 +8521,23 @@ function frontedConditionalHold(sign: HpsgSign): boolean {
   return Boolean(pendingConditionalTarget(sign.synsem) && closed(sign) && selectedDirectiveClosure(sign).closed);
 }
 
+function openElapsedComplement(s: HpsgSynsem): boolean {
+  const temporal = s.valence.temporal;
+  return Boolean(temporal?.durations?.some(d => !d.selectedScope && frontedElapsedComplement(d, temporal)));
+}
+
+/** A course or an elapsed complement of an omitted administration head
+ * can occupy the same position before the delimiter of its amount. */
+function frontedDuration(s: HpsgSynsem, before?: number): boolean {
+  if (s.head.schedule?.duration === undefined || !s.head.schedule.durationUnit) return false;
+  for (const d of s.valence.temporal?.durations ?? []) {
+    if (d.kind !== "duration" || before !== undefined && d.sourceRange.end > before) continue;
+    if (d.relation === AdviceRelation.For || elapsedComplement(d))
+      return true;
+  }
+  return false;
+}
+
 function applyExtendPendingRight(
   value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext, cadence: boolean
 ): HpsgUtterance | undefined {
@@ -8548,18 +8569,7 @@ function applyExtendPendingRight(
     scheduleAdjunct(adjunct) && frontedTreatmentIndex(adjunct);
   if (index && index.end <= pending.sourceRange.start) frontedSchedule = true;
   if (!frontedSchedule && pending.kind === "coordination" && pending.implicit &&
-      scheduleAdjunct(adjunct) && s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit) {
-    const durs = s.valence.temporal?.durations;
-    if (durs) {
-      for (let i = 0; i < durs.length; i++) {
-        const d = durs[i];
-        if (d.kind === "duration" && d.relation === AdviceRelation.For && d.sourceRange.end <= pending.sourceRange.start) {
-          frontedSchedule = true;
-          break;
-        }
-      }
-    }
-  }
+      scheduleAdjunct(adjunct) && frontedDuration(s, pending.sourceRange.start)) frontedSchedule = true;
   // A complete preparation or independent initial instruction owns its
   // local procedural Time. The delimiter belongs to its actual successor.
   const connector = connectiveSigns.get(pending), prior = value.members[0], target = memberSigns.get(prior)!;
@@ -9097,6 +9107,8 @@ function extend(
       scoped = addSharedClinicalAdjunctEvidence(scoped, value, index, edge, adjunct);
     }
     const synsem = selectInheritedHeadAtAdjunction(value, index, scoped);
+    if (headSide === "right" && synsem.head.method && synsem.head.schedule?.duration !== undefined &&
+        openElapsedComplement(synsem)) return undefined;
     const prior = members[index];
     let courseLinks: HpsgUtteranceLink[] | undefined;
     if (course && index !== edge) {
@@ -9965,8 +9977,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const frontedPendingRight = general && Boolean(
       frontedAdministrationInstruction(sign) || initialCadence(sign) ||
       scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
-        s.head.schedule?.duration !== undefined && s.head.schedule.durationUnit &&
-        s.valence.temporal?.durations?.some(d => d.kind === "duration" && d.relation === AdviceRelation.For) ||
+        frontedDuration(s) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
       completeAffirmedPreparation(sign) || terminalInstruction(sign) || frontedConditionalHold(sign) || frontedInstructionHead(sign)
     );
