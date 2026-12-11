@@ -144,7 +144,7 @@ export function bindAdministrationDuration<T extends HpsgScheduleFeature>(
 }
 
 /** Generic meals expand to the caller's configured daily positions at execution. */
-function hasGenericMealAnchor(positions: readonly EventTiming[] | undefined): boolean {
+export function hasGenericMealAnchor(positions: readonly EventTiming[] | undefined): boolean {
   return positions?.some(position => position === EventTiming.Meal ||
     position === EventTiming["Before Meal"] || position === EventTiming["After Meal"]) ?? false;
 }

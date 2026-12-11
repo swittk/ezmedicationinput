@@ -117,8 +117,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const index = (node: ConstraintNode) => {
       nodes.push(node); (byStart[node.start] ??= []).push(node); (byEnd[node.end] ??= []).push(node);
     };
+    const sharedSources = production.ranking?.sharedSources?.(native, features);
     for (const sign of native) {
-      const active = production.classify(context, sign, nodes.length, features);
+      const active = production.classify(context, sign, nodes.length, features, sharedSources);
       if (!active) continue;
       const node = { id: nodes.length, start: sign.span.start, end: sign.span.end, active, leaf: sign, edges: [] };
       index(node); leaves.push(node);
@@ -334,6 +335,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       return node.selection = common;
     }
     function collectTierNodes(tierRoots: readonly ConstraintNode[], target: Set<ConstraintNode>, optimalEdgesOnly: boolean): void {
+      // When distributed arguments separate source tiers, a higher tier
+      // can be infeasible. Exhaust its full support before descending. Leaving
+      // a lower-score edge live would require reopening that source tier.
+      if (sharedSources) optimalEdgesOnly = false;
       const pending: ConstraintNode[] = tierRoots.slice();
       // Full dependency closure must revisit previously optimal-only nodes.
       const seen = optimalEdgesOnly ? target : new Set<ConstraintNode>();

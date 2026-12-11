@@ -977,6 +977,9 @@ export interface HpsgRestrictedProduction<TContext> {
   /** Optional proven bound for exact selective unpacking of this typed family. */
   ranking?: {
     memberFeatures(context: TContext, signs: readonly HpsgSign[]): number | undefined;
+    /** A distributed argument may project onto several leaf spans. Such a
+     * domain can require every edge of each demanded source/feature tier. */
+    sharedSources?(signs: readonly HpsgSign[], memberFeatures?: number): readonly TextRange[] | undefined;
     memberCount(active: HpsgActiveConstraint): number;
     featureBound?(active: HpsgActiveConstraint): number;
     /** Optional per-node sound upper bound on ownedClinicalSourceLength. */
@@ -989,7 +992,8 @@ export interface HpsgRestrictedProduction<TContext> {
     scoreIncrement: number;
     evidenceIncrement: number;
   };
-  classify(context: TContext, sign: HpsgSign, identity: number, rankFeatureLimit?: number): HpsgActiveConstraint | undefined;
+  classify(context: TContext, sign: HpsgSign, identity: number, rankFeatureLimit?: number,
+    sharedSources?: readonly TextRange[]): HpsgActiveConstraint | undefined;
   compose(context: TContext, left: HpsgActiveConstraint, right: HpsgActiveConstraint,
     start: number, split: number, end: number): HpsgActiveConstraint | undefined;
   /** Non-terminal results of this rule remain in the ordinary typed agenda. */

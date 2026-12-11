@@ -32,7 +32,7 @@ import { selectedActionLink, referencedAdministrationDaughter, mergeInstructionA
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
-import { elapsedComplement, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
+import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -2057,6 +2057,22 @@ function countedEventContinuation(donor: HpsgUtteranceMember, target: HpsgUttera
     proof.scheduleFields?.some(key => key === "frequency") && proof.scheduleFields.some(key => key === "when"));
 }
 
+/** A measured successor can prescribe fewer daily positions than its
+ * predecessor's minimum recurrence. Only its own named Events establish
+ * this bound. Generic meals, windows and caller-authored counts stay open. */
+function exceedsSelectedEventPositions(donor: HpsgUtteranceMember, target: HpsgUtteranceMember): boolean {
+  const prior = donor.synsem.head.schedule, next = target.synsem.head.schedule;
+  if (!next?.when?.length || next.attachmentClass !== "administration" || !prior?.period || !prior.periodUnit || !target.synsem.head.dose ||
+      hasGenericMealAnchor(next.when) || next.when.indexOf(EventTiming.Immediate) >= 0) return false;
+  const positions = selectedDailyTimeCount(next);
+  if (!positions || positions !== next.when.length) return false;
+  const days = elapsedDurationInUnit(prior.periodMax ?? prior.period, prior.periodUnit, FhirPeriodUnit.Day);
+  if (!days || (prior.frequency ?? 1) <= positions * days) return false;
+  return next.when.every(value => target.synsem.valence.temporal?.eventAnchors?.some(anchor =>
+    anchor.event === value && anchor.selectedScope !== "procedure" &&
+    target.sourceRange.start <= anchor.sourceRange.start && anchor.sourceRange.end <= target.sourceRange.end));
+}
+
 /** A sequence's Cadence closes after its local daughters. The actual link
  * retains the antecedent while later authored recurrence or single-day onset
  * can still select the successor's own temporal valence. */
@@ -2168,8 +2184,8 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
           event.representation === "schedule" && event.timing?.anchors?.some(anchor =>
             schedule?.when && schedule.when.indexOf(anchor.event) >= 0 && anchor.sourceRange.start >= target.sourceRange.start &&
             anchor.sourceRange.end <= target.sourceRange.end));
-      let selected = delayedPoint || localClock || localEvent || localWeekday || !schedule || target.synsem.valence.prn?.enabled
-        ? target : shareSchedule(target, donor, monthly ? MONTHLY_CADENCE : countedEvent ? [...CADENCE, "when"] : CADENCE, context);
+      let selected = delayedPoint || localClock || localEvent || localWeekday || !schedule || target.synsem.valence.prn?.enabled ||
+        exceedsSelectedEventPositions(donor, target) ? target : shareSchedule(target, donor, monthly ? MONTHLY_CADENCE : countedEvent ? [...CADENCE, "when"] : CADENCE, context);
       if (unboundedPoint(selected) && (selected.synsem.valence.relativeInterval ||
           selected.synsem.head.schedule?.relativeAdministrationInterval))
         selected = selectOrderedPoints(selected, 1, link, context);
@@ -10978,7 +10994,7 @@ interface LiteralDoseRun {
 }
 interface UtteranceConstraint extends HpsgActiveConstraint {
   members: number;
-  rankMode?: 4 | 5 | 6 | 7 | 12;
+  rankMode?: 4 | 5 | 6 | 7 | 8 | 12;
   actionCount?: number;
   literalDoseRun?: LiteralDoseRun;
   hasLiteralClock?: boolean;
@@ -11007,6 +11023,8 @@ function featureMaskBound(active: HpsgActiveConstraint): number {
   // General heads and selected adjuncts can distribute through later joins.
   // Their finite boundary masks do not bound every recipient's features.
   if (state.rankMode === 12) return Infinity;
+  // Every recipient may inherit the one affirmative administration Action.
+  if (state.rankMode === 8) return state.members * 6;
   // Mode six conserves one actual Action across all five-field members.
   if (state.rankMode === 6) return state.members * 5 + 1;
   // Multiple/distributed heads retain the bound from actual Action operations.
@@ -11026,7 +11044,7 @@ function constraintIsPending(active: HpsgActiveConstraint): boolean {
 }
 /** Primitive clinical ranges, including selected but not yet canonical sources. */
 function potentialOwnedSourceRanges(
-  sign: HpsgSign, context: HpsgClauseContext
+  sign: HpsgSign, context: HpsgClauseContext, sharedSources?: readonly TextRange[]
 ): { coreRanges: Array<{ start: number; end: number }>;
   procRouteRanges?: Array<{ start: number; end: number }> } | undefined {
   const tokens = context.tokens;
@@ -11038,7 +11056,7 @@ function potentialOwnedSourceRanges(
   // A later withholding condition owns its whole selected target hull, whose
   // endpoints are not limited to this primitive head or medication nominal.
   const withholding = synsem.valence.instructionWithholding;
-  if (withholding) for (const member of withholding) {
+  if (!sharedSources && withholding) for (const member of withholding) {
     if (!member.adviceOnly && !member.calendarAdviceOnly) return undefined;
   }
   const excludeProcRoute = sign.type === "utterance-adjunct-phrase" &&
@@ -11096,7 +11114,7 @@ function potentialOwnedSourceRanges(
   // utterance continuation before their ranges appear in canonical slots.
   for (const action of synsem.valence.instructionActions ?? []) {
     for (const argument of action.args) if (argument.span &&
-      (argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Time ||
+      (argument.role === AdviceArgumentRole.Duration || !sharedSources && argument.role === AdviceArgumentRole.Time ||
        argument.role === AdviceArgumentRole.Destination)) {
       coreRanges.push(argument.span);
     }
@@ -11111,14 +11129,18 @@ function potentialOwnedSourceRanges(
   return { coreRanges, procRouteRanges };
 }
 function leafOwnedSourceBounds(
-  sign: HpsgSign, context: HpsgClauseContext
+  sign: HpsgSign, context: HpsgClauseContext, sharedSources?: readonly TextRange[]
 ): { ownCore?: number; ownFull?: number; external: boolean } {
-  const potential = potentialOwnedSourceRanges(sign, context);
+  const potential = potentialOwnedSourceRanges(sign, context, sharedSources);
   if (!potential) return { external: false };
   const { coreRanges, procRouteRanges } = potential;
   const tokens = context.tokens;
   const leafStart = tokens[sign.span.start]?.sourceStart ?? 0;
   const leafEnd = tokens[sign.span.end - 1]?.sourceEnd ?? 0;
+  if (sharedSources) for (const r of sharedSources) {
+    if (r.start < leafEnd && r.end > leafStart)
+      coreRanges.push({ start: Math.max(r.start, leafStart), end: Math.min(r.end, leafEnd) });
+  }
   let external = false;
   for (let i = 0; i < coreRanges.length; i++) {
     const r = coreRanges[i];
@@ -11383,6 +11405,106 @@ function multipleActionClockFeatureBound(
   }
   return hasAction && hasMethod ? 7 : undefined;
 }
+/** A measured affirmative head may distribute its Action across qualified
+ * Times. Unlike the one-occurrence bound, allow that Action on every daughter.
+ * This certificate examines all ordinary signs including competing readings.
+ * No member can introduce a second head, a condition, a new Site or an Event.
+ * Joins add their daughter counts, fusion retains the daughters, and an
+ * adjunct can only fill the six slots of its existing recipients. */
+function distributedClockFamily(context: HpsgClauseContext, signs: readonly HpsgSign[]): boolean {
+  if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return false;
+  let owner: AdviceFrame | undefined;
+  let days = false, clock = false, measured = false;
+  const admits = (frame: AdviceFrame): boolean => {
+    if (frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
+        frame.polarity || frame.relation && frame.relation !== AdviceRelation.On ||
+        !onlyDefinedFields(frame, ["predicate", "force", "args", "span", "sourceText", "relation", "sequenceIndex"])) return false;
+    for (const arg of frame.args)
+      if (arg.role !== AdviceArgumentRole.Amount && arg.role !== AdviceArgumentRole.Time) return false;
+    const origin = selectedActionOrigin(frame);
+    if (owner && origin !== owner) return false;
+    owner = origin;
+    return true;
+  };
+  const method = (m: HpsgSynsem["head"]["method"]) => !m || m.headClass === "administration" &&
+    onlyDefinedFields(m, ["verb", "headClass", "text", "textElement", "coding", "sourceRange", "sourceRanges"]);
+  const amount = (d: HpsgSynsem["head"]["dose"]) => {
+    if (!d) return true;
+    const binding = d.actionBinding;
+    return onlyDefinedFields(d, ["value", "unit", "actionBinding", "attachmentClass"]) &&
+      typeof d.value === "number" && Number.isFinite(d.value) && d.attachmentClass !== "procedure" &&
+      (!binding || onlyDefinedFields(binding, ["frame", "argument"]) &&
+        binding.argument.role === AdviceArgumentRole.Amount && admits(binding.frame));
+  };
+  for (const sign of signs) {
+    const { head, valence: v, cont, nonlocal } = sign.synsem;
+    if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+        !onlyDefinedFields(head, ["method", "route", "dose", "schedule"]) ||
+        !onlyDefinedFields(v, ["temporal", "instructionActions", "instructionAmounts",
+          "instructionWithholding", "instructionDirectives"]) ||
+        !onlyDefinedFields(cont, ["clauseKind", "coordinationMarker", "eventSyntax", "instructionRelationMarkers"]) ||
+        !onlyDefinedFields(nonlocal, ["scopeRequirements"]) || nonlocal?.scopeRequirements?.length ||
+        cont.clauseKind && cont.clauseKind !== "administration" ||
+        !method(head.method) || !amount(head.dose) ||
+        !onlyDefinedFields(head.route, ["code", "text", "sourceRange", "sourceRanges", "productFormKey", "attachmentClass"]) ||
+        head.route?.attachmentClass === "procedure" ||
+        !onlyDefinedFields(head.schedule, ["dayOfWeek", "timeOfDay", "sourceRanges", "attachmentClass"]) ||
+        head.schedule?.attachmentClass === "procedure" ||
+        !onlyDefinedFields(v.temporal, ["doseRanges", "coordinationRanges", "clocks", "constraints"])) return false;
+    if (cont.coordinationMarker && cont.coordinationMarker.coordination !== "conjunction") return false;
+    if (cont.instructionRelationMarkers?.length && (sign.type !== "connector-sign" ||
+        sign.span.end !== context.limit || cont.instructionRelationMarkers.some(r =>
+          !r.implicit || r.kind !== AdviceRelation.Then))) return false;
+    if (cont.eventSyntax && (head.method || head.dose || head.schedule || head.route ||
+        v.temporal || v.instructionActions?.length || cont.coordinationMarker ||
+        sign.type === "connector-sign" || administration(sign) || eventFragment(sign))) return false;
+    const action = v.instructionActions?.[0];
+    if (action || head.method || v.instructionWithholding?.length || v.instructionDirectives?.length) {
+      if (!action || v.instructionActions!.length !== 1 || !admits(action) || sign.span.start !== 0 ||
+          !head.method?.sourceRange || !selectedActionOwnsMethod(action, head.method)) return false;
+      if (head.dose?.actionBinding) measured = true;
+    }
+    for (const directive of v.instructionDirectives ?? [])
+      if (!onlyDefinedFields(directive, ["frame", "head"]) || !admits(directive.frame)) return false;
+    // A provisional target that requires negation has no licensed negative
+    // selector in this family. No new predicate hull can become owned.
+    for (const w of v.instructionWithholding ?? [])
+      if (!w.requiresNegation || !admits(w.frame)) return false;
+    for (const m of v.instructionAmounts ?? [])
+      if (!onlyDefinedFields(m, ["dose", "method"]) || !amount(m.dose) || !method(m.method)) return false;
+    for (const t of v.temporal?.clocks ?? []) {
+      if (!onlyDefinedFields(t, ["sourceRange", "values", "arguments", "selectedScope", "owner"]) ||
+          t.selectedScope === "procedure" || t.owner && !admits(t.owner) ||
+          t.arguments?.some(arg => arg.role !== AdviceArgumentRole.Time)) return false;
+      clock = true;
+    }
+    for (const d of v.temporal?.constraints ?? []) {
+      if (!onlyDefinedFields(d, ["sourceRange", "value", "selectedScope", "owner"]) ||
+          !onlyDefinedFields(d.value, ["dayOfWeek", "sourceRanges"]) || !d.value.dayOfWeek?.length ||
+          d.selectedScope === "procedure" || d.owner && !admits(d.owner)) return false;
+      days = true;
+    }
+  }
+  return days && clock && measured;
+}
+
+/** A Time argument can extend beyond its selecting Method's current span.
+ * Every complete proof tiles the input with native leaves. Project all such
+ * ranges onto each leaf before adding disjoint source lengths. */
+function sharedClockSources(signs: readonly HpsgSign[]): TextRange[] {
+  const sources: TextRange[] = [];
+  for (const sign of signs) {
+    const action = sign.synsem.valence.instructionActions?.[0];
+    if (!action) continue;
+    for (const arg of action.args) {
+      if (arg.role !== AdviceArgumentRole.Time || !arg.span) continue;
+      const span = arg.span;
+      if (!sources.some(r => r.start === span.start && r.end === span.end)) sources.push(span);
+    }
+  }
+  return sources;
+}
+
 function utteranceMemberRankBound(context: HpsgClauseContext, signs: readonly HpsgSign[]): number | undefined {
   let hasConnector = false;
   for (let i = 0; i < signs.length; i++) {
@@ -11437,7 +11559,7 @@ function utteranceMemberRankBound(context: HpsgClauseContext, signs: readonly Hp
     }
     if (hasEventConnector && hasActivityDirective) return undefined;
   }
-  return 12;
+  return distributedClockFamily(context, signs) ? 8 : 12;
 }
 /** This inventory is the completed ordinary native chart, not a token guess.
  * Every later operand of this restricted family is drawn from these leaves.
@@ -11772,14 +11894,15 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
   },
   prepareContinuation: prepareClockContinuations,
   ranking: { memberFeatures: utteranceMemberRankBound,
+    sharedSources: (signs, mode) => mode === 8 ? sharedClockSources(signs) : undefined,
     memberCount: active => (active as UtteranceConstraint).members, featureBound: featureMaskBound,
     ownedSourceBound: constraintOwnedSourceBound, familyOwnedSourceBound: literalActionOwnedSourceBound,
     isPending: constraintIsPending,
     scoreIncrement: UTTERANCE_SCORE_INCREMENT, evidenceIncrement: UTTERANCE_EVIDENCE_INCREMENT },
-  classify(context, sign, identity, rankFeatureLimit): UtteranceConstraint {
+  classify(context, sign, identity, rankFeatureLimit, sharedSources): UtteranceConstraint {
     const connective = marker(sign), isAdministration = administration(sign);
-    const general = rankFeatureLimit === 12 || rankFeatureLimit === 6 || rankFeatureLimit === 7;
-    const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 12 : undefined;
+    const general = rankFeatureLimit === 8 || rankFeatureLimit === 12 || rankFeatureLimit === 6 || rankFeatureLimit === 7;
+    const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 8 | 12 : undefined;
     const s = sign.synsem;
     const frontedPendingRight = general && Boolean(
       frontedAdministrationInstruction(sign) || initialIndication(sign) || initialCadence(sign) ||
@@ -11805,7 +11928,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     };
     // Elementary and general families share the same selected-range collector.
     // Unranked families keep their ordinary constructive execution.
-    const own = rankMode !== undefined ? leafOwnedSourceBounds(sign, context) : undefined;
+    const own = rankMode !== undefined ? leafOwnedSourceBounds(sign, context, sharedSources) : undefined;
     const active: UtteranceConstraint = {
       key: "native:" + identity, native: sign, nativeConstraints, identity, members: 1, rankMode,
       ownCore: own?.ownCore, ownFull: own?.ownFull, hasExternalRange: own?.external
@@ -11869,7 +11992,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const rightAdministration = bc ? bc.administration : !right.pending;
     if (!b && right.pending && leftAdministration)
       return make(undefined, undefined, left.members + right.members,
-        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 12 : undefined,
+        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 12 : undefined,
         undefined, right.pending.kind === "coordination" ? joinedLiteralDoseRun(left, right) : undefined,
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
     if (leftAdministration && rightAdministration &&
@@ -11880,7 +12003,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       // excludes pause, sequence and phase-origin producers, so two known
       // same-phase Dose runs remain in one phase after this join.
       return make(undefined, undefined, left.members + right.members,
-        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 12 : undefined,
+        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 12 : undefined,
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
     const adjunct = !a && b ? b : a && !b ? a : b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
@@ -12033,7 +12156,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
   }
 }; }
 
-const enum ScalarField { Amount = 1, Cadence = 2, Duration = 4, Route = 8, Site = 16, Clock = 32 }
+const enum ScalarField { Amount = 1, Cadence = 2, Duration = 4, Route = 8, Site = 16, Clock = 32, Event = 64 }
 
 /** A closed lexical daughter which introduces only independent scalar slots.
  * Other valences can distinguish bracketings and require chart competition. */
@@ -12222,21 +12345,92 @@ export function guardedCourseRoot(
   return course;
 }
 
+type ScalarLexicon = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
+
+/** Select the complete Event only where the admitted temporal head and its
+ * nominal exhaust the other readings. Standalone open nominals have no
+ * selector in an otherwise scalar administration. Keep an independent
+ * action, alternative governor, scope, or crossing daughter in competition. */
+function scalarEventAt(starts: ScalarLexicon, start: number): HpsgSign | undefined {
+  let phrase: HpsgSign | undefined, head: HpsgSign | undefined;
+  for (const { sign } of starts[start]!) {
+    if (!sign) continue;
+    if (sign.type === "event-complement-phrase" && !phrase) phrase = sign;
+    else if (sign.type === "event-head-sign" && !head) head = sign;
+    else if (sign.type !== "event-nominal-sign") return;
+  }
+  const syntax = head?.synsem.cont.eventSyntax, selected = phrase?.synsem.cont.eventSelections;
+  if (!head || !phrase || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+      selected?.length !== 1 || phrase.warnings?.length || phrase.selectedScheduleDaughters?.length) return;
+  const event = selected[0], daughter = event.daughters[0], when = phrase.synsem.head.schedule?.when;
+  if (event.kind !== "complement" || event.owner || event.representation !== "schedule" ||
+      event.daughters.length !== 1 || daughter.nominal.kind !== "event" || !daughter.nominal.event ||
+      daughter.nominal.start !== head.span.end || daughter.nominal.end !== phrase.span.end ||
+      daughter.quantity || daughter.recurring || daughter.unresolved || daughter.nominal.adjuncts ||
+      daughter.relation !== syntax.heads[0].relation || daughter.argumentRelation !== syntax.heads[0].argumentRelation ||
+      when?.length !== 1 || !onlyDefinedFields(phrase.synsem.head.schedule, ["when", "sourceRanges"]) ||
+      !onlyDefinedFields(phrase.synsem.valence, ["temporal"]) ||
+      !onlyDefinedFields(phrase.synsem.valence.temporal, ["eventAnchors"]) ||
+      phrase.synsem.valence.temporal?.eventAnchors?.length !== 1 ||
+      phrase.synsem.valence.temporal.eventAnchors[0].event !== when[0]) return;
+  for (let i = start; i < phrase.span.end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign === phrase || sign === head) continue;
+    if (sign.span.end > phrase.span.end) return;
+    const other = sign.synsem.cont.eventSyntax;
+    if (other?.kind === "modifier" && other.article && i >= head.span.end) continue;
+    if (other?.kind === "nominal") {
+      const nominal = other.nominal;
+      if (nominal.kind === "event" && (nominal.event?.timing === daughter.nominal.event.timing ||
+          !nominal.event && nominal.argument?.conceptId &&
+          nominal.argument.conceptId === daughter.nominal.argument?.conceptId)) continue;
+      // The meal lexeme also supplies its Substance meaning. A temporal
+      // Before/After head selects the Event reading of that very nominal.
+      if (nominal.kind === "substance" && (daughter.relation === "before" || daughter.relation === "after") &&
+          nominal.start === daughter.nominal.start && nominal.end === daughter.nominal.end &&
+          nominal.argument?.conceptId && nominal.argument.conceptId === daughter.nominal.argument?.conceptId) continue;
+    }
+    if (i >= head.span.end && bareEventFragment(sign) && sign.synsem.head.schedule!.when![0] === daughter.nominal.event.timing) continue;
+    return;
+  }
+  return phrase;
+}
+
+/** A lone Event modifier cannot take a cadence as its nominal. Its
+ * independently admitted full recurrence is the only complete reading. */
+function scalarCadenceAt(starts: ScalarLexicon, start: number): HpsgSign | undefined {
+  const entries = starts[start]!;
+  if (entries.length !== 2) return;
+  const first = entries[0].sign, second = entries[1].sign;
+  const cadence = first?.type === "schedule-sign" ? first : second;
+  const modifier = cadence === first ? second : first;
+  if (!cadence || modifier?.type !== "event-modifier-sign" || modifier.span.end !== start + 1 ||
+      cadence.span.end !== start + 2 || scalarFields(cadence) !== ScalarField.Cadence) return;
+  const rest = starts[start + 1];
+  if (rest?.length === 1 && rest[0].sign && rest[0].sign.span.end === cadence.span.end &&
+      scalarFields(rest[0].sign) === ScalarField.Cadence) return cadence;
+}
+
 /** With a single contiguous lexical path and a single writer per field,
  * scalar attachments within one administration commute. Each explicit
  * linker selects complete, independently timed members. Use the registered
  * binary productions for each deduction; abandon this normal form on any
- * lexical ambiguity, outstanding operand, repeated slot, or failed join. */
+ * competing complete reading, outstanding operand, repeated slot, or failed join. */
 export function scalarCourseRoot(
-  context: HpsgClauseContext, starts: readonly (readonly { sign?: HpsgSign }[] | undefined)[],
+  context: HpsgClauseContext, starts: ScalarLexicon,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>
 ): HpsgSign | undefined {
   let fields = 0;
-  let clockHead: AdviceFrame | undefined;
+  let clockHead: AdviceFrame | undefined, hasMethod = false;
+  let resolved: (HpsgSign | undefined)[] | undefined;
+  const timed = ScalarField.Cadence | ScalarField.Clock | ScalarField.Event;
   let series: "sequence" | "coordination" | "alternative" | undefined;
   for (let start = 0; start < context.limit;) {
     const entries = starts[start];
-    const sign = entries?.length === 1 ? entries[0].sign : undefined;
+    let sign = entries?.length === 1 ? entries[0].sign : undefined;
+    if (!sign && entries && !hasMethod && !clockHead && (fields & ScalarField.Amount) && !(fields & timed)) {
+      sign = scalarCadenceAt(starts, start) ?? scalarEventAt(starts, start);
+      if (sign) (resolved ??= [])[start] = sign;
+    }
     if (!sign || sign.consumedTokenIndices.length !== sign.span.end - start) return;
     start = sign.span.end;
     if (sign.type === "connector-sign") {
@@ -12244,30 +12438,34 @@ export function scalarCourseRoot(
       if (!link || link.implicit || link.condition || clockHead && !(fields & ScalarField.Clock) ||
           link.kind !== "sequence" && link.kind !== "coordination" && link.kind !== "alternative" ||
           series && series !== link.kind || !(fields & ScalarField.Amount) ||
-          !(fields & (link.kind === "sequence" ? ScalarField.Cadence | ScalarField.Clock : ScalarField.Clock))) return;
+          !(fields & (link.kind === "sequence" ? timed : ScalarField.Clock))) return;
+      if (resolved && link.kind !== "sequence") return;
       series = link.kind;
       fields = 0;
     } else if (sign.type === "method-sign") {
       const following = starts[start];
       const amount = following?.length === 1 ? following[0].sign : undefined;
-      if (fields || clockHead || !amount || amount.consumedTokenIndices.length !== amount.span.end - start ||
+      if (fields || resolved || clockHead || !amount || amount.consumedTokenIndices.length !== amount.span.end - start ||
           !scalarMeasuredHead(sign, amount)) return;
+      hasMethod = true;
       const frame = sign.synsem.valence.instructionActions![0];
       if (frame.args.length > 1) clockHead = frame;
       fields = ScalarField.Amount | (sign.synsem.head.route ? ScalarField.Route : 0);
       start = amount.span.end;
     } else {
-      const introduced = scalarFields(sign);
+      const introduced = sign.type === "event-complement-phrase" && resolved?.[sign.span.start] === sign
+        ? ScalarField.Event : scalarFields(sign);
+      if ((fields & ScalarField.Event) && (introduced & timed)) return;
       if (!introduced || (introduced & fields) || clockHead &&
           introduced !== ScalarField.Clock && introduced !== ScalarField.Amount) return;
       fields |= introduced;
     }
   }
   if (!(fields & ScalarField.Amount) || series && !(fields &
-      (series === "sequence" ? ScalarField.Cadence | ScalarField.Clock : ScalarField.Clock))) return;
+      (series === "sequence" ? timed : ScalarField.Clock))) return;
   let course: HpsgSign | undefined, local: HpsgSign | undefined, connector: HpsgSign | undefined;
   for (let start = 0; start < context.limit;) {
-    const sign = starts[start]![0].sign!;
+    const sign = resolved?.[start] ?? starts[start]![0].sign!;
     start = sign.span.end;
     if (sign.type === "connector-sign") {
       connector = sign;
@@ -12275,7 +12473,7 @@ export function scalarCourseRoot(
     }
     local = local ? adjacent.combine(context, local, sign) : sign;
     if (!local) return;
-    if (start === context.limit || starts[start]![0].sign!.type === "connector-sign") {
+    if (start === context.limit || (resolved?.[start] ?? starts[start]![0].sign!).type === "connector-sign") {
       if (course && connector) {
         const marked = utterance.combine(context, connector, local);
         if (!marked) return;
