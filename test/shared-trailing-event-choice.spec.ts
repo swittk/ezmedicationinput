@@ -303,6 +303,15 @@ describe("FULL621167 nested shared allowance", () => {
       ] }] } as FhirR6DosageInstruction;
       const input = view === "native" ? importCanonicalCourse(wire)
         : view === "r5" ? fresh(toFhirR5Dosages(wire)) : fresh(wire);
+      const relative = (value: number) => ({
+        contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] },
+        offsetDuration: { value, code: "d", unit: "d" }
+      });
+      const repeated = { step: [{ ...wire.step![0], count: 2, start: relative(0), end: relative(3) }] };
+      const repeatInput = view === "native" ? importCanonicalCourse(repeated)
+        : view === "r5" ? fresh(toFhirR5Dosages(repeated)) : fresh(repeated);
+      const repeatBefore = JSON.stringify(repeatInput);
+      expect(importCanonicalCourse(repeatInput).stages[0].count).toBe(2);
       const saved = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
       expect(members[0].schedule?.recurrence?.sharedCount).toEqual({ groupId: "shared-three", count: 3 });
       expect(members[1].schedule?.recurrence?.count).toBe(1);
@@ -326,6 +335,12 @@ describe("FULL621167 nested shared allowance", () => {
         expect(th).toContain("(1) " + thPrefix + "ก่อนนอน");
         expect(th).toContain("(1) " + thPrefix + "หลังอาหารเช้า");
         expect(th).not.toContain("(1) " + thPrefix + "ก่อนอาหารเช้า");
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(repeatInput, style, { locale, realizationMode: "normalized" });
+          expect(text.match(locale === "th" ? /ให้ยา 3 ครั้งรวมทั้งชุด/g : /a total of 3 administrations/g)).toHaveLength(1);
+          expect(text.match(/\(1\)/g)).toHaveLength(3);
+          expect(text).toContain(style === "short" ? "x1" : locale === "th" ? "ครั้งเดียว" : "once only");
+        }
       }
       for (const branch of ["one", "shared"]) {
         const options = {
@@ -338,7 +353,12 @@ describe("FULL621167 nested shared allowance", () => {
           : ["2027-01-01T08:00:00+00:00", "2027-01-01T22:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
           .toMatchObject({ totalUnits: branch === "one" ? 4 : 3, unit: "tab" });
+        if (branch === "shared") {
+          expect(calculateTotalUnits({ dosage: repeatInput, ...options, durationValue: 6, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: 6, unit: "tab" });
+        }
       }
+      expect(JSON.stringify(repeatInput)).toBe(repeatBefore);
       expect(JSON.stringify(input)).toBe(saved);
     });
 });
