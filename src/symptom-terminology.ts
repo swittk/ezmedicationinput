@@ -152,17 +152,30 @@ export function matchesDefaultSymptomWording(
     normalizeSymptomKey(definition.text ?? definition.coding?.display ?? "");
 }
 
-/** Internal translation view; the importer creates its own output map.
- * A supplied complete label must name the same finding before stock fallback. */
-export function defaultSymptomTextTranslations(
+/** A complete name selects the particular finding, even when a broader
+ * stock entry shares its code. Require agreement with the supplied coding. */
+function defaultSymptomForWording(
   system: string | undefined, code: string | undefined, wording: string | undefined
-): Readonly<Record<string, string>> | undefined {
+): Readonly<SymptomDefinition> | undefined {
   if (system === undefined || !code) return undefined;
   const definition = wording ? DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(wording)] ??
       defaultSymptomDefinitionByCoding(system, code, wording)
     : defaultSymptomDefinitionByCoding(system, code);
   return definition?.coding?.system === system && definition.coding.code === code
-    ? definition.i18n : undefined;
+    ? definition : undefined;
+}
+
+/** Return a copy because registered language providers receive these labels. */
+export function conditionFindingForWording(system: string, code: string, name: string): SymptomDefinition | undefined {
+  const definition = defaultSymptomForWording(system, code, name);
+  return definition ? cloneDefinition(definition) : undefined;
+}
+
+/** Internal translation view; the importer creates its own output map. */
+export function defaultSymptomTextTranslations(
+  system: string | undefined, code: string | undefined, wording: string | undefined
+): Readonly<Record<string, string>> | undefined {
+  return defaultSymptomForWording(system, code, wording)?.i18n;
 }
 
 export function listSymptomDefinitions(): SymptomDefinition[] {

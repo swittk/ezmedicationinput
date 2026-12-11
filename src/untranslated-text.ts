@@ -19,7 +19,7 @@ import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
-import { defaultSymptomDefinitionByCoding, findSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
+import { defaultSymptomDefinitionByCoding, conditionFindingForWording, readDefaultSymptomDefinition } from "./symptom-terminology";
 import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
@@ -256,7 +256,7 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
     }
     case "state": {
       if (condition.wording) return untranslatedGraphCondition(condition.wording, locale, sourceLocale);
-      const definition = condition.finding && findSymptomDefinitionByCoding(condition.finding.system, condition.finding.code);
+      const definition = condition.finding && conditionFindingForWording(condition.finding.system, condition.finding.code, condition.name);
       if (definition) return !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n);
       // An uncoded observation name is emitted unchanged. Available translations
       // of a recognized symptom do not translate that independent label.
@@ -483,7 +483,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     for (const relation of graph.relations ?? []) {
       if (relation.text && patientCovers(relation.text)) continue;
       if (!compatibleLocale(sourceLocale, locale) &&
-          instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en")) return true;
+          instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en", locale)) return true;
       if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
       if (!relation.condition && relationHasGrammarFeature(relation.kind, "conditionScope") &&
           untranslatedWording({ text: relation.text }, locale, "concept", undefined, sourceLocale)) return true;

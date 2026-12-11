@@ -2660,9 +2660,15 @@ export function selectedConditionCoversMeasurementSource(condition: CanonicalIns
 export function measurementConditionWordingCovered(
   condition: CanonicalInstructionCondition, locale: string, displayedWording: string | undefined = undefined
 ): boolean {
-  if ("operator" in condition || !condition.measurement) return false;
+  return measurementWordingExtent(condition, locale, displayedWording) !== undefined;
+}
+
+function measurementWordingExtent(
+  condition: CanonicalInstructionCondition, locale: string, displayedWording: string | undefined
+): "complete" | "leading" | undefined {
+  if ("operator" in condition || !condition.measurement) return undefined;
   const supplied = (displayedWording ?? localizedValue(condition.i18n, locale))?.trim();
-  if (!supplied) return false;
+  if (!supplied) return undefined;
   const selected = condition.measurement;
   const sameMeasurement = (value: typeof selected): boolean =>
     value.name === selected.name.toLowerCase() && value.operation === selected.operation &&
@@ -2671,7 +2677,7 @@ export function measurementConditionWordingCovered(
   if (measurementSource && (displayedWording !== undefined || selectedConditionCoversMeasurementSource(condition))) {
     // The existing typed renderer also covers complete observation names and units
     // outside the registered grammar, without retaining extra authored wording.
-    if (measurementSource === realizeMedicationMeasurement(selected)) return true;
+    if (measurementSource === realizeMedicationMeasurement(selected)) return "complete";
     // A complete source may retain a trailing qualifier. Its leading comparison
     // still has to denote the selected measurement; a qualitative label cannot.
     const sourceLexicon = medicationConditionLexicalFeatures(inferMedicationLocale(measurementSource));
@@ -2682,22 +2688,27 @@ export function measurementConditionWordingCovered(
       if (complete?.index === 0 && complete[0].length === prefix.length) {
         const expression = medicationConditionAtomLexeme(prefix, sourceLexicon).expression;
         if (expression?.kind === "predicate" && expression.value.kind === "measurement") {
-          if (sameMeasurement(expression.value)) return true;
+          if (sameMeasurement(expression.value))
+            return trimSemanticText(measurementSource.slice(end)) ? "leading" : "complete";
           // Do not discard a mismatching unit or value by trying a shorter reading.
           break;
         }
       }
-      const tail = /\s+\S+$/u.exec(prefix);
-      if (!tail) break;
-      end = tail.index;
+      // A qualifier may start at punctuation without an intervening space.
+      // Never split a decimal or accept a prefix of a longer unit.
+      do {
+        end--;
+      } while (end > 0 && !/\s/u.test(prefix[end]) &&
+        !(/[,;:!?.]/u.test(prefix[end]) && !/\d/u.test(prefix[end + 1])));
+      while (end > 0 && /\s/u.test(prefix[end - 1])) end--;
     }
   }
   const lexicon = medicationConditionLexicalFeatures(locale);
   const complete = lexicon.measurement.exec(supplied);
-  if (complete?.index !== 0 || complete[0].length !== supplied.length) return false;
+  if (complete?.index !== 0 || complete[0].length !== supplied.length) return undefined;
   const expression = medicationConditionAtomLexeme(supplied, lexicon).expression;
   return expression?.kind === "predicate" && expression.value.kind === "measurement" &&
-    sameMeasurement(expression.value);
+    sameMeasurement(expression.value) ? "complete" : undefined;
 }
 
 export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage,
@@ -2774,13 +2785,18 @@ function boundAlternativeCue(relation: SelectedInstructionCondition): boolean {
 /** A separately owned time does not authorize a partial predicate to replace
  * an authored qualifier. The realizer and wording audit share this decision. */
 export function instructionConditionRetainsAuthoredQualifier(
-  relation: SelectedInstructionCondition, sourceLocale: string
+  relation: SelectedInstructionCondition, sourceLocale: string, targetLocale: string
 ): boolean {
   const condition = relation.condition;
   if (!relation.text || !condition) return false;
   // A bound alternative names its earlier predicate without repeating it.
   // Only the selected cue itself may yield to the complete translated guard.
   if (boundAlternativeCue(relation)) return false;
+  // A comparison that owns only part of the condition cannot translate its
+  // remaining qualification. A supplied complete condition label still can.
+  if (!("operator" in condition) && condition.measurement?.text?.trim() && condition.text?.trim() &&
+      !localizedValue(condition.i18n, targetLocale) && !selectedConditionCoversMeasurementSource(condition) &&
+      measurementWordingExtent(condition, sourceLocale, condition.text) === "leading") return true;
   // Only a complete selected predicate can replace the authored body.
   // Incomplete imports and extra qualifications retain the entire phrase.
   if (relation.restrictive && relation.kind === AdviceRelation.If) {
@@ -2921,7 +2937,7 @@ function localizeConditionRelationText(
   // A retained qualifier still needs every independent guard daughter.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
       (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale)) ||
-      instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))) {
+      instructionConditionRetainsAuthoredQualifier(relation, sourceLocale, targetLocale))) {
     const separateTiming = timing && (remainder ?? realizeConditionTiming(timing, targetLocale));
     const retained = separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
     if (selectedInlineBody !== undefined || !relation.condition) return retained;
