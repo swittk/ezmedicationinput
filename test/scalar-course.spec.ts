@@ -28,8 +28,12 @@ describe("independently measured phases", () => {
     }
   });
 
-  it("assigns each clock to its own measured dose", () => {
-    const parsed = parseSig("2 tablets at 06:00 and 1 tablet at 12:00 and 3 tablets at 20:00");
+  it.each([
+    ["en", "2 tablets at 06:00 and 1 tablet at 12:00 and 3 tablets at 20:00"],
+    ["en", "Take 2 tablets at 06:00 and 1 tablet at 12:00 and 3 tablets at 20:00"],
+    ["th", "รับประทาน 2 เม็ด เวลา 06:00 และ 1 เม็ด เวลา 12:00 และ 3 เม็ด เวลา 20:00"]
+  ] as const)("assigns each %s clock to its own measured dose", (locale, source) => {
+    const parsed = parseSig(source, { locale });
     const clocks = ["06:00:00", "12:00:00", "20:00:00"];
     const values = [2, 1, 3];
     const stages = parsed.meta.canonical.course!.stages;
