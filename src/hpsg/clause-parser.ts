@@ -2611,11 +2611,13 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries)
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   connectedLexicon(context, first, rows) {
-    if (first.type !== "medication-guard-phrase" || !first.synsem.valence.instructionCondition?.clinicalGuard ||
+    const guard = first.synsem.valence.instructionCondition;
+    if (first.type !== "medication-guard-phrase" || !guard ||
+        !guard.clinicalGuard && !(guard.clinicalCondition?.kind === "state" && guard.clinicalCondition.finding) ||
         !canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
-    const starts = rows();
-    if (starts) return guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
-      guardedMemberDomains(context, starts, UTTERANCE_RULE);
+    const cover = rows();
+    if (cover) return guardedCourseRoot(context, cover.complete, UNIFY_ADJACENT, UTTERANCE_RULE) ??
+      guardedMemberDomains(context, cover.starts, UTTERANCE_RULE);
   },
   lexicalRoot(context, starts) {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;

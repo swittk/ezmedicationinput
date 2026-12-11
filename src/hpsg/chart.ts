@@ -41,6 +41,8 @@ interface LocalChartDomains {
   admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean;
 }
 
+type LexicalCover = readonly (readonly { sign: HpsgSign }[] | undefined)[];
+
 export interface HpsgLexicalClosure<TContext> {
   completedNativeRoot?(context: TContext): ((root: HpsgSign) => boolean) | undefined;
   stagedDirectiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
@@ -48,7 +50,7 @@ export interface HpsgLexicalClosure<TContext> {
   /** A compulsory terminal can support a connected lexical cover.
    * The grammar must certify every requested argument and the whole cover. */
   connectedLexicon?(context: TContext, first: HpsgSign,
-    rows: () => readonly (readonly { sign: HpsgSign }[] | undefined)[] | undefined): HpsgSign | LocalChartDomains | undefined;
+    rows: () => { starts: LexicalCover; complete: LexicalCover } | undefined): HpsgSign | LocalChartDomains | undefined;
   /** Best-only normal form over the admitted lexical daughters. */
   lexicalRoot?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): HpsgSign | undefined;
   /** Complete local readings of independently governed source members. */
@@ -1278,7 +1280,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   let connected: LocalChartDomains | undefined;
   const requestCover = (first: HpsgSign) => {
     if (!lexicalClosure?.adjacentSpans?.(context, grammar)) return;
-    const rows: ({ sign: HpsgSign }[] | undefined)[] = [[{ sign: first }]];
+    const origins: { sign: HpsgSign }[] = [];
+    const rows: ({ sign: HpsgSign }[] | undefined)[] = [origins];
     const prefix = new Uint8Array(limit + 1);
     prefix[0] = 2;
     const extend = (sign: HpsgSign, start: number): boolean => {
@@ -1294,7 +1297,11 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       else if (!prefix[end]) prefix[end] = 1;
       return true;
     };
-    if (!extend(first, 0)) return;
+    for (const entry of byStart[0]!) {
+      const sign = entry.sign;
+      if (!sign || sign.span.end !== first.span.end || !extend(sign, 0)) return;
+      origins.push({ sign });
+    }
     requested = rows;
     for (let start = first.span.end; start < limit; start++) {
       if (!prefix[start]) continue;
@@ -1307,7 +1314,24 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       }
       if (!valid) return;
     }
-    if (prefix[limit] === 2) return rows;
+    if (prefix[limit] !== 2) return;
+    // All terminal daughters remain available for the ordinary agenda. The
+    // complete-root proof only needs terminals that can reach the right edge.
+    const suffix = new Uint8Array(limit + 1);
+    suffix[limit] = 1;
+    let complete: typeof rows | undefined;
+    for (let start = limit - 1; start >= 0; start--) {
+      const row = rows[start];
+      if (!row?.length) continue;
+      let live = 0;
+      for (const entry of row) if (suffix[entry.sign.span.end]) live++;
+      if (live) suffix[start] = 1;
+      if (live !== row.length) {
+        complete ??= rows.slice();
+        complete[start] = live ? row.filter(entry => suffix[entry.sign.span.end]) : undefined;
+      }
+    }
+    return { starts: rows, complete: complete ?? rows };
   };
 
   for (let index = 0; index < limit; index++) {
@@ -1321,7 +1345,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         for (const sign of rule.match(context, index)) admitLexeme(sign);
     }
     if (!index && options.bestOnly && projectRootRanks && lexicalClosure?.connectedLexicon &&
-        byStart[0]?.length === 1 && byStart[0][0].sign) {
+        byStart[0]?.[0].sign) {
       const first = byStart[0][0].sign;
       const proof = lexicalClosure.connectedLexicon(context, first, () => requestCover(first));
       if (proof && "span" in proof) {
