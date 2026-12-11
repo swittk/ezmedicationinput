@@ -9611,17 +9611,21 @@ function extend(
     }
     if (refineCal) {
       const refined = refineEventCalendarMembers(value, context, targets);
-      // Refinement distributes one administration over its actual Time
-      // positions. A Course daughter preceding a selective guard must first
-      // saturate that administration; the guard cannot take the Course into
-      // just its selected position. A duration inside the predicate or
-      // consequent retains its own attachment.
-      if (refined.members.length !== value.members.length && headSide === "left" &&
-          conditionalTargets && adjunct.synsem.head.schedule?.duration !== undefined) {
-        const durations = adjunct.synsem.valence.temporal?.durations;
-        if (durations && adjunct.synsem.cont.scopedAdministrations?.some(scope =>
-            durations.some(d => d.kind === "duration" && !d.selectedScope && !d.treatmentOrigin &&
-              d.sourceRange.end <= scope.condition.sourceStart))) return undefined;
+      // Partition a shared administration only after its preceding
+      // Course and weekday daughters have attached. A selective guard
+      // cannot take them into just one position. Preserve modifiers of
+      // the predicate and its consequent on their own selected heads.
+      if (refined.members.length !== value.members.length && headSide === "left" && conditionalTargets) {
+        const temporal = adjunct.synsem.valence.temporal;
+        for (const { condition } of adjunct.synsem.cont.scopedAdministrations ?? []) {
+          if (adjunct.synsem.head.schedule?.duration !== undefined && temporal?.durations?.some(d =>
+              d.kind === "duration" && !d.selectedScope && !d.treatmentOrigin &&
+              d.sourceRange.end <= condition.sourceStart)) return undefined;
+          if (adjunct.synsem.head.schedule?.dayOfWeek?.length && temporal?.constraints?.some(d =>
+              d.value.dayOfWeek?.length && !d.owner && !d.selectedScope &&
+              d.sourceRange.end <= condition.sourceStart && d.sourceRange.end <= condition.targetStart))
+            return undefined;
+        }
       }
       value = refined;
     }
