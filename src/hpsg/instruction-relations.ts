@@ -1,5 +1,6 @@
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import { isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
+import { isCadenceArgument } from "./cadence-argument";
+import { isElapsedRepeatReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { LexKind } from "../lexer/token-types";
 import { AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
@@ -17,11 +18,15 @@ function contains(outer: TextRange, inner: TextRange): boolean {
  * an omitted administration head. A procedure or prepared material does not
  * become a second administration merely by carrying a quantity. */
 export function ownsAdministrationAmount(sign: HpsgSign, endpoint: HpsgInstructionRelationEndpoint): boolean {
-  const dose = sign.synsem.head.dose;
-  if (!dose || dose.attachmentClass === "procedure" || sign.synsem.head.method?.headClass === "procedure" ||
+  return ownsSelectedAmount(sign.synsem, endpoint);
+}
+
+function ownsSelectedAmount(synsem: HpsgSynsem, endpoint: HpsgInstructionRelationEndpoint): boolean {
+  const dose = synsem.head.dose;
+  if (!dose || dose.attachmentClass === "procedure" || synsem.head.method?.headClass === "procedure" ||
       dose.value === undefined && !dose.range && !dose.clinicalQuantity ||
       dose.actionBinding?.preparation && !dose.actionBinding.administration) return false;
-  const ranges = sign.synsem.valence.temporal?.doseRanges;
+  const ranges = synsem.valence.temporal?.doseRanges;
   if (endpoint.administration) return Boolean(ranges?.some(range =>
     range.start === endpoint.sourceRange.start && range.end === endpoint.sourceRange.end));
   const action = endpoint.action, binding = dose.actionBinding, amount = binding?.argument.span;
@@ -109,6 +114,19 @@ function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boole
     const to = targets.some(target => contains(target, relation.to.sourceRange));
     // A condition scopes a coordinated program; punctuation does not add order.
     if (relation.implicit && from && to) return false;
+    // A timed Repeat with no independent object references its actual
+    // measured antecedent. A delimiter before the whole condition can
+    // close that dependency, but cannot sequence two unrelated actions.
+    if (!from && to && relation.implicit && relation.kind === AdviceRelation.Then &&
+        relation.sourceRange.end <= condition.sourceStart && condition.frames.length === 1 &&
+        relation.to.action?.predicate.semanticClass === "repeat" &&
+        selectedActionOrigin(condition.frames[0]) === selectedActionOrigin(relation.to.action) &&
+        ownsSelectedAmount(synsem, relation.from)) {
+      const action = condition.frames[0], time = action.args[action.args.length - 1];
+      if (action.force === AdviceForce.Sequence && action.polarity !== AdvicePolarity.Negate &&
+          (action.args.length === 1 || scoped.head.dose) && time &&
+          (isElapsedRepeatReference(time) || isCadenceArgument(time))) continue;
+    }
     // A separate conditional consequent is not sequenced by punctuation or
     // by its own THEN marker. An explicit sequence preceding the entire
     // conditional still connects the two selected actions.

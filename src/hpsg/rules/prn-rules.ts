@@ -914,7 +914,8 @@ function preposedNeedCondition(
   context: HpsgClauseContext, tokens: Token[], start: number, next: number
 ): HpsgSign | undefined {
   if (start === 0 || !quantityTokenAvailable(context, start - 1) ||
-      !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[start - 1]))) return;
+      !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[start - 1])) &&
+      !/^[;.!?]$/u.test(context.tokens[start - 1].original)) return;
   if (context.tokens[next]?.original === "," && quantityTokenAvailable(context, next)) next++;
   const head = context.tokens[next];
   if (!head || !quantityTokenAvailable(context, next)) return;
