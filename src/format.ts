@@ -14,7 +14,7 @@ import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClau
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 
-import { getMedicationInstructionAction, normalizeActionSurface, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
+import { getMedicationInstructionAction, normalizeActionSurface, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
@@ -62,6 +62,21 @@ export function registeredMethodManner(
   if (!coding?.code || getMedicationInstructionConcept(coding.code, coding.system)?.role !== AdviceArgumentRole.Manner)
     return undefined;
   return findAdditionalInstructionDefinitionByCoding(coding.system ?? "http://snomed.info/sct", coding.code);
+}
+
+/** The selected local method may have only a translated Coding.display.
+ * Keep its label in the presentation slot, separate from the verb used
+ * for action identity, route agreement and argument realization. */
+export function companionMethodWording(
+  method: CanonicalSigClause["method"], requestedLocale: string,
+  resolvedMethod?: SigLongContext["resolvedMethod"], options?: TimingSummaryOptions
+): string | undefined {
+  const coding = method?.coding;
+  if (!coding?._display?.extension?.length || !coding.code || method?.text?.trim() || coding.display?.trim() ||
+      resolvedMethod || resolveMedicationInstructionActionByMethod(coding) || registeredMethodManner(method)) return undefined;
+  const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
+  return getPrimitiveTranslation(method?._text, locale) ?? localizedValue(coding.i18n, locale) ??
+    getPrimitiveTranslation(coding._display, locale) ?? firstTranslationContent(coding._display);
 }
 
 export function alternateDayEvent(

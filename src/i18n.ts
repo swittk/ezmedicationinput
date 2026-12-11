@@ -26,7 +26,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  frequencyDisplay, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
+  frequencyDisplay, companionMethodWording, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "./advice";
 import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, retainedInstructionWording, registerNativeInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -2188,6 +2188,8 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   administrationTimingNote?: string): string {
   const schedule = scheduleOf(clause);
   const parts: string[] = [];
+  const method = companionMethodWording(clause.method, requestedLocale, resolvedMethod);
+  if (method) parts.push(method);
   const dose = formatDoseThaiShort(clause.dose);
   if (dose) {
     parts.push(dose);
@@ -2403,7 +2405,8 @@ function formatLongThai(
       }
     }
   }
-  const modalVerb = applyThaiAdministrationModality(baseVerb, clause);
+  const modalVerb = applyThaiAdministrationModality(
+    companionMethodWording(clause.method, requestedLocale, resolvedMethod, options) ?? baseVerb, clause);
   const qualifierSuffix = Array.from(integratedQualifiers.values()).join("");
   const verb = `${modalVerb}${qualifierSuffix}`;
   const perTargetSite = perTargetSiteThai(clause);
