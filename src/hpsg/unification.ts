@@ -5816,7 +5816,7 @@ export function refinedDefaultCadenceSynsem(
   };
 }
 
-function qualifiesDaypartEvent(broad: EventTiming, specific: EventTiming): boolean {
+export function qualifiesDaypartEvent(broad: EventTiming, specific: EventTiming): boolean {
   return broad !== specific && (broad === EventTiming.Night && (specific === EventTiming["Before Sleep"] ||
           specific === EventTiming.Dinner || specific === EventTiming["Before Dinner"] ||
           specific === EventTiming["After Dinner"]) ||

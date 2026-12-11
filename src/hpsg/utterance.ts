@@ -25,7 +25,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { applySelectedRuntimeQuantity, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
+import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { detachedVerbalTreatmentSite, repeatIndicationBeforeCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -11231,6 +11231,60 @@ function positionUnion(a: WeekdayPosition, b: WeekdayPosition): WeekdayPosition 
       Math.max(firstDay, firstTime) < Math.min(lastDay, lastTime)) return undefined;
   return { day, time, firstDay, lastDay, firstTime, lastTime };
 }
+/** Ordinary daughters have no whole-utterance certificate. Project only
+ * the actual independent schedule and its local agreement features. With
+ * no selecting head these terms cannot discharge an open marker or move
+ * a temporal daughter into procedural scope. */
+interface LocalPosition extends WeekdayPosition {
+  event?: EventTiming | true;
+  marker?: TextRange;
+}
+function localPosition(sign: HpsgSign): LocalPosition | undefined {
+  const s = sign.synsem, { head, valence, cont, nonlocal } = s;
+  const schedule = head.schedule, temporal = valence.temporal;
+  if (!schedule || !temporal || !onlyDefinedFields(head, ["schedule"]) ||
+      !onlyDefinedFields(valence, ["temporal"]) ||
+      !onlyDefinedFields(cont, ["clauseKind", "coordinationMarker", "eventSelections"]) ||
+      !onlyDefinedFields(nonlocal, ["scopeRequirements"]) || nonlocal?.scopeRequirements?.length ||
+      !onlyDefinedFields(schedule, ["dayOfWeek", "timeOfDay", "when", "sourceRanges", "attachmentClass"]) ||
+      schedule.attachmentClass === "procedure" ||
+      !onlyDefinedFields(temporal, ["coordinationRanges", "constraints", "eventAnchors", "clocks"])) return undefined;
+  const event = schedule.when?.[0];
+  if (event && (schedule.timeOfDay?.length || temporal.clocks?.length) ||
+      !event && (temporal.eventAnchors?.length || cont.eventSelections?.length)) return undefined;
+  for (const day of temporal.constraints ?? [])
+    if (!day.value.dayOfWeek?.length || day.selectedScope === "procedure" || day.argument ||
+        !onlyDefinedFields(day.value, ["dayOfWeek", "sourceRanges"])) return undefined;
+  for (const clock of temporal.clocks ?? [])
+    if (clock.selectedScope === "procedure" || clock.relation) return undefined;
+  for (const anchor of temporal.eventAnchors ?? [])
+    if (anchor.selectedScope === "procedure") return undefined;
+  for (const e of cont.eventSelections ?? [])
+    if (e.representation !== "schedule" || e.condition || e.inheritedAdministration || e.immediateBase ||
+        !e.timing || e.timing.schedule.activityTiming?.length ||
+        e.daughters.some(d => d.nominal.action)) return undefined;
+  const active: LocalPosition | undefined = schedulePosition(s);
+  if (active) {
+    active.event = event && schedule.when!.length > 1 ? true : event;
+    active.marker = cont.coordinationMarker?.sourceRange;
+  }
+  return active;
+}
+
+export const positionAgreement = {
+  project: localPosition,
+  incompatible(a: LocalPosition, b: LocalPosition): boolean {
+    // Clock/Event refinement and broad/specific daypart qualification
+    // can change the actual daughters. Retain both directions in full.
+    if (a.event && b.event) {
+      // Only single-event schedules can refine a daypart on either side.
+      if (a.event !== true && b.event !== true &&
+          (qualifiesDaypartEvent(a.event, b.event) || qualifiesDaypartEvent(b.event, a.event))) return false;
+    } else if (a.event && b.time || b.event && a.time) return false;
+    if (a.marker && b.marker && (a.marker.start !== b.marker.start || a.marker.end !== b.marker.end)) return true;
+    return !positionUnion(a, b);
+  }
+};
 interface UtteranceConstraint extends HpsgActiveConstraint {
   position?: WeekdayPosition;
   members: number;

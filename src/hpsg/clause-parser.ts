@@ -92,7 +92,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, sameProcedureSite, selectUtteranceDefaults, utterancePhraseRule
+  positionAgreement, guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, sameProcedureSite, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -2758,7 +2758,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         // overlapping token offsets still use the full daughter relation.
         for (let i = 1; i < context.limit; i++)
           if (!(context.tokens[i - 1].sourceEnd <= context.tokens[i].sourceStart)) return;
-        return { rule: UNIFY_ADJACENT, carries: sign => fixedMarkerOperand(context, sign) };
+        return { rule: UNIFY_ADJACENT, carries: sign => fixedMarkerOperand(context, sign),
+          agreement: signs.some(d => d.synsem.head.schedule?.dayOfWeek?.length) ? positionAgreement : undefined };
       }
     }
   },

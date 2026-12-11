@@ -62,7 +62,7 @@ export interface HpsgLexicalClosure<TContext> {
   adjacentSpans?(context: TContext, grammar: HpsgGrammar<TContext>): boolean;
   /** A single-valued feature whose distinct local values cannot combine. */
   exclusiveDaughters?(context: TContext, signs: readonly HpsgSign[]):
-    { rule: HpsgPhraseRule<TContext>; carries: (sign: HpsgSign) => boolean } | undefined;
+    { rule: HpsgPhraseRule<TContext>; carries: (sign: HpsgSign) => boolean; agreement?: DaughterAgreement } | undefined;
   rule: HpsgPhraseRule<TContext>;
   /** Resolve local valence against the live lexical inventory, before any
    * phrase is attempted. Other grammars need no extra dependency pass. */
@@ -653,7 +653,14 @@ function compareDerivation(
   return 0;
 }
 
+/** Project the active grammatical features once on each live daughter.
+ * A relation compares the two actual terms in their original order. */
+interface DaughterAgreement {
+  project(sign: HpsgSign): object | undefined;
+  incompatible(left: object, right: object): boolean;
+}
 interface ChartEntry {
+  term?: object;
   /** Replaced entries remain lightweight index tombstones, without retaining a feature DAG. */
   sign?: HpsgSign;
   slot: number;
@@ -684,6 +691,7 @@ function complementaryPosting(
 
 interface DaughterRetrieval<TContext> {
   exclusive?: {
+    agreement?: DaughterAgreement;
     carries: (sign: HpsgSign) => boolean;
     byStart: (CompatibleDaughters | undefined)[];
     byEnd: (CompatibleDaughters | undefined)[];
@@ -970,11 +978,12 @@ function addToSpanIndex(index: (ChartEntry[] | undefined)[], pos: number, entry:
 
 function combineAdjacentMulti<TContext extends HpsgChartContext>(
   cursors: { retrieval: DaughterRetrieval<TContext>; entries: ChartEntry[]; index: number; limit: number }[],
-  currentAgenda: number,
+  current: ChartEntry,
   currentSign: HpsgSign,
   neighborsOnLeft: boolean,
   combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
 ): void {
+  const currentAgenda = current.agendaIndex;
   for (;;) {
     let next: ChartEntry | undefined;
     for (const cursor of cursors) {
@@ -997,6 +1006,8 @@ function combineAdjacentMulti<TContext extends HpsgChartContext>(
       cursor.index++;
       if (cursor.retrieval.position === priorRule) continue;
       priorRule = cursor.retrieval.position;
+      if (current.term && next.term && cursor.retrieval.exclusive?.agreement?.incompatible(
+          neighborsOnLeft ? next.term : current.term, neighborsOnLeft ? current.term : next.term)) continue;
       if (neighborsOnLeft) combineRule(cursor.retrieval.rule, neighbor, currentSign);
       else combineRule(cursor.retrieval.rule, currentSign, neighbor);
     }
@@ -1190,6 +1201,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     return { phraseSpan, key, flat, indexed, refined, hash, bucket, slot, replacement };
   };
 
+  let agreement: DaughterAgreement | undefined;
   const enqueue = (sign: HpsgSign, prepared?: ChartAdmission, created?: AgendaOrder): void => {
     const admission = prepared ?? prepareEnqueue(sign.type, sign.span.start, sign.span.end, sign.synsem,
       sign.consumedTokenIndices.length, sign.score, sign.evidence.length);
@@ -1213,6 +1225,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     const entry: ChartEntry = {
       sign, slot, agendaIndex: agenda.length, leftVisitedUntil: 0, rightVisitedUntil: 0
     };
+    if (agreement) entry.term = agreement.project(sign);
     signs[slot] = sign;
     if (!bucket) {
       if (refined) refined.set(hash, [entry]);
@@ -1460,12 +1473,14 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         const neighbor = entry.sign;
         if (!neighbor || entry.slot < 0 ||
             (neighborsOnLeft ? entry.rightVisitedUntil : entry.leftVisitedUntil) > currentAgenda) continue;
+        if (current.term && entry.term && retrieval.exclusive?.agreement?.incompatible(
+            neighborsOnLeft ? entry.term : current.term, neighborsOnLeft ? current.term : entry.term)) continue;
         if (neighborsOnLeft) combineRule(rule, neighbor, currentSign);
         else combineRule(rule, currentSign, neighbor);
       }
       return;
     }
-    combineAdjacentMulti(cursors, current.agendaIndex, currentSign, neighborsOnLeft, combineRule);
+    combineAdjacentMulti(cursors, current, currentSign, neighborsOnLeft, combineRule);
   };
 
   if (!recordingOrder && lexicalClosure && (modifiers || lexicalClosure.pending?.(context))) {
@@ -1486,8 +1501,12 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         Number.isInteger(sign.span.end) && sign.span.start >= 0 && sign.span.start < sign.span.end &&
         sign.span.end <= limit && sign.consumedTokenIndices.length <= sign.span.end - sign.span.start)) {
     const feature = lexicalClosure.exclusiveDaughters?.(context, signs);
+    if (feature?.agreement) {
+      agreement = feature.agreement;
+      for (const entry of agenda) if (entry.sign) entry.term = agreement.project(entry.sign);
+    }
     if (feature) for (const view of daughterRetrievals) {
-      if (view.rule === feature.rule) view.exclusive = { carries: feature.carries, byStart: [], byEnd: [] };
+      if (view.rule === feature.rule) view.exclusive = { carries: feature.carries, agreement, byStart: [], byEnd: [] };
     }
     const cover = completeSpanPaths(limit, byStart, byEnd, entry => entry.sign?.span);
     if (cover.prefix[limit] && (cover.prefix.indexOf(0) >= 0 || cover.suffix.indexOf(0) >= 0)) paths = cover;
@@ -1543,6 +1562,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         // An early weaker derivation can license a daughter use before
         // replacement. Replaying only the skipped pairs would lose it.
         // Retain lexical closure and every agenda turn before this one.
+        agreement = undefined;
         rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
           cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
         if (sections?.completeProduct && !requestedDaughters.size && !releasedProduct) {
