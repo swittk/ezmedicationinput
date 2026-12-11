@@ -2,6 +2,7 @@ import { closedAdjunctDependencies } from "./adjunct-dependencies";
 import { hasAdviceArgumentFacts } from "../advice";
 import { canPlanNativeUnification, nativeGrammarCallbacks } from "./native-unification-context";
 import { LexKind } from "../lexer/token-types";
+import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { generalEventOperandClosed } from "./constructions";
@@ -2823,6 +2824,20 @@ function independentlyTimed(sign: HpsgSign): boolean {
 function doseSource(sign: HpsgSign): TextRange | undefined {
   return sign.synsem.head.dose?.actionBinding?.argument.span ?? sign.synsem.valence.temporal?.doseRanges?.[0];
 }
+/** An abbreviation that can fill a compatible Site is local evidence
+ * for that slot. A competing cadence reading of that same constituent
+ * cannot also license the ellipsis of the Site from a preceding dose. */
+function localSiteAtCadence(sign: HpsgSign, route: NonNullable<HpsgSynsem["head"]["route"]>): boolean {
+  const schedule = sign.synsem.head.schedule;
+  if (!schedule?.timingCode || !schedule.sourceRanges?.length) return false;
+  for (const token of sign.tokens) {
+    if (getTimingAbbreviationMeaning(token)?.code !== schedule.timingCode ||
+        !schedule.sourceRanges.some(range => range.start === token.sourceStart && range.end === token.sourceEnd)) continue;
+    if (getSiteMeaningCandidates(token)?.some(site => site.route === route.code)) return true;
+  }
+  return false;
+}
+
 /** Intrinsic one-daughter requirement of the unmarked administration join. */
 function independentlyTimedAmount(sign: HpsgSign): boolean {
   return Boolean(sign.synsem.head.dose && doseSource(sign) && independentlyTimed(sign));
@@ -5929,7 +5944,8 @@ function composeUtteranceDaughters(
           right.attachmentClass !== "procedure" && !selectedAdministrationRate(a) && !selectedAdministrationRate(b) &&
           previous.phase === current.phase && !previous.choice && !current.choice &&
           unqualifiedRecipient(a) && unqualifiedRecipient(b) &&
-          independentlyTimedAmount(memberSigns.get(previous)!) && independentlyTimedAmount(memberSigns.get(current)!)) {
+          independentlyTimedAmount(memberSigns.get(previous)!) && independentlyTimedAmount(memberSigns.get(current)!) &&
+          (!site || !localSiteAtCadence(memberSigns.get(current)!, route))) {
         const selected = inheritHead(current, previous, true);
         if (selected !== current) { current = selected; refined = true; }
       }
