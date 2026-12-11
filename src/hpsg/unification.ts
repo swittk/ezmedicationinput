@@ -3163,11 +3163,22 @@ function opaqueApplication(frame: AdviceFrame, options?: ParseOptions): boolean 
     !hasAdviceArgumentFacts(object) && !!frameActionDefinition(frame, options)?.applicationVerb;
 }
 
+// A preparation of an unmeasured container owns its actual cadence.
+// There is no administered Amount on this head for the Time to schedule.
+function independentPreparation(frame: AdviceFrame, withTime = false): boolean {
+  return frame.force === AdviceForce.Sequence && !frame.modality && !frame.polarity &&
+    frame.predicate.semanticClass === "prepare" && frame.args.some(arg => arg.role === AdviceArgumentRole.Container) &&
+    frame.args.every(arg => arg.span && (withTime && isCadenceArgument(arg) ||
+      !arg.quantity && (arg.role === AdviceArgumentRole.Container || arg.role === AdviceArgumentRole.Manner)));
+}
+
 function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
   const { instructionActions, instructions } = value.valence;
   if (value.head.dose || value.head.schedule || value.valence.site || instructionActions?.length !== 1 ||
       value.head.route && value.head.route.attachmentClass !== "procedure") return;
   const frame = instructionActions[0], object = frame.args[0], method = value.head.method;
+  if (!method && independentPreparation(frame) && frame.args[frame.args.length - 1].span?.end === frame.span.end)
+    return frame;
   const row = instructions?.length === 1 ? instructions[0] : undefined;
   const direct = method ? method.headClass === "procedure" && selectedActionOwnsMethod(frame, method) :
     row?.attachment === "independent" && row.frames?.length === 1 &&
@@ -8318,16 +8329,18 @@ function finalizeCombinedSynsem(
   // Action first. A preceding prescription keeps its own source ranges.
   if (synsem.head.schedule && retained?.length && !synsem.cont.condition && !synsem.cont.guard) {
     const owner = retained[retained.length - 1], temporal = synsem.valence.temporal;
-    // A later conjunct can close a modal Repeat. Its own connector
-    // bounds the recurrence and duration selected before that edge.
-    // The earlier administered dose cannot inherit either modifier.
+    // The selected connector closes a modal Repeat or container preparation.
+    // Its local cadence and duration cannot transfer to another dose.
     if (retained.length > 1 && (temporal?.recurrenceRanges?.length || temporal?.durations?.length) &&
         synsem.valence.instructionCoordinations?.length) {
       for (const edge of synsem.valence.instructionCoordinations) {
-        if (edge.implicit || !modalRepeat(edge.left)) continue;
+        if (edge.implicit) continue;
+        const preparation = independentPreparation(edge.left, true);
+        if (!preparation && !modalRepeat(edge.left)) continue;
         const start = edge.left.span.end, end = edge.sourceRange.start;
         if (temporal.recurrenceRanges?.some(range => start <= range.start && range.end <= end) ||
-            modalRepeatCadence(edge.left) && temporal.durations?.some(duration => !duration.selectedScope &&
+            (preparation ? edge.left.args.some(isCadenceArgument) : modalRepeatCadence(edge.left)) &&
+            temporal.durations?.some(duration => !duration.selectedScope &&
               start <= duration.sourceRange.start && duration.sourceRange.end <= end)) return undefined;
       }
     }
@@ -8377,7 +8390,8 @@ function finalizeCombinedSynsem(
     }
     const localApplication = owner.args.length === 2 && isCadenceArgument(owner.args[1]) &&
       opaqueApplication(owner, context.options);
-    if (withholding || negativeHead || dependentRepeat || localApplication) {
+    const localPreparation = owner.args.some(isCadenceArgument) && independentPreparation(owner, true);
+    if (withholding || negativeHead || dependentRepeat || localApplication || localPreparation) {
       const local = (range: TextRange) => {
         if (range.start <= owner.span.start || dependentRepeat && range.end <= owner.span.end) return false;
         const count = relationView?.markerSlots ?? synsem.cont.instructionRelationMarkers?.length ?? 0;
@@ -8389,7 +8403,7 @@ function finalizeCombinedSynsem(
         return true;
       };
       if (temporal?.recurrenceRanges?.some(local) ||
-          (withholding || negativeHead || localApplication || indicatedTime || guardedCadence ||
+          (withholding || negativeHead || localApplication || localPreparation || indicatedTime || guardedCadence ||
             dependentRepeat && modalRepeatCadence(owner)) &&
           temporal?.durations?.some(duration => !duration.selectedScope && local(duration.sourceRange))) return undefined;
     }
