@@ -19,7 +19,7 @@ import {
   instructionActionDefinitionForRealization
 } from "./instruction-action-locale-adapter";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
-import { ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+import { coordinationConnectorKind, ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import {
   getMedicationInstructionAction,
   normalizeActionSurface,
@@ -710,9 +710,11 @@ export function frameWithCanonicalPrimaryContext(
   for (const arg of frame.args) {
     // Preserve the first explicitly governed daughter selected by defaultActionArguments.
     if (!frameRelationOwner && arg.relation && arg.relation === frame.relation) frameRelationOwner = arg;
-    // This display copy omits only the complete Activity/Duration pair already
-    // represented by the current canonical schedule. The saved graph is intact.
-    if (coveredActivityArguments?.has(arg)) {
+    // Keep the original coded arguments in the saved graph. Native wording
+    // renders a selected activity or a complete indication once. Providers
+    // still receive the coordinated object when they own the wording.
+    if (coveredActivityArguments?.has(arg) ||
+        nativeActivityOffsetWording && indicationCoveredBySelectedPrn(arg, frame, clause)) {
       changed = true;
       if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
       if (arg === frameRelationOwner) removedFrameRelationOwner = true;
@@ -873,16 +875,14 @@ export function timeArgumentCoversSingleScheduledEvent(
     timeArgumentCoveredBySchedule(frame, arg, clause, expression.timing));
 }
 
-/** The selected PRN occurrence already realizes its registered Needed condition.
- * Other argument facts and independently authored conditions keep their wording. */
-function conditionCoveredBySelectedPrn(
+/** A primary administration and its indication can select the same
+ * occurrence. Scope this proof to the positive selected frame only. */
+function selectedPrnArgument(
   argument: AdviceArgument, sourceFrame: AdviceFrame, clause: CanonicalSigClause
 ): boolean {
   const span = argument.span;
-  if (argument.role !== AdviceArgumentRole.Condition || argument.conceptId !== "needed" ||
-      !span || !clause.prn?.enabled || sourceFrame.args.indexOf(argument) < 0 ||
+  if (!span || !clause.prn?.enabled || sourceFrame.args.indexOf(argument) < 0 ||
       sourceFrame.polarity === AdvicePolarity.Negate || sourceFrame.modality !== undefined ||
-      sourceFrame.relation !== undefined ||
       sourceFrame.force !== AdviceForce.Instruction && sourceFrame.force !== AdviceForce.Sequence) return false;
   const graph = clause.instructionGraph;
   const primary = graph?.primaryOwnership?.administrationActionIndex;
@@ -890,6 +890,57 @@ function conditionCoveredBySelectedPrn(
   if (primary === undefined || graph!.actions[primary] !== sourceFrame || !head ||
       sourceFrame.span.start > head.start || head.end > sourceFrame.span.end ||
       sourceFrame.span.start > span.start || span.end > sourceFrame.span.end) return false;
+  return true;
+}
+
+/** A coordinated For object carries coded heads in the graph. Only the
+ * display copy may omit it when the complete indication is already rendered
+ * by PRN. Keep other arguments, including independent qualifications. */
+function indicationCoveredBySelectedPrn(
+  argument: AdviceArgument, frame: AdviceFrame, clause: CanonicalSigClause
+): boolean {
+  if (argument.role !== AdviceArgumentRole.Object || argument.relation !== AdviceRelation.For ||
+      argument.quantity || argument.conceptId || argument.coding || argument.codings?.length ||
+      argument.sourceExtensions?.length || argument.relationAlternatives?.length || argument.authoredPhrase ||
+      !argument.components?.length || !clause.prn?.reasons?.length ||
+      !selectedPrnArgument(argument, frame, clause)) return false;
+  const parts = argument.components, reasons = clause.prn.reasons;
+  // A list of three alternatives may have a comma in the canonical label
+  // where the selected nominal repeats the disjunction. In that case
+  // require every head and its coding in order, with no other qualifiers.
+  const exact = argument.text === clause.prn.reason?.text;
+  if (!exact && parts.length !== reasons.length * 2 - 1) return false;
+  if (parts.length < 3 || parts.length % 2 === 0) return false;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (i % 2) {
+      if (part.role !== "qualifier" || part.coding) return false;
+      if (!exact && coordinationConnectorKind(part.text) !== "disjunction") return false;
+    } else {
+      if (part.role !== "head" || !part.coding?.code) return false;
+      if (!exact) {
+        const reason = reasons[i / 2];
+        if (reason.text !== part.text || reason.coding?.code !== part.coding.code ||
+            reason.coding.system !== part.coding.system || reason.coding.version !== part.coding.version) return false;
+      }
+    }
+  }
+  // Parsed evidence distinguishes two separately authored identical phrases.
+  // Fresh wire input retains the complete indicated text and primary binding.
+  const evidence = clause.prn.evidence;
+  if (!evidence?.length) return true;
+  for (const entry of evidence) for (const span of entry.spans)
+    if (span.start < argument.span!.start && span.end === argument.span!.end) return true;
+  return false;
+}
+
+/** The selected PRN occurrence already realizes its registered Needed condition.
+ * Other argument facts and independently authored conditions keep their wording. */
+function conditionCoveredBySelectedPrn(
+  argument: AdviceArgument, sourceFrame: AdviceFrame, clause: CanonicalSigClause
+): boolean {
+  if (argument.role !== AdviceArgumentRole.Condition || argument.conceptId !== "needed" ||
+      sourceFrame.relation !== undefined || !selectedPrnArgument(argument, sourceFrame, clause)) return false;
   // Independent wire inputs retain this primary relationship and current PRN
   // fact without parser evidence. The complete registered argument owns coverage.
   const definition = getMedicationInstructionConcept(argument.conceptId);
