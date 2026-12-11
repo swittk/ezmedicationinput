@@ -472,11 +472,22 @@ describe('HPSG coordination cadence scope', () => {
 
     const event = parseClauseSign('inject 5 units before breakfast and after dinner for 7 days');
     const events = selectedUtteranceSourceMembers(event);
-    expect(events).toHaveLength(2);
-    expect(events!.map(member => member.synsem.head.method?.text)).toEqual(['Inject', 'Inject']);
-    expect(events!.map(member => member.synsem.head.dose?.value)).toEqual([5, 5]);
-    expect(events!.map(member => member.synsem.head.schedule?.duration)).toEqual([7, 7]);
-    expect(events!.map(member => member.synsem.head.schedule?.when)).toEqual([['ACM'], ['PCV']]);
+    // One measured administration selects two distinct temporal arguments.
+    // Check the head and the scope of both anchors on that same sign.
+    expect(events).toBeUndefined();
+    expect(event?.synsem.head).toMatchObject({
+      method: { text: 'Inject' }, dose: { value: 5, unit: 'U' },
+      schedule: { duration: 7, durationUnit: 'd', when: ['ACM', 'PCV'] }
+    });
+    expect(event?.synsem.valence.temporal?.eventAnchors).toMatchObject([
+      { event: 'ACM', relation: 'before', nominalEvent: 'CM',
+        sourceRange: { start: 15, end: 31 }, administration: { head: { start: 0, end: 59 } } },
+      { event: 'PCV', relation: 'after', nominalEvent: 'CV',
+        sourceRange: { start: 36, end: 48 }, administration: { head: { start: 0, end: 59 } } }
+    ]);
+    expect(event?.synsem.valence.temporal?.durations).toMatchObject([
+      { kind: 'duration', relation: 'for', sourceRange: { start: 49, end: 59 } }
+    ]);
   });
 
   it('licenses shared course scope only from a terminal typed course daughter', () => {
