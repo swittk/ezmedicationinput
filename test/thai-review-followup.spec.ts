@@ -1454,7 +1454,7 @@ describe("selected procedural modifiers and incorporated targets", () => {
         role: AdviceArgumentRole.Site, conceptId: "eye", text: "eyes", span: { start: 6, end: 10 }
       }));
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe(kind === "configured-bare" ? "Close." : "Close the eye.");
+        .toBe(kind === "configured-bare" ? "Close." : "Close the eyes.");
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
