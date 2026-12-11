@@ -8648,6 +8648,25 @@ function selectedDoseEventBetween(member: HpsgUtteranceMember, from: number, to:
   }
   return false;
 }
+/** A warning selected after the preceding administration is an independent
+ * directive. An exact Clock bound to its next conjunct cannot also supply
+ * an unowned administration time through that warning. */
+function clockCrossesWarning(prior: HpsgSynsem, current: HpsgSynsem, clock: HpsgClockDaughter): boolean {
+  const directives = prior.valence.instructionDirectives, actions = prior.valence.instructionActions;
+  const warning = directives?.[directives.length - 1];
+  if (!warning?.explicit || !warning.safetyScopeTarget || warning.frame.force !== AdviceForce.Warning ||
+      !actions || actions[actions.length - 1] !== warning.frame || !prior.head.method ||
+      !current.head.method || !clock.arguments?.length || clock.relation || clock.values.length !== 1) return false;
+  const earlier = selectedMethodAction(actions, prior.head.method);
+  if (!earlier || earlier === warning.frame || earlier.polarity === AdvicePolarity.Negate) return false;
+  const local = current.valence.temporal?.clocks?.find(c => c.arguments === clock.arguments && c.values === clock.values);
+  if (!local?.owner || local.selectedScope !== "administration" || local.owner.polarity === AdvicePolarity.Negate ||
+      !current.valence.instructionActions || current.valence.instructionActions.indexOf(local.owner) < 0 ||
+      !selectedActionOwnsMethod(local.owner, current.head.method))
+    return false;
+  return !!prior.valence.temporal?.clocks?.some(c => !c.owner && c.selectedScope === "administration" &&
+    c.arguments === clock.arguments && c.values === clock.values);
+}
 /** An unmarked postposed modifier closes its selected administration.
  * Actual local recurrence, Clock or owned Event daughters distinguish two
  * measured recipients; borrowed timing does not establish another local scope. */
@@ -9386,6 +9405,11 @@ function extend(
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
           !!continuation, index !== edge);
     if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
+    if (index === edge && edge > 0 && distribute && !entirePhrase &&
+        members[edge - 1] !== value.members[edge - 1] && adjunct.synsem.valence.temporal?.clocks?.length === 1 &&
+        value.links.some(link => link.from === edge - 1 && link.to === edge && link.kind === "coordination") &&
+        clockCrossesWarning(members[edge - 1].synsem, selected.synsem, adjunct.synsem.valence.temporal.clocks[0]))
+      return undefined;
     // A local procedural Activity cannot simultaneously supply an unowned
     // administration Time to another conjunct. Test the actual selected
     // complement after attachment, while genuinely shared Times remain open.
