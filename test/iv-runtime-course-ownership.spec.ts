@@ -62,3 +62,45 @@ describe("explicit IV runtime and course ownership", () => {
     expect(JSON.stringify(options)).toBe(before);
   });
 });
+
+describe("a new cadence after a rate-only infusion", () => {
+  const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC",
+    durationValue: 3, durationUnit: "d" as const };
+  it.each([
+    ["Give 5 mg IV once, then infuse at 1 mg/hr for 6 hours, then daily", 3, 1],
+    ["Infuse 1 mg/hr for 6 hours, then twice daily", 2, 2],
+    ["Infuse at 1 mg/hr for 6 hours, then daily for 3 days", 2, 1]
+  ] as const)("keeps the method but requires an amount in %s", (source, phases, frequency) => {
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(phases);
+      if (phases === 3) expect(course.stages[0].administrations[0].amounts?.[0].quantity)
+        .toMatchObject({ value: 5, unit: "mg" });
+      const rate = course.stages[phases - 2].administrations[0];
+      expect(rate.amounts?.[0].rate).toMatchObject({ value: 1, unit: "mg/h" });
+      expect(rate.amounts?.[0].quantity).toBeUndefined();
+      expect(rate.schedule?.recurrence?.occurrenceDuration).toBe(6);
+      const next = course.stages[phases - 1].administrations[0];
+      expect(next.method?.coding?.[0].code).toBe("764794000");
+      expect(next.amounts?.length ?? 0).toBe(0);
+      expect(next.schedule?.recurrence).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+      expect(next.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
+      expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(
+        expect.objectContaining({ code: "missing-dose" }));
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("continues an actual amount with its derived ratio", () => {
+    const parsed = parseSig("Infuse 100 mL over 2 hours, then daily");
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const next = importCanonicalCourse(input).stages[1].administrations[0];
+      expect(next.amounts?.[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(next.amounts?.[0].rateRatio?.denominator).toMatchObject({ value: 2, unit: "h" });
+      expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(400);
+    }
+  });
+});
