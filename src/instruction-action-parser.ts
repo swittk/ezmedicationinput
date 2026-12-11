@@ -6972,7 +6972,11 @@ export function instructionActionLexicalCandidates(
         (actionArgumentRelation(key(parts[nextHead.argumentStart])) === AdviceRelation.After ||
           actionArgumentRelation(key(parts[nextHead.argumentStart])) === AdviceRelation.In) &&
         durationArgumentAt(parts, nextHead.argumentStart + 1, end, sourceText, 0)?.quantity;
-      const nominalHead = repeatedTask || directActivity || materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
+      // Preserve an entire lexical Amount even when its unit also has
+      // an independent verbal reading. Keep that head in the inventory.
+      const amountUnit = competingHead && !nextHead.prefix && primaryAmount?.unit &&
+        index > doseStart && nextHead.argumentStart === primaryAmount.end;
+      const nominalHead = amountUnit || repeatedTask || directActivity || materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
         options, argumentStart, nextHead.prefix ? undefined : sourceText, end, actionStart);
       if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
         (coordinatedNominalStarts ??= []).push(index);

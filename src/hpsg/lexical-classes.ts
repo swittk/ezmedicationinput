@@ -58,6 +58,7 @@ type CompoundDoseUnit = {
   head: string;
   tails: string[];
   tailSequences?: string[][];
+  numberedForm?: { surface: string; methods: readonly string[] };
   requiresSiteContext?: boolean;
   requiresProductContext?: boolean;
   unit: string;

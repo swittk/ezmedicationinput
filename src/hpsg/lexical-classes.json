@@ -375,6 +375,12 @@
   ],
   "compoundDoseUnits": [
     {
+      "head": "press",
+      "tails": [],
+      "numberedForm": { "surface": "กด", "methods": ["inhale", "spray"] },
+      "unit": "actuation"
+    },
+    {
       "head": "cm",
       "tails": [],
       "requiresSiteContext": true,

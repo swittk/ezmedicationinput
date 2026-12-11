@@ -3,13 +3,14 @@ import lexicalVocabulary from "./lexical-classes.json";
 import type { Token } from "../parser-state";
 import type { CanonicalDoseRange, ParseOptions } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
-import { isMedicationAdministrationMethod } from "./method-lexicon";
+import { isMedicationAdministrationMethod, resolveMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
   quantityTokenAvailable, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
   DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_FRACTION_DENOMINATOR_WORDS,
   DOSE_PARTITIVE_CONNECTORS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
+  EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS
 } from "./lexical-classes";
 
@@ -111,6 +112,27 @@ export function compoundDoseUnitAt(
   const definitions = compoundDoseUnitsByHead.get(normalizeTokenLower(context.tokens[start]));
   if (!definitions) return undefined;
   for (const definition of definitions) {
+    // A unit homograph can close a method's numeric argument. Its verb
+    // remains available with its own Object, Site or Duration.
+    const form = definition.numberedForm;
+    if (form) {
+      const { tokens, options } = context;
+      const word = tokens[start], number = tokens[start - 1];
+      if (word.lower !== form.surface || !number ||
+          number.kind !== LexKind.Number && number.kind !== LexKind.NumberRange) continue;
+      const previous = tokens[start - 2];
+      const governor = previous && normalizeTokenLower(previous) === "per-dose" ? tokens[start - 3] : previous;
+      const method = governor && resolveMedicationAdministrationMethod(normalizeTokenLower(governor), options);
+      if (!method?.definesDose || !method.acceptsAmount || form.methods.indexOf(method.code) < 0) continue;
+      const following = tokens[start + 1];
+      if (following && following.kind !== LexKind.Punctuation && !following.unitDenominator &&
+          !EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(following)) &&
+          !FREQUENCY_ADVERB_UNITS_DATA.has(normalizeTokenLower(following)) &&
+          !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(following))) continue;
+      const override = options?.unitMap && (normalizeUnit(normalizeTokenLower(word), options) ||
+        normalizeUnit(word.lower, options));
+      return { unit: override || definition.unit, end: start + 1 };
+    }
     for (const sequence of definition.tailSequences ?? []) {
       let end = start + 1;
       for (const word of sequence) {
