@@ -2740,7 +2740,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         for (const member of matched) owned.add(member.index);
         const sourceRange = rangeFromTokens(matched)!;
         const count = marked.unresolvedRange ? {} : { count: marked.value };
-        signs.push(lexicalSign({
+        const occurrence = lexicalSign({
           type: marked.unresolvedRange ? "word-sign" : "schedule-sign",
           rule: marked.unresolvedRange ? "hpsg.lex.schedule.count.unresolvedRange"
             : marked.headed ? "hpsg.lex.schedule.count.for" : "hpsg.lex.schedule.count.marked",
@@ -2754,7 +2754,37 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
             cont: { clauseKind: "administration" }
           },
           score: marked.unresolvedRange ? matched.length : marked.headed ? 22 : 8
-        }));
+        });
+        signs.push(occurrence);
+        // An exact occurrence noun can select an upper bound on its course.
+        // Keep its count independent of the clipping horizon. A continuing
+        // measure remains available to its Event or Activity complement.
+        if (marked.headed && marked.value !== undefined && quantityTokenAvailable(context, marked.end)) {
+          const lead = context.tokens[marked.end], introducer = normalizeTokenLower(lead);
+          const relation = resolveActionRelationSurface(introducer, ["temporal"]);
+          const nominal = relation === AdviceRelation.Within
+            ? durationNominalAt(context.tokens, marked.end + 1, context.limit) : undefined;
+          const schedule = nominal?.synsem.head.schedule, duration = nominal?.synsem.valence.temporal?.durations?.[0];
+          if (nominal && schedule && duration && !duration.introducer && !duration.followsCourse &&
+              !schedule.durationComparator && schedule.durationMax === undefined &&
+              (nominal.span.end === context.limit ||
+                INSTRUCTION_LEADING_SEPARATORS.has(normalizeTokenLower(context.tokens[nominal.span.end]))) &&
+              nominal.tokens.every(member => !context.state.consumed.has(member.index))) {
+            const bound = { start: lead.sourceStart, end: duration.sourceRange.end };
+            signs.push(lexicalSign({
+              type: "schedule-sign", rule: "hpsg.lex.schedule.count.courseBound",
+              tokens: [...matched, lead, ...nominal.tokens],
+              synsem: {
+                head: { schedule: { ...schedule, count: marked.value, durationComparator: "<=",
+                  sourceRanges: [sourceRange, bound] } },
+                valence: { temporal: { constraints: occurrence.synsem.valence.temporal!.constraints,
+                  durations: [{ ...duration, relation, introducer, sourceRange: bound }] } },
+                cont: { clauseKind: "administration" }
+              },
+              score: occurrence.score + nominal.score + 4
+            }));
+          }
+        }
       }
     }
     return signs;
