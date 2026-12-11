@@ -3653,10 +3653,10 @@ function conditionalTargetDaughter(
       if (current && current.args.some(arg => arg.conceptId === "medication-dose" &&
           (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme)) &&
           scope.condition.frames.some(frame => withheldOccurrences.current(frame) === current)) {
-        // The adjacent clause owns the complete guarded program. A distinct
-        // dose inherits only the condition, never a second copy of its
-        // follow-up. A separately scoped direction still needs its own binding.
-        if (inherited && selected.length && !unresolved && !target.durationBounded &&
+        // Only the selected program owner takes this Action. Other
+        // positions retain their actual clinical scope. A separately
+        // scoped direction still needs its own binding.
+        if (inherited && !unresolved && !target.durationBounded &&
             !target.allocationUnresolved && adjunct.cont.scopedAdministrations?.length === 1 &&
             adjunct.valence.instructionActions?.every(frame => scope.condition.frames.indexOf(frame) >= 0))
           return { head: {}, valence: {}, cont: { clinicalAdjunct: {
@@ -9792,6 +9792,7 @@ function extend(
   }
   if (anatomical || eventTargetHasSite)
     value = refineAnatomicalMembers(value, adjunct, anatomicalTargets);
+  let splitDaypart = false;
   if (targets) {
     let refineCal = !conditionalTargets;
     if (conditionalTargets) {
@@ -9815,6 +9816,18 @@ function extend(
             return undefined;
         }
       }
+      // The positions of one authored Amount share a syntactic edge. A
+      // single named daypart hold selects the complete warning on its unique
+      // matching position. Independent Amounts and follow-ups retain their
+      // adjacent program owner.
+      splitDaypart = value.members.length === 1 && refined.members.length > 1 && !value.pending &&
+        !value.members[0].choice && !value.members[0].daughters &&
+        !value.members[0].synsem.head.schedule?.eventAlternatives?.length &&
+        target !== undefined && !target.members && !target.quantifier && !target.dose && !target.site &&
+        !target.durationBounded && singleClockTargetDomain(target) &&
+        adjunct.synsem.valence.instructionActions?.length === 1 &&
+        adjunct.synsem.cont.scopedAdministrations?.length === 1 &&
+        adjunct.synsem.cont.scopedAdministrations[0].condition.boundWithholdingActions?.length === 1;
       value = refined;
     }
   }
@@ -9929,12 +9942,19 @@ function extend(
     eventCalendarPair(value, domainStart, domainEnd, conditionalPair && entirePhrase ? undefined : phase));
   let unresolvedTargets: SelectedCalendarTarget[] | undefined;
   let matchedConditionalTargets: SelectedCalendarTarget[] | undefined;
+  // Syntactic adjacency still closes the source and its local scope.
+  // Only the unique selected position can own the warning instead.
+  let warningOwner = edge;
   if (conditionalTargets) {
     for (let i = 0; i < conditionalTargets.length; i++) {
       const t = conditionalTargets[i];
       let matched = false;
       for (let m = domainStart; m <= domainEnd; m++) {
-        if (eventCalendarTargetMatches(t, value.members[m], hasPair, adjunct.synsem)) { matched = true; break; }
+        if (!eventCalendarTargetMatches(t, value.members[m], hasPair, adjunct.synsem)) continue;
+        if (matched) { warningOwner = edge; break; }
+        matched = true;
+        if (!splitDaypart || !distribute || m === edge) break;
+        warningOwner = m;
       }
       if (!matched) (unresolvedTargets ??= []).push(t);
       else (matchedConditionalTargets ??= []).push(t);
@@ -10054,7 +10074,7 @@ function extend(
       : (anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
-          !!continuation, index !== edge, requiredHead);
+          !!continuation, index !== warningOwner, requiredHead);
     if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
     if (index === edge && edge > 0 && distribute && !entirePhrase &&
         members[edge - 1] !== value.members[edge - 1] && adjunct.synsem.valence.temporal?.clocks?.length === 1 &&
