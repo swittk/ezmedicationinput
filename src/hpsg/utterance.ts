@@ -9354,7 +9354,8 @@ function join(
   const prnEllipsis = connective.kind === "sequence" && prnSequenceFragment(memberSigns.get(successor)!);
   const additionEllipsis = connective.kind === "sequence" && additionSequenceFragment(memberSigns.get(successor)!);
   const eventEllipsis = !successor.synsem.head.dose && !successor.synsem.head.method;
-  const weekdayPair = eventEllipsis && connective.kind === "coordination" &&
+  const weekdayPair = eventEllipsis && (connective.kind === "coordination" ||
+    timeAlternative && predecessor.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length) &&
     pairedWeekdayPositions(predecessor.synsem, successor.synsem);
   // A withholding target requires a recipient. An unheaded position
   // must first acquire its Amount and Action through coordination.
@@ -9432,10 +9433,10 @@ function join(
     // by this actual antecedent. It cannot default to a course instead.
     const recipient = rightMembers[index].synsem;
     if (recipient.head.schedule?.duration !== undefined && openElapsedComplement(recipient)) return undefined;
-    if (eventEllipsis && index === 0 && connective.kind === "alternative")
+    if (eventEllipsis && index === 0 && connective.kind === "alternative" && !weekdayPair)
       rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context);
   }
-  if (eventEllipsis && connective.kind === "coordination" && connector) {
+  if (eventEllipsis && (connective.kind === "coordination" || weekdayPair) && connector) {
     if (!preparedUseEventEllipsisCompatible(predecessor, rightMembers[0], connector)) return undefined;
     if (weekdayPair) {
       // A provisional argument spanning a trailing weekday list must

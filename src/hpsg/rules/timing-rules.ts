@@ -1896,7 +1896,7 @@ export function weekdayNominalPrefixAt(context: QuantityLexicalContext, start: n
   return days.length ? { end, dayOfWeek: days, alternative, pendingMember } : undefined;
 }
 
-/** The conjunction after a closed weekday list can introduce a Clock
+/** The connector after a closed weekday list can introduce a Clock
  * or a named Event. Share its actual boundary with the action lexicon.
  * A further alternative or open PRN needs its own larger constituent. */
 export function coordinatedWeekdayTimeAt(
@@ -1906,10 +1906,13 @@ export function coordinatedWeekdayTimeAt(
   const tokens = context.tokens, limit = context.limit ?? tokens.length;
   const governed = resolveActionRelationSurface(normalizeTokenLower(tokens[first])) === AdviceRelation.On;
   const weekday = weekdayNominalPrefixAt(context, governed ? first + 1 : first);
-  if (!weekday?.pendingMember || weekday.alternative || weekday.end + 1 >= limit) return undefined;
+  if (!weekday?.pendingMember || weekday.end + 1 >= limit) return undefined;
   const connector = tokens[weekday.end], head = tokens[weekday.end + 1];
-  if (head.sourceStart >= scopeEnd || coordinationConnectorKind(normalizeTokenLower(connector)) !== "conjunction")
-    return undefined;
+  // The pending OR may introduce a separate temporal alternative.
+  // Only a complete Time after it releases the edge to the utterance.
+  const kind = coordinationConnectorKind(normalizeTokenLower(connector));
+  if (head.sourceStart >= scopeEnd ||
+      kind !== "disjunction" && (kind !== "conjunction" || weekday.alternative)) return undefined;
   const word = normalizeTokenLower(head);
   const clock = parseClockAt(tokens, weekday.end + (CLOCK_LEAD_TOKENS.has(word) ? 2 : 1), limit, context.state?.consumed);
   if (clock) {
