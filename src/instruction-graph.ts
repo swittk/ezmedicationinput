@@ -3613,8 +3613,19 @@ function completeInstructionAdviceWordingBinding(
         selectedRanges.push(relation.span);
     }
     for (const opaque of graph.opaqueSpans ?? []) selectedRanges.push(opaque);
+    // A selected connector can fill the gap between the external
+    // condition and its recipient. Leaving it unaccounted for makes an
+    // action-only rendering falsely claim the whole conditional row.
+    const connectors = externalCondition && graph.connectorSpans?.length
+      ? graph.connectorSpans.filter(span => graph.sourceText.slice(span.start, span.end) === span.text &&
+        !span.coordination && !span.actionEndpoints && !span.opaqueEndpoints &&
+        graph.relations?.some(relation => relation.fromActionIndex === undefined &&
+          relationHasGrammarFeature(relation.kind, "conditionScope") && relation.span &&
+          relation.span.end <= span.start && actionIndices.indexOf(relation.toActionIndex) >= 0 &&
+          span.end <= graph.actions[relation.toActionIndex].span.start))
+      : undefined;
     completeRow = uncoveredSourceRanges(range, selectedRanges).every(part =>
-      !trimOpaqueSpan(graph.sourceText, part.start, part.end));
+      !trimOpaqueSpan(graph.sourceText, part.start, part.end, connectors));
   }
   let selectedManner = false;
   if (completeRow && range && actionIndices.length === 1 && instruction.frames?.length === 1) {
