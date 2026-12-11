@@ -2950,7 +2950,18 @@ function completeBoundEvent(
   // wording, including administration heads such as Apply. Authored, coded and
   // localized rows retain authority.
   const selectedInstruction = { ...instruction, frames: [local] };
-  if (provisionalTake && event.arguments.every(argument => argument.role === AdviceArgumentRole.Substance ||
+  // A lexical row can also retain its administration's Amount. Once that
+  // very argument remains on the selected head outside the local Event,
+  // realize the same local frame as for a provisional accompaniment.
+  const sharedAmount = original && !instruction.coding && !instruction.i18n &&
+    frame.force === AdviceForce.Sequence && frame.predicate.semanticClass === "administration" &&
+    !frame.modality && frame.polarity !== AdvicePolarity.Negate &&
+    selectedActionOrigin(original) === selectedActionOrigin(frame) &&
+    original.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity &&
+      argument.span && argument.span.end <= event.source.start && frame.args.indexOf(argument) >= 0) &&
+    !event.arguments.some(argument => argument.authoredPhrase) &&
+    !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en");
+  if ((provisionalTake || sharedAmount) && event.arguments.every(argument => argument.role === AdviceArgumentRole.Substance ||
       argument.role === AdviceArgumentRole.Material ||
       // An Object of accompaniment also belongs to the selected Action.
       // Preserve its own relation, authored phrases and provider wording.
