@@ -30,6 +30,27 @@ import { inferMedicationLocale, registerMedicationLocaleDetector } from "../src/
 import { listMedicationSurfaceSegmenters, registerMedicationSurfaceSegmenter, splitMedicationScriptRuns } from "../src/lexer/surface-segmenter";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming, FhirPeriodUnit, FhirDayOfWeek, type CanonicalInstructionGraph, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions, RouteCode, type FhirR6Dosage } from "../src/types";
 
+function expectTimedTablets(
+  result: ReturnType<typeof parsePublicSig>, clocks: readonly (readonly string[])[], lowerBound: boolean
+) {
+  for (const rows of [result.fhir, result.fhirNext.step[0].component]) {
+    expect(rows.map(row => row.timing?.repeat?.timeOfDay)).toEqual(clocks);
+    for (const row of rows) expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+  }
+  const query = { orderedAt: "2026-11-23T00:00:00Z", from: "2026-11-23T00:00:00Z", timeZone: "UTC", limit: 4 };
+  for (const dosage of [result.meta.canonical.course!,
+    JSON.parse(JSON.stringify(toFhirR5Dosages(result.fhir, result.course))),
+    JSON.parse(JSON.stringify(result.fhirNext))]) {
+    expect(nextDueDoses(dosage, query)).toEqual([
+      "2026-11-23T08:00:00+00:00", "2026-11-23T20:00:00+00:00",
+      "2026-11-24T08:00:00+00:00", "2026-11-24T20:00:00+00:00"
+    ]);
+    const supply = () => calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" });
+    if (lowerBound) expect(supply).toThrowError(expect.objectContaining({ code: "dose-amount-lower-bound" }));
+    else expect(supply()).toMatchObject({ totalUnits: 2, unit: "tab" });
+  }
+}
+
 describe("multi-clause parsing", () => {
   it("returns batch shape and keeps first-item compatibility fields", () => {
     const batch = parseSig("1 tab po bid");
@@ -90,19 +111,30 @@ describe("multi-clause parsing", () => {
 
   it("composes Thai clock anchors from the same typed schedule mother", async () => {
     const input = "รับประทาน 1 เม็ด เวลา 08:00 และ รับประทาน 1 เม็ด เวลา 20:00";
-    const { states, sign } = observeSelectedRegimen(input, { locale: "th" });
-    expect(states).toHaveLength(1);
-    expect(sign.synsem.cont.utterance?.members[0].daughters).toHaveLength(2);
-    expect(states[0].primaryClause.schedule?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
-    const batch = parseSig(input, { locale: "th" });
-    expect(batch.count).toBe(1);
-    expect(batch.fhir.timing?.repeat?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
-    expect(batch.longText).toContain("08:00");
-    expect(batch.longText).toContain("20:00");
-
-    const asyncBatch = await parseSigAsync(input, { locale: "th" });
-    expect(asyncBatch.count).toBe(1);
-    expect(asyncBatch.fhir.timing?.repeat?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
+    const shared = "รับประทาน 1 เม็ด เวลา 08:00 และ 1 เม็ด เวลา 20:00";
+    // A repeated verb supplies a second complete administration. With
+    // method ellipsis the two clock daughters share a single head.
+    for (const [source, clocks] of [
+      [input, [["08:00:00"], ["20:00:00"]]],
+      [shared, [["08:00:00", "20:00:00"]]]
+    ] as const) {
+      const { states, sign, parsed } = observeSelectedRegimen(source, { locale: "th" });
+      expect(states.map(state => state.primaryClause.method?.text)).toEqual(clocks.map(() => "Take"));
+      expect(states.map(state => state.primaryClause.schedule?.timeOfDay)).toEqual(clocks);
+      expect(sign.synsem.cont.utterance?.members).toHaveLength(clocks.length);
+      if (source === shared) {
+        expect(sign.synsem.cont.utterance?.members[0].daughters?.map(daughter =>
+          daughter.synsem.head.schedule?.timeOfDay
+        )).toEqual([["08:00:00"], ["20:00:00"]]);
+      }
+      for (const batch of [parseSig(source, { locale: "th" }), await parseSigAsync(source, { locale: "th" })]) {
+        expect(batch.count).toBe(clocks.length);
+        expect(batch.items.map(item => item.fhir.timing?.repeat?.timeOfDay)).toEqual(clocks);
+        expect(batch.longText).toContain("08:00");
+        expect(batch.longText).toContain("20:00");
+      }
+      expectTimedTablets(parsed, clocks, false);
+    }
   });
 
   it("composes repeated event anchors without lowering either daughter first", () => {
@@ -3292,9 +3324,20 @@ describe("review family: current quantity and scope own meaning", () => {
       ]);
     }
     const matching = parseSig("Take at least 1 tablet at 08:00 and take at least 1 tablet at 20:00");
-    expect(matching.items).toHaveLength(1);
-    expect(matching.items[0].fhir.timing?.repeat?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
-    expect(matching.meta.canonical.clauses.every(c => c.dose?.comparator === ">=")).toBe(true);
+    const shared = parseSig("Take at least 1 tablet at 08:00 and at least 1 tablet at 20:00");
+    expect(matching.items).toHaveLength(2);
+    expect(shared.items).toHaveLength(1);
+    expect(shared.items[0].fhir.timing?.repeat?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
+    for (const result of [matching, shared]) {
+      expect(result.meta.canonical.clauses.every(c => c.dose?.comparator === ">=")).toBe(true);
+      for (const rows of [result.fhir, result.fhirNext.step[0].component]) {
+        expect(rows.map(row => getQuantityComparator(row.doseAndRate?.[0].doseQuantity)))
+          .toEqual(result.items.map(() => ">="));
+      }
+    }
+    expectTimedTablets(parsed, [["08:00:00"], ["20:00:00"]], true);
+    expectTimedTablets(matching, [["08:00:00"], ["20:00:00"]], true);
+    expectTimedTablets(shared, [["08:00:00", "20:00:00"]], true);
   });
 
   it.each([
