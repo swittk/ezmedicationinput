@@ -4,6 +4,7 @@ import { positionQualifiesClock } from "./hpsg/lexical-classes";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
   getMealTimingGroup,
+  isSingleDailyClockAnchor,
   inferDailyOccurrenceCount,
   timingPreviewDescriptor,
   type MealTimingGroup,
@@ -217,6 +218,17 @@ export function appendLocalizedClockAndQualifiers(
   // instruction in the independent advice shared by both language packs.
   const separate = !qualifiers?.size && independent?.size === 1 && events.length === 1 &&
     schedule.when?.length === 1 && !timingText;
+  // An unshifted meal or bedtime on a single daily clock describes that
+  // dose. Only join the bare anchor, never an independent instruction.
+  if (clock && schedule.timeOfDay?.length === 1 && schedule.when?.length === 1 &&
+      events.length === 1 && !timingText && !qualifiers?.size && !independent?.size &&
+      schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
+      schedule.frequency === 1 && schedule.periodUnit === FhirPeriodUnit.Day && (schedule.period ?? 1) === 1 &&
+      schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
+      isSingleDailyClockAnchor(schedule.when[0], schedule.timeOfDay[0])) {
+    events[0] += " " + clock;
+    return;
+  }
   const candidate = separate ? independent : !events.length ? qualifiers : undefined;
   if (clock && schedule.timeOfDay?.length === 1 && (!timingText || bareBedtime) && candidate?.size === 1 &&
       schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&

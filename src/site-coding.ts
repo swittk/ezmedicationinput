@@ -333,8 +333,12 @@ function applySiteDefinition(
           const sided = inherited && head && coding?.code && (coding.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM &&
             DEFAULT_BODY_SITE_SNOMED[inherited.baseText]?.coding?.code === coding.code
             ? DEFAULT_BODY_SITE_SNOMED[head]?.coding : undefined;
+          // A local identifier does not replace the typed anatomy of a
+          // selection without a scalar label. Match its wording to that head.
+          const anatomy = head ? DEFAULT_BODY_SITE_SNOMED[head]?.coding : undefined;
           const sourceCoding = selectedText && resolveBodySitePhrase(selectedText)?.coding ||
-            sided || coding || (head ? DEFAULT_BODY_SITE_SNOMED[head]?.coding : undefined);
+            sided || (!selectedText && coding?.system && coding.system !== SNOMED_SYSTEM && anatomy) ||
+            coding || anatomy;
           // Only a recognized label for the same anatomy omits these source-owned
           // modifiers. Complete or opaque provider wording retains its authority.
           if (selected?.coding?.code && sourceCoding?.code === selected.coding.code &&

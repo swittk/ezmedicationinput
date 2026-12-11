@@ -166,6 +166,18 @@ export function retainedMedicationMeasurementWording(
     ? undefined : authored;
 }
 
+/** An explicitly translated observation can supply the name in the stock
+ * comparison. An installed whole-measurement renderer keeps its own input. */
+export function usesStockMeasurementComparison(adapter: InstructionActionLocaleAdapter): boolean {
+  const renderer = adapter.renderConditionMeasurement;
+  return !renderer || renderer === EN_ADAPTER.renderConditionMeasurement || renderer === TH_ADAPTER.renderConditionMeasurement;
+}
+
+export function measurementComparisonSuffix(condition: Extract<MedicationCondition, { kind: "measurement" }>): string {
+  const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
+  return " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
+}
+
 /** A typed measurement supplies its live operator, value and unit. The
  * language provider owns only the registered observation name. */
 export function realizeMedicationMeasurement(
@@ -174,8 +186,7 @@ export function realizeMedicationMeasurement(
   preserveAuthoredWording = false,
   normalized?: string
 ): string {
-  const operator = { gt: ">", ge: ">=", lt: "<", le: "<=", eq: "=", ne: "!=" }[condition.operation];
-  const value = " " + operator + " " + condition.value + (condition.unit ? " " + condition.unit : "");
+  const value = measurementComparisonSuffix(condition);
   const canonical = condition.name + value;
   const comparison = (localizedMedicationMeasurementName(condition.name, words) ?? condition.name) + value;
   const authored = preserveAuthoredWording &&
@@ -614,6 +625,13 @@ function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, li
   return false;
 }
 
+function suppliedEventAnchorStart(tokens: readonly LexToken[], relation?: AdviceRelation): number {
+  const lead = tokens[0] && normalizeTokenLower(tokens[0]);
+  return lead && (CLOCK_LEAD_TOKENS.has(lead) ||
+    (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      resolveActionRelationSurface(lead) === relation) ? 1 : 0;
+}
+
 /** A registered event can retain its authored qualifiers. A point-time lead
  * belongs to a complete equivalent clock, not to the selected relative offset.
  * Other supplied Time wording remains authoritative. */
@@ -628,10 +646,7 @@ function suppliedTimeAnchor(
       return localizedTimeArgument(normalized, locale) ?? (CLOCK_ARGUMENT.test(normalized) ? normalized : undefined);
   }
   if (!CLOCK_ARGUMENT.test(normalized)) {
-    const lead = tokens[0] && normalizeTokenLower(tokens[0]);
-    const start = lead && (CLOCK_LEAD_TOKENS.has(lead) ||
-      (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
-        resolveActionRelationSurface(lead) === relation) ? 1 : 0;
+    const start = suppliedEventAnchorStart(tokens, relation);
     const event = eventTimingExpressionAt(tokens, start);
     if (!event || event.timing !== normalized) return undefined;
     const end = start + event.length;
@@ -855,14 +870,21 @@ function qualifiedMeasuredSource(
     partialAnchor = suppliedTimeAnchor(supplied, selected.normalized, locale, undefined, relation) !== undefined;
   } else {
     const point = suppliedTimeContext(supplied, locale);
-    partialAnchor = point.limit > 0 && selectedTimeAnchorEnd(point, supplied, 0, selected, locale, false) === point.limit;
+    const start = suppliedEventAnchorStart(point.tokens, relation);
+    partialAnchor = start < point.limit && selectedTimeAnchorEnd(point, supplied, start, selected, locale, false) === point.limit;
   }
   if (!partialAnchor && !suppliedDurationOnly(selected, supplied, locale)) return undefined;
   const source = selected.text.trim();
   const sourceLocale = inferMedicationLocale(source) ?? locale;
   const context = suppliedTimeContext(source, sourceLocale);
   const duration = clinicalDurationAt(context, 0, true);
-  if (!duration || duration.end + 1 >= context.limit || !suppliedTimeDurationMatches(duration, selected.quantity) ||
+  if (!duration) {
+    const relative = eventRelativeTimeAt(context, 0, true);
+    return relative && relative.timing === selected.normalized && relative.relation === relation &&
+      (relative.anchorEnd > relative.eventEnd || relative.end < context.limit) &&
+      suppliedTimeDurationMatches(relative.duration, selected.quantity) ? source : undefined;
+  }
+  if (duration.end + 1 >= context.limit || !suppliedTimeDurationMatches(duration, selected.quantity) ||
       resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) !== relation)
     return undefined;
   const end = selectedTimeAnchorEnd(context, source, duration.end + 1, selected, sourceLocale, false);

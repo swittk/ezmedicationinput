@@ -842,7 +842,7 @@ describe("FULL6274849664 Release selected role safety boundary and locale", () =
       };
       // The compact dose/clock preview does not render additional instructions.
       if (fixture.kind === "temporal-label") {
-        expect(texts.short).toContain("1");
+        expect(texts.short).toMatch(/(?:^|\s)1\s*เม็ด(?=\s|$)/u);
         expect(texts.short).toContain("08:00");
       }
       for (const text of fixture.kind === "temporal-label" ? [texts.long] : [texts.short, texts.long]) {

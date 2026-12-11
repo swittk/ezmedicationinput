@@ -100,6 +100,7 @@ import {
   dailyCodeFitsRecurrenceRange,
   isExactTreatmentDayCadence,
   isSpecificMealTimingEvent,
+  isSingleDailyClockAnchor,
   FHIR_GTS_TIMING_SYSTEM as GTS_TIMING_SYSTEM,
   FHIR_GTS_TIMING_CODES as GTS_TIMING_CODES,
   SIG_TIMING_SHORTHAND_SYSTEM,
@@ -1066,7 +1067,7 @@ function expandTiming(
 }
 /** Consolidates TimingEvent arrays into a deduplicated/sorted clock list. */
 function expandWhenCodes(
-  whenCodes: string[],
+  whenCodes: readonly TimingEvent[],
   config: NextDueDoseConfig,
   repeat: CanonicalRecurrence,
   allowFallback = false, capture = false
@@ -1079,7 +1080,10 @@ function expandWhenCodes(
       continue;
     }
     let expansions = expandTiming(code, config, repeat, capture);
-    if (!expansions.length && allowFallback) expansions = inferWhenFallbackEntries(code, repeat, capture);
+    // A separate clock does not remove a named meal's own default.
+    // Unconfigured dayparts still follow their ordinary cadence policy.
+    if (!expansions.length && (allowFallback || repeat.clocks?.length && isSpecificMealTimingEvent(code)))
+      expansions = inferWhenFallbackEntries(code, repeat, capture);
     for (const expansion of expansions) {
       const key = expansion.eventTime === undefined ? `${expansion.dayShift}|${expansion.time}`
         : `${expansion.dayShift}|${expansion.time}|${expansion.eventTime}|${expansion.elapsedOffsetMinutes}`;
@@ -3556,13 +3560,13 @@ function independentAppointmentOpening(
   const visitFloor = clippedAt && !member.anchoredLength && !repeat?.courseLength && !repeat?.courseLengthRange &&
     !repeat?.countUnresolved && !repeat?.sharedCount && repeat?.count === undefined && repeat?.countMax === undefined &&
     !getTimingOccurrenceCap(repeat) && !hasPeriodLimits(member) && !hasLifetimeLimit(member) ? clippedAt : undefined;
-  // A complete date and a configured event can place an isolated visit.
-  // Resolve it in the ordinary date reader. An empty expansion cannot use
-  // the calendar day's lower bound as an administration.
+  // Resolve complete dates with their event clock alongside any timestamps.
+  // Partial dates cannot locate an opening, and an empty clock expansion
+  // must not turn the calendar day's lower bound into an administration.
   if (visitFloor && !displacement && repeat?.anchors?.length && !repeat.calendarWindow &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length && resolvedEventOffsetMinutes(repeat) !== null &&
-      events.every(event => event.length === 10)) {
+      events.some(event => event.length === 10) && events.every(event => event.length >= 10)) {
     const first = exactTimingEventOccurrences(member, member.schedule!, repeat,
       resolveExecutionConfig(options ?? {}, zone), visitFloor, null, null, zone, 1, 0, false, false,
       { possible: false, requireClock: true })?.[0];
@@ -3949,11 +3953,13 @@ function treatmentStepWindow(
     // parallel member must have one. An undated member cannot borrow a date.
     if (!end && !nextStart && nextStage?.administrations[0]?.schedule?.explicitEvents?.length &&
         !dependencies?.pending && administrations.some(member => member.endExclusive && !member.completionEnd)) {
+      const closed = independentVisitFloor({ administrations, dependencies }, nextStage);
       let opening: Date | null = null;
       for (const successor of nextStage.administrations) {
-        const first = independentAppointmentOpening(successor, timeZone)?.instant;
-        if (!first) { opening = null; break; }
-        opening = earlierDate(opening, first);
+        const first = independentAppointmentOpening(successor, timeZone, closed, options);
+        // An eligibility floor alone can admit an isolated visit, never a stage.
+        if (!first?.clinicalOpeningKnown) { opening = null; break; }
+        opening = earlierDate(opening, first.instant);
       }
       const boundary = opening;
       if (boundary && administrations.every(member => member.endExclusive && member.endExclusive <= boundary)) {
@@ -4119,7 +4125,9 @@ function nextTreatmentStepRepetition(
 
 // A standalone visit can supply its own opening only once every prior
 // admission window has closed. The duration probe uses the same floor.
-function independentVisitFloor(window: TreatmentStepWindow, next: CanonicalStage): Date | undefined {
+function independentVisitFloor(
+  window: Pick<TreatmentStepWindow, "administrations" | "dependencies">, next: CanonicalStage
+): Date | undefined {
   if (next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1 ||
       window.dependencies?.pending) return;
   let closed: Date | undefined, clipped = false;
@@ -11638,22 +11646,24 @@ function singleQualifiedClock(
       repeat.periodUnit !== DurationUnit.Day || (repeat.period ?? 1) !== 1 ||
       repeat.periodMax !== undefined || repeat.frequencyMax !== undefined ||
       repeat.offset !== undefined || repeat.offsetMin !== undefined || repeat.offsetMax !== undefined) return undefined;
-  const instructions = dosage.additionalInstructions;
-  if (!instructions?.length) return undefined;
-  let qualified = false;
-  for (const instruction of instructions) {
-    const coding = selectAdditionalInstructionCoding(instruction.coding);
-    if (!coding?.code || !coding.system) continue;
-    const concept = getMedicationInstructionConcept(coding.code, coding.system);
-    if (concept?.role !== "time") continue;
-    const position = EVENT_TIMING_TOKENS[concept.code];
-    if (qualified || position !== repeat.anchors[0] ||
-        !positionQualifiesClock(position, repeat.clocks[0], repeat.anchors[0])) return undefined;
-    qualified = true;
+  const anchor = repeat.anchors[0], clock = repeat.clocks[0];
+  if (!isSingleDailyClockAnchor(anchor, clock)) {
+    const instructions = dosage.additionalInstructions;
+    if (!instructions?.length) return undefined;
+    let qualified = false;
+    for (const instruction of instructions) {
+      const coding = selectAdditionalInstructionCoding(instruction.coding);
+      if (!coding?.code || !coding.system) continue;
+      const concept = getMedicationInstructionConcept(coding.code, coding.system);
+      if (concept?.role !== "time") continue;
+      const position = EVENT_TIMING_TOKENS[concept.code];
+      if (qualified || position !== anchor || !positionQualifiesClock(position, clock, anchor)) return undefined;
+      qualified = true;
+    }
+    if (!qualified) return undefined;
   }
-  if (!qualified) return undefined;
-  const entry = clockEntry(repeat.clocks[0], capture);
-  if (capture) entry.origins!.unshift({ kind: "anchor", code: repeat.anchors[0] });
+  const entry = clockEntry(clock, capture);
+  if (capture) entry.origins!.unshift({ kind: "anchor", code: anchor });
   return entry;
 }
 /** Occurrence enumeration, historical caps and totals use exactly the same clock defaults. */
@@ -11859,7 +11869,7 @@ function successorIntervalStart(
     const first = nextDueDoses({
       kind: "administration", delayMinutes: dosage.delayMinutes,
       excludedDates: dosage.excludedDates, excludedWeekdays: dosage.excludedWeekdays,
-      schedule: candidateSchedule,
+      additionalInstructions: dosage.additionalInstructions, schedule: candidateSchedule,
     }, candidateOptions)[0];
     // Keep the actual opening distinct from the nominal cadence origin;
     // the caller displaces only the latter and its duration fence.

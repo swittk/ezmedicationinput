@@ -164,7 +164,7 @@ describe("clinical output meaning and wording", () => {
           expect(ratePreview).toContain(unit);
           // Anchor the whole numerator at the start of the rate value, including any sign or grouping.
           if (kind === "rateQuantity")
-            expect(ratePreview).toMatch(unit === "mL" ? /:\s*100\s*mL\b/u : /:\s*100\s*milliliters\b/u);
+            expect(ratePreview).toMatch(new RegExp(":\\s*100\\s*" + unit + "(?=\\s*(?:[.;]|$))", "u"));
           if (kind === "rateRatio")
             expect.soft(ratePreview)
               .toMatch(new RegExp(":\\s*100\\s+" + unit + "\\s*/\\s*1\\s*(?:h(?:ours?)?|ชั่วโมง)(?![A-Za-z])", "u"));
@@ -417,6 +417,7 @@ describe("selected accompaniment and directive scope", () => {
         expect(actions).toEqual(expect.arrayContaining([expect.objectContaining({
           predicate: expect.objectContaining({ lemma: "take" }), polarity: "negate"
         })]));
+        expect(actions.some(frame => frame.predicate.lemma === "take" && frame.polarity !== "negate")).toBe(false);
         expect(actions.some(frame => frame.predicate.lemma === "withhold-administration")).toBe(false);
         const english = formatSig(input, "long", { locale: "en" });
         expect(english).toMatch(/\bdo not take\b[^.;]*\b(?:by mouth|orally)\b/iu);

@@ -62,7 +62,7 @@ describe("selected temporal boundaries and independent clock ownership", () => {
       expect(th).toContain("10 มิลลิลิตร");
       expect(th).toContain("30 วินาที");
       expect(th).toContain("โทรติดต่อแพทย์ของคุณ");
-      expect(en).toMatch(/call your doctor if bleeding continues/iu);
+      expect(en).toMatch(/(?:^|[.;])\s*(?:then )?call your doctor if bleeding continues[.]?$/iu);
       expect(th).toContain("โทรติดต่อแพทย์ของคุณถ้าbleeding continues");
       expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
         "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
@@ -3529,6 +3529,128 @@ describe("FULL6294756902 clinical openings and admitted doses", () => {
         expect(total("2027-01-09T00:00:00Z", 2)).toMatchObject({ totalUnits: 750, unit: "mL" });
         expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.explicitEvents).toEqual(events);
         expect(input).toStrictEqual(before);
+      }
+    }
+  });
+});
+
+describe("FULL6296828592 appointment and clock ownership", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const day = FhirPeriodUnit.Day;
+  const start = "2027-01-02T00:00:00Z", jan4 = "2027-01-04T00:00:00Z";
+  const utc = { orderedAt: start, from: start, timeZone: "UTC", limit: 10 };
+  const daily = { frequency: 1, period: 1, periodUnit: day };
+  const tab = (value: number): Member => ({ kind: "administration", amounts: [{ quantity: { value, unit: "tab" } }] });
+  const induction = (): Member => ({ ...tab(1), schedule: { recurrence: {
+    ...daily, clocks: ["08:00:00"], courseLength: { value: 1, unit: "d", comparator: "~" }
+  } } });
+  const breakfast = (explicitEvents: string[]): Member => ({ ...tab(2), schedule: {
+    explicitEvents, recurrence: { anchors: [Q628Event.Breakfast] }
+  } });
+  const visitOptions = { ...utc, from: jan4, eventClock: { CM: "08:00" } };
+  function projected(course: CanonicalCourse) {
+    const result = projectCanonicalCourse(course);
+    return [course, fresh(result.fhir), fresh(result.fhirNext)];
+  }
+  type Input = ReturnType<typeof projected>[number];
+  function verify(input: Input, options: typeof utc & { eventClock?: Record<string, string> },
+    expected: [string, number][], days: number, tablets: number) {
+    const before = structuredClone({ input, options });
+    expect(nextDueDoses(input, options)).toEqual(expected.map(([time]) => time));
+    const doses = nextDueDosesDetailed(input, options);
+    expect(doses.map(dose => [dose.time, dose.administration.amounts[0].quantity?.value])).toEqual(expected);
+    expect(calculateTotalUnits({ dosage: input, ...options, durationValue: days, durationUnit: day }))
+      .toMatchObject({ totalUnits: tablets, unit: "tab" });
+    expect({ input, options }).toStrictEqual(before);
+    return doses.map(dose => dose.origins);
+  }
+
+  it("I05 keeps a breakfast date and a separate timestamp after a qualified cutoff", () => {
+    for (const events of [["2027-01-04", "2027-01-05T09:00:00Z"], ["2027-01-05T09:00:00Z", "2027-01-04"]]) {
+      for (const input of projected({ kind: "course", stages: [
+        { administrations: [induction()] }, { administrations: [breakfast(events)] }
+      ] })) {
+        verify(input, visitOptions, [["2027-01-04T08:00:00+00:00", 2], ["2027-01-05T09:00:00+00:00", 2]], 2, 4);
+        verify(input, { ...visitOptions, eventClock: { CM: "07:15" } },
+          [["2027-01-04T07:15:00+00:00", 2], ["2027-01-05T09:00:00+00:00", 2]], 2, 4);
+      }
+    }
+    for (const input of projected({ kind: "course", stages: [
+      { administrations: [induction()] }, { administrations: [{ ...tab(2), schedule: { explicitEvents: ["2027-01-04"] } }] }
+    ] })) expect(nextDueDoses(input, visitOptions)).toEqual([]);
+  });
+
+  it("I06 lets the located visit complete before NEXT without releasing an undated sibling", () => {
+    const later: Member = { ...tab(1), schedule: { recurrence: { ...daily, count: 1, clocks: ["09:00:00"] } } };
+    const sibling: Member = { ...tab(4), schedule: { recurrence: { ...daily, count: 1, clocks: ["20:00:00"] } } };
+    for (const variant of ["breakfast", "timestamp", "unresolved"]) {
+      const visit = variant === "timestamp"
+        ? { ...tab(2), schedule: { explicitEvents: ["2027-01-04T08:00:00Z"] } } : breakfast(["2027-01-04"]);
+      const mixed = variant === "unresolved";
+      for (const input of projected({ kind: "course", stages: [
+        { administrations: [induction()] }, { administrations: mixed ? [visit, sibling] : [visit] },
+        { start: { anchor: "previous-phase-next-day" }, administrations: [later] }
+      ] })) {
+        const expected: [string, number][] = [["2027-01-04T08:00:00+00:00", 2]];
+        if (!mixed) expected.push(["2027-01-05T09:00:00+00:00", 1]);
+        verify(input, visitOptions, expected, 2, mixed ? 2 : 3);
+      }
+    }
+  });
+
+  it("B01 keeps the qualified opening and end of a 24-hour successor with an unrelated hold", () => {
+    for (const bedtime of [true, false]) for (const hold of [true, false]) {
+      const time = bedtime ? "22:00:00" : "09:00:00";
+      const position = bedtime ? Q628Event["Before Sleep"] : Q628Event.Morning;
+      const phase: Member = { ...tab(2), ...(hold ? { excludedDates: ["2027-01-04"] } : {}),
+        additionalInstructions: [{ coding: [{ system: "http://snomed.info/sct",
+          code: bedtime ? "21029003" : "73775008", display: bedtime ? "At bedtime" : "Morning" }] }],
+        schedule: { recurrence: { ...daily, clocks: [time], anchors: [position], courseLength: { value: 24, unit: "h" } } }
+      };
+      for (const input of projected({ kind: "course", stages: [
+        { administrations: [{ ...tab(1), schedule: { explicitEvents: ["2027-01-02T08:00:00Z"] } }] },
+        { administrations: [phase] },
+        { start: { anchor: "previous-phase-end" }, administrations: [{ ...tab(3), schedule: { recurrence: { count: 1 } } }] }
+      ] })) {
+        verify(input, { ...utc, eventClock: { HS: "21:00", MORN: "08:30" } }, [
+          ["2027-01-02T08:00:00+00:00", 1], ["2027-01-02T" + time + "+00:00", 2],
+          ["2027-01-03T" + time + "+00:00", 3]
+        ], 2, 6);
+      }
+    }
+  });
+
+  it("preserves independent dinner and wall-clock doses with default, moved and coincident dinner", () => {
+    const anchor = { kind: "anchor", code: "CV" }, clock = { kind: "clock", clock: "22:00:00" };
+    for (const source of ["Take 1 tablet with dinner and at 22:00", "Take 1 tablet twice daily with dinner and at 22:00"]) {
+      for (const input of views(parseSig(source))) {
+        for (const dinner of [undefined, "19:15", "22:00"]) {
+          const options = { ...utc, limit: dinner === "22:00" ? 1 : 2, ...(dinner ? { eventClock: { CV: dinner } } : {}) };
+          const expected: [string, number][] = [["2027-01-02T22:00:00+00:00", 1]];
+          if (dinner !== "22:00") expected.unshift(["2027-01-02T" + (dinner ?? "18:30") + ":00+00:00", 1]);
+          expect(verify(input, options, expected, 1, expected.length))
+            .toEqual(dinner === "22:00" ? [[anchor, clock]] : [[anchor], [clock]]);
+        }
+      }
+    }
+    for (const input of views(parseSig("Take 1 tablet with dinner at 22:00"))) {
+      verify(input, { ...utc, limit: 1, eventClock: { CV: "19:15" } }, [["2027-01-02T22:00:00+00:00", 1]], 1, 1);
+    }
+  });
+
+  it("keeps bare daily dinner or bedtime plus a single clock at one dose unless frequency is two", () => {
+    for (const event of [Q628Event.Dinner, Q628Event["Before Sleep"]]) for (const frequency of [1, 2]) {
+      const row = { method: { text: "Take" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { ...daily, frequency, timeOfDay: ["22:00:00"], when: [event] } } };
+      for (const input of [importCanonicalCourse(fresh([row])), fresh([row]), fresh({ step: [{ component: [row] }] })]) {
+        const earlier = event === Q628Event.Dinner ? "18:30" : "21:00";
+        const options = { ...utc, limit: 2, eventClock: { CV: "18:30", HS: "21:00" } };
+        const anchor = { kind: "anchor", code: event }, clock = { kind: "clock", clock: "22:00:00" };
+        const expected: [string, number][] = frequency === 1
+          ? [["2027-01-02T22:00:00+00:00", 1], ["2027-01-03T22:00:00+00:00", 1]]
+          : [["2027-01-02T" + earlier + ":00+00:00", 1], ["2027-01-02T22:00:00+00:00", 1]];
+        expect(verify(input, options, expected, 1, frequency))
+          .toEqual(frequency === 1 ? [[anchor, clock], [anchor, clock]] : [[anchor], [clock]]);
       }
     }
   });

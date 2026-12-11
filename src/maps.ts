@@ -95,10 +95,12 @@ export function routeCodingForDisplay(
   return codings?.find(item => item.display) ?? codings?.find(item => item._display);
 }
 
-/** Preserve a supplied nonstock technique when no selected translation covers it. */
+/** Resolve the specific technique before choosing a language. A generic
+ * route name is not a translation of a specific administration method. */
 export function retainedRouteQualification(
-  codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, route: RouteCode | undefined, locale: string
-): { text: string; scalar?: FhirR6PrimitiveElement } | undefined {
+  codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, route: RouteCode | undefined,
+  locale: string, text?: string
+): { text: string; scalar?: FhirR6PrimitiveElement; translated?: boolean } | undefined {
   if (!codings?.length) return undefined;
   const independent = (content: string) => {
     if (!route) return true;
@@ -106,19 +108,42 @@ export function retainedRouteQualification(
     return !(alias && (alias.code !== route || alias.text === ROUTE_TEXT[route]) ||
       candidate === ROUTE_TEXT[route]?.toLowerCase() || candidate === ROUTE_SNOMED[route].display.toLowerCase());
   };
+  if (text !== undefined) {
+    if (!route) return undefined;
+    const key = normalizeLoosePhraseKey(text);
+    const stock = DEFAULT_ROUTE_SYNONYMS[key];
+    if (!(stock?.code === route && stock.text === ROUTE_TEXT[route]) &&
+        key !== ROUTE_TEXT[route]?.toLowerCase() && key !== ROUTE_SNOMED[route].display.toLowerCase()) return undefined;
+  }
+  let fallback: { text: string; scalar?: FhirR6PrimitiveElement } | undefined;
+  let companion: { text: string; translated?: boolean } | undefined;
   for (const coding of codings) {
-    if ((!coding.display && !coding._display?.extension?.length) || routeCodingTranslation(coding, locale) !== undefined) continue;
     const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
       ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
     if (coded && route && coded !== route) continue;
     const display = coding.display?.trim();
-    // The language belongs to this scalar, never to an unmatched
-    // translation or to the preceding route's generic label.
-    if (display && independent(display)) return { text: display, scalar: coding._display };
+    const selected = routeCodingTranslation(coding, locale);
+    const translated = selected !== undefined && independent(selected);
+    if (display && independent(display)) {
+      if (translated) return { text: selected, translated: true };
+      fallback ??= { text: display, scalar: coding._display };
+      continue;
+    }
     const phrase = firstTranslationContent(coding._display, independent);
-    if (phrase) return { text: phrase };
+    if (!phrase) continue;
+    // A generic scalar can have a qualified primitive companion, such as
+    // the existing IV line. It cannot displace a separate technique.
+    if (!display) {
+      if (translated) return { text: selected, translated: true };
+      fallback ??= { text: phrase };
+    } else if (selected === undefined || translated) {
+      const label = translated ? { text: selected, translated: true } : { text: phrase };
+      if (!companion || translated && !companion.translated) companion = label;
+    }
   }
-  return undefined;
+  // A translation of a repeated generic display cannot replace an
+  // independently supplied concept text. A distinct technique can.
+  return fallback ?? (text === undefined ? companion : undefined);
 }
 
 /** Resolve whole-concept wording separately from the selected coded-route label. */
@@ -132,6 +157,8 @@ export function routeDisplayForFormat(
   if (translated !== undefined) return translated;
   const coding = routeCodingForDisplay(route.coding, locale);
   if (code) {
+    const retained = retainedRouteQualification(route.coding, code, locale, route.text);
+    if (retained) return { codingDisplay: retained.text };
     if (route.text !== undefined) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);
     if (codingDisplay !== undefined) {
@@ -144,8 +171,7 @@ export function routeDisplayForFormat(
     // authored qualifier or technique keeps the existing route-label owner.
     if (display && !(registered && registered.text === ROUTE_TEXT[registered.code]) &&
         display.toLowerCase() !== ROUTE_SNOMED[code].display.toLowerCase()) return { codingDisplay: display };
-    const retained = retainedRouteQualification(route.coding, code, locale);
-    return retained ? { codingDisplay: retained.text } : undefined;
+    return undefined;
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
     : routeCodingTranslation(coding, locale) ?? route.text ?? coding?.display;

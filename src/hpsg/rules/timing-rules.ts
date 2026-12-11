@@ -1135,12 +1135,14 @@ export function recurrenceFillsSpan(context: HpsgClauseContext, start: number, e
     sign.synsem.head.schedule?.periodUnit !== undefined && sign.tokens[sign.tokens.length - 1] === last
   )) return true;
 
-  // The existing event-phrase owner distinguishes explicit EVERY recurrence
-  // from an ordinary AT event. Both must retain their complete selected span.
-  if (context.tokens[start] && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(context.tokens[start])) &&
-      RECURRING_EVENT_RULE.match(bounded, start).some(sign =>
-    sign.synsem.head.schedule?.periodUnit !== undefined && sign.tokens[sign.tokens.length - 1] === last
-  )) return true;
+  // EVERY can select a weekday or an event. Require the complete daughter
+  // in either case so a bare event or a following direction cannot bridge.
+  if (context.tokens[start] && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(context.tokens[start]))) {
+    if (weekdayRangeAt(bounded, start)?.end === end) return true;
+    if (RECURRING_EVENT_RULE.match(bounded, start).some(sign =>
+      sign.synsem.head.schedule?.periodUnit !== undefined && sign.tokens[sign.tokens.length - 1] === last
+    )) return true;
+  }
   const count = independentCountFrequencyAt(bounded, start);
   return count?.end === end && count.schedule.periodUnit !== undefined;
 }

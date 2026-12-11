@@ -49,7 +49,7 @@ const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
   [RouteCode["Intravitreal route (qualifier value)"]]: "IVT"
 };
 
-const WHEN_TEXT: Partial<Record<EventTiming, string>> = {
+export const WHEN_TEXT: Partial<Record<EventTiming, string>> = {
   [EventTiming["Before Sleep"]]: "at bedtime",
   [EventTiming["Before Meal"]]: "before meals",
   [EventTiming["Before Breakfast"]]: "before breakfast",

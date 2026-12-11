@@ -20,6 +20,7 @@ import {
   FhirR6Extension
 } from "./types";
 import {
+  getPrimitiveTranslation,
   getPrimitiveTranslations,
   buildTranslationPrimitiveElement,
   mergeTranslationPrimitiveElement
@@ -1017,6 +1018,15 @@ export function buildConditionExtension(condition: CanonicalInstructionCondition
     else nested.push(node);
   }
   return {...leaf, url: "condition", extension: nested};
+}
+
+/** The retained measurement.text companion belongs to this observation,
+ * not to its enclosing predicate or any other Boolean daughter. */
+export function measurementTextTranslation(condition: CanonicalInstructionCondition, locale: string): string | undefined {
+  if ("operator" in condition || !condition.measurement) return undefined;
+  const node = condition.sourceExtensions?.find(field => field.url === "measurement");
+  const text = node?.extension?.find(field => field.url === "text");
+  return getPrimitiveTranslation(text?._valueString, locale)?.trim() || undefined;
 }
 
 export function parseConditionExtension(extension: FhirExtension): CanonicalInstructionCondition | undefined {

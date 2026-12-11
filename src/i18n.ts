@@ -1,5 +1,5 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
-import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT } from "./locales/clause/en";
+import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
 import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
@@ -58,7 +58,7 @@ import {
   DEFAULT_BODY_SITE_SNOMED_SOURCE,
   findPrnReasonDefinitionByCoding,
   normalizeBodySiteKey, splitBodySiteLaterality,
-  WORD_FREQUENCIES, ROUTE_TEXT
+  WORD_FREQUENCIES, ROUTE_TEXT, EVENT_TIMING_TOKENS
 } from "./maps";
 import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveMedicationConditionFinding } from "./prn";
 import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
@@ -1379,6 +1379,20 @@ export function stockFrequencyLabel(code: string, text: string): boolean | undef
   return label.toUpperCase() === code || label.toLowerCase() === english || label === thai;
 }
 
+/** Event-only descriptors own their complete stock label, never additional
+ * wording on that label. Intervals retain their separate cadence owner. */
+export function stockTimingLabel(coding: { system?: string; code?: string }, text: string): boolean | undefined {
+  const code = coding.code?.toUpperCase();
+  if (!code) return undefined;
+  const frequency = stockFrequencyLabel(code, text);
+  if (frequency !== undefined) return frequency;
+  const descriptor = timingPreviewDescriptor(timingCodeMeaning(coding) ?? code);
+  if (descriptor?.when?.length !== 1 || descriptor.periodUnit) return undefined;
+  const event = descriptor.when[0], label = text.trim().toLowerCase();
+  return label === code.toLowerCase() || EVENT_TIMING_TOKENS[label] === event ||
+    label === EN_WHEN_TEXT[event] || label === WHEN_TEXT_THAI[event];
+}
+
 /** A selected daily count owns the Time slot, including a qualified literal. */
 export function stockActionFrequencyText(code: string, locale: string, source?: string): string | undefined {
   if (source?.trim() && !stockFrequencyLabel(code, source)) return undefined;
@@ -2293,7 +2307,9 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
       if (text) parts.push(text);
     }
   } else if (clause.route?.text) {
-    parts.push(clause.route.text);
+    // A recognized text-only route uses the same compact label as a coded route.
+    const inferred = routeDisplay?.code;
+    parts.push(inferred && ROUTE_SHORT[inferred] || clause.route.text);
   }
   const site = clause.site
     ? formatSiteThai(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), words, perTargetSiteThai(clause), requestedLocale)

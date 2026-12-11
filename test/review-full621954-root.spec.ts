@@ -73,8 +73,18 @@ describe("FULL621954 root independent clinical ownership", () => {
         ]);
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
           .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "maximum" });
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("at onset of pain");
-        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).toContain("at onset of pain");
+        expect(th).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
+        if (tail.includes("if")) {
+          expect(en).toMatch(/[.;]\s*then call your doctor if bleeding continues[.]?$/iu);
+          expect(th).toMatch(/จากนั้นโทรติดต่อแพทย์ของคุณถ้าbleeding continues[.]?$/u);
+        } else {
+          expect(en).toMatch(/[.;]\s*then call your doctor[.]?$/iu);
+          expect(th).toMatch(/จากนั้นโทรติดต่อแพทย์ของคุณ[.]?$/u);
+          for (const text of [en, th]) expect(text).not.toMatch(/bleeding|เลือด/iu);
+        }
         expect(course.instruction).toBe(source);
         expect(input).toStrictEqual(saved);
       }

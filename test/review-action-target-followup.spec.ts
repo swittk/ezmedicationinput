@@ -1222,6 +1222,11 @@ describe("FULL625273 measured reference cadence punctuation", () => {
         expect(text).toMatch(locale === "en"
           ? /\bswish\b(?:(?![.;]|\btak(?:e|ing)\b|\bspit\b).)*?\bfor\s+(?<![\d.])30\s+seconds\b/iu
           : /กลั้วปาก(?:(?![.;]|รับประทาน|บ้วนทิ้ง).)*?นาน\s*(?<![\d.])30\s*วินาที/u);
+        const swish = text.match(locale === "en"
+          ? /\bswish\b(?:(?![.;]|\btak(?:e|ing)\b|\bspit out\b).)*/iu
+          : /กลั้วปาก(?:(?![.;]|รับประทาน|จากนั้น|บ้วนทิ้ง).)*/u)?.[0];
+        expect(swish).toMatch(locale === "en" ? /\bonce daily\b/iu : /วันละ(?:\s*1\s*)?ครั้ง/u);
+        expect(swish).not.toMatch(/\btwice daily\b|วันละ\s*2\s*ครั้ง/iu);
         expect(text).toMatch(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
         if (locale === "en") {
           expect(text).not.toMatch(/\bbefore\b/iu);

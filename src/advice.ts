@@ -1170,6 +1170,27 @@ export function adviceTemplateRepresentedActions(
   return represented;
 }
 
+/** Localized stock warnings use one clause per template frame with the
+ * condition at the end of its clause. Only that exact registered wording
+ * and a single matching guard license adding Time at this position. */
+export function localizedStockGuardClause(
+  coding: Pick<FhirCoding, "system" | "code" | "_system">, locale: string, wording: string, relation: AdviceRelation
+): { clauses: string[]; index: number } | undefined {
+  const system = codingSystemWithSnomedDefault(coding);
+  const rule = coding.code && system !== undefined && findRuleByCoding(system, coding.code);
+  if (!rule || localizedValue(rule.definition.i18n, locale) !== wording) return undefined;
+  let index = -1;
+  for (let i = 0; i < rule.frames.length; i++) {
+    const frame = rule.frames[i];
+    if (frame.relation !== relation || !frame.args.some(arg => arg.role === AdviceArgumentRole.Condition)) continue;
+    if (index >= 0) return undefined;
+    index = i;
+  }
+  if (index < 0) return undefined;
+  const clauses = wording.split("; ");
+  return clauses.length === rule.frames.length ? { clauses, index } : undefined;
+}
+
 function findRuleByCoding(system: string, code: string): AdviceCodingRule | undefined {
   for (let index = 0; index < ADDITIONAL_INSTRUCTION_RULES.length; index++) {
     const rule = ADDITIONAL_INSTRUCTION_RULES[index];

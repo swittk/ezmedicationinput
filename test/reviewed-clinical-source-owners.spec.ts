@@ -140,8 +140,13 @@ describe("complete clinical owners after measured and selected nominals", () => 
               expect("Do not take 1 tablet unless dizzy.").not.toMatch(takeUnlessDizzy);
               expect(holdIfDizzy.test(option) || takeUnlessDizzy.test(option)).toBe(true);
               expect(option).not.toMatch(/\b(?:hold|omit|skip)\b[^.;\n]*\b(?:if|when)\s+not\s+dizz(?:y|iness)\b/iu);
-            } else expect(option).toMatch(
-              /(?:(?:งด|ห้าม|อย่า|ไม่)รับประทาน[^.;\n]*(?:ถ้า|หาก|เมื่อ)|รับประทาน[^.;\n]*(?:เว้นแต่|เฉพาะเมื่อไม่))[^.;\n]*เวียนศีรษะ/u);
+            } else {
+              const holdIfDizzy = /(?:^|[.;])\s*(?:งด|ห้าม|อย่า|ไม่)รับประทาน[^.;\n]*(?:ถ้า|หาก|เมื่อ)\s*(?:มีอาการ)?เวียนศีรษะ/u;
+              const takeUnlessDizzy = /(?:^|[.;])\s*รับประทาน[^.;\n]*(?:เว้นแต่|เฉพาะเมื่อไม่)\s*(?:มีอาการ)?เวียนศีรษะ/u;
+              expect(holdIfDizzy.test(option) || takeUnlessDizzy.test(option)).toBe(true);
+              expect(option).not.toMatch(/(?:งด|ห้าม|อย่า|ไม่)รับประทาน[^.;\n]*(?:ถ้า|หาก|เมื่อ)\s*ไม่(?:มีอาการ)?เวียนศีรษะ/u);
+              expect(option).not.toMatch(/(?:ถ้า|หาก|เมื่อ)\s*ไม่(?:มีอาการ)?เวียนศีรษะ[^.;\n]*(?:งด|ห้าม|อย่า)/u);
+            }
             expect(option).not.toMatch(locale === "en"
               ? /\b(?:hold|omit|skip)\b[^.;\n]*\bunless\b[^.;\n]*\bdizz(?:y|iness)\b/iu
               : /(?:งด|ห้าม|อย่า|ไม่)รับประทาน[^.;\n]*เว้นแต่[^.;\n]*เวียนศีรษะ/u);
@@ -2869,6 +2874,97 @@ describe("FULL6293349824 registered wording and timing evidence", () => {
           expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง ก่อนนอน เวลา 22:00.");
         }
         expect(input).toStrictEqual(before);
+      }
+    }
+  });
+});
+
+
+import { recurrenceFillsSpan as full629682RecurrenceFillsSpan } from "../src/hpsg/rules/timing-rules";
+
+describe("FULL6296828592 bounded clinical predicates and duration ranges", () => {
+  it("I07 separates a daily medication cap from an opaque temperature history", () => {
+    const observation = "temperature is over 38 C for 2 hours";
+    const lead = "Give 5 mL every 6 hours if " + observation;
+    for (const limit of ["no more than 4 doses per day", "maximum 4 doses per day"]) {
+      const source = lead + " " + limit;
+      for (const input of views(parseSig(source))) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        const member = members[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(member.predicate).toMatchObject({ kind: "text", text: observation });
+        expect(member.schedule?.recurrence).toMatchObject({
+          period: 6, periodUnit: "h", occurrenceCap: { max: 4, period: 1, periodUnit: "d" }
+        });
+        expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(course.instruction).toBe(source);
+        expect(input).toStrictEqual(before);
+      }
+    }
+    const episodes = lead + " no more than 4 times per day";
+    for (const input of views(parseSig(episodes))) {
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(episodes);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].predicate).toMatchObject({ kind: "text", text: observation + " no more than 4 times per day" });
+      expect(members[0].schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+      expect(members[0].schedule?.recurrence?.occurrenceCap).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+    }
+  });
+
+  it("I10 keeps a Thai post-unit half on the upper week endpoint only", () => {
+    for (const [tail, low, high] of [
+      ["1-2 สัปดาห์ ครึ่ง", 1, 2.5], ["1-2 สัปดาห์", 1, 2], ["2 สัปดาห์ ครึ่ง", undefined, 2.5]
+    ] as const) {
+      const source = "รับประทาน 1 เม็ด วันละครั้ง เป็นเวลา " + tail;
+      const parsed = parseSig(source, { locale: "th" });
+      for (const input of views(parsed)) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        const member = members[0], recurrence = member.schedule?.recurrence;
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        if (low === undefined) {
+          const duration = recurrence?.courseLength;
+          expect([duration?.value, duration?.code ?? duration?.unit]).toEqual([high, "wk"]);
+          expect(recurrence?.courseLengthRange).toBeUndefined();
+        } else {
+          const range = recurrence?.courseLengthRange;
+          expect([range?.low?.value, range?.low?.code ?? range?.low?.unit,
+            range?.high?.value, range?.high?.code ?? range?.high?.unit]).toEqual([low, "wk", high, "wk"]);
+        }
+        expect(course.instruction).toBe(source);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("B03 admits a complete distributive weekday after a dotted dose unit", () => {
+    for (const [source, recurring] of [
+      ["every Monday", true], ["every Thursday", true], ["every Monday call the clinic", false],
+      ["at breakfast", false], ["every breakfast", true]
+    ] as const) {
+      const context = review627159BContext(source);
+      expect(full629682RecurrenceFillsSpan(context, 0, context.tokens.length)).toBe(recurring);
+    }
+    for (const unit of ["mL.", "mL"]) {
+      const source = "Give 5 " + unit + " every Monday if temperature is over 38 C";
+      for (const input of views(parseSig(source))) {
+        const course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        const member = members[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(member.schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "wk", dayOfWeek: ["mon"] });
+        expect(member.predicate).toMatchObject({ kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" });
+        expect(evaluateMedicationCondition(member.predicate!, { temperature: 38 })).toBe(false);
+        expect(evaluateMedicationCondition(member.predicate!, { temperature: 39 })).toBe(true);
+        expect(course.instruction).toBe(source);
       }
     }
   });

@@ -35,7 +35,9 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
       if (lead === "if") {
         expect(members[0].syntax?.prn?.reason?.coding)
           .toMatchObject({ system: "http://snomed.info/sct", code: "22253000" });
-        expect(preview(input, "en")).toMatch(/\bpain\b/iu);
+        const en = preview(input, "en");
+        expect(en).toMatch(/^Gargle\b[^.;]*\b(?:as needed for|if(?: you have)?) pain\b/iu);
+        expect(en).not.toMatch(/\bunless\b[^.;]*\bpain\b/iu);
         const th = preview(input, "th");
         expect(th).toMatch(twiceDailyGargle);
         expect(th).toMatch(/ปวด|pain/iu);

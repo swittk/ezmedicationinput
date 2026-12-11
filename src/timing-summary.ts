@@ -1,7 +1,7 @@
 import type { CanonicalScheduleExpr, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { TIMING_ABBREVIATIONS } from "./maps";
-import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA } from "./hpsg/lexical-classes";
+import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA, positionQualifiesClock } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
 /** Resolve authored event-relative offsets without changing their stored sign. */
@@ -271,6 +271,13 @@ const MEAL_TIMING_DETAILS: Partial<Record<EventTiming, { relation: MealRelation;
 /** A named meal is an event anchor, distinct from a coarse morning/evening daypart. */
 export function isSpecificMealTimingEvent(code: EventTiming): boolean {
   return MEAL_TIMING_DETAILS[code] !== undefined;
+}
+
+/** For one unshifted daily position, a named meal or bedtime can qualify
+ * its sole clock directly. A bare daypart needs other evidence. */
+export function isSingleDailyClockAnchor(anchor: EventTiming, clock: string): boolean {
+  return (anchor === EventTiming["Before Sleep"] || isSpecificMealTimingEvent(anchor)) &&
+    positionQualifiesClock(anchor, clock, anchor);
 }
 
 const MEAL_ORDER: Record<MealName, number> = {

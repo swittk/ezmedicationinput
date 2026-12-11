@@ -2260,8 +2260,8 @@ describe("FULL623425 complete locale and preview owners", () => {
       } else if (fixture.finding === "B11") {
         const unit = fixture.r5[0].doseAndRate[0].rateQuantity.unit;
         expect(member.amounts?.[0]?.rate).toMatchObject({ value: 100, unit });
-        expect(texts.en).toMatch(new RegExp("\\bRate:\\s*(?<![\\d.])100\\s+" + unit + "(?![A-Za-z])", "u"));
-        expect(texts.th).toMatch(new RegExp("อัตราการให้ยา:\\s*(?<![\\d.])100\\s+" + unit + "(?![A-Za-z])", "u"));
+        expect(texts.en).toMatch(new RegExp("\\bRate:\\s*100\\s+" + unit + "(?=\\s*(?:[.;]|$))", "u"));
+        expect(texts.th).toMatch(new RegExp("อัตราการให้ยา:\\s*100\\s+" + unit + "(?=\\s*(?:[.;]|$))", "u"));
       } else if (fixture.finding === "B14") {
         expect(member.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
           predicate: expect.objectContaining({ lemma: "swallow" }), polarity: release623425.AdvicePolarity.Negate
@@ -4248,7 +4248,7 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
           expect("Do not take 1 tablet orally 1 hour after breakfast.").not.toMatch(afterBreakfast);
           expect("Take 2 tablets orally 1 hour after breakfast.").not.toMatch(afterBreakfast);
           expect(branches[1]).toMatch(afterBreakfast);
-          expect(branches[1]).not.toMatch(/\b(?:hold|unless)\b/iu);
+          expect(branches[1]).not.toMatch(/\b(?:hold|withhold|omit|skip|unless|do not|don't|must not|never)\b/iu);
           for (const branch of branches) expect(affirmativeCall(branch)).toBe(true);
           const graphs = course.stages.flatMap(stage => stage.administrations)
             .map(administration => administration.syntax?.instructionGraph).filter(Boolean);
@@ -12590,6 +12590,45 @@ describe("FULL6290763737 independent actions and condition fields", () => {
       group("wording", code("role", "condition"), str("text", name),
         ...entries.map(valueCoding => ({ url: "argumentCoding", valueCoding })))]);
   }
+
+  it("FULL6296828592 I01 rejects incompatible sided findings across selection and wording", () => {
+    const left = { system: "urn:clinic:eye-pain", code: "left" };
+    const explicit = guardWithCodes("eye pain", [], left);
+    const matching = guardWithCodes("eye pain", [left]);
+    const opposite = guardWithCodes("eye pain", [{ ...left, code: "right" }]);
+    expect(importCanonicalCourse(explicit).stages[0].administrations[0].predicate).toMatchObject({ finding: left });
+    expect(importCanonicalCourse(opposite).stages[0].administrations[0].predicate).toMatchObject({
+      wording: { codings: [{ ...left, code: "right" }] }
+    });
+    for (const other of [matching, opposite]) {
+      for (const [en, th] of [[explicit, other], [other, explicit]]) {
+        const before = structuredClone({ en, th });
+        expect(release626347.combineMultilingualDosages({ en, th }).ok).toBe(other === matching);
+        expect({ en, th }).toStrictEqual(before);
+      }
+    }
+    compare(explicit, opposite, "different");
+    compare(explicit, matching, "equivalent");
+  });
+
+  it("FULL6296828592 B04 distinguishes a changed cutoff before uncertain terminology", () => {
+    function guard(threshold: number, extra: boolean) {
+      const label = "low systolic pressure";
+      const finding = { system: "urn:clinic:observation", code: "sbp" };
+      const qualifier: Field = { url: "argumentCoding", valueCoding: { system: "urn:clinic:local", code: "bp" } };
+      return independent([code("kind", "state"), str("name", label), str("text", label),
+        { url: "expected", valueBoolean: true }, { url: "finding", valueCoding: finding },
+        group("wording", code("role", "condition"), str("text", label), ...(extra ? [qualifier] : []),
+          group("measurement", str("name", "sbp"), code("operation", "lt"),
+            { url: "value", valueDecimal: threshold }, str("text", label), str("unit", "mmHg")))]);
+    }
+    const lower = guard(90, false), higher = guard(95, true);
+    compare(lower, higher, "different");
+    compare(lower, guard(90, true), "indeterminate");
+    for (const [en, th] of [[lower, higher], [higher, lower]]) {
+      expect(release626347.combineMultilingualDosages({ en, th }).ok).toBe(false);
+    }
+  });
 
   it("FULL6294756902 I01 rejects opposite explicit findings even when each is repeated in its own wording", () => {
     const eye = (side: string) => {

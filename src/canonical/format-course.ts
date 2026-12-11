@@ -37,7 +37,7 @@ import {
   resolveSigWordingLocale,
   resolveNativeClauseRendering,
   resolveSigDoseFormatter,
-  stockFrequencyLabel,
+  stockTimingLabel,
   hasClauseFormatOverride,
   resolveCourseLanguage,
   appendClinicalConditionText,
@@ -1217,7 +1217,7 @@ export function bareBedtimeTiming(code: { coding?: readonly { code?: string }[] 
 export function stockTimingConcept(coding: FhirCoding, text?: string): boolean {
   const code = coding.code?.toUpperCase();
   const label = text?.trim();
-  return !label || Boolean(code && (label.toUpperCase() === code || stockFrequencyLabel(code, label) === true));
+  return !label || Boolean(code && (label.toUpperCase() === code || stockTimingLabel(coding, label) === true));
 }
 
 /** Wording beside a daily code is independent of the executable cadence.
@@ -1227,12 +1227,10 @@ export function independentTimingDisplay(
 ): { text: string; retained?: boolean; scalarDisplay?: boolean } | undefined {
   if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text) ||
       !isPreviewTimingCoding(coding)) return undefined;
-  const code = coding.code.toUpperCase();
   // A spelled-out stock cadence, like an abbreviation, cannot cover
   // an independent restriction. An authored concept still takes priority.
   if (!stockTimingConcept(coding, concept.text)) return undefined;
-  // The interval and event formatters own their own lexical expansions.
-  const independent = (label: string) => stockFrequencyLabel(code, label) === false;
+  const independent = (label: string) => stockTimingLabel(coding, label) === false;
   if (concept._text?.extension?.length) {
     const translated = getPrimitiveTranslation(concept._text, locale);
     if (translated) {
@@ -1586,7 +1584,9 @@ function formatStageScope(
         const endRange = treatmentBoundaryRangeText(displayEnd, words, cycleStart);
         if ((startRange || !step.start || startQuantity) &&
             (endRange || !displayEnd || endQuantity) && (startRange || endRange)) {
-          timing = words.calendarWindow(startRange ?? courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart), endRange ?? courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart));
+          openingPoint = startRange ?? courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart);
+          closingPoint = endRange ?? courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart);
+          timing = words.calendarWindow(openingPoint, closingPoint);
           if (index > 0 && !step.start && !startQuantity)
             timing = words.afterPreviousPhase + "; " + timing;
         } else {
@@ -1671,21 +1671,25 @@ function formatStageScope(
       if (openingPoint) openingPoint = point;
     }
   }
+  // A dated replacement leaves the original end as an upper bound. Its
+  // independent description still belongs to that same nominal point.
+  if (datedEnd && step.end) {
+    const locale = environment.locale ?? environment.localization?.locale;
+    closingPoint = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
+      courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart) ??
+      boundaryEventText(step.end, words, cycleStart, locale);
+    const limit = closingPoint ? words.upTo(closingPoint)
+      : words.reviewTiming(boundaryDescriptionText(step.end, locale), "end");
+    timing = timing ? timing + "; " + limit : limit;
+  }
   // A successor may replace a window with its opening point. Attach the
   // separate stage instructions only after choosing that final position.
   if (openingPoint || closingPoint) {
     const locale = environment.locale ?? environment.localization?.locale;
     const opening = calendarBoundaryNote(step.start, openingPoint, timing, locale);
-    const closing = calendarBoundaryNote(displayEnd, closingPoint, timing, locale);
+    const closing = calendarBoundaryNote(step.end, closingPoint, timing, locale);
     if (opening) timing += "; " + opening;
     if (closing && closing !== opening) timing += "; " + closing;
-  }
-  if (datedEnd && step.end) {
-    const point = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
-      courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart) ??
-      boundaryEventText(step.end, words, cycleStart, environment.locale ?? environment.localization?.locale);
-    const limit = point ? words.upTo(point) : words.reviewTiming(boundaryDescriptionText(step.end, environment.locale ?? environment.localization?.locale), "end");
-    timing = timing ? timing + "; " + limit : limit;
   }
   const stageCount = step.countUnresolved ? words.unresolvedPhaseCount
     : step.count !== undefined ? words.phaseCount(step.count) : "";
@@ -1836,8 +1840,10 @@ export function formatCanonicalCourse(
     if (group.parent !== undefined) labelGroup(group.parent);
     if (group.otherParents) for (const parent of group.otherParents) labelGroup(parent);
   };
+  // A parent change creates otherParents even when the new scope is the
+  // root, which has no group ID to insert into the set.
   for (const [groupId, group] of groups)
-    if (group.branches.size >= 2 && (group.stages.size >= 2 || group.otherParents?.size)) labelGroup(groupId);
+    if (group.branches.size >= 2 && (group.stages.size >= 2 || group.otherParents)) labelGroup(groupId);
   if (labels.size) {
     // The same authored membership path that places a component in a branch
     // also qualifies any nested course-wide prompt. Index only displayed labels;

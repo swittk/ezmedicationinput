@@ -360,12 +360,6 @@ function sameSelectedStateWording(
   // selected wording. Compare that wording itself, not duplicate storage.
   if (state?.policy.unknownContent === "exact")
     return a.name === b.name && a.text === b.text && equalStructuredValues(a.wording, b.wording);
-  // A selected state can carry a live measurement even when the nominal
-  // observation key and display stay unchanged. Compare its typed cutoff
-  // with the same owner as an independent measurement condition.
-  if ((a.wording?.measurement || b.wording?.measurement) &&
-      !sameCondition(a.wording?.measurement, b.wording?.measurement, state,
-        comparisonPath(state, path, "wording.measurement"))) return false;
   if (state?.policy.unknownContent !== "indeterminate") return true;
   // A generic display need not repeat a qualifier from the observation.
   // Require agreement on that independent text as well as the selected label.
@@ -430,6 +424,10 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         // Explicit clinical findings are authoritative even when each is also
         // repeated in alternate wording. A conflict must stop a bilingual join.
         if (a.finding?.code && b.finding?.code && codedIdentity(a.finding) !== codedIdentity(b.finding)) return false;
+        // A definite clinical difference precedes any uncertainty in the wording.
+        if ((a.wording?.measurement || b.wording?.measurement) &&
+            !sameCondition(a.wording?.measurement, b.wording?.measurement, state,
+              comparisonPath(state, path, "wording.measurement"))) return false;
         let first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : a.wording?.codings?.find(entry => entry.code));
         let second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : b.wording?.codings?.find(entry => entry.code));
         if (a.wording?.codings?.length || b.wording?.codings?.length) {
@@ -441,6 +439,10 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
             return codes;
           };
           const before = findings(a), after = findings(b);
+          // An explicit finding must also be present on the other order.
+          // The other order may carry it in any selected wording Coding.
+          if (a.finding?.code && after.indexOf(codedIdentity(a.finding)) < 0 ||
+              b.finding?.code && before.indexOf(codedIdentity(b.finding)) < 0) return false;
           if (!sameSet(before, after)) return state?.policy.unknownContent === "exact"
             ? false : uncertain(state, path, a, b, "uncompared-modifier");
           if (!a.finding && !b.finding && before.length)

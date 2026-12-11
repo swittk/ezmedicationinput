@@ -247,7 +247,10 @@ function inferSiteSpecificPrnReasonDefinition(
   const labels = [focus.text, focus.coding?.display,
     ...objectEntries(focus.i18n ?? {}).map(([, value]) => value)];
   if (!labels.some(label => label && normalizePrnReasonKey(label) === normalizedRequest)) return located;
-  return { ...located, i18n: focus.i18n };
+  // These labels name the authored reason. A refused finding-site
+  // association must not promote them to a bare focus Coding.
+  const reason = { ...located, i18n: focus.i18n, reasonTextOnly: true };
+  return reason;
 }
 
 function applyPrnReasonDefinition(
@@ -479,7 +482,7 @@ function uniquePrnReasonRequests(
 }
 
 function codingFromPrnDefinition(
-  definition: PrnReasonDefinition | undefined
+  definition: (PrnReasonDefinition & { reasonTextOnly?: boolean }) | undefined
 ): (FhirCoding & { i18n?: Record<string, string> }) | undefined {
   const coding = definition?.coding;
   return coding?.code
@@ -489,7 +492,7 @@ function codingFromPrnDefinition(
       system: coding.system ?? SNOMED_SYSTEM,
       extension: cloneExtensions(coding.extension),
       _display: clonePrimitiveElement(coding._display),
-      i18n: coding.i18n ?? (codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM &&
+      i18n: coding.i18n ?? (definition?.reasonTextOnly || codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM &&
         hasSnomedFindingSitePostcoordination(coding.code) ? undefined : definition?.i18n)
     }
     : undefined;

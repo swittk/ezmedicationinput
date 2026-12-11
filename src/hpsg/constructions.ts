@@ -913,8 +913,16 @@ function measurementObservationDuration(
   for (let index = limit - 2; index >= 0 && tokens[index].sourceStart > start; index--) {
     const token = tokens[index];
     if (!DURATION_LEAD_TOKENS.has(normalizeTokenLower(token))) continue;
-    const duration = clinicalDurationAt({ tokens, limit }, index + 1, true);
-    if (!duration || duration.end !== limit) continue;
+    const bounded = { tokens, limit };
+    const duration = clinicalDurationAt(bounded, index + 1, true);
+    if (!duration) continue;
+    if (duration.end !== limit) {
+      // A complete episode count can qualify the observation itself. Retain
+      // that whole opaque guard so its count cannot become a separate limit.
+      const episodes = maximumOccurrenceAt(bounded, duration.end);
+      if (episodes?.occurrenceScope !== "generic" || episodes.headStart + episodes.tokens.length !== limit ||
+          isIndependentMaximum(bounded, duration.end, episodes, "condition")) continue;
+    }
     const headText = context.source.slice(start, token.sourceStart).trim();
     // An ordinary Boolean head keeps its original tree and independent scope.
     if (conditionNegationPrefixLength(headText, context.lexicon) !== undefined ||
@@ -1759,7 +1767,10 @@ function parseMedicationGuardAt(
       const guard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
       if (!guard?.synsem.cont.clinicalAdjunct?.condition) continue;
       const expression = predicate?.synsem.cont.guard?.expression;
-      const predicateScope = expression ? guardFinalPredicateScope(expression, lexicon, options) : "unresolved";
+      // A bounded observation history closes before a medication limit, but a
+      // generic occurrence count may still describe the observed episodes.
+      const predicateScope = maximum && predicate?.synsem.cont.guard?.observationDuration ? "condition" :
+        expression ? guardFinalPredicateScope(expression, lexicon, options) : "unresolved";
       // A complete prospective course can follow a closed measurement. Bare
       // durations and opaque observation histories keep their original scope.
       if (maximum ? !isIndependentMaximum(lexicalContext, index, maximum, predicateScope) :
