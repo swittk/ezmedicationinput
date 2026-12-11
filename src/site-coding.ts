@@ -288,8 +288,11 @@ function applySiteDefinition(
         i18n: selectedI18n
       }
     : undefined;
+  // A local identifier stays on the Site. Its registered scalar label
+  // can still name the same anatomy without the side selected by the SIG.
+  const local = coding?.system && coding.system !== SNOMED_SYSTEM;
   const selectedText = bodySiteTextWithInheritedLaterality(
-    definition.text, coding, internal.siteLookupRequest?.canonical);
+    definition.text, local ? undefined : coding, internal.siteLookupRequest?.canonical);
   const modifiers = internal.siteLookupRequest?.nominalModifiers;
   const selectedWords = modifiers?.length && selectedText
     ? new Set(lexInput(selectedText).map(token => token.canonical ?? token.lower)) : undefined;
@@ -322,7 +325,6 @@ function applySiteDefinition(
       normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
     // Local identifiers stay on the Site. A registered translation inherits
     // a side only from the selected anatomical head of this same Site.
-    const local = coding?.system && coding.system !== SNOMED_SYSTEM;
     const selectedNominal = suppliedI18n && selectedText && (local || modifiers?.length)
       ? resolveBodySitePhrase(selectedText) : undefined;
     const translationHead = local && selectedText
