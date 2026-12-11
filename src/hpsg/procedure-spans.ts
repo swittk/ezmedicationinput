@@ -608,12 +608,17 @@ export interface SelectedProcedureRuns {
   accept?: HpsgMotherAcceptance;
   selected: Map<HpsgSign, SelectedRun | null>;
   terminalSites?: boolean;
+  measuredOpening?: boolean;
   markers?: Map<HpsgCoordinationMarkerFeature, GuardOperands>;
   links?: Map<HpsgCoordinationMarkerFeature | HpsgInstructionRelationMarker, HpsgSign>;
   endpoints?: Map<AdviceFrame, HpsgSign[]>;
 }
 
-function closedRunMember(sign: HpsgSign, terminalSites?: boolean): boolean {
+function closedRunMember(sign: HpsgSign, table: SelectedProcedureRuns): boolean {
+  const { terminalSites, measuredOpening } = table;
+  // A measured source can carry activity timing through its own
+  // selected Action. Never treat a free timing row as a closed step.
+  const measured = measuredOpening || terminalSites;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const scoped = cont.scopeClosed && cont.scopedAdministrations?.length &&
     valence.instructionConditionAntecedents?.length && !valence.instructionCondition;
@@ -657,9 +662,7 @@ function closedRunMember(sign: HpsgSign, terminalSites?: boolean): boolean {
       if (!selected) return false;
     }
   }
-  if (!actions?.length || actions.length !== valence.instructionDirectives?.length ||
-      (cont.instructionRelations?.length ?? 0) + (valence.instructionCoordinations?.length ?? 0) !== actions.length - 1)
-    return false;
+  if (!actions?.length || actions.length !== valence.instructionDirectives?.length) return false;
   const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
   let relation = 0, coordination = 0;
   for (let i = 0; i < actions.length; i++) {
@@ -671,10 +674,22 @@ function closedRunMember(sign: HpsgSign, terminalSites?: boolean): boolean {
       const pair = valence.instructionCoordinations?.[coordination];
       const prior = actions[i - 1];
       if (link && link.from.action === prior && link.to.action === action &&
-          link.sourceRange.start >= prior.span.end && link.sourceRange.end <= action.span.start) relation++;
-      else if (pair && pair.left === prior && pair.right === action &&
+          link.sourceRange.start >= prior.span.end && link.sourceRange.end <= action.span.start) {
+        relation++;
+        // An implicit Then and an implicit conjunction can select
+        // the very same two directive occurrences at one boundary.
+        if (measuredOpening && link.implicit && link.kind === AdviceRelation.Then && pair?.implicit &&
+            pair.coordination === "conjunction" && pair.left === prior && pair.right === action &&
+            pair.sourceRange.start === action.span.start && pair.sourceRange.end === action.span.start)
+          coordination++;
+      } else if (pair && pair.left === prior && pair.right === action &&
           pair.sourceRange.start >= prior.span.end && pair.sourceRange.end <= action.span.start) coordination++;
-      else return false;
+      // A terminal explicit Warning with its own source can be a
+      // separate directive. There is no implicit link to synthesize.
+      else if (!measured || i !== actions.length - 1 || action.force !== AdviceForce.Warning ||
+          !valence.instructionDirectives[i].explicit || action.span.start < prior.span.end ||
+          action.span.end !== last || cont.instructionRelationMarkers?.some(link =>
+            link.sourceRange.start >= prior.span.end)) return false;
     }
     if (action !== valence.instructionDirectives[i].frame || action.span.start < first || action.span.end > last ||
         action.modality || (action.polarity || action.force !== AdviceForce.Sequence) &&
@@ -682,9 +697,14 @@ function closedRunMember(sign: HpsgSign, terminalSites?: boolean): boolean {
             valence.instructionDirectives[i].explicit)) return false;
     for (const arg of action.args) if (!arg.span || arg.span.start < first || arg.span.end > last) return false;
   }
+  if (relation !== (cont.instructionRelations?.length ?? 0) ||
+      coordination !== (valence.instructionCoordinations?.length ?? 0)) return false;
   for (const event of cont.eventSelections ?? []) {
+    if (measuredOpening && event.timing && event.administration && event.owner &&
+        event.owner === head.dose?.actionBinding?.frame && actions.indexOf(event.owner) >= 0) continue;
     if (scoped && event.timing && !event.owner) continue;
-    if ((!scoped && event.timing) || !event.owner || actions.indexOf(event.owner) < 0 || !event.arguments?.length) return false;
+    if (!measured && !scoped && event.timing || !event.owner ||
+        actions.indexOf(event.owner) < 0 || !event.arguments?.length) return false;
     for (const arg of event.arguments) if (event.owner.args.indexOf(arg) < 0) return false;
   }
   return true;
@@ -693,7 +713,7 @@ function closedRunMember(sign: HpsgSign, terminalSites?: boolean): boolean {
 function fixedParts(table: SelectedProcedureRuns, sign: HpsgSign): SelectedRun | null {
   const known = table.selected.get(sign);
   if (known !== undefined) return known;
-  const result = closedRunMember(sign, table.terminalSites) ? { prefix: {}, parts: [sign] } : null;
+  const result = closedRunMember(sign, table) ? { prefix: {}, parts: [sign] } : null;
   if (result && sign.type === "connector-sign") {
     const { coordinationMarker, instructionRelationMarkers: markers } = sign.synsem.cont;
     const marker = coordinationMarker ?? markers?.[0];
@@ -875,7 +895,7 @@ export function recordSelectedProcedure(table: SelectedProcedureRuns,
       !sign.synsem.cont.coordinationMarker && !sign.synsem.nonlocal?.scopeRequirements?.length &&
       left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed)
     guardedPair(table, left, right, sign);
-  if (sign.type === "clause-sign" || sign.type === "phrase-sign" || !closedRunMember(sign, table.terminalSites)) return;
+  if (sign.type === "clause-sign" || sign.type === "phrase-sign" || !closedRunMember(sign, table)) return;
   if (sign.synsem.cont.eventSelections || sign.synsem.head.dose) boundEndpoint(table, sign);
   const a = fixedParts(table, left);
   if (!a) return;
@@ -888,6 +908,8 @@ export function recordSelectedProcedure(table: SelectedProcedureRuns,
       !unchangedMembers(m.cont.scopedAdministrations, l.cont.scopedAdministrations, r.cont.scopedAdministrations) ||
       !unchangedMembers(m.valence.instructionConditionAntecedents, l.valence.instructionConditionAntecedents,
         r.valence.instructionConditionAntecedents))) return;
+  if (table.measuredOpening && (r.head.dose || l.head.dose !== m.head.dose ||
+      l.head.method && m.head.method !== l.head.method || l.head.schedule && m.head.schedule !== l.head.schedule)) return;
   if (l.valence.site && r.valence.site || m.valence.site !== (l.valence.site ?? r.valence.site) ||
       !unchangedMembers(m.valence.instructionActions, l.valence.instructionActions, r.valence.instructionActions) ||
       !unchangedMembers(m.valence.instructionDirectives, l.valence.instructionDirectives, r.valence.instructionDirectives) ||
@@ -931,6 +953,10 @@ export function admittedSelectedProcedure(table: SelectedProcedureRuns,
   const sign = prefix.witness;
   if (!sign || sign.score !== left.score + right.score + 1 ||
       sign.evidence.length !== left.evidence.length + right.evidence.length + 1) return false;
+  // An endpoint recorded through its complement can have the same
+  // argument sequence as the marked head. Keep both typed mothers.
+  if (table.terminalSites && (left.type === "connector-sign" || right.type === "connector-sign") &&
+      sign.type !== "head-marker-phrase") return false;
   const site = left.synsem.valence.site;
   const target = right.synsem.valence.site;
   // A selected administration is shareable only at the end of a

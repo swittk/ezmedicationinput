@@ -7193,6 +7193,36 @@ function hasActionAdjunctOperands(left: HpsgSynsem, right: HpsgSynsem): boolean 
     b.instructionReferences?.length && (a.temporal?.recurrenceRanges?.length || a.temporal?.durations?.length || a.temporal?.clocks?.length));
 }
 
+/** Two already selected procedural loci cannot fill a third, separately
+ * measured Method's Site. A treatment or support head can consume a
+ * preparation. References and open nominal readings can change owners. */
+function fixedPreparationSites(first: HpsgSign, second: HpsgSign): boolean {
+  const left = first.synsem, right = second.synsem, method = right.head.method;
+  const source = left.head.dose?.actionBinding, target = right.head.dose?.actionBinding;
+  if (!source?.preparation || source.administration || left.head.method ||
+      !method?.sourceRange || method.supportVerb || method.applicationVerb || method.doseReference ||
+      method.procedureHead || method.headClass !== "administration" ||
+      !target || target.preparation || target.administration || !selectedActionOwnsMethod(target.frame, method) ||
+      left.valence.instructionReferences || right.valence.instructionReferences ||
+      left.valence.instructionCondition || right.valence.instructionCondition ||
+      left.nonlocal?.scopeRequirements?.length || left.valence.opaqueInstruction ||
+      left.cont.scopedAdministrations?.length || left.cont.eventSelections?.length) return false;
+  const other = independentProcedureSite(second);
+  if (!other || other.span.end > method.sourceRange.start) return false;
+  const site = left.valence.site!, owner = site.actionOwner;
+  if (!owner || !site.range || site.treatmentLocus || site.administrationOwner ||
+      !left.valence.instructionActions || left.valence.instructionActions.indexOf(owner) < 0 ||
+      owner.span.end > other.span.start || selectedActionOrigin(owner) === selectedActionOrigin(other) ||
+      owner.span.start < first.tokens[0].sourceStart || owner.span.end > first.tokens[first.tokens.length - 1].sourceEnd)
+    return false;
+  for (const argument of owner.args) {
+    if ((argument.role === AdviceArgumentRole.Site ||
+         argument.role === AdviceArgumentRole.Destination && owner === source.frame) &&
+        argument.span && argument.span.start <= site.range.start && argument.span.end === site.range.end) return true;
+  }
+  return false;
+}
+
 /** Check a selected Amount against the actual Method source before building
  * an Action product. A still-open reference or measured Event can change
  * ownership. A disjoint affirmative sequence cannot change it by association. */
@@ -7211,6 +7241,23 @@ function fixedAmountOwnerConflict(a: HpsgSign, b: HpsgSign): boolean {
   if (left.head.dose && right.head.method && right.valence.instructionActions?.some(action =>
       action.predicate.semanticClass === "ingest" && selectedActionOwnsMethod(action, method) &&
       action.args.some(arg => registeredMedicationMaterialReference(arg)))) return false;
+  // Two affirmative procedures may already be coordinated on the
+  // right. Require both actual endpoints and the second one's Site.
+  // An open marker, shared locus or nonlocal edge can change scope.
+  const pair = right.valence.instructionCoordinations?.[0];
+  if (pair) {
+    const steps = right.valence.instructionActions, site = right.valence.site;
+    if (right.valence.instructionCoordinations?.length !== 1 || pair.implicit || right.cont.coordinationMarker ||
+        !steps || left.head.dose !== dose || right.head.method !== method ||
+        site?.actionOwner !== pair.right || site.administrationOwner || site.destination || site.treatmentLocus ||
+        !selectedActionOwnsMethod(pair.left, method) && !selectedActionOwnsMethod(pair.right, method) ||
+        pair.left.force !== AdviceForce.Sequence || pair.right.force !== AdviceForce.Sequence ||
+        pair.left.polarity || pair.right.polarity || pair.left.modality || pair.right.modality ||
+        pair.left.span.end > pair.sourceRange.start || pair.sourceRange.start >= pair.sourceRange.end ||
+        pair.sourceRange.end > pair.right.span.start) return false;
+    const index = steps.indexOf(pair.left);
+    if (index < 0 || steps[index + 1] !== pair.right) return false;
+  }
   if (method.headClass !== "procedure") {
     if (!left.head.dose || !right.head.method || method.applicationVerb || method.supportVerb ||
         !left.valence.instructionActions || left.valence.instructionActions.indexOf(binding.frame) < 0) return false;
@@ -7225,12 +7272,15 @@ function fixedAmountOwnerConflict(a: HpsgSign, b: HpsgSign): boolean {
     let intervenes = false;
     // A boundary can split the intervening steps anywhere. Their
     // original source and owner remain the same on either daughter.
+    // The obstruction must precede the entire coordination. Either
+    // conjunct may still be the requested administration in a choice.
+    const before = pair ? pair.left.span.start : owner.span.start;
     const target = selectedActionOrigin(owner);
     for (let i = 0; i < 2 && !intervenes; i++) {
       const steps = i === 0 ? right.valence.instructionActions : left.valence.instructionActions;
       for (const step of steps) {
         const origin = selectedActionOrigin(step);
-        if (origin.span.start >= start && origin.span.end <= owner.span.start &&
+        if (origin.span.start >= start && origin.span.end <= before &&
             step.predicate.semanticClass !== "prepare" && origin !== target) {
           intervenes = true;
           break;
@@ -7243,14 +7293,21 @@ function fixedAmountOwnerConflict(a: HpsgSign, b: HpsgSign): boolean {
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? left : right, v = side.valence;
     const actions = v.instructionActions;
-    if (!actions?.length || v.instructionCoordinations?.length ||
+    // A local indication and recurrence on an already headed
+    // recipient cannot supply a new Amount owner. Both sides
+    // have heads and neither is a bare adjunct.
+    const local = side === right && !pair && method.headClass !== "procedure" &&
+      actions?.length && v.prn?.enabled && !v.prn.conditional && v.prn.sourceRange &&
+      actions[actions.length - 1].span.end <= v.prn.sourceRange.start && right.head.schedule &&
+      v.site?.actionOwner === actions[actions.length - 1] && !v.site.administrationOwner;
+    if (!actions?.length || side === left && v.instructionCoordinations?.length ||
         v.instructionWithholding?.length && (method.headClass === "procedure" || side !== right ||
           v.instructionWithholding.some(hold => !hold.requiresNegation || !hold.targetComplete ||
             hold.frame.span.start < method.sourceRange!.end || actions.indexOf(hold.frame) < 0)) ||
         v.instructionCondition ||
         v.instructionConditionAntecedents?.length || v.instructionReferences?.length ||
-        v.opaqueInstruction || v.prn || v.site?.treatmentLocus || side.cont.clinicalAdjunct ||
-        v.temporal?.constraints?.length || v.temporal?.independentCadence) return false;
+        v.opaqueInstruction || v.prn && !local || v.site?.treatmentLocus || side.cont.clinicalAdjunct ||
+        v.temporal?.constraints?.length || v.temporal?.independentCadence && !local) return false;
     if (v.instructionAmounts) for (const member of v.instructionAmounts)
       if (member.dose !== dose) return false;
     const events = side.cont.eventSelections;
@@ -8096,6 +8153,9 @@ export function combineSigns(
         equalStructuredValues(d.frame.predicate, prefix.frame.predicate) &&
         equalStructuredValues(d.frame.args, prefix.frame.args))) return undefined;
   const ordinary = operation === "unify" && selectedConstruction.motherType !== "site-coordination-phrase";
+  if (ordinary && !requiresPreparationUse && ls.valence.site?.actionOwner && rs.valence.site?.actionOwner &&
+      ls.head.dose && rs.head.dose && fixedPreparationSites(left, right) &&
+      canPlanNativeUnification(context)) return undefined;
   if (ordinary && ls.valence.site?.coding && rs.valence.site?.coding && !requiresPreparationUse &&
       !sameCoding(ls.valence.site.coding, rs.valence.site.coding) &&
       (fixedSiteOperand(ls) && fixedSiteOperand(rs) && !requiresConditionSelection(ls, rs) ||

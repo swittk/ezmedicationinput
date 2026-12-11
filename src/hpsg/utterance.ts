@@ -6849,7 +6849,7 @@ function selectedMealPositions(
 /** A recurring step on the same Site can close a local procedure
  * sequence. Its PRN and cadence cannot cross the next boundary and
  * become the indication and cadence of a different administration. */
-function sameProcedureSite(left: AdviceFrame, right: AdviceFrame): boolean {
+export function sameProcedureSite(left: AdviceFrame, right: AdviceFrame): boolean {
   return localPreparation(left) && localPreparation(right) &&
     left.args.length === 1 && right.args.length === 1 &&
     left.args[0].role === AdviceArgumentRole.Site && right.args[0].role === AdviceArgumentRole.Site &&
@@ -6872,6 +6872,73 @@ function displacedProcedureIndication(s: HpsgSynsem, first?: AdviceFrame): boole
     edge.to.action.polarity !== AdvicePolarity.Negate && selectedActionOwnsMethod(edge.to.action, method) &&
     indication.end <= edge.sourceRange.start && edge.sourceRange.end <= edge.to.sourceRange.start &&
     temporal.recurrenceRanges!.some(range => edge.from.sourceRange.end <= range.start && range.end <= indication.start));
+}
+
+type IndicationSuccessor = NonNullable<HpsgClauseContext["clinicalCache"]["indicationSuccessor"]>;
+
+/** Check the two entrances to the same source dependency. The indication
+ * can be crossing the marker now, or already have crossed it inside
+ * one daughter. Preserve the separate administrations of a real join. */
+export function crossesProcedureIndication(left: HpsgSign, right: HpsgSign, source: IndicationSuccessor): boolean {
+  if (left.span.start > source.start || right.tokens[right.tokens.length - 1].sourceEnd <= source.owner.span.start)
+    return false;
+  if (right.span.start <= source.start) return displacedMeasuredIndication(right, source);
+  if (left.tokens[left.tokens.length - 1].sourceEnd > source.owner.span.start)
+    return displacedMeasuredIndication(left, source);
+  return detachedIndication(left, right, source);
+}
+
+/** A standalone indication at the end of a selected cadence
+ * cannot attach across the independent marker to the following
+ * measured head. Let the owner take its local adjuncts first. */
+function detachedIndication(left: HpsgSign, right: HpsgSign,
+  source: IndicationSuccessor): boolean {
+  const step = source.procedure, a = left.synsem;
+  if (!step || a.cont.utterance ||
+      left.warnings?.length || right.warnings?.length || a.valence.instructionCondition ||
+      a.valence.instructionReferences) return false;
+  const prn = a.valence.prn;
+  if (!prn?.sourceRange || prn.sourceRange.start !== source.range.start || prn.sourceRange.end !== source.range.end ||
+      a.nonlocal?.scopeRequirements?.length || right.synsem.nonlocal?.scopeRequirements?.length) return false;
+  if (left.tokens[0].sourceStart < step.span.end) {
+    const actions = a.valence.instructionActions, links = a.cont.instructionRelationMarkers;
+    if (!actions?.length || selectedActionOrigin(actions[actions.length - 1]) !== step ||
+        !a.valence.temporal?.independentCadence || links?.length !== 1 || !links[0].implicit ||
+        links[0].kind !== AdviceRelation.Then || links[0].sourceRange.start < source.range.end ||
+        links[0].sourceRange.end > source.owner.span.start) return false;
+  } else if (a.head.dose || a.head.method || a.valence.instructionActions) return false;
+  const member = right.synsem.cont.utterance?.members[0];
+  const s = member?.synsem ?? right.synsem, method = s.head.method;
+  return !member?.choice && !member?.allowance && !!method && !method.procedureHead &&
+    method.headClass === "administration" && !method.doseReference && !method.requiresPreparation &&
+    selectedActionOwnsMethod(source.owner, method) && !s.valence.instructionCondition && !s.valence.instructionReferences;
+}
+
+/** An already selected pair of ordered procedures cannot hand its
+ * local indication to a different, measured administration. Check
+ * the same relation, cadence and owner as the full mother, after
+ * the later Method receives its own overt Amount. */
+function displacedMeasuredIndication(sign: HpsgSign,
+  source: IndicationSuccessor): boolean {
+  if (sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return false;
+  const members = sign.synsem.cont.utterance?.members;
+  for (let i = 0; i < (members?.length ?? 1); i++) {
+    const member = members?.[i], s = member?.synsem ?? sign.synsem;
+    const prn = s.valence.prn;
+    if (!prn?.sourceRange || prn.conditional || member?.choice || member?.allowance ||
+        prn.sourceRange.start !== source.range.start || prn.sourceRange.end !== source.range.end ||
+        measuredAdministrationOwner(s) !== source.owner ||
+        s.valence.instructionCondition || s.valence.instructionReferences || s.cont.scopedAdministrations?.length) continue;
+    // The only independent cadence between the selected second
+    // procedure and this indication belongs to that procedure.
+    // A constituent beginning within those adjuncts has neither
+    // procedure and cannot supply a new owner for this indication.
+    if (source.procedure && sign.tokens[0].sourceStart >= source.procedure.span.end) return true;
+    const first = s.valence.instructionActions?.[0];
+    if (displacedProcedureIndication(s, first && source.procedure && selectedActionOrigin(first) === source.procedure
+      ? first : undefined)) return true;
+  }
+  return false;
 }
 
 function composeUtteranceDaughters(
@@ -9985,6 +10052,53 @@ function competingEdgeMethods(left: HpsgSynsem, right: HpsgSynsem, context: Hpsg
   return canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
 }
 
+/** At an overt coordination, two separately timed administration
+ * Sites may each license a member. A direct adjunct would instead
+ * have to merge both into the very same Site. Keep every way to
+ * introduce a procedure, destination or distinct anatomical owner. */
+function separateTimedSites(adjunct: HpsgSign, member: HpsgSign, context: HpsgClauseContext): boolean {
+  const left = adjunct.synsem, right = member.synsem;
+  const marker = left.cont.coordinationMarker, from = left.valence.site, to = right.valence.site;
+  if (!marker?.sourceRange || marker.implicit || !from?.coding?.code || !to?.coding?.code ||
+      from.coding.system === to.coding.system && from.coding.code === to.coding.code ||
+      !from.range || !to.range || to.actionOwner || to.administrationOwner ||
+      marker.sourceRange.end !== adjunct.tokens[adjunct.tokens.length - 1].sourceEnd ||
+      left.head.method?.doseReference || left.head.method?.supportVerb || left.cont.clinicalAdjunct ||
+      right.cont.coordinationMarker || right.head.dose?.defaulted || right.valence.instructionConditionAntecedents ||
+      !right.head.dose || right.head.method || right.head.dose.actionBinding ||
+      from.range.end > marker.sourceRange.start || to.range.start < marker.sourceRange.end) return false;
+  for (const source of [left, right]) {
+    const { head, valence, cont } = source, site = valence.site!;
+    const clocks = valence.temporal?.clocks;
+    if (clocks?.length !== 1 || clocks[0].selectedScope !== "administration" ||
+        site.range!.end > clocks[0].sourceRange.start || !head.schedule?.timeOfDay?.length ||
+        site.coordination || site.spatialRelation || site.destination || site.treatmentLocus ||
+        site.preparationHeads || site.lateralComplement || site.locationOnly ||
+        site.attachmentClass === "procedure" || head.route?.attachmentClass === "procedure" ||
+        head.dose?.attachmentClass === "procedure" || head.dose?.actionBinding?.preparation ||
+        head.dose?.actionBinding?.administration || valence.instructionCondition ||
+        valence.instructionReferences || cont.condition || cont.guard || cont.eventSelections ||
+        cont.scopedAdministrations || source.nonlocal?.scopeRequirements) return false;
+  }
+  const amount = doseSource(member);
+  if (!amount || amount.start < marker.sourceRange.end || amount.end > to.range.start ||
+      left.valence.temporal!.clocks![0].sourceRange.end > marker.sourceRange.start) return false;
+  const actions = left.valence.instructionActions;
+  if (actions) {
+    if (actions.length !== 1 || from.actionOwner !== actions[0] ||
+        left.head.dose?.actionBinding?.frame !== actions[0] || actions[0].polarity || actions[0].modality ||
+        left.head.method?.headClass !== "administration" || !selectedActionOwnsMethod(actions[0], left.head.method))
+      return false;
+    // The frame can span a shared Method. Its actual selected
+    // arguments must all end on this side of the coordination.
+    for (const arg of actions[0].args)
+      if (!arg.span || arg.span.end > marker.sourceRange.start) return false;
+  } else if (from.actionOwner || left.head.method) return false;
+  for (const action of right.valence.instructionActions ?? [])
+    if (action.span.start < right.valence.temporal!.clocks![0].sourceRange.end) return false;
+  return canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
+}
+
 /** A relation needs a left endpoint before its marker and a right
  * endpoint after it. An exterior Then on the adjunct's far edge
  * cannot take either endpoint from the opposite daughter. Test the
@@ -10414,6 +10528,9 @@ function extend(
     if (index === edge && headSide === "left" && !completedCourseEdge && !mealRelation &&
         original.span.end === adjunct.span.start && adjunct.synsem.head.dose &&
         competingEdgeMethods(original.synsem, adjunct.synsem, context)) return undefined;
+    if (index === edge && headSide === "right" && !completedCourseEdge && !mealRelation &&
+        original.span.start === adjunct.span.end && adjunct.synsem.cont.coordinationMarker &&
+        separateTimedSites(adjunct, original, context)) return undefined;
     // Only the direct recipient must pass this test. Nested daughters
     // may decline an extension without invalidating the whole member.
     const requiredHead = index === edge && scope === composeSharedAdjunct &&
@@ -11672,6 +11789,13 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
   ],
   restricted: restrictedUtteranceProduction,
   combine(context, left, right, acceptMother) {
+    // A selected lexical Manner carries its Action without the actual
+    // head. It remains an argument of the leftward directive.
+    if (left.synsem.valence.instructionManners && context.clinicalCache.leftDependentFragments?.has(left))
+      return undefined;
+    if (context.clinicalCache.coveredTransfer?.(left, right)) return undefined;
+    const indication = context.clinicalCache.indicationSuccessor;
+    if (indication && crossesProcedureIndication(left, right, indication)) return undefined;
     if (exclusivelyAdjunct(left, right)) return undefined;
     if ((left.synsem.cont.utterance || administration(left) || closedTerminalInstruction(left)) &&
         right.type === "connector-sign" && right.span.end === context.limit &&

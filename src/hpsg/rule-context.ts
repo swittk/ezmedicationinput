@@ -161,12 +161,23 @@ export interface HpsgClauseContext {
       governor: HpsgSign;
       selected: Set<HpsgInstructionRelationMarker | HpsgEventSelection>;
     }>;
+    /** Overt measured owner following a single independent indication. */
+    indicationSuccessor?: {
+      owner: AdviceFrame;
+      range: { start: number; end: number };
+      start: number;
+      procedure?: AdviceFrame;
+    };
+    /** Complete procedure projections at the current prepared boundary. */
+    coveredTransfer?: (left: HpsgSign, right: HpsgSign) => boolean;
     /** An argument fragment may still combine to its left with its owner. */
     leftDependentFragments?: Set<HpsgSign>;
     /** Only a unique selected Object constrains later Event closure. */
     dependentEventObjects?: Map<number, HpsgSign | PendingActivity | null>;
     /** Local argument starts indexed by the end of each actual daughter. */
     calendarArguments?: Map<number, number>;
+    /** Live chart admission of the opening Action and all of its arguments. */
+    measuredOpening?: (left: HpsgSign, right: HpsgSign) => boolean;
     /** Live dose entries for a locative whose interior has no other governor. */
     measuredLocatives?: Map<number, {
       dose: HpsgSign;
