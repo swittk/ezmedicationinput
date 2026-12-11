@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  getAdviceLocaleAdapter, registerAdviceLocaleAdapter,
   AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, formatSig, getInstructionActionLocaleAdapter,
   hasUntranslatedText, importCanonicalCourse, nextDueDoses, parseSig, registerInstructionActionLocaleAdapter,
   toFhirR5Dosages
@@ -84,3 +85,31 @@ it.each(["a new patch", "a fresh patch", "a new gel"])("keeps the indication wit
     expect(text).toContain("once daily as needed");
   }
 });
+
+it.each([false, true])("uses the selected reference provider for meal advice (registered %s)", registered => {
+  const original = getAdviceLocaleAdapter("en");
+  try {
+    if (registered) registerAdviceLocaleAdapter({ ...original, medicationConditions: {
+      ...original.medicationConditions!,
+      medicationTargetReferences: new Map([["that medicine", { en: "that medicine", th: "ยานั้น" }]])
+    } });
+    for (const input of views("Take 1 tablet now, take that medicine with food")) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.unresolvedFollowUpDose).toBe(registered ? undefined : true);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+      if (registered) expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
+      else expect(() => calculateTotalUnits({ dosage: input, ...query }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  } finally { registerAdviceLocaleAdapter(original); }
+});
+
+it.each(["may apply Zorbix at night", "may take Zorbix with food", "take Zorbix at the usual time"])(
+  "retains the uncosted product in %s", followUp => {
+    for (const input of views("Take 1 tablet now, " + followUp)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.unresolvedFollowUpDose).toBe(true);
+      expect(() => calculateTotalUnits({ dosage: input, ...query }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
