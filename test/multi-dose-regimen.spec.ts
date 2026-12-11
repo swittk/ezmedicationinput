@@ -1057,9 +1057,13 @@ describe("detached nominal duration preserves the active medication course", () 
     }
     if (!repeats) {
       const clause = parsed.meta.canonical.clauses[0];
-      expect(clause.additionalInstructions).toContainEqual({
-        text: "no tablets for 4 days", frames: [], attachment: "administration"
-      });
+      expect(clause.additionalInstructions).toEqual([{
+        text: "no tablets for 4 days", frames: [], attachment: "administration",
+        evidence: [{
+          rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+          spans: [{ start: 33, end: 54, text: "no tablets for 4 days" }]
+        }]
+      }]);
       expect(clause.instructionGraph!.actions.map(action => action.predicate.lemma))
         .toEqual(["start-new-medication-pack"]);
     }
