@@ -772,7 +772,13 @@ export function preparationUseDaughters(
   // A selected support head can consume the whole preparation/application
   // procedure. Its intervening unmeasured actions retain their own arguments.
   const continuesPreparation = (action: AdviceFrame): boolean =>
-    (action === local || action.predicate.semanticClass === "prepare" || method?.supportVerb === true &&
+    (action === local || action.predicate.semanticClass === "prepare" ||
+      // An intervening resultative process can still govern the prepared
+      // amount. Its result provides no independent application recipient.
+      method?.applicationVerb && action.predicate.semanticClass === "apply" &&
+        action.force === AdviceForce.Sequence && action.args.length > 0 &&
+        action.args.every(argument => argument.role === "result" && !argument.quantity) ||
+      method?.supportVerb === true &&
       (action.predicate.semanticClass === "apply" || action.predicate.semanticClass === "cleanse") &&
       action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution) &&
     action.polarity !== "negate" && !action.modality &&
