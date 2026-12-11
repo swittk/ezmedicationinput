@@ -33,7 +33,7 @@ import { doseNumberValue, hasPrecedingMedicationAmount, quantityTokenAvailable }
 import { actionArgumentSpan, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
   EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
-  ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
+  ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
   eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation,
@@ -42,7 +42,7 @@ import {
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
 import {
   lexicalSign, type HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgMotherAcceptance,
-  type HpsgSynsem, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
+  type HpsgSynsem, type HpsgClockDaughter, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { directArticleSite, registeredArticleSiteSynsem } from "./rules/site-rules";
@@ -146,6 +146,9 @@ export type HpsgEventSyntax =
   | { kind: "measure"; quantity: EventOffsetQuantity }
   | { kind: "connector"; connector: string; coordination: "conjunction" | "disjunction" }
   | { kind: "tail"; connector: string; coordination: "conjunction" | "disjunction"; daughter: HpsgEventSyntax }
+  | { kind: "clock-reference"; head: HpsgEventHead; nominal: HpsgEventNominal;
+      argument: AdviceArgument; components: NonNullable<AdviceArgument["components"]>;
+      link?: { connector: string; range: TextRange } }
   | { kind: "phrase"; selection: HpsgEventSelection };
 
 function source(context: HpsgClauseContext, start: number, end: number): string {
@@ -1050,6 +1053,33 @@ function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEvent
       span: sourceRange(context, nominal.start, end), components } };
 }
 
+function appendClockComponents(right: HpsgSign, clock: HpsgClockDaughter,
+  initial: boolean, components: NonNullable<AdviceArgument["components"]>): boolean {
+  if (!clock.arguments?.length || clock.arguments.length !== clock.values.length) return false;
+  let cursor = 0;
+  let end = clock.sourceRange.start;
+  for (let index = 0; index < clock.arguments.length; index++) {
+    const arg = clock.arguments[index];
+    if (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.normalized !== clock.values[index] ||
+        arg.span.start < end || arg.span.end > clock.sourceRange.end ||
+        arg.relation !== AdviceRelation.On && (initial || arg.relation !== undefined)) return false;
+    // A Clock daughter can itself own a conjunctive list. The selected
+    // lexical proof must cover the actual linker between adjacent times.
+    if (index) {
+      while (cursor < right.tokens.length && right.tokens[cursor].sourceEnd <= end) cursor++;
+      const token = right.tokens[cursor];
+      if (!token || token.sourceStart < end || right.tokens[cursor + 1]?.sourceStart !== arg.span.start ||
+          !right.evidence.some(proof => proof.lexicalCategory === "connector" &&
+            proof.coordination === "conjunction" && proof.tokenIndices.length === 1 &&
+            proof.tokenIndices[0] === token.index)) return false;
+      components.push({ role: "qualifier", text: normalizeTokenLower(token) });
+    }
+    components.push({ role: "head", text: clock.values[index] });
+    end = arg.span.end;
+  }
+  return end === clock.sourceRange.end;
+}
+
 /** A quantified reference may own a single alternative Time argument.
  * Both Clock daughters and the explicit linker must close that exact
  * argument before the Action can serve as an Event nominal. */
@@ -1071,38 +1101,95 @@ function selectedClockAlternative(right: HpsgSign, action: AdviceFrame):
       connector = normalizeTokenLower(token);
   }
   const components: NonNullable<AdviceArgument["components"]> = [];
-  let cursor = 0;
   for (const clock of clocks) {
-    if (clock.owner !== action || clock.selectedScope !== "administration" ||
-        !clock.arguments?.length || clock.arguments.length !== clock.values.length) return undefined;
+    if (clock.owner !== action || clock.selectedScope !== "administration") return undefined;
     if (clock === second && connector) components.push({ role: "qualifier", text: connector });
-    let end = clock.sourceRange.start;
-    for (let index = 0; index < clock.arguments.length; index++) {
-      const arg = clock.arguments[index];
-      if (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.normalized !== clock.values[index] ||
-          arg.span.start < end || arg.span.end > clock.sourceRange.end ||
-          arg.relation !== AdviceRelation.On && (clock === first || arg.relation !== undefined)) return undefined;
-      // A Clock daughter can itself own a conjunctive list. The selected
-      // lexical proof must cover the actual linker between adjacent times.
-      if (index) {
-        while (cursor < right.tokens.length && right.tokens[cursor].sourceEnd <= end) cursor++;
-        const token = right.tokens[cursor];
-        if (!token || token.sourceStart < end || right.tokens[cursor + 1]?.sourceStart !== arg.span.start ||
-            !right.evidence.some(proof => proof.lexicalCategory === "connector" &&
-              proof.coordination === "conjunction" && proof.tokenIndices.length === 1 &&
-              proof.tokenIndices[0] === token.index)) return undefined;
-        components.push({ role: "qualifier", text: normalizeTokenLower(token) });
-      }
-      components.push({ role: "head", text: clock.values[index] });
-      end = arg.span.end;
-    }
-    if (end !== clock.sourceRange.end) return undefined;
+    if (!appendClockComponents(right, clock, clock === first, components)) return undefined;
   }
   const start = first.arguments![0].span!.start, end = second.sourceRange.end;
   const argument = action.args.find(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
-      arg.span?.start === start && arg.span.end === end);
+      arg.span?.start === start && arg.span.end >= end);
   if (!argument) return undefined;
   return { argument, components: connector ? components : undefined };
+}
+
+function clockListArgument(argument: AdviceArgument, components: NonNullable<AdviceArgument["components"]>): AdviceArgument {
+  if (!argument.components && !argument.i18n && !argument.coding && !argument.codings && !argument.conceptId) {
+    const links = components.filter(value => value.role === "qualifier")
+      .map(value => ACTION_COORDINATION_CONNECTOR_I18N[value.text]);
+    const i18n = composeLocalizedRecords(links, (words, locale) => {
+      let next = 0;
+      return components.map(value => value.role === "head" ? value.text : words[next++])
+        .join(localeRealizationProfile(locale).quantitySeparator);
+    });
+    if (i18n) return { ...argument, normalized: argument.text.toLowerCase(), components, i18n };
+  }
+  return argument;
+}
+
+/** A quantified Activity's own Time can remain open after a complete clock.
+ * Only a selected disjunctive linker followed by another bare lexical Clock
+ * extends that argument. Neither daughter is a regimen branch. */
+function extendReferenceTime(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
+  open: Extract<HpsgEventSyntax, { kind: "clock-reference" }>, acceptMother?: HpsgMotherAcceptance) {
+  const { nominal, argument, link } = open;
+  const inner = nominal.actionSynsem!, action = nominal.action!, temporal = inner.valence.temporal!;
+  if (!link) {
+    const connector = right.synsem.cont.eventSyntax;
+    if (connector?.kind !== "connector" || connector.coordination !== "disjunction") return undefined;
+    // Ordinary binary markers already select both clocks in the Action.
+    // Event-only links and subsequent coordinators require their own slot.
+    if (temporal.clocks!.length === 1 && ACTION_COORDINATION_CONNECTORS.has(connector.connector)) return undefined;
+    return eventMother(context, acceptMother, left, right, "event-coordination-tail", {
+      ...open, link: { connector: connector.connector, range: sourceRange(context, right.span.start, right.span.end) }
+    });
+  }
+  const clocks = right.synsem.valence.temporal?.clocks;
+  if (right.type !== "schedule-sign" || right.construction || clocks?.length !== 1) return undefined;
+  const clock = clocks[0], range = sourceRange(context, right.span.start, right.span.end);
+  const prior = inner.head.schedule, selected = right.synsem.head.schedule;
+  if (!prior?.timeOfDay || !prior.sourceRanges || selected?.timeOfDay !== clock.values ||
+      selected.sourceRanges?.length !== 1 || selected.sourceRanges[0].start !== range.start ||
+      selected.sourceRanges[0].end !== range.end) return undefined;
+  const components = open.components.slice();
+  components.push({ role: "qualifier", text: link.connector });
+  if (clock.owner || clock.selectedScope || clock.relation || range.end > argument.span!.end ||
+      clock.sourceRange.start !== range.start || clock.sourceRange.end !== range.end ||
+      clock.arguments?.[0]?.span?.start !== range.start ||
+      !appendClockComponents(right, clock, false, components)) return undefined;
+  const marker = inner.cont.coordinationMarker;
+  const coordinationRanges = temporal.coordinationRanges?.slice() ?? [];
+  if (marker?.sourceRange) coordinationRanges.push({ ...marker.sourceRange, coordination: marker.coordination });
+  coordinationRanges.push({ ...link.range, coordination: "disjunction" });
+  // Keep the inner head's clock inventory and its selected ranges complete.
+  // The Event owns this head. Its alternatives never schedule the outer dose.
+  const bound: HpsgSynsem = { ...inner, cont: { ...inner.cont, coordinationMarker: undefined },
+    head: { ...inner.head, schedule: { ...prior,
+      timeOfDay: Array.from(new Set([...prior.timeOfDay, ...selected.timeOfDay])),
+      sourceRanges: [...prior.sourceRanges, ...selected.sourceRanges] } },
+    valence: { ...inner.valence, temporal: { ...temporal, coordinationRanges, clocks: [
+      ...temporal.clocks!, { ...clock, owner: action, selectedScope: "administration" }
+    ] } } };
+  if (range.end < argument.span!.end)
+    return eventMother(context, acceptMother, left, right, "event-nominal-phrase", {
+      ...open, nominal: { ...nominal, end: right.span.end, actionSynsem: bound }, components, link: undefined
+    });
+  const time = clockListArgument(argument, components);
+  const completed = time === argument ? action : preserveSelectedActionOrigin(action, {
+    ...action, args: action.args.map(value => value === argument ? time : value)
+  });
+  const text = source(context, nominal.start, right.span.end);
+  const concept = resolveMedicationInstructionConcept(text, context.options);
+  const span = sourceRange(context, nominal.start, right.span.end);
+  const daughter: HpsgEventNominal = {
+    ...nominal, end: right.span.end, action: completed,
+    actionSynsem: publishSelectedActionOccurrences(bound, bound.head.method, [completed]),
+    argument: concept?.role === AdviceArgumentRole.Activity
+      ? { ...argumentFromConceptDefinition(concept, text), span } : { role: AdviceArgumentRole.Activity, text, span }
+  };
+  return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
+    selection: selection(context, left.span.start, right.span.end,
+      [{ ...open.head, end: right.span.end, nominal: daughter, connector: "" }], "complement") });
 }
 
 function combineEventLeftWithClinicalRight(
@@ -1419,6 +1506,28 @@ function combineEventLeftWithClinicalRight(
         origin.span.end < range.end && right.synsem.cont.eventSelections?.some(event =>
           event.owner === action && origin.span.end <= event.source.start && event.source.end === range.end &&
           event.arguments?.length && event.arguments.every(argument => action.args.indexOf(argument) >= 0));
+      if (l.kind === "head" && !without && measured && activity && binding?.frame === action &&
+          action.polarity !== AdvicePolarity.Negate && action.span.start === range.start &&
+          action.span.end > range.end && completeSource && ownsAuthoredSite && clocks?.length &&
+          clocks[clocks.length - 1].sourceRange.end === range.end &&
+          (!coordination && clocks.length === 1 || alternativeTime)) {
+        const clock = clocks[0], first = clock.arguments?.[0]?.span;
+        const argument = alternativeTime ? alternativeTime.argument : action.args.find(arg =>
+          arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
+          first && arg.span?.start === first.start);
+        const components = alternativeTime ? alternativeTime.components : [];
+        if (argument?.span?.end === action.span.end && components && clock.owner === action &&
+            clock.selectedScope === "administration" && action.args.indexOf(binding.argument) >= 0 &&
+            action.args.every(arg => arg === argument || arg.span && arg.span.end <= range.end) &&
+            (alternativeTime || appendClockComponents(right, clock, true, components)))
+          return eventMother(context, acceptMother, left, right, "event-nominal-phrase", {
+            kind: "clock-reference", head: l.heads[0], argument, components, nominal: {
+              start: right.span.start, end: right.span.end, kind: "activity", specificity: 1,
+              lead: normalizeTokenLower(context.tokens[right.span.start]), action, actionSynsem: right.synsem
+            }
+          });
+      }
+      if (alternativeTime && alternativeTime.argument.span!.end > range.end) return undefined;
       if ((without || l.kind === "connector" ? activity : action.polarity !== AdvicePolarity.Negate) &&
           (!coordination || clockCoordination) && !(externalActivityEvent && (without || l.kind === "connector")) &&
           action.span.start === range.start && completeEnd && completeSource && ownsAuthoredSite) {
@@ -1445,16 +1554,8 @@ function combineEventLeftWithClinicalRight(
           // A single Time retains the ordered heads and all selected linkers.
           // Never partially translate a list or override supplied wording.
           const argument = alternativeTime.argument, components = alternativeTime.components;
-          if (!argument.components && !argument.i18n && !argument.coding && !argument.codings && !argument.conceptId) {
-            const links = components.filter(value => value.role === "qualifier")
-              .map(value => ACTION_COORDINATION_CONNECTOR_I18N[value.text]);
-            const i18n = composeLocalizedRecords(links, (words, locale) => {
-              let next = 0;
-              return components.map(value => value.role === "head" ? value.text : words[next++])
-                .join(localeRealizationProfile(locale).quantitySeparator);
-            });
-            if (i18n) args = args.map(value => value === argument ? { ...argument, components, i18n } : value);
-          }
+          const time = clockListArgument(argument, components);
+          if (time !== argument) args = args.map(value => value === argument ? time : value);
         }
         const completed = args === action.args ? action : preserveSelectedActionOrigin(action,
           { ...action, args, span: range, sourceText: text });
@@ -1980,6 +2081,8 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     const l = left.synsem.cont.eventSyntax;
     if (!l) return undefined;
     const r = right.synsem.cont.eventSyntax;
+    if (l.kind === "clock-reference") return extendReferenceTime(context, left, right, l, acceptMother);
+    if (r?.kind === "clock-reference") return undefined;
     // Only the condition construction may discharge this open valence.
     if (l.kind === "phrase" && l.selection.representation === "condition" ||
         r?.kind === "phrase" && r.selection.representation === "condition") return undefined;

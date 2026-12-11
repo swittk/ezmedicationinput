@@ -332,6 +332,16 @@ function eventSyntaxFeature(syntax: HpsgEventSyntax): HpsgFeatureNode {
     values.REQUIRES = featureAtom(syntax.kind === "connector" ? "right-conjunct" : "left-conjunct");
     if (syntax.kind === "tail") values.DAUGHTER = eventSyntaxFeature(syntax.daughter);
   }
+  if (syntax.kind === "clock-reference") {
+    values.HEADS = eventHeadsFeature([syntax.head]);
+    values.NOMINAL = eventNominalFeature(syntax.nominal);
+    // NOMINAL.ACTION_SYNSEM carries the actual Clock arguments and owners.
+    values.REQUIRES = featureAtom(syntax.link ? "clock" : "connector");
+    if (syntax.link) {
+      values.CONNECTOR = featureAtom(syntax.link.connector);
+      values.COORDINATION = featureAtom("disjunction");
+    }
+  }
   if (syntax.kind === "phrase") values.SELECTION = eventSelectionFeature(syntax.selection);
   const node = featureNode("event-syntax-feature", values);
   EVENT_NODE_CACHE.set(syntax, node); return node;

@@ -2917,6 +2917,9 @@
     "but"
   ],
   "actionCoordinationConnectorI18n": {
+    "and/or": {
+      "th": "และ/หรือ"
+    },
     "and": {
       "th": "และ"
     },
