@@ -54,7 +54,7 @@ function selectDoseDefault(
   const selected = dose?.attachmentClass !== "procedure" ? dose : undefined;
   // Dimensional quantities own their numerator/unit and projection. Context
   // cannot turn an explicit rate or unresolved weighted amount into one tablet.
-  if (selected?.clinicalQuantity || selected?.unresolvedAmount) return dose;
+  if (selected?.clinicalQuantity || selected?.unresolvedAmount && selected.unresolvedAmount !== "missing-unit") return dose;
   const hasAmount = selected?.value !== undefined || selected?.range !== undefined;
   let unit = selected?.unit;
   if (unit === undefined && (hasAmount || options?.assumeSingleDiscreteDose)) {
@@ -65,6 +65,10 @@ function selectDoseDefault(
   const single = options?.assumeSingleDiscreteDose && !hasAmount && unit !== undefined && isDiscreteUnit(unit);
   if (!single && unit === selected?.unit) return dose;
   if (!selected && unit === undefined) return dose;
+  if (selected?.unresolvedAmount === "missing-unit" && unit) {
+    const { unresolvedAmount, ...resolved } = selected;
+    return { ...resolved, unit };
+  }
   return {
     ...selected, unit,
     ...(single ? { value: 1, defaulted: true as const, defaultedUnit: unit } : {})
@@ -126,6 +130,8 @@ function selectCompletenessWarnings(synsem: HpsgSynsem, warn: (warning: string) 
   const site = synsem.valence.site?.attachmentClass !== "procedure" ? synsem.valence.site : undefined;
   const schedule = synsem.head.schedule?.attachmentClass !== "procedure" ? synsem.head.schedule : undefined;
   const amount = dose?.value !== undefined || dose?.range !== undefined || dose?.clinicalQuantity?.projectedDose;
+  if (dose?.unresolvedAmount === "missing-unit")
+    warn("The new dose refers to the previous timing. Confirm its unit before use.");
   if (dose?.unresolvedAmount === "unknown-unit")
     warn("The dose unit is unrecognized. Check the written amount before use.");
   if (dose?.unresolvedAmount === "invalid-fraction")

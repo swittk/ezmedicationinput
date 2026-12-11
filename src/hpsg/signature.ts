@@ -617,8 +617,8 @@ export interface HpsgInstructionAmount {
 }
 
 export interface HpsgDoseFeature {
-  /** An explicit unresolved nominal occupies the Amount slot without a scalar. */
-  unresolvedAmount?: "invalid-fraction" | "unknown-unit";
+  /** An unresolved Amount keeps its available lexical facts and Time for review. */
+  unresolvedAmount?: "invalid-fraction" | "unknown-unit" | "missing-unit";
   /** This exact comparative nominal also fills a medication occurrence maximum. */
   occurrenceMaximum?: true;
   /** Distribution selected by an actual per-target amount modifier. */

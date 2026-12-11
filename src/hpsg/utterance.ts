@@ -1468,6 +1468,47 @@ function inheritedTimeOwner(synsem: HpsgSynsem): AdviceFrame | undefined {
   return owner;
 }
 
+/** A generic Object may span both the local Amount and PreviousTime.
+ * The Amount and its selected Route or Time reference must exhaust it.
+ * An authored unit, coded product or unrelated argument remains local. */
+function bindTimeReferenceAmount(
+  target: HpsgSynsem, ranges: readonly TextRange[], context: HpsgClauseContext
+): HpsgSynsem {
+  const { method, dose } = target.head, { instructionActions: actions, temporal } = target.valence;
+  const amounts = temporal?.doseRanges, binding = dose?.actionBinding;
+  if (ranges.length !== 1 || amounts?.length !== 1 || !dose || dose.defaulted ||
+      dose.attachmentClass === "procedure" || dose.clinicalQuantity || dose.unresolvedAmount ||
+      dose.divisionCount !== undefined || dose.value === undefined && !dose.range || binding?.nominal || binding?.preparation ||
+      binding?.administration || method?.headClass !== "administration" || actions?.length !== 1) return target;
+  const owner = actions[0], amount = amounts[0], reference = ranges[0];
+  if (!selectedActionOwnsMethod(owner, method) || owner.polarity === AdvicePolarity.Negate ||
+      amount.end > reference.start || binding && (binding.argument.span?.start !== amount.start || binding.argument.span.end !== amount.end ||
+        inheritedTimeOwner(target) !== owner)) return target;
+  const object = owner.args.find(arg => {
+    if (arg.role !== AdviceArgumentRole.Object || arg.span?.start !== amount.start ||
+        hasAdviceArgumentFacts(arg) || arg.authoredPhrase || arg.sourceExtensions?.length ||
+        arg.sourceId !== undefined) return false;
+    const follows = (span: TextRange) => span.end === arg.span!.end && amount.end <= span.start &&
+      !context.state.input.slice(amount.end, span.start).trim();
+    const route = target.head.route;
+    return follows(reference) || route?.attachmentClass === "administration" &&
+      route.sourceRanges?.some(span => span.end <= reference.start && follows(span));
+  });
+  if (!object) return target;
+  const argument: AdviceArgument = binding?.argument ?? { role: AdviceArgumentRole.Amount, span: amount,
+    text: context.state.input.slice(amount.start, amount.end), normalized: dose.unit,
+    quantity: { value: dose.value, range: dose.range, unit: dose.unit,
+      ...(dose.comparator ? { comparator: dose.comparator } : {}) } };
+  const base = selectActionArguments(owner, [object]);
+  const frame = binding ? base : preserveSelectedActionOrigin(base, { ...base, args: [...base.args, argument] });
+  if (binding) return publishSelectedAdministrationAction(target, method, frame, [frame]);
+  const bound = { ...dose, actionBinding: { frame, argument } };
+  return publishSelectedAdministrationAction({ ...target, head: { ...target.head, dose: bound },
+    valence: { ...target.valence, instructionAmounts: [
+      ...target.valence.instructionAmounts ?? [], { dose: bound, method }] }
+  }, method, frame, [frame]);
+}
+
 /** A selected Time daughter retains its Event/Clock carrier when inherited.
  * Only actual donor Action arguments can also become recipient Action arguments.
  * Daughter/source identities stay with the antecedent; no donor Dose or Course
@@ -1640,6 +1681,7 @@ function shareSchedule(
   if (proof) nextEvidence.push(proof);
   const selected = Object.assign({}, original, { evidence: nextEvidence });
   let nextSynsem: HpsgSynsem = { ...target.synsem, head: { ...target.synsem.head, schedule: shared } };
+  if (referenceRanges.length) nextSynsem = bindTimeReferenceAmount(nextSynsem, referenceRanges, context);
   if (sharesTime) nextSynsem = inheritSelectedTime(nextSynsem, donor.synsem, keys, referenceRanges);
   const result = changedMember(target, nextSynsem, selected);
   if (!target.daughters) return result;
@@ -2096,6 +2138,46 @@ function weeklyPositionTime(
     administrationHeadCompatible(target, source);
 }
 
+/** A repeated measured Action can select the unit of the same medication
+ * when its explicit Time reference resolves to one preceding administration.
+ * Its local Amount, comparison, lexical span and Action remain its own. */
+function selectContinuationUnit(target: HpsgUtteranceMember, source: HpsgSynsem): HpsgUtteranceMember {
+  const next = target.synsem, dose = next.head.dose, prior = source.head.dose, binding = dose?.actionBinding;
+  const method = next.head.method, previous = source.head.method;
+  if (!dose || dose.unit || dose.defaulted || dose.clinicalQuantity || dose.unresolvedAmount ||
+      dose.value === undefined && !dose.range || dose.divisionCount !== undefined ||
+      !binding || binding.preparation || binding.administration || binding.nominal ||
+      !prior?.unit || prior.defaulted || prior.unresolvedAmount || prior.clinicalQuantity ||
+      prior.actionBinding?.preparation || !method || method.headClass !== "administration" ||
+      previous?.headClass !== "administration" || dose.attachmentClass === "procedure" ||
+      prior.attachmentClass === "procedure") return target;
+  const first = inheritedTimeOwner(source), current = inheritedTimeOwner(next), argument = binding.argument;
+  if (!first || !current || current === first ||
+      first.modality || current.modality || first.polarity === AdvicePolarity.Negate ||
+      current.polarity === AdvicePolarity.Negate || !argument.span || argument.role !== AdviceArgumentRole.Amount ||
+      !argument.quantity || argument.quantity.value !== dose.value || argument.quantity.unit ||
+      !equalStructuredValues(argument.quantity.range, dose.range)) return target;
+  // A different Action may reference the same Time. It cannot thereby
+  // inherit a dose unit. Retain the selected scalar and pending unit until
+  // the ordinary route or medication-context defaults have been considered.
+  const share = previous.verb === method.verb && first.predicate.lemma === current.predicate.lemma &&
+    !source.valence.prn && !next.valence.prn && !source.cont.guard && !next.cont.guard &&
+    !source.cont.condition && !next.cont.condition && !source.valence.site && !next.valence.site &&
+    administrationHeadCompatible(next, source);
+  const selected = share ? { ...argument, normalized: prior.unit, quantity: { ...argument.quantity, unit: prior.unit } }
+    : argument;
+  const frame = share ? selectActionArgument(current, selected) : current;
+  if (frame.args.indexOf(selected) < 0) return target;
+  const amount = share ? { ...dose, unit: prior.unit, actionBinding: { ...binding, frame, argument: selected } }
+    : { ...dose, unresolvedAmount: "missing-unit" as const };
+  const actions = next.valence.instructionActions!.slice();
+  actions[actions.indexOf(current)] = frame;
+  const amounts = next.valence.instructionAmounts?.map(value => value.dose === dose ? { ...value, dose: amount } : value);
+  return changedMember(target, publishSelectedAdministrationAction({ ...next,
+    head: { ...next.head, dose: amount }, valence: { ...next.valence, instructionAmounts: amounts }
+  }, method, frame, actions));
+}
+
 /** Complete successor daughters select their local Time first. An explicit
  * PreviousTime or compatible omitted-Time cadence can then select the preceding
  * phase's actual Event/Clock domain. Course/allowance remains recipient-local. */
@@ -2183,6 +2265,8 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
       }
       let selected = shareSchedule(target, whole ?? donor, whole ? [...CADENCE, ...CONTINUATION_TIME] : CONTINUATION_TIME, context);
       if (selected === target) continue;
+      if (reference && common && phases.get(donor.phase)!.length === 1)
+        selected = selectContinuationUnit(selected, donor.synsem);
       if (weekdays) selected = shareSchedule(selected, weekdays, ["dayOfWeek"], context);
       if (whole) (partitioned ??= new Set()).add(selected);
       if (!changed) { changed = members.slice(); members = changed; }

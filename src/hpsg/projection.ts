@@ -800,6 +800,10 @@ export function projectHpsgSignToState(
   // Coded executable Timing cannot carry provisional times. Keep each
   // original timing span with its selected evidence in the review text.
   if (provisional) for (const range of schedule?.sourceRanges ?? []) {
+    // The selected earlier Clock remains in provisional evidence. Only
+    // the local reference was authored on this unmeasured continuation.
+    if (dose?.unresolvedAmount === "missing-unit" && sign.tokens.length &&
+        range.end <= sign.tokens[0].sourceStart) continue;
     const text = state.input.slice(range.start, range.end);
     const evidence = state.primaryClause.provisionalSchedule?.evidence?.filter(item =>
       item.spans.some(span => range.start <= span.start && span.end <= range.end));
