@@ -9,6 +9,8 @@ describe("guarded alternative to withholding", () => {
     ["งดยา หรือ โทรติดต่อคลินิก", "withhold-administration", "call"],
     ["skip this dose or call the clinic", "withhold-administration", "call"],
     ["call the clinic or skip this dose", "call", "withhold-administration"],
+    ["do not take this dose or do not call the clinic", "take", "call"],
+    ["do not call the clinic or do not take this dose", "call", "take"],
     ["hold or call the clinic", "hold", "call"],
     ["call the clinic or hold", "call", "hold"],
     ["skip this dose or lie down", "withhold-administration", "lie-down"],
