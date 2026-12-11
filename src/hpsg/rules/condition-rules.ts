@@ -416,10 +416,13 @@ function withholdsMedicationAdministration(
   // represents that complete relation. AFTER bedtime is not the bedtime dose;
   // ordinary AT bedtime and supported meal/sleep relations keep their meaning.
   for (const argument of frame.args) {
-    // UNTIL ends the conditional instruction. Preserve that action and its
-    // endpoint together, without deriving an indefinite dose predicate.
+    // A weekday endpoint identifies a local medication hold. The calendar
+    // reader keeps that sense without selecting a dose or excluding a day.
     if (argument.role === AdviceArgumentRole.Time &&
-        (argument.relation ?? frame.relation) === AdviceRelation.Until) return false;
+        (argument.relation ?? frame.relation) === AdviceRelation.Until) {
+      if (calendarAdvice && isCompleteWithholdingWeekdayArgument(context, frame, argument)) continue;
+      return false;
+    }
     const relation = argument.relation;
     if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) continue;
     const eventTiming = argumentEventTiming(argument);
