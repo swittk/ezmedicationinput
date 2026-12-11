@@ -3785,6 +3785,52 @@ function refineEventCalendarMembers(
   return { ...value, members, links, ...(adjuncts ? { adjuncts } : {}) };
 }
 
+/** The final adjunct can precede the join of its named recipient. Resolve
+ * a single Site and Clock against the completed daughters before equal Times
+ * fuse. Punctuation leaves that argument open, an independent marker does not. */
+function closeCalendarRecipient(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  const scopes = value.adjuncts, scope = scopes?.[scopes.length - 1];
+  if (!scope?.from || scope.to !== value.members.length - 1 || scope.boundaryPending || scope.alternativeGroup)
+    return value;
+  const adjunct = utteranceAdjunctSigns.get(scope)!;
+  const targets = eventCalendarTargets(adjunct), target = targets?.length === 1 && targets[0];
+  if (!target || !target.site || target.site.administrationTargetCount === 2 ||
+      !(target.clockRanges?.length || target.timeOfDay?.length)) return value;
+  const { instructionWithholding, instructionActions } = scope.synsem.valence;
+  if (instructionWithholding?.length !== 1 || instructionActions?.length !== 1 ||
+      instructionWithholding[0].frame !== instructionActions[0] ||
+      !value.links.some(link => link.to === scope.from && link.kind === "independent" && link.implicit))
+    return value;
+  let recipient: HpsgUtteranceMember | undefined;
+  for (let i = 0; i < value.members.length; i++) {
+    const member = value.members[i], s = member.synsem, site = s.valence.site;
+    if (!site || !selectsAnatomicalSite(target.site, site)) continue;
+    const schedule = s.head.schedule;
+    if (!schedule?.timeOfDay?.length || schedule.when?.length || schedule.eventAlternatives?.length) return value;
+    if (!schedule.timeOfDay.some(clock => targetSelectsClock(target, clock))) continue;
+    if (recipient || i >= scope.from || member.choice || s.valence.prn || s.cont.guard || s.cont.condition ||
+        s.cont.scopedAdministrations?.length || hasCalendarRestriction(s) || !uniqueTargetClock(target, member))
+      return value;
+    recipient = member;
+  }
+  if (!recipient || value.links.some(link => link.condition || link.kind === "alternative" ||
+      link.kind === "independent" && !link.implicit)) return value;
+  const refined = refineEventCalendarMembers(value, context, targets, undefined, new Set([recipient]));
+  const adjuncts = refined.adjuncts!.slice(), last = adjuncts.length - 1;
+  for (let i = 0; i < adjuncts[last].from; i++) {
+    const item = refined.members[i];
+    if (!eventCalendarTargetMatches(target, item, false, adjunct.synsem)) continue;
+    const original = memberSigns.get(item)!;
+    const selected = inheritCalendarAdjunct(original, adjunct, [target], context);
+    if (!selected || !closed(selected)) return value;
+    const members = refined.members.slice();
+    members[i] = changedMember(item, selected.synsem, { ...original, evidence: selected.evidence });
+    adjuncts[last] = movedScope(adjuncts[last], i, adjuncts[last].to);
+    return { ...refined, members, adjuncts };
+  }
+  return value;
+}
+
 function eventCalendarPair(value: Pick<HpsgUtterance, "members">, from: number, to: number, phase?: number): boolean {
   let independent = 0;
   const groups = new Map<string, Map<string, number>>();
@@ -5644,6 +5690,7 @@ function composeUtteranceDaughters(
       if (link.kind !== "sequence") continue;
       if (selectedRepeatPoint(value.members[link.to]) && !immediateRepeatSource(value.members[link.from], value.members)) return undefined;
     }
+    value = closeCalendarRecipient(value, context);
   }
   if (value.pending || value.members.length < 2) return value;
   const sourceMembers = value.members, sourceLinks = value.links;
