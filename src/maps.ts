@@ -582,6 +582,15 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "123851003", display: "Mouth region" }, routeHint: RouteCode["Oral route"] }
     },
     {
+      // This anatomical target alone does not specify an oral route.
+      names: ["ปาก"],
+      definition: {
+        coding: { code: "123851003", display: "Mouth region" },
+        text: "mouth",
+        i18n: { th: "ปาก" }
+      }
+    },
+    {
       names: ["tongue", "tongues"],
       definition: {
         coding: { code: "21974007", display: "Tongue" },
