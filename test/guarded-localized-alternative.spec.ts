@@ -49,3 +49,22 @@ it.each([
     expect(text.split(" or ")).toHaveLength(2);
   }
 });
+
+it.each(["Avoid contact with the eyes then rinse with water", "Avoid contact with the eye after use"])(
+  "keeps the complete anatomical complement inside the warning in %s", source => {
+    const parsed = parseSig(source, { locale: "en" });
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.site).toBeUndefined();
+    expect(clause.dose).toBeUndefined();
+    expect(clause.instructionGraph!.actions[0].args).toContainEqual(expect.objectContaining({
+      role: "site", conceptId: "eye", relation: "with"
+    }));
+    for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const text = formatSig(JSON.parse(JSON.stringify(view)), "long", {
+        locale: "en", realizationMode: "normalized"
+      });
+      expect(text).not.toMatch(/instill|take with/i);
+      expect(text).toContain("contact with the eye");
+    }
+  }
+);

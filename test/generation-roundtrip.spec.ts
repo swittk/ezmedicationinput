@@ -257,7 +257,9 @@ describe("50-case human realization semantic round trip", () => {
           predicate: { lemma: "avoid" },
           args: [
             { role: AdviceArgumentRole.Object, text: "contact" },
-            { role: AdviceArgumentRole.Object, relation: "with", text: "eyes" }
+            // The warning owns this anatomy independently of the medication site.
+            { role: AdviceArgumentRole.Site, relation: "with", text: "eyes",
+              conceptId: "eye", coding: { code: "81745001" } }
           ]
         });
         for (const locale of ["en", "th"]) {

@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { parseSig } from "../src/index";
 import { tokenize } from "../src/parser";
 import * as chart from "../src/hpsg/chart";
-import { selectedActionOccurrences } from "../src/hpsg/action-binding";
+import { selectedActionOccurrences, selectedLocalEventInstruction } from "../src/hpsg/action-binding";
 
 it.each([
   { source: "ถ้าผิวแดง ล้างมือ หลังเขย่าขวดก่อนใช้", locale: "th", local: false, linked: false },
@@ -28,6 +28,13 @@ it.each([
         if (actions.indexOf(link.left) < 0 || actions.indexOf(link.right) < 0) staleLink++;
       }
       for (const scope of synsem.cont.scopedAdministrations ?? []) {
+        for (const event of synsem.cont.eventSelections ?? []) {
+          const row = selectedLocalEventInstruction(event);
+          if (!row || row.coding || row.i18n || !event.owner ||
+              scope.condition.frames.indexOf(event.owner) < 0 ||
+              !event.arguments?.every(arg => event.owner!.args.indexOf(arg) >= 0)) continue;
+          expect(scope.instructions ?? []).not.toContain(row);
+        }
         const owner = scope.site?.actionOwner;
         if (!owner) continue;
         sites++;
