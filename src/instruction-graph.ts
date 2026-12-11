@@ -5346,16 +5346,18 @@ function realizeInstructionGraphInternal(
           actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[opaque.connector], locale) ?? opaque.connector;
         let affirmativePrefix = "";
         let completeSharedNegativeRow = false;
-        // The previous action may already have emitted its postposed
-        // condition. A second occurrence of that same guard belongs to
-        // the next operand. Keep the selected choice between the verbs.
+        // The predicate may be emitted after its action, even when
+        // the final argument follows the predicate in the source.
+        // Keep the actual endpoint pair across that single guard.
         if (previous.postposedCondition && previous.conditionTargetActionIndex !== undefined &&
-            node.actionIndex !== undefined && nextNode?.conditionTargetActionIndex === node.actionIndex &&
-            sameAuthoredInstructionConditionScope(previous.conditionRelation, nextNode.conditionRelation)) {
-          const left = graph.actions[previous.conditionTargetActionIndex], right = graph.actions[node.actionIndex];
-          if (right.polaritySource !== "shared" &&
-              selectedCoordinationBetween(graph, left.span.end, right.span.start,
-                previous.conditionTargetActionIndex, node.actionIndex) === "disjunction")
+            node.actionIndex !== undefined) {
+          const leftIndex = previous.conditionTargetActionIndex;
+          const left = graph.actions[leftIndex], right = graph.actions[node.actionIndex];
+          const shared = nextNode?.conditionTargetActionIndex === node.actionIndex &&
+            sameAuthoredInstructionConditionScope(previous.conditionRelation, nextNode.conditionRelation);
+          const end = shared ? left.span.end : Math.max(previous.end, left.span.end);
+          if ((shared || !left.polarity && !right.polarity) && right.polaritySource !== "shared" &&
+              selectedCoordinationBetween(graph, end, right.span.start, leftIndex, node.actionIndex) === "disjunction")
             actionConnector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
         }
         // A preposed guard is the first emitted part of its action.
