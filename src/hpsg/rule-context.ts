@@ -15,7 +15,7 @@ import { EVENT_TIMING_TOKENS } from "../maps";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { AdviceArgumentRole, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type CanonicalSiteExpr, type CanonicalSigClause, type MedicationInstructionActionDefinition } from "../types";
+import { AdviceArgumentRole, type AdviceFrame, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type CanonicalSiteExpr, type CanonicalSigClause, type MedicationInstructionActionDefinition } from "../types";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
@@ -65,7 +65,8 @@ import {
   WORKFLOW_EVENT_PHASE_CONNECTORS
 } from "./lexical-classes";
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
-import { type HpsgDoseFeature, HpsgLexicalRule, HpsgSign } from "./signature";
+import type { HpsgEventSelection } from "./event-constituents";
+import { type HpsgDoseFeature, type HpsgInstructionCoordination, type HpsgInstructionRelationMarker, HpsgLexicalRule, HpsgSign } from "./signature";
 import { HpsgProjectionDeps } from "./projection";
 import { HpsgUnificationContext } from "./unification";
 
@@ -128,6 +129,18 @@ export interface HpsgClauseContext {
     supportActivities?: Map<HpsgSign, HpsgSign | null>;
     /** Exact temporal heads whose Activity has a selected governed argument. */
     activityComplements?: Map<HpsgSign, HpsgSign>;
+    /** Admitted coordination of the same locally governed temporal endpoint. */
+    temporalEndpoints?: Map<AdviceFrame, {
+      governor: AdviceFrame;
+      start: number;
+      kind: AdviceRelation;
+      siblings?: Map<AdviceFrame, HpsgInstructionCoordination>;
+    }>;
+    /** Actual admitted links and obligatory Activity arguments, by occurrence. */
+    localProcedureArguments?: Map<number, {
+      governor: HpsgSign;
+      selected: Set<HpsgInstructionRelationMarker | HpsgEventSelection>;
+    }>;
     /** An argument fragment may still combine to its left with its owner. */
     leftDependentFragments?: Set<HpsgSign>;
     /** Only a unique selected Object constrains later Event closure. */

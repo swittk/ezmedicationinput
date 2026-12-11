@@ -5761,7 +5761,7 @@ function nestedProcedureTiming(nested: HpsgSynsem, action: AdviceFrame): boolean
  * procedural Activity. A split that joins both while leaving the Activity
  * as an unattached administration row has failed to discharge its valence.
  * Leading Activities, timed triggers, bare nominals and gapped text are open. */
-function detachedProcedureActivity(
+export function detachedProcedureActivity(
   left: HpsgSign, right: HpsgSign, head: HpsgSynsem, dependent: HpsgSynsem, context: HpsgUnificationContext
 ): boolean {
   if (left.span.end !== right.span.start || !head.valence.instructionActions?.length ||

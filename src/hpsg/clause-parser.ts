@@ -22,7 +22,7 @@ import { eventTimingExpressionAt } from "../event-timing-expression";
 import { doseAllocationForTargets } from "../body-site-target";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { combineSigns, generalConstructionDaughter, selectedDirectiveClosure } from "./unification";
+import { combineSigns, detachedProcedureActivity, generalConstructionDaughter, selectedDirectiveClosure } from "./unification";
 import { generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -1224,6 +1224,27 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
       return candidate;
     };
+    // The same temporal suffix can belong to several open procedures.
+    // Check their actual nominal daughters before discharging any nested
+    // workflow. A different anatomical coding leaves both governors live.
+    if (context.options?.siteCodeMap) {
+      for (const fallback of fallbacks) {
+        const entries = ending(fallback.span.start);
+        const owner = procedure(entries);
+        if (!owner) continue;
+        const frame = owner.synsem.valence.instructionActions![0];
+        for (const argument of frame.args) {
+          if (argument.role !== AdviceArgumentRole.Site || !argument.span) continue;
+          for (const other of entries ?? []) {
+            const site = other.sign?.synsem.valence.site;
+            if (!site?.coding || !site.range || site.range.end !== argument.span.end ||
+                site.range.start < argument.span.start) continue;
+            const coding = site.coding;
+            if (!argument.codings?.some(c => c.system === coding.system && c.code === coding.code)) return;
+          }
+        }
+      }
+    }
     // A longer fallback can share the very same closed suffix. Resolve the
     // lexical dependencies from right to left without moving their owners.
     for (let index = fallbacks.length - 1; index >= 0; index--) {
@@ -1339,6 +1360,21 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   bindArguments(context, candidates, starts, ends) {
     if (!canPlanNativeUnification(context.deps)) return;
     if (!nativeDependencyOptions(context)) return;
+    // Closure may already have combined a Method and its material.
+    // Check the actual right boundary, including competing frames that
+    // end there (e.g. an affirmative fragment under a prohibition).
+    for (let end = 1; end < starts.length; end++) {
+      const boundary = ends[end];
+      if (!boundary || !starts[end]?.some(({ sign }) => sign?.synsem.cont.instructionRelationMarkers?.some(m =>
+          !m.implicit && (m.kind === AdviceRelation.Before || m.kind === AdviceRelation.After)))) continue;
+      for (const { sign } of boundary) {
+        if (!sign || !closedProcedure(context, sign)) continue;
+        const frame = sign.synsem.valence.instructionActions![0];
+        if (!boundary.some(entry => entry.sign?.synsem.valence.instructionActions?.some(action => action !== frame)))
+          (context.clinicalCache.localProcedureArguments ??= new Map()).set(end, { governor: sign, selected: new Set() });
+        break;
+      }
+    }
     let procedure = false;
     for (const entry of candidates) {
       const nominal = entry.sign;
@@ -1578,6 +1614,166 @@ function independentGuardedTarget(left: HpsgSign, right: HpsgSign): boolean {
   return independentlyGuardedConjunct(scopes, occurrences, marker.sourceRange, from, to);
 }
 
+/** A head with several locally bound arguments can be built through
+ * its nominal or through the complete head. Do not grow detached
+ * suffixes of the same argument tuple beyond its selected boundary
+ * once that tuple has an actual left context. All local projections
+ * still compete, including the pending discourse scope. */
+function outsideBindings(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const bound = context.clinicalCache.preparationDestinations;
+  const roots = starts[0];
+  if (!roots || bound?.size !== 1 || !canPlanNativeUnification(context.deps) ||
+      !nativeDependencyOptions(context)) return;
+  const [target, binding] = bound.entries().next().value!;
+  const end = target.span.end;
+  if (!soleSequenceLink(starts[end])) return;
+  const selected: AdviceFrame[] = [];
+  let extent = 0, head = -1, link = -1;
+  for (let i = 0; i < context.limit; i++) {
+    const rows = starts[i];
+    if (!rows) continue;
+    const marker = i < end && soleSequenceLink(rows);
+    if (marker) {
+      if (!marker.synsem.cont.instructionRelationMarkers![0].implicit || i < extent) return;
+      link = marker.span.end;
+      continue;
+    }
+    let owner: AdviceFrame | undefined, complete = false;
+    for (const { sign } of rows) {
+      if (!sign || sign === target || leftDependentProcedure(context, sign)) continue;
+      const { head: features, valence, cont, nonlocal } = sign.synsem;
+      // A second Amount, a reference, a guard or coordination can
+      // select a different argument scope outside the bound source.
+      if (features.dose && features.dose.actionBinding?.frame !== binding.frame ||
+          valence.instructionReferences?.length || valence.prn || valence.instructionCondition ||
+          valence.instructionConditionAntecedents?.length || cont.coordinationMarker || cont.condition ||
+          cont.clinicalAdjunct || cont.guard || sign.type === "guard-marker-sign" ||
+          nonlocal?.scopeRequirements?.length) return;
+      // A later treatment locus can become an implicit application's
+      // recipient. Preserve the order of the competing attachments.
+      if (i >= end) {
+        if (valence.site?.treatmentLocus) return;
+        continue;
+      }
+      if (sign.span.end > extent) extent = sign.span.end;
+      if (extent > end || sign.warnings?.length || features.method || valence.site || features.route) return;
+      if (features.schedule) {
+        const events = cont.eventSelections;
+        if (events?.length !== 1 || !events[0].timing || events[0].owner || events[0].daughters.length !== 1) return;
+      }
+      const actions = valence.instructionActions;
+      if (!actions?.length) continue;
+      if (actions.length !== 1 || owner && owner !== actions[0]) return;
+      owner = actions[0];
+      if (!selectedDirectiveClosure(sign).closed) continue;
+      if (complete || (owner === binding.frame ? features.dose?.actionBinding !== binding :
+          !closedProcedure(context, sign))) return;
+      complete = true;
+    }
+    if (!owner) continue;
+    if (!complete || i !== (selected.length ? link : 0)) return;
+    selected.push(owner);
+    if (owner === binding.frame) head = i;
+  }
+  if (head <= 0 || selected[selected.length - 1] !== binding.frame) return;
+
+  // The relation endpoints must be the live admitted frames. Mere
+  // lexical coverage does not prove common ownership, and an
+  // unowned adjunct must remain available to its intended governor.
+  let seen = roots.length, supported = false;
+  return (left: HpsgSign, right: HpsgSign) => {
+    if (!left.span.start || left.span.start > head || right.span.end <= end ||
+        left.synsem.cont.utterance?.pending) return true;
+    scan: for (; !supported && seen < roots.length; seen++) {
+      const sign = roots[seen].sign;
+      if (sign?.span.end !== end || sign.synsem.head.dose?.actionBinding?.frame !== binding.frame) continue;
+      const { valence, cont } = sign.synsem;
+      const actions = valence.instructionActions, links = cont.instructionRelations;
+      if (actions?.length !== selected.length || links?.length !== actions.length - 1) continue;
+      for (let i = 0; i < actions.length; i++) {
+        if (selectedActionOrigin(actions[i]) !== selected[i]) continue scan;
+        if (i && (links[i - 1].from.action !== actions[i - 1] || links[i - 1].to.action !== actions[i])) continue scan;
+      }
+      for (const event of cont.eventSelections ?? []) {
+        if (!event.owner || actions.indexOf(event.owner) < 0 || !event.arguments?.length) continue scan;
+      }
+      supported = true;
+    }
+    return !supported;
+  };
+}
+
+/** A bare temporal link can still select its local right argument.
+ * Across a coordination, an already admitted attachment accounts for
+ * this exact link. An Activity can be a free adjunct unless the same
+ * local governor requires it and has already selected this occurrence. */
+function pendingLocalArgument(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
+  if (!right.synsem.valence.instructionActions?.length) return false;
+  const endpoints = context.clinicalCache.temporalEndpoints;
+  if (endpoints && left.synsem.valence.instructionActions?.length === 1) {
+    const marker = left.synsem.cont.coordinationMarker ?? right.synsem.cont.coordinationMarker;
+    if (marker?.sourceRange && !marker.implicit && !(left.synsem.cont.coordinationMarker && right.synsem.cont.coordinationMarker)) {
+      const edge = endpoints.get(left.synsem.valence.instructionActions[0])?.siblings?.get(right.synsem.valence.instructionActions[0]);
+      if (edge && edge.sourceRange === marker.sourceRange && edge.coordination === marker.coordination) return true;
+    }
+  }
+  const selected = context.clinicalCache.localProcedureArguments?.get(left.span.start)?.selected;
+  if (!selected?.size) return false;
+  for (const event of left.synsem.cont.eventSelections ?? [])
+    if (!event.owner && selected.has(event)) return true;
+  if (left.synsem.cont.coordinationMarker || right.synsem.cont.coordinationMarker ||
+      left.synsem.valence.instructionCoordinations?.length || right.synsem.valence.instructionCoordinations?.length)
+    for (const marker of left.synsem.cont.instructionRelationMarkers ?? [])
+      if (selected.has(marker)) return true;
+  return false;
+}
+
+function recordLocalArguments(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign, mother: HpsgSign): void {
+  // An Activity can project as an independent Action too. Record only
+  // an actual admitted relation followed by a coordination of exactly
+  // this endpoint. A different sibling or occurrence still competes.
+  const endpoints = context.clinicalCache.temporalEndpoints;
+  if (endpoints && left.synsem.valence.instructionActions?.length === 2 && right.synsem.valence.instructionActions?.length) {
+    const endpoint = left.synsem.valence.instructionActions[1];
+    const local = endpoints.get(endpoint);
+    const link = left.synsem.cont.instructionRelations?.[0];
+    if (local && link && !link.implicit && link.from.action === local.governor && link.to.action === endpoint &&
+        link.sourceRange.start === local.start && link.kind === local.kind) {
+      const sibling = right.synsem.valence.instructionActions[0];
+      for (const edge of mother.synsem.valence.instructionCoordinations ?? []) {
+        if (edge.left === endpoint && edge.right === sibling && !edge.implicit)
+          (local.siblings ??= new Map()).set(sibling, edge);
+      }
+    }
+  }
+  const pending = context.clinicalCache.localProcedureArguments?.get(right.span.start);
+  if (pending?.governor !== left) return;
+  const head = left.synsem.valence.instructionActions![0];
+  const start = right.tokens[0].sourceStart, c = mother.synsem.cont;
+  for (const marker of right.synsem.cont.instructionRelationMarkers ?? []) {
+    if (!marker.implicit && marker.sourceRange.start === start &&
+        (marker.kind === AdviceRelation.Before || marker.kind === AdviceRelation.After) &&
+        c.instructionRelationMarkers && c.instructionRelationMarkers.indexOf(marker) >= 0 &&
+        mother.synsem.valence.instructionActions?.[0] === head) pending.selected.add(marker);
+  }
+  // A possible owner alone is insufficient. The native rule must also
+  // reject the detached reading, on these same unbound daughters.
+  const events = right.synsem.cont.eventSelections;
+  if (events?.length !== 1 || events[0].timing || events[0].owner ||
+      !detachedProcedureActivity(left, right, left.synsem, right.synsem, context.deps)) return;
+  for (const bound of c.eventSelections ?? []) {
+    const owner = bound.owner;
+    if (bound.source === events[0].source && owner && selectedActionOrigin(owner) === selectedActionOrigin(head) &&
+        bound.arguments?.length && bound.arguments.every(arg => owner.args.indexOf(arg) >= 0)) {
+      pending.selected.add(events[0]);
+      const arg = events[0].arguments![0];
+      const endpoint = events[0].daughters[0].nominal.actionSynsem?.valence.instructionActions?.[0];
+      if (endpoint && arg.relation && !endpoints?.has(endpoint))
+        (context.clinicalCache.temporalEndpoints ??= new Map()).set(endpoint, { governor: head, start, kind: arg.relation });
+    }
+  }
+}
+
 const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.unify-adjacent",
   outside(context, byStart) {
@@ -1588,6 +1784,27 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     // path on both exterior sides of each daughter. The forward pass
     // has already marked reachable starts, including zero valence.
     if (ends[context.limit] === undefined) return;
+    // An external selector can still govern a coordinated argument.
+    // A condition may follow the coordination, and a timed Activity
+    // can take the next head as a second nominal under the same Time.
+    // Keep all orders until those dependencies have been resolved.
+    if (context.clinicalCache.localProcedureArguments) {
+      for (const entries of byStart) {
+        if (!entries) continue;
+        for (const { sign } of entries) {
+          if (!sign) continue;
+          const { valence, cont, nonlocal } = sign.synsem;
+          if (sign.type === "guard-marker-sign" || valence.instructionCondition ||
+              cont.condition || cont.clinicalAdjunct?.condition || nonlocal?.scopeRequirements?.length ||
+              cont.eventSelections?.some(event => event.timing && !event.owner)) {
+            context.clinicalCache.localProcedureArguments = undefined;
+            break;
+          }
+        }
+        if (!context.clinicalCache.localProcedureArguments) break;
+      }
+    }
+    const local = context.clinicalCache.localProcedureArguments;
     const suffix = new Uint8Array(context.limit + 1);
     suffix[context.limit] = 1;
     for (let start = context.limit - 1; start >= 0; start--) {
@@ -1608,17 +1825,21 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
       for (const { sign } of entries) if (sign?.synsem.head.dose && sign.span.end > lastDose)
         lastDose = sign.span.end;
     }
+    const closing = outsideBindings(context, byStart);
     for (let i = 1; i < context.limit; i++) {
-      if (!guard && ends[i] !== undefined && suffix[i] && ends[i] <= context.tokens[i].sourceStart) continue;
+      if (!guard && !closing && ends[i] !== undefined && suffix[i] && ends[i] <= context.tokens[i].sourceStart) continue;
       return (left, right) => {
+        if (closing && !closing(left, right)) return false;
         if (guard && (left.span.start === guard || left.span.start === delimiter) && right.span.end >= lastDose &&
             independentGuardedTarget(left, right)) return false;
         const extent = ends[left.span.start];
-        if (extent === undefined || !suffix[right.span.end]) return false;
+        if (extent === undefined || !suffix[right.span.end] ||
+            local && pendingLocalArgument(context, left, right)) return false;
         return extent <= left.tokens[0].sourceStart ||
           !(independentHeadBeyond(right, extent) || independentHeadBeyond(left, extent));
       };
     }
+    if (local) return (left, right) => !pendingLocalArgument(context, left, right);
   },
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
   combine(context, left, right, acceptMother) {
@@ -1669,6 +1890,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     }
     const result = combineSigns(left, right, context.deps, "hpsg.phrase.unify-adjacent", acceptMother,
       left.span.start === 0 && right.span.end === context.limit ? context.limit : undefined);
+    if (result && context.clinicalCache.localProcedureArguments) recordLocalArguments(context, left, right, result);
     if (table && result && (result.type === "head-marker-phrase" || result.type === "procedure-sequence-phrase")) {
       const run = procedureRun(table, result);
       if (run) {
@@ -1679,7 +1901,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     return result;
   }
 };
-const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [markedAdjunctRule(), utterancePhraseRule(), UNIFY_ADJACENT,
+const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [markedAdjunctRule(), { ...utterancePhraseRule(), outside: outsideBindings }, UNIFY_ADJACENT,
   MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, MEASURED_PRODUCT_SITE_RULE,
   CONDITION_FRAGMENT_RULE, PARTIAL_CLAUSE_RULE];
@@ -1710,6 +1932,8 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   // lifetime in projection or a later chart on the same lexical context.
   if (context.clinicalCache.eventDaughters) context.clinicalCache.eventDaughters = undefined;
   if (context.clinicalCache.procedureSpans) context.clinicalCache.procedureSpans = undefined;
+  if (context.clinicalCache.localProcedureArguments) context.clinicalCache.localProcedureArguments = undefined;
+  if (context.clinicalCache.temporalEndpoints) context.clinicalCache.temporalEndpoints = undefined;
   if (context.clinicalCache.closedProcedureCover) context.clinicalCache.closedProcedureCover = undefined;
   const best = result.best;
   // Every selected fragment, including a licensed discontinuous daughter,

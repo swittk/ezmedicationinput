@@ -34,14 +34,14 @@ export function nativeGrammarCallbacks(): boolean {
     !hasRegisteredMedicationSurfaceCallbacks();
 }
 
-/** Action and Concept registries supply lexical signs under the same
- * immutable input contract as the stock vocabulary. The native rules
- * still check source, valence and owner on each actual daughter. */
+/** Action, Concept and Site dictionaries declare lexical daughters.
+ * None can stand in for the actual source, valence or owner tests.
+ * Resolution and suggestion callbacks retain the original call order. */
 export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
   let vocabulary = false;
   for (const key in context.options) {
     if (key === "locale") continue;
-    if (key !== "instructionActionMap" && key !== "instructionConceptMap") return false;
+    if (key !== "instructionActionMap" && key !== "instructionConceptMap" && key !== "siteCodeMap") return false;
     vocabulary = true;
   }
   return !vocabulary || canPlanNativeUnification(context.deps);

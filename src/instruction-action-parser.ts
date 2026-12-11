@@ -551,6 +551,20 @@ function internalArgument(
   options?: ParseOptions
 ): AdviceArgument | undefined {
   const definition = resolveMedicationInstructionConcept(canonical, options);
+  // An explicitly registered anatomical nominal also supplies the Site
+  // argument on its action. A caller's own typed concept retains priority.
+  if (definition?.role === AdviceArgumentRole.Site && options?.siteCodeMap &&
+      (!options.instructionConceptMap || definition === resolveMedicationInstructionConcept(canonical))) {
+    const entry = lookupBodySiteDefinition(options.siteCodeMap, normalizeBodySiteKey(canonical));
+    // Resolving the nominal can itself call a registered body-site
+    // formatter. The original provider-selected argument owns that path.
+    if (entry?.coding?.code && nativeGrammarCallbacks() &&
+        !options.siteCodeResolvers && !options.siteCodeSuggestionResolvers) {
+      const recipient = codingFromSite(sourceText, options);
+      if (recipient?.coding?.code === entry.coding.code && recipient.coding.system === entry.coding.system)
+        return recipient;
+    }
+  }
   return definition && argumentFromConceptDefinition(definition, sourceText);
 }
 
