@@ -1,4 +1,5 @@
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
+import { medicationConditionLexicalFeatures } from "./medication-condition";
 import type { CanonicalMeasure } from "./canonical/course";
 import type { FhirR6PrimitiveElement } from "./types";
 import { WORD_FREQUENCIES } from "./maps";
@@ -850,13 +851,21 @@ export function retainedNamedCycleText(
     const words = locale === "th" ? THAI_COURSE : ENGLISH_COURSE;
     const label = localizedValue(named.i18n, locale) ?? named.display;
     const timing = words.namedCycleTiming?.(label, days, cycle.startDay, cycle.maxTreatmentDays);
-    if (!timing || !normalized.startsWith(timing)) continue;
+    if (!timing || !normalized.toLowerCase().startsWith(timing.toLowerCase())) continue;
     const rest = source.slice(timing.length);
+    if (!rest) return undefined;
     if (!/^[\s,;:.。]/u.test(rest)) continue;
     const extra = rest.replace(/^[\s,;:.。]+|[.。]$/gu, "").trim();
-    if (extra && extra !== definition?.replace(/[.。]$/u, "").trim()) return extra;
+    if (!extra || extra === definition?.replace(/[.。]$/u, "").trim()) return undefined;
+    // A count displayed in the unresolved timing covers only the same
+    // complete repeat. Preserve a disagreement or an independent condition.
+    const repeat = medicationConditionLexicalFeatures(locale).calendar.cycle.repeatCount.exec(" " + extra);
+    if (repeat?.index === 0 && repeat[0].length > 1)
+      return repeat[0].length === extra.length + 1 && Number(repeat[1]) === cycle.cycles ? undefined : source;
+    return extra;
   }
-  return undefined;
+  // A count alone does not cover an independently supplied day frame.
+  return cycle.cycles === undefined ? undefined : source;
 }
 
 export function selectedCycleDayOneWording(
