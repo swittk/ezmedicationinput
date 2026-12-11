@@ -3517,6 +3517,16 @@ function repeatOwnsInterval(
   return false;
 }
 
+/** Ranges and origins alone are inherited evidence. Only these temporal
+ * daughters can select, refine or block an otherwise solitary schedule. */
+function hasScheduleSelection(source: HpsgSynsem): boolean {
+  const temporal = source.valence.temporal;
+  return Boolean(source.valence.relativeInterval || temporal && (
+    temporal.weekHeader || temporal.singleDayDefault || temporal.constraints?.length ||
+    temporal.clocks?.length || temporal.eventAnchors?.length || temporal.durations?.length
+  ));
+}
+
 function unifySelectedScheduleAndRelative(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -4269,16 +4279,29 @@ export function unifySynsem(
     : undefined;
   instructionActions = bindSelectedDoseArgument(instructionActions, dose, method,
     unboundDoseRanges?.length === 1 ? unboundDoseRanges[0] : undefined);
-  const scheduled = unifySelectedScheduleAndRelative(
-    left, right, method, route, dose, instructionActions, instructionCondition, instructionWithholding,
-    eventSelections, selectedDoseTemporal, context
-  );
-  if (!scheduled) return undefined;
-  instructionActions = scheduled.instructionActions;
-  dose = scheduled.dose;
-  let schedule = scheduled.schedule;
-  eventSelections = scheduled.eventSelections;
-  const { temporalContext, leftTemporal, rightTemporal, constraints, clocks, eventAnchors, relativeInterval } = scheduled;
+  // A lone time value without a selecting operand is already the exact
+  // schedule. Keep both temporal records for adjuncts and merge their source
+  // evidence normally, even when there is no schedule on either side.
+  let scheduled: UnifiedScheduleState | undefined;
+  if (left.head.schedule && right.head.schedule || selectedDoseTemporal ||
+      hasScheduleSelection(left) || hasScheduleSelection(right) ||
+      dose?.divisionCount !== undefined || dose?.clinicalQuantity?.dividedDoseCount !== undefined ||
+      left.cont.regimenAdjustment === "replace-target" || !canPlanNativeUnification(context)) {
+    scheduled = unifySelectedScheduleAndRelative(
+      left, right, method, route, dose, instructionActions, instructionCondition, instructionWithholding,
+      eventSelections, selectedDoseTemporal, context
+    );
+    if (!scheduled) return undefined;
+    instructionActions = scheduled.instructionActions;
+    dose = scheduled.dose;
+    eventSelections = scheduled.eventSelections;
+  }
+  let schedule = scheduled ? scheduled.schedule : left.head.schedule ?? right.head.schedule;
+  const leftTemporal = scheduled ? scheduled.leftTemporal : left.valence.temporal;
+  const rightTemporal = scheduled ? scheduled.rightTemporal : right.valence.temporal;
+  const temporalContext = scheduled ? scheduled.temporalContext : mergeTemporalValence(leftTemporal, rightTemporal);
+  const constraints = scheduled?.constraints, clocks = scheduled?.clocks, eventAnchors = scheduled?.eventAnchors;
+  const relativeInterval = scheduled?.relativeInterval;
   let site: HpsgSynsem["valence"]["site"];
   if (left.valence.site || right.valence.site || eventSelections?.length) {
     const recipient = left.valence.site ?? right.valence.site;
@@ -4331,7 +4354,8 @@ export function unifySynsem(
     adjunct = unifyClinicalAdjunctsAndCoordination(
       left, right, method, dose, schedule, instructionActions, instructions,
       instructionWithholding, instructionConditionAntecedents, temporalContext,
-      scheduled.leftSchedule, scheduled.rightSchedule, leftTemporal, rightTemporal,
+      scheduled ? scheduled.leftSchedule : left.head.schedule,
+      scheduled ? scheduled.rightSchedule : right.head.schedule, leftTemporal, rightTemporal,
       constraints, clocks, eventAnchors, eventSelections
     );
     if (!adjunct) return undefined;
@@ -4363,9 +4387,9 @@ export function unifySynsem(
     instructions, eventSelections, adjunct
   );
   if (mergedActionChange || instructionActions !== inheritedActions ||
-      bound.changes?.length || scheduled.eventChanges?.length) {
-    const eventChanges = bound.changes?.length && scheduled.eventChanges?.length
-      ? bound.changes.concat(scheduled.eventChanges) : bound.changes ?? scheduled.eventChanges;
+      bound.changes?.length || scheduled?.eventChanges?.length) {
+    const eventChanges = bound.changes?.length && scheduled?.eventChanges?.length
+      ? bound.changes.concat(scheduled.eventChanges) : bound.changes ?? scheduled?.eventChanges;
     result = publishSelectedActionOccurrences(result, method, instructionActions, eventChanges);
   }
   if (right.cont.scopedAdministrations?.length && left.valence.prn)
