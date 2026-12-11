@@ -24,7 +24,7 @@ import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../l
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
 import { applicationAdviceWording, SPREAD_THINLY_INSTRUCTION_CODE, realizeSelectedInstructionAction, instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, instructionGraphRoundTripSource, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type ActionRealizationCoverage, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
+import { bodySiteTextWithInheritedLaterality, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
@@ -944,6 +944,10 @@ function formatSite(
       (authoredTranslation === text && authoredTranslation === resolvedSite?.definition?.i18n?.en)) &&
     bodySiteWordingIncludesTarget(normalizedText, clause.site.coding, resolvedSite?.coding);
   let selectedTranslation = stockTranslation ? undefined : authoredTranslation;
+  if (selectedTranslation && selectedTranslation !== text && clause.site?.text && resolvedSite) {
+    selectedTranslation = bodySiteTextWithInheritedLaterality(selectedTranslation, undefined,
+      resolvedSite.resolutionCanonical, getInstructionActionLocaleAdapter(locale)) || selectedTranslation;
+  }
   if (selectedTranslation && selectedTranslation !== text && resolvedSite?.nominalModifiers?.length) {
     const translatedSite = resolveBodySitePhrase(selectedTranslation, undefined, { allowTerminalModifierInheritance: true });
     // Only a translation of this same nominal head inherits its selected modifiers.
@@ -954,7 +958,7 @@ function formatSite(
         if ((translatedSite.nominalModifiers?.indexOf(modifier) ?? -1) < 0) remaining.push(modifier);
       }
       if (remaining.length) selectedTranslation = getInstructionActionLocaleAdapter(locale)
-        .bodySiteNominalModifiers?.(selectedTranslation, remaining) ?? text;
+        .bodySiteNominalModifiers?.(selectedTranslation, remaining) || text;
     }
   }
   let noun = compactNoun ?? selectedTranslation ?? resolvedSite?.englishObjectText ?? `the ${normalizedText}`;

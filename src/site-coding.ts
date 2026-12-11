@@ -320,6 +320,13 @@ function applySiteDefinition(
       selectedSite.i18n?.[locale] === text || selectedSite.coding?.i18n?.[locale] === text);
   if (internal.siteCoding || selectedI18n ||
       normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
+    // Local identifiers stay on the Site. A registered translation inherits
+    // a side only from the selected anatomical head of this same Site.
+    const local = coding?.system && coding.system !== SNOMED_SYSTEM;
+    const selectedNominal = suppliedI18n && selectedText && (local || modifiers?.length)
+      ? resolveBodySitePhrase(selectedText) : undefined;
+    const translationHead = local && selectedText
+      ? selectedNominal?.resolutionCanonical : internal.siteLookupRequest?.canonical;
     const wholeI18n = suppliedI18n
       ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => {
         const adapter = getInstructionActionLocaleAdapter(locale);
@@ -327,7 +334,7 @@ function applySiteDefinition(
         const wording = registered ? selectedSiteWording(adapter) : undefined;
         let wholeText = wording?.bodySiteLaterality
           ? bodySiteTextWithInheritedLaterality(
-            text, coding, internal.siteLookupRequest?.canonical, wording) ?? text
+            text, local ? undefined : coding, translationHead, wording) ?? text
           : text;
         if (registered && modifiers?.length && adapter.bodySiteNominalModifiers) {
           const selected = resolveBodySitePhrase(wholeText, undefined, { allowTerminalModifierInheritance: true });
@@ -335,7 +342,7 @@ function applySiteDefinition(
           // selected anatomical head when comparing whole-site translations.
           const head = internal.siteLookupRequest?.canonical;
           const anatomy = head ? DEFAULT_BODY_SITE_SNOMED[head]?.coding : undefined;
-          const sourceCoding = selectedText && resolveBodySitePhrase(selectedText)?.coding ||
+          const sourceCoding = selectedNominal?.coding ||
             (!selectedText && coding?.system && coding.system !== SNOMED_SYSTEM && anatomy) ||
             coding || anatomy;
           // Only a recognized label for the same anatomy omits these source-owned
@@ -343,7 +350,7 @@ function applySiteDefinition(
           if (selected?.coding?.code && sourceCoding?.code === selected.coding.code &&
               (sourceCoding.system ?? SNOMED_SYSTEM) === (selected.coding.system ?? SNOMED_SYSTEM)) {
             const remaining = modifiers.filter(modifier => (selected.nominalModifiers?.indexOf(modifier) ?? -1) < 0);
-            if (remaining.length) wholeText = adapter.bodySiteNominalModifiers(wholeText, remaining) ?? wholeText;
+            if (remaining.length) wholeText = adapter.bodySiteNominalModifiers(wholeText, remaining) || wholeText;
           }
         }
         return [locale, wholeText];
