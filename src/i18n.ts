@@ -1,3 +1,4 @@
+import { ROUTE_TERMS, type RouteWording as ThaiRouteGrammar } from "./locales/route-terms";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
 import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
@@ -906,80 +907,8 @@ const THAI_SITE_CODE_TRANSLATIONS: Record<string, string> = (() => {
   return translations;
 })();
 
-interface ThaiRouteGrammar {
-  verb: string;
-  routePhrase?: string | ((context: { hasSite: boolean; clause: CanonicalSigClause }) => string | undefined);
-  sitePreposition?: string;
-}
-
+const THAI_ROUTE_GRAMMAR = ROUTE_TERMS.th;
 const DEFAULT_THAI_ROUTE_GRAMMAR: ThaiRouteGrammar = { verb: "ใช้" };
-
-const THAI_ROUTE_GRAMMAR: Partial<Record<RouteCode, ThaiRouteGrammar>> = {
-  [RouteCode["Oral route"]]: { verb: "รับประทาน", routePhrase: "ทางปาก" },
-  [RouteCode["Sublingual route"]]: { verb: "อมใต้ลิ้น", routePhrase: "ใต้ลิ้น" },
-  [RouteCode["Buccal route"]]: { verb: "อมกระพุ้งแก้ม", routePhrase: "ที่กระพุ้งแก้ม" },
-  [RouteCode["Respiratory tract route (qualifier value)"]]: {
-    verb: "สูด",
-    sitePreposition: "ที่"
-  },
-  [RouteCode["Nasal route"]]: {
-    verb: "พ่น",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "ทางจมูก"),
-    sitePreposition: "ที่"
-  },
-  [RouteCode["Topical route"]]: {
-    verb: "ทา",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "บริเวณผิวหนัง"),
-    sitePreposition: "บริเวณ"
-  },
-  [RouteCode["Transdermal route"]]: {
-    verb: "ติด",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "แบบแผ่นแปะผิวหนัง"),
-    sitePreposition: "บริเวณ"
-  },
-  [RouteCode["Subcutaneous route"]]: {
-    verb: "ฉีด",
-    routePhrase: "เข้าใต้ผิวหนัง",
-    sitePreposition: "ที่"
-  },
-  [RouteCode["Intramuscular route"]]: {
-    verb: "ฉีด",
-    routePhrase: ({ hasSite, clause }) => hasSite && injectionSiteConveysRoute(clause, "362876008")
-      ? undefined : "เข้ากล้ามเนื้อ",
-    sitePreposition: "ที่"
-  },
-  [RouteCode["Intravenous route"]]: {
-    verb: "ฉีด",
-    routePhrase: ({ hasSite, clause }) => hasSite && injectionSiteConveysRoute(clause, "181367001")
-      ? undefined : "เข้าหลอดเลือดดำ",
-    sitePreposition: "ที่"
-  },
-  [RouteCode["Per rectum"]]: {
-    verb: "สอด",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "ทางทวารหนัก"),
-    sitePreposition: "ที่"
-  },
-  [RouteCode["Per vagina"]]: {
-    verb: "สอด",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "ทางช่องคลอด"),
-    sitePreposition: "ที่"
-  },
-  [RouteCode["Ophthalmic route"]]: {
-    verb: "หยอด",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "ที่ดวงตา"),
-    sitePreposition: "ที่"
-  },
-  [RouteCode["Otic route"]]: {
-    verb: "หยอด",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "ที่หู"),
-    sitePreposition: "ที่"
-  },
-  [RouteCode["Intravitreal route (qualifier value)"]]: {
-    verb: "ฉีด",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "เข้าดวงตา"),
-    sitePreposition: "ที่"
-  }
-};
 
 const THAI_METHOD_TEXT_VERBS: Record<string, string> = {
   Apply: "ทา",
@@ -1620,10 +1549,10 @@ function buildRoutePhraseThai(
   if (phrase === undefined) {
     if (grammar.verb === "รับประทาน" && isOralRouteThai(clause)) {
       phrase = undefined;
-    } else if (typeof grammar.routePhrase === "function") {
-      phrase = grammar.routePhrase({ hasSite, clause });
-    } else if (typeof grammar.routePhrase === "string") {
-      phrase = grammar.routePhrase;
+    } else if (grammar.routePhrase !== undefined) {
+      const conveyed = hasSite && (grammar.omitPhraseWithSite ||
+        grammar.injectionCompartment && injectionSiteConveysRoute(clause, grammar.injectionCompartment));
+      phrase = conveyed ? undefined : grammar.routePhrase;
     } else {
       const text = clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]);
       const normalized = text?.toLowerCase();

@@ -100,7 +100,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     // Check the complete selected route wording before the native-code exit.
     if (!text && !localizedValue(coding?.i18n, locale) && !getPrimitiveTranslation(coding?._display, locale)) {
       const retained = coding && routeQualification(coding, route);
-      if (retained) return !coding?.display?.trim() || !compatibleLocale(getPrimitiveLanguage(coding._display), locale);
+      // A language tag on a generic scalar does not cover a retained companion.
+      if (retained) return retained !== coding?.display?.trim() || !compatibleLocale(getPrimitiveLanguage(coding._display), locale);
     }
     complete = Boolean(route && (!label ||
       registered && registered.text === ROUTE_TEXT[registered.code] ||

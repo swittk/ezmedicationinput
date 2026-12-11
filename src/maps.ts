@@ -1,3 +1,4 @@
+import { isStockRouteWording } from "./locales/route-terms";
 import lexicalVocabulary, {
   routeLexicon as fixedLexicalRouteLexicon
 } from "./hpsg/lexical-classes.json";
@@ -87,9 +88,11 @@ function routeCodingTranslation(coding: FhirCoding | FhirR6Coding | undefined, l
   return getPrimitiveTranslation(coding?._display, locale) ?? localizedValue(coding?.i18n, locale);
 }
 
-/** The scalar, or its primitive when the scalar is absent, owns the
- * qualification. A translation on a different Coding cannot supply it. */
-export function routeQualification(coding: FhirCoding | FhirR6Coding, route?: RouteCode): string | undefined {
+/** A stock display can still carry an independent instruction in its
+ * translation. A translation on a different Coding cannot supply it. */
+export function routeQualification(
+  coding: FhirCoding | FhirR6Coding, route?: RouteCode, includeStockCompanion = true
+): string | undefined {
   if (!route) return coding.display?.trim() || firstTranslationContent(coding._display);
   const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
     ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
@@ -100,7 +103,13 @@ export function routeQualification(coding: FhirCoding | FhirR6Coding, route?: Ro
       key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase());
   };
   const label = coding.display?.trim();
-  return label ? independent(label) ? label : undefined : firstTranslationContent(coding._display, independent);
+  if (!label) return firstTranslationContent(coding._display, independent);
+  if (independent(label)) return label;
+  if (!includeStockCompanion || !coding._display?.extension?.length) return undefined;
+  const alias = DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(label)];
+  if (alias && alias.code !== route) return undefined;
+  return firstTranslationContent(coding._display, content =>
+    independent(content) && !isStockRouteWording(route, content));
 }
 
 /** Select the complete route qualification before choosing its translation. */
@@ -112,13 +121,16 @@ export function routeCodingForDisplay(
   if (route && codings.length > 1) {
     let qualified: FhirCoding | FhirR6Coding | undefined, label: string | undefined;
     for (const coding of codings) {
-      const detail = routeQualification(coding, route);
+      // Prefer a named technique to a companion of a generic display.
+      const detail = routeQualification(coding, route, false);
       if (!detail || label && label !== detail) continue;
       if (locale !== undefined && routeCodingTranslation(coding, locale) !== undefined) return coding;
       qualified ??= coding;
       label ??= detail;
     }
     if (qualified) return qualified;
+    const companion = codings.find(coding => routeQualification(coding, route));
+    if (companion) return companion;
   }
   if (locale !== undefined) for (const coding of codings) {
     if (routeCodingTranslation(coding, locale) !== undefined) return coding;

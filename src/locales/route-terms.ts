@@ -1,0 +1,97 @@
+import { RouteCode } from "../types";
+
+/** Native route wording, shared by the renderer and exact stock-label checks. */
+export interface RouteWording {
+  verb: string;
+  routePhrase?: string;
+  omitPhraseWithSite?: true;
+  injectionCompartment?: string;
+  sitePreposition?: string;
+}
+
+const thai: Partial<Record<RouteCode, RouteWording>> = {
+  [RouteCode["Oral route"]]: { verb: "รับประทาน", routePhrase: "ทางปาก" },
+  [RouteCode["Sublingual route"]]: { verb: "อมใต้ลิ้น", routePhrase: "ใต้ลิ้น" },
+  [RouteCode["Buccal route"]]: { verb: "อมกระพุ้งแก้ม", routePhrase: "ที่กระพุ้งแก้ม" },
+  [RouteCode["Respiratory tract route (qualifier value)"]]: {
+    verb: "สูด",
+    sitePreposition: "ที่"
+  },
+  [RouteCode["Nasal route"]]: {
+    verb: "พ่น",
+    routePhrase: "ทางจมูก",
+    omitPhraseWithSite: true,
+    sitePreposition: "ที่"
+  },
+  [RouteCode["Topical route"]]: {
+    verb: "ทา",
+    routePhrase: "บริเวณผิวหนัง",
+    omitPhraseWithSite: true,
+    sitePreposition: "บริเวณ"
+  },
+  [RouteCode["Transdermal route"]]: {
+    verb: "ติด",
+    routePhrase: "แบบแผ่นแปะผิวหนัง",
+    omitPhraseWithSite: true,
+    sitePreposition: "บริเวณ"
+  },
+  [RouteCode["Subcutaneous route"]]: {
+    verb: "ฉีด",
+    routePhrase: "เข้าใต้ผิวหนัง",
+    sitePreposition: "ที่"
+  },
+  [RouteCode["Intramuscular route"]]: {
+    verb: "ฉีด",
+    routePhrase: "เข้ากล้ามเนื้อ",
+    injectionCompartment: "362876008",
+    sitePreposition: "ที่"
+  },
+  [RouteCode["Intravenous route"]]: {
+    verb: "ฉีด",
+    routePhrase: "เข้าหลอดเลือดดำ",
+    injectionCompartment: "181367001",
+    sitePreposition: "ที่"
+  },
+  [RouteCode["Per rectum"]]: {
+    verb: "สอด",
+    routePhrase: "ทางทวารหนัก",
+    omitPhraseWithSite: true,
+    sitePreposition: "ที่"
+  },
+  [RouteCode["Per vagina"]]: {
+    verb: "สอด",
+    routePhrase: "ทางช่องคลอด",
+    omitPhraseWithSite: true,
+    sitePreposition: "ที่"
+  },
+  [RouteCode["Ophthalmic route"]]: {
+    verb: "หยอด",
+    routePhrase: "ที่ดวงตา",
+    omitPhraseWithSite: true,
+    sitePreposition: "ที่"
+  },
+  [RouteCode["Otic route"]]: {
+    verb: "หยอด",
+    routePhrase: "ที่หู",
+    omitPhraseWithSite: true,
+    sitePreposition: "ที่"
+  },
+  [RouteCode["Intravitreal route (qualifier value)"]]: {
+    verb: "ฉีด",
+    routePhrase: "เข้าดวงตา",
+    omitPhraseWithSite: true,
+    sitePreposition: "ที่"
+  }
+};
+
+export const ROUTE_TERMS = { th: thai };
+
+/** A complete native verb or phrase adds no qualification to its own
+ * route. Compare declared labels only, without invoking any renderer. */
+export function isStockRouteWording(route: RouteCode, content: string): boolean {
+  for (const key of Object.keys(ROUTE_TERMS) as (keyof typeof ROUTE_TERMS)[]) {
+    const terms = ROUTE_TERMS[key][route];
+    if (terms && (content === terms.verb || content === terms.routePhrase)) return true;
+  }
+  return false;
+}
