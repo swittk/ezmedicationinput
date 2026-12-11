@@ -5713,6 +5713,30 @@ function orderedActivityPrefix(source: HpsgSynsem, index: ProcedureOccurrences):
   return true;
 }
 
+/** A procedure with its own indication and frequency has a complete
+ * local timing domain before an independently measured administration.
+ * Neither an inherited head nor a shared trailing PRN establishes it. */
+function independentlyTimedProcedure(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, boundary: TextRange
+): boolean {
+  const a = left.synsem, b = right.synsem, method = a.head.method;
+  const { prn, temporal, site } = a.valence;
+  if (!prn?.enabled || !prn.sourceRange || !method?.procedureHead || method.doseReference ||
+      a.head.dose || !site?.actionOwner || !site.range || !temporal?.independentCadence ||
+      !temporal.independentFrequency || !temporal.recurrenceRanges ||
+      left.choice || left.allowance || right.choice || right.allowance ||
+      !b.head.method?.sourceRange || b.head.method.procedureHead ||
+      !b.head.dose?.actionBinding?.argument.span) return false;
+  const action = selectedMethodAction(a.valence.instructionActions ?? [], method);
+  if (!action || action.polarity === AdvicePolarity.Negate ||
+      selectedActionOrigin(action) !== selectedActionOrigin(site.actionOwner) ||
+      site.range.end > prn.sourceRange.start || prn.sourceRange.end > boundary.start ||
+      boundary.end > b.head.method.sourceRange.start ||
+      b.head.method.sourceRange.end > b.head.dose.actionBinding.argument.span.start ||
+      !measuredAdministrationOwner(b)) return false;
+  return temporal.recurrenceRanges.some(range => site.range!.end <= range.start && range.end <= boundary.start);
+}
+
 /** A listed preparation is not another recipient of a trailing medication
  * clock or course. Reuse the same action and endpoint proof before either
  * route for schedule sharing can enlarge the local daughter's extent. */
@@ -9064,6 +9088,12 @@ function join(
     const source = connectiveSigns.get(connective);
     connective = Object.assign({}, connective, { kind: "sequence" as const });
     if (source) connectiveSigns.set(connective, source);
+  }
+  if (connective.kind === "coordination" && connective.implicit && !connective.condition &&
+      prior.synsem.valence.prn && independentlyTimedProcedure(prior, next, connective.sourceRange)) {
+    const delimiter = connectiveSigns.get(connective);
+    if (delimiter && implicitCoordinationDelimiter(delimiter))
+      connective = selectedConnective(delimiter, { ...connective, kind: "independent" });
   }
   if (connective.kind === "sequence" || connective.kind === "independent") {
     const selected = closeCoordinationCadence(leftValue, context);
