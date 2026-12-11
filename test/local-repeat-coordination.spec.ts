@@ -1,0 +1,74 @@
+import { expect, it } from "vitest";
+import {
+  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse,
+  nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions
+} from "../src";
+
+const from = "2027-01-01T00:00:00Z";
+const query = { from, orderedAt: from, timeZone: "UTC", limit: 4 };
+const immediate = "2027-01-01T00:00:00+00:00";
+const duration = { ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day };
+const registered = { instructionActionMap: { retake: {
+  code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+  realizer: "relation-duration" as const, acceptsAmount: true, definesDose: true
+} } };
+
+function views(source: string, options?: ParseOptions) {
+  const p = parseSig(source, options);
+  return [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)), structuredClone(p.fhirNext)];
+}
+
+it.each([
+  { source: "1 tablet now, repeat 2 tablets after 6 hours or call the clinic" },
+  { source: "Take 1 tablet now, repeat 2 tablets after 6 hours or wash hands", wash: true },
+  { source: "1 tablet now then repeat 2 tablets after 6 hours or call the clinic" },
+  { source: "Take 1 tablet now then repeat 2 tablets after 6 hours or wash hands", wash: true },
+  { source: "If pain take 1 tablet now, repeat 2 tablets after 6 hours or call the clinic", reason: "pain" },
+  { source: "1 เม็ดทันที, กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง หรือโทรหาแพทย์" },
+  { source: "ถ้าปวด กิน 1 เม็ดทันที แล้วกินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง หรือโทรหาแพทย์", reason: "ปวด" },
+  { source: "1 tablet now, retake 2 tablets after 6 hours or call the clinic", provider: true },
+  { source: "1 tablet now, may retake 2 tablets after 6 hours and call the clinic", provider: true, modal: true },
+  { source: "1 tablet now then repeat 1 to 2 tablets after 6 hours or wash hands", range: true, wash: true }
+])("keeps the selected procedure next to its own Repeat in $source", ({ source, wash, provider, modal, reason, range }) => {
+  for (const input of views(source, provider ? registered : undefined)) {
+    const before = JSON.stringify(input);
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].administrations).toHaveLength(1);
+    const m = course.stages[0].administrations[0];
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.syntax?.prn?.reason?.text).toBe(reason);
+    const graph = m.syntax?.instructionGraph;
+    const amount = range ? { range: { low: 1, high: 2 }, unit: "tab" } : { value: 2, unit: "tab" };
+    expect(graph?.actions).toMatchObject([
+      { predicate: { lemma: provider ? "retry" : "repeat" }, args: [
+        { role: "amount", quantity: amount },
+        { role: "duration", relation: "after", quantity: { value: 6, unit: "h" } }
+      ] },
+      { predicate: { lemma: wash ? "wash" : "call" } }
+    ]);
+    expect(graph?.actions[0].modality).toBe(modal ? "may" : undefined);
+    expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: modal ? "conjunction" : "disjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ dosage: input, ...duration }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en.match(/2 tablets/g)).toHaveLength(1);
+    expect(th.match(/2 เม็ด/g)).toHaveLength(1);
+    expect(en).toContain(modal ? " and " : " or ");
+    expect(th).toContain(modal ? " และ " : " หรือ ");
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});
+
+it("retains a definite second point when no choice qualifies the explicit sequence", () => {
+  for (const input of views("1 tablet now then repeat 2 tablets after 6 hours")) {
+    expect(nextDueDoses(input, query)).toEqual([immediate, "2027-01-01T06:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...duration }).totalUnits).toBe(3);
+  }
+});
