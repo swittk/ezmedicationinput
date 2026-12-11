@@ -645,8 +645,14 @@ function suppliedTimeIsMeasure(
   return duration?.end === context.limit && suppliedTimeDurationMatches(duration, quantity);
 }
 
+/** A matching governor may already belong to the supplied event label. */
+function suppliedEventStart(tokens: ReturnType<typeof suppliedTimeContext>["tokens"], relation?: AdviceRelation): number {
+  return tokens.length && (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+    resolveActionRelationSurface(normalizeTokenLower(tokens[0])) === relation ? 1 : 0;
+}
+
 /** A translation of just the measure or anchor cannot attest to independent
- * wording following the measured anchor. Keep that wording with its Time. */
+ * wording qualifying the measured anchor. Keep that wording with its Time. */
 function selectedTimeQualifier(
   selected: AdviceArgument, locale: string, label = localizedValue(selected.i18n, locale),
   relation = selected.relation
@@ -661,14 +667,30 @@ function selectedTimeQualifier(
       if (CLOCK_ARGUMENT.test(selected.normalized)) {
         if (suppliedTimeAnchor(label, selected.normalized, locale, undefined, relation, point) === undefined)
           return undefined;
-      } else if (selectedTimeAnchorEnd(point, label, 0, selected, locale, false) !== point.limit) return undefined;
+      } else {
+        const start = suppliedEventStart(point.tokens, relation);
+        if (selectedTimeAnchorEnd(point, label, start, selected, locale, false) !== point.limit) return undefined;
+      }
     }
   }
   const language = inferMedicationLocale(selected.text) ?? locale;
   const source = suppliedTimeContext(selected.text, language);
   const end = source.limit ? selectedTimeEnd(source, selected.text, 0, selected, language, relation) : undefined;
-  if (end === undefined || end >= source.limit) return undefined;
-  return selected.text.slice(source.tokens[end].sourceStart, source.tokens[source.limit - 1].sourceEnd);
+  if (end !== undefined) return end < source.limit
+    ? selected.text.slice(source.tokens[end].sourceStart, source.tokens[source.limit - 1].sourceEnd) : undefined;
+
+  // Event-first offsets may qualify the anchor, the displacement, or both.
+  // Require the same registered event, direction and complete measure before
+  // retaining the two source portions outside that displacement.
+  const relative = eventRelativeTimeAt(source, 0, true);
+  if (!relative || relative.timing !== selected.normalized || relative.relation !== relation ||
+      !suppliedTimeDurationMatches(relative.duration, selected.quantity)) return undefined;
+  const { tokens, limit } = source;
+  const anchor = relative.anchorEnd > relative.eventEnd
+    ? selected.text.slice(tokens[relative.eventEnd].sourceStart, tokens[relative.anchorEnd - 1].sourceEnd) : "";
+  const tail = relative.end < limit
+    ? selected.text.slice(tokens[relative.end - 1].sourceEnd, tokens[limit - 1].sourceEnd) : "";
+  return (anchor + tail).trim() || undefined;
 }
 
 /** An undefined remainder requires the whole Time. An empty remainder means
@@ -718,8 +740,7 @@ function suppliedTimeAnchor(
   if (suppliedTimeIsMeasure(context, quantity))
     return localizedTimeArgument(normalized, locale) ?? (CLOCK_ARGUMENT.test(normalized) ? normalized : undefined);
   if (!CLOCK_ARGUMENT.test(normalized)) {
-    const start = (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
-      resolveActionRelationSurface(normalizeTokenLower(tokens[0])) === relation ? 1 : 0;
+    const start = suppliedEventStart(tokens, relation);
     const event = eventTimingExpressionAt(tokens, start);
     if (!event || event.timing !== normalized) return undefined;
     const end = start + event.length;

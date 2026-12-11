@@ -1152,14 +1152,19 @@ function foldThaiPostunitFraction(
   const word = whole.canonical ?? whole.lower;
   const qualified = whole.kind === LexKind.Word
     ? doseComparatorNumberAt(tokens, end - 2, end - 1, word) : undefined;
-  const cardinal = whole.kind === LexKind.Number ? whole.value : qualified?.value ?? DOSE_NUMBER_WORDS.get(word);
+  // A half after the shared unit qualifies the last written number.
+  const range = elapsed && whole.kind === LexKind.NumberRange;
+  const cardinal = range ? whole.high : whole.kind === LexKind.Number ? whole.value
+    : qualified?.value ?? DOSE_NUMBER_WORDS.get(word);
   const part = DOSE_FRACTION_WORDS.get(fraction.canonical ?? fraction.lower);
   if (cardinal === undefined || !Number.isInteger(cardinal) || cardinal <= 0 ||
       qualified?.rawUnit || part === undefined) return false;
 
   const value = cardinal + part;
-  tokens[end - 2] = { ...whole, kind: qualified ? LexKind.Word : LexKind.Number,
-    canonical: (qualified?.comparator ?? "") + value, value: qualified ? undefined : value, derived: true };
+  tokens[end - 2] = range
+    ? { ...whole, high: value, canonical: String(whole.low) + "-" + value, derived: true }
+    : { ...whole, kind: qualified ? LexKind.Word : LexKind.Number,
+      canonical: (qualified?.comparator ?? "") + value, value: qualified ? undefined : value, derived: true };
   const original = input.slice(unit.sourceStart, fraction.sourceEnd);
   tokens[end - 1] = { ...unit, canonical: unitCanonical, original, lower: original.toLowerCase(), sourceEnd: fraction.sourceEnd,
     sourceText: original, surfaceIndices: [...new Set(unit.surfaceIndices.concat(fraction.surfaceIndices))], derived: true };
