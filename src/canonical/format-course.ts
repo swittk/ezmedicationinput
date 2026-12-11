@@ -374,7 +374,7 @@ function boundaryDescriptionText(boundary: CanonicalBoundary | undefined, locale
 
 /** Keep independent wording after the complete calendar window. External
  * events already combine their label and displacement in boundaryEventText. */
-function memberBoundaryNote(
+function calendarBoundaryNote(
   boundary: CanonicalBoundary | undefined, point: string | undefined, timing: string, locale?: string
 ): string | undefined {
   if (!boundary || !point || boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start" &&
@@ -1456,6 +1456,7 @@ function formatStageScope(
   if (!rendered.trim() && !step.start && !step.end && step.count === undefined && !step.countUnresolved) return "";
   let timing = "";
   let timingRequiresReview = false;
+  let openingPoint: string | undefined, closingPoint: string | undefined;
   const previous = !step.start && !choiceDependentStart && !datedStart && index > 0
     ? oneOrCourse.stages[index - 1] : undefined;
   const inheritedStart = previous && !previous.countUnresolved && (previous.count === undefined || previous.count === 1)
@@ -1484,7 +1485,9 @@ function formatStageScope(
         (!displayEnd || endQuantity) &&
         !reversedWindow
       ) {
-        timing = formatCalendarStepWindow(startQuantity, endQuantity, words, startAnchor, endAnchor, cycleStart);
+        openingPoint = courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart);
+        closingPoint = courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart);
+        timing = words.calendarWindow(openingPoint, closingPoint);
         if (index > 0 && !step.start && !startQuantity)
           timing = words.afterPreviousPhase + "; " + timing;
       } else {
@@ -1492,7 +1495,9 @@ function formatStageScope(
         const endRange = treatmentBoundaryRangeText(displayEnd, words, cycleStart);
         if ((startRange || !step.start || startQuantity) &&
             (endRange || !displayEnd || endQuantity) && (startRange || endRange)) {
-          timing = words.calendarWindow(startRange ?? courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart), endRange ?? courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart));
+          openingPoint = startRange ?? courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart);
+          closingPoint = endRange ?? courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart);
+          timing = words.calendarWindow(openingPoint, closingPoint);
           if (index > 0 && !step.start && !startQuantity)
             timing = words.afterPreviousPhase + "; " + timing;
         } else {
@@ -1523,19 +1528,15 @@ function formatStageScope(
         ? words.dayRange(startDays + 1, endDays)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : endDays !== undefined ? words.throughDay(endDays) : "";
-      const locale = environment.locale ?? environment.localization?.locale;
-      const opening = boundaryDescriptionText(step.start, locale)?.trim().replace(/[.。]$/u, "");
-      const closing = boundaryDescriptionText(displayEnd, locale)?.trim().replace(/[.。]$/u, "");
-      if (opening && opening !== timing) timing += "; " + opening;
-      if (closing) timing += "; " + closing;
+      openingPoint = closingPoint = timing;
       if (index > 0 && !step.start && startDays === undefined)
         timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
     } else if (startDays !== undefined || endDays !== undefined) {
-      timing = formatCalendarStepWindow(
-        startDays === undefined ? undefined : { value: startDays, code: "d" },
-        endDays === undefined ? undefined : { value: endDays, code: "d" },
-        words, startAnchor, endAnchor, cycleStart
-      );
+      openingPoint = courseBoundaryPoint(startDays === undefined ? undefined : { value: startDays, code: "d" },
+        startAnchor, words, cycleStart);
+      closingPoint = courseBoundaryPoint(endDays === undefined ? undefined : { value: endDays, code: "d" },
+        endAnchor, words, cycleStart);
+      timing = words.calendarWindow(openingPoint, closingPoint);
       if (index > 0 && !step.start && startDays === undefined)
         timing = words.afterPreviousPhase + "; " + timing;
     } else if (index > 0) {
@@ -1556,7 +1557,19 @@ function formatStageScope(
     const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
       courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart) ??
       boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale);
-    if (point) timing = timingRequiresReview ? words.reviewTiming(point) : point;
+    if (point) {
+      timing = timingRequiresReview ? words.reviewTiming(point) : point;
+      if (openingPoint) openingPoint = point;
+    }
+  }
+  // A successor can replace an open window with its start point. Keep
+  // independent instructions beside the final position of each boundary.
+  if (openingPoint || closingPoint) {
+    const locale = environment.locale ?? environment.localization?.locale;
+    const opening = calendarBoundaryNote(step.start, openingPoint, timing, locale);
+    const closing = calendarBoundaryNote(displayEnd, closingPoint, timing, locale);
+    if (opening) timing += "; " + opening;
+    if (closing) timing += "; " + closing;
   }
   if (datedEnd && step.end) {
     const point = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
@@ -1712,8 +1725,9 @@ export function formatCanonicalCourse(
     if (group.parent !== undefined) labelGroup(group.parent);
     if (group.otherParents) for (const parent of group.otherParents) labelGroup(parent);
   };
+  // A shared choice can also join independent parents in one stage.
   for (const [groupId, group] of groups)
-    if (group.stages.size >= 2 && group.branches.size >= 2) labelGroup(groupId);
+    if (group.branches.size >= 2 && (group.stages.size >= 2 || group.otherParents)) labelGroup(groupId);
   if (labels.size) {
     // The same authored membership path that places a component in a branch
     // also qualifies any nested course-wide prompt. Index only displayed labels;
@@ -2091,8 +2105,8 @@ export function formatCanonicalCourse(
               : memberTiming ? memberTiming + "; " + endTiming : endTiming;
           }
           if (memberTiming) {
-            const opening = memberBoundaryNote(component.phaseStart, memberStartPoint, memberTiming, boundaryLocale);
-            const closing = memberBoundaryNote(component.phaseEnd, memberEndPoint, memberTiming, boundaryLocale);
+            const opening = calendarBoundaryNote(component.phaseStart, memberStartPoint, memberTiming, boundaryLocale);
+            const closing = calendarBoundaryNote(component.phaseEnd, memberEndPoint, memberTiming, boundaryLocale);
             if (opening) memberTiming += " (" + opening + ")";
             if (closing && closing !== opening) memberTiming += " (" + closing + ")";
           }
