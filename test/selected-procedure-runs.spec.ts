@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, fromFhir, parseSig } from "../src";
+import { AdviceArgumentRole, fromFhir, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { parseClauseSign } from "../src/parser";
 
 const skin = { site: "the skin", relation: "before", activity: "rinsing with water" };
 const wound = { site: "the wound", relation: "after", activity: "rinsing with warm water" };
@@ -75,4 +76,64 @@ it("keeps repeated procedure arguments distinct around a measured preparation an
     expect(graph.actions[8].polarity).toBe("negate");
     for (const action of graph.actions) expect(source.slice(action.span.start, action.span.end)).toBe(action.sourceText);
   }
+}, 30000);
+
+it("keeps each cleansing activity local and schedules the final manner exactly twice daily", () => {
+  const source = "Clean the skin before rinse with water and clean the wound after rinse with clean water " +
+    "before shake bottle then apply a thin layer twice daily";
+  const parsed = parseSig(source, { locale: "en" });
+  const start = "2027-01-01T00:00:00Z";
+  const query = { orderedAt: start, from: start, timeZone: "UTC", limit: 3,
+    frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].administrations).toHaveLength(1);
+    const member = course.stages[0].administrations[0];
+    expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    const manners = member.additionalInstructions?.filter(row => row.coding?.some(code => code.code === "420162004"));
+    expect(manners).toHaveLength(1);
+    const actions = member.syntax!.instructionGraph!.actions;
+    expect(actions).toHaveLength(2);
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i];
+      expect(action.predicate.lemma).toBe("clean");
+      expect(action.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text).toBe(i ? "the wound" : "the skin");
+      expect(action.args.find(arg => arg.role === AdviceArgumentRole.Activity)).toMatchObject(i
+        ? { relation: "after", text: "rinse with clean water before shake bottle" }
+        : { relation: "before", text: "rinse with water" });
+    }
+    expect(nextDueDoses(input, query)).toEqual([
+      "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00", "2027-01-02T08:00:00+00:00"
+    ]);
+  }
+}, 30000);
+
+it("keeps a registered material on the second rinse without changing the first rinse", () => {
+  const source = "Clean the skin before rinse with water and clean the wound after rinse with clean water " +
+    "before shake bottle then apply a thin layer twice daily";
+  const { synsem } = parseClauseSign(source, { locale: "en", instructionConceptMap: {
+    "clean water": { role: AdviceArgumentRole.Material, code: "clinicLiquid", display: "Liquid" }
+  } })!;
+  const events = synsem.cont.eventSelections!;
+  expect(events).toHaveLength(2);
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i];
+    expect(event.owner).toBe(synsem.valence.instructionActions![i]);
+    expect(event.owner!.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text)
+      .toBe(i ? "the wound" : "the skin");
+    const inner = event.daughters[0].nominal.actionSynsem!;
+    const rinse = inner.valence.instructionActions![0];
+    expect(rinse.predicate.lemma).toBe("rinse");
+    const liquid = inner.cont.eventSelections![0];
+    expect(liquid.owner).toBe(rinse);
+    expect(liquid.arguments![0]).toBe(rinse.args[0]);
+    const argument = rinse.args[0];
+    expect(argument).toMatchObject(i
+      ? { role: AdviceArgumentRole.Material, conceptId: "clinicLiquid", text: "clean water" }
+      : { role: AdviceArgumentRole.Substance, conceptId: "water", text: "water" });
+    expect(source.slice(argument.span!.start, argument.span!.end)).toBe(argument.text);
+  }
+  expect(synsem.head.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
 }, 30000);
