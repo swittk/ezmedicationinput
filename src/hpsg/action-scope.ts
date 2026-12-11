@@ -7,7 +7,7 @@ import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
-import { registeredMedicationMaterialReference } from "../advice";
+import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
 import { selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
@@ -335,6 +335,14 @@ export function selectedReviewOnlyFollowUp(
   for (const action of actions) {
     if (action === primary || binding && action.args.indexOf(binding.argument) >= 0) continue;
     if (primary && isMeasuredFollowUpAdministration(action)) return true;
+    // A second administration with a local cadence and an unclassified
+    // product cannot be costed from the first administration's quantity.
+    if (action.predicate.semanticClass === "administration" && action.force === AdviceForce.Sequence &&
+        action.polarity !== AdvicePolarity.Negate && action.args[0]?.role === AdviceArgumentRole.Object &&
+        action.args[1]?.role === AdviceArgumentRole.Time && !hasAdviceArgumentFacts(action.args[0])) {
+      const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
+      if (prior && prior.end <= action.span.start) return true;
+    }
     // A PRN cadence with its own total count bounds the shared Amount.
     // A single immediate opportunity cannot account for a dependent
     // Repeat even when there is a ceiling on the total number of doses.

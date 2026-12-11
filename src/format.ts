@@ -13,7 +13,7 @@ import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { ParserState } from "./parser-state";
 import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClauseRendering, resolveCourseLanguage, type SigLocalization, type SigLongContext, type SigShortContext } from "./i18n";
 
-import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
+import { hasAdviceArgumentFacts, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 
 import { getMedicationInstructionAction, normalizeActionSurface, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { localizedValue, quantityComparatorText } from "./localization";
@@ -670,9 +670,15 @@ export function instructionGraphActionHasSequenceSuccessor(
   clause: CanonicalSigClause, action: AdviceFrame | undefined
 ): boolean {
   const actionIndex = action && clause.instructionGraph ? clause.instructionGraph.actions.indexOf(action) : -1;
-  return actionIndex >= 0 && Boolean(clause.instructionGraph?.relations?.some((relation) =>
-    relationHasSemanticClass(relation.kind, "sequence") && relation.fromActionIndex === actionIndex
-  ));
+  const graph = clause.instructionGraph;
+  return actionIndex >= 0 && Boolean(graph?.relations?.some(relation => {
+    if (relation.fromActionIndex !== actionIndex || !relationHasSemanticClass(relation.kind, "sequence")) return false;
+    // Punctuation encodes adjacency. An opaque complement may itself
+    // specify order, so adding an explicit Then can reverse the direction.
+    const target = graph.actions[relation.toActionIndex];
+    return !relation.implicit || !target?.args.some(arg =>
+      arg.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(arg));
+  }));
 }
 
 export function hasExplicitAdministrationMethod(clause: CanonicalSigClause): boolean {

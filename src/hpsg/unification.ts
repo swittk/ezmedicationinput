@@ -3114,8 +3114,31 @@ function selectedWithholdingCalendar(
   return frames.length ? { adjunct, frames } : undefined;
 }
 
-function selectsActionCadence(value: HpsgSynsem): boolean {
-  return Boolean(value.valence.instructionActions?.some(modalRepeat) ||
+/** A direct Object can complete an independent directive without
+ * licensing a medication. An adjacent cadence then modifies that
+ * same occurrence instead of creating an anonymous administration. */
+function opaqueApplication(frame: AdviceFrame, options?: ParseOptions): boolean {
+  const object = frame.args[0];
+  return frame.force === AdviceForce.Sequence && !frame.modality && frame.polarity !== AdvicePolarity.Negate &&
+    object?.role === AdviceArgumentRole.Object && !object.quantity && !object.relation &&
+    !hasAdviceArgumentFacts(object) && !!frameActionDefinition(frame, options)?.applicationVerb;
+}
+
+function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
+  const { instructionActions, instructions } = value.valence;
+  if (value.head.dose || value.head.schedule || value.valence.site || instructionActions?.length !== 1 ||
+      value.head.route && value.head.route.attachmentClass !== "procedure") return;
+  const frame = instructionActions[0], object = frame.args[0], method = value.head.method;
+  const row = instructions?.length === 1 ? instructions[0] : undefined;
+  const direct = method ? method.headClass === "procedure" && selectedActionOwnsMethod(frame, method) :
+    row?.attachment === "independent" && row.frames?.length === 1 &&
+      selectedActionOrigin(row.frames[0]) === selectedActionOrigin(frame);
+  if (direct && frame.args.length === 1 && object.span?.end === frame.span.end &&
+      opaqueApplication(frame, options)) return frame;
+}
+
+function selectsActionCadence(value: HpsgSynsem, options?: ParseOptions): boolean {
+  return Boolean(value.valence.instructionActions?.some(modalRepeat) || independentNominalDirective(value, options) ||
     value.valence.instructionWithholding?.some(member => !member.requiresNegation ||
       member.frame.polarity === AdvicePolarity.Negate) ||
     value.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
@@ -3161,7 +3184,7 @@ function selectedActionCalendarDaughters(
       !temporal.durations[0].selectedScope && schedule?.duration && schedule.durationUnit
         ? temporal.durations[0].sourceRange : undefined;
     const cadence = !weekdays && !adjunct && !constraints?.length &&
-      targetSign.span.end === calendarSign.span.start && selectsActionCadence(target) &&
+      targetSign.span.end === calendarSign.span.start && selectsActionCadence(target, context.options) &&
       schedule?.period && schedule.periodUnit && schedule.sourceRanges?.length === (duration ? 2 : 1) &&
       (!duration || schedule.sourceRanges[0].end <= duration.start &&
         schedule.sourceRanges[1].start === duration.start && schedule.sourceRanges[1].end === duration.end) &&
@@ -3191,12 +3214,15 @@ function selectedActionCalendarDaughters(
     const member = members?.[0];
     const occurrences = selectedActionOccurrences(actions);
     let action: AdviceFrame | undefined;
+    const independent = cadence && !member && independentNominalDirective(target, context.options);
     if (member) {
       // A withholding sense view has a recorded constructor input. It is not
       // a license to choose an arbitrary refinement of the same lexical head.
       const predecessor = selectedActionPredecessor(member.frame);
       action = actions.length === 1 ? actions[0]
         : occurrences.current(member.frame) ?? (predecessor && occurrences.current(predecessor));
+    } else if (independent) {
+      action = independent;
     } else if (cadence && modalRepeat(actions[actions.length - 1])) {
       action = actions[actions.length - 1];
       // The direct nominal and a following recurrence fill different
@@ -3248,7 +3274,7 @@ function selectedActionCalendarDaughters(
     const localHead = actions.length === 1 && targetSign.tokens.every(token => /^[,;.!?:]$/u.test(token.original) ||
       action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end);
     if (cadence) {
-      if ((!member || member.requiresNegation) && action.polarity !== AdvicePolarity.Negate && !modalRepeat(action) ||
+      if (!independent && (!member || member.requiresNegation) && action.polarity !== AdvicePolarity.Negate && !modalRepeat(action) ||
           action.span.end !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd ||
           !tokens.every(token => cadence.start <= token.sourceStart && token.sourceEnd <= cadence.end ||
             duration && duration.start <= token.sourceStart && token.sourceEnd <= duration.end)) return undefined;
@@ -3422,6 +3448,7 @@ function selectedActionCalendarDaughters(
                 localizedStockHead(value, action!.sourceText, context.sourceLocale))))
             return { ...value, frames, text: frame.sourceText, evidence: [...value.evidence ?? [], {
               rule: !cadence ? "hpsg.cx.calendar-choice-time"
+                : independent ? "hpsg.cx.independent-action-time"
                 : modalRepeat(action!) ? "hpsg.cx.modal-action-time" : "hpsg.cx.prohibited-action-time",
               lexicalCategory: "instruction" as const,
               spans: [{ ...frame.span, text: frame.sourceText }]
@@ -7446,7 +7473,7 @@ function prepareComplexCombineDaughters(
   const wcLeft = recurringProcedure?.left ?? recLeft;
   const wcRight = recurringProcedure?.right ?? recRight;
   const withholdingCalendar = operation === "unify" &&
-      (wcRight.valence.temporal?.independentCadence && selectsActionCadence(wcLeft) ||
+      (wcRight.valence.temporal?.independentCadence && selectsActionCadence(wcLeft, context.options) ||
        wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length ||
        wcLeft.cont.clinicalAdjunct?.calendarDayCondition || wcRight.cont.clinicalAdjunct?.calendarDayCondition)
     ? selectedActionCalendarDaughters(left, right, wcLeft, wcRight, context)
@@ -7498,7 +7525,7 @@ function prepareCombineDaughters(
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||
       hasActionAdjunctOperands(ls, rs) ||
-      rs.valence.temporal?.independentCadence && selectsActionCadence(ls) ||
+      rs.valence.temporal?.independentCadence && selectsActionCadence(ls, context.options) ||
       ls.valence.instructionActions?.length && rs.cont.clinicalAdjunct?.calendarDayCondition ||
       rs.valence.instructionActions?.length && ls.cont.clinicalAdjunct?.calendarDayCondition ||
       (ls.cont.instructionRelationMarkers?.length || rs.cont.instructionRelationMarkers?.length) &&
@@ -7895,7 +7922,21 @@ function finalizeCombinedSynsem(
         synsem.cont.scopedAdministrations?.some(scope => scope.condition.frames.length === 1 &&
           scope.condition.targetEnd === owner.span.end &&
           selectedActionOrigin(scope.condition.frames[0]) === selectedActionOrigin(owner)));
-    if (withholding || negativeHead || dependentRepeat) {
+    // An independent application cannot donate the rest of a selected
+    // cadence to an earlier dose or to a free-standing duration.
+    const prior = synsem.head.dose?.actionBinding?.argument.span ?? temporal?.doseRanges?.[0];
+    if (prior && temporal?.recurrenceRanges?.length) {
+      for (const frame of retained) {
+        if (frame.args.length !== 1 || prior.end > frame.span.start ||
+            !opaqueApplication(frame, context.options)) continue;
+        for (const range of temporal.recurrenceRanges)
+          if (frame.span.end <= range.start && context.sourceText?.(frame.span.end, range.start).trim() === "")
+            return undefined;
+      }
+    }
+    const localApplication = owner.args.length === 2 && isCadenceArgument(owner.args[1]) &&
+      opaqueApplication(owner, context.options);
+    if (withholding || negativeHead || dependentRepeat || localApplication) {
       const local = (range: TextRange) => {
         if (range.start <= owner.span.start || dependentRepeat && range.end <= owner.span.end) return false;
         const count = relationView?.markerSlots ?? synsem.cont.instructionRelationMarkers?.length ?? 0;
@@ -7907,7 +7948,7 @@ function finalizeCombinedSynsem(
         return true;
       };
       if (temporal?.recurrenceRanges?.some(local) ||
-          (withholding || negativeHead || dependentRepeat && modalRepeatCadence(owner)) &&
+          (withholding || negativeHead || localApplication || dependentRepeat && modalRepeatCadence(owner)) &&
           temporal?.durations?.some(duration => !duration.selectedScope && local(duration.sourceRange))) return undefined;
     }
   }

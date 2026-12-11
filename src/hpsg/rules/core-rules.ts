@@ -138,6 +138,7 @@ import { HpsgLexicalRule, HpsgSign, HpsgDoseFeature, emptySynsem, lexicalSign } 
 import { combineSigns } from "../unification";
 import { combineSignFeatureStructures, signFeatureStructure } from "../feature-structure";
 import { clinicalQuantityLexicalRule } from "./clinical-quantity-rules";
+import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
 import { productRouteHint } from "./product-route";
 import { baseLanguageTag } from "../../localization";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -1028,6 +1029,28 @@ export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<Hpsg
       if (!phrase) continue;
       let productStart = 0;
       while (productStart + 1 < parts.length && PRODUCT_FORM_MODIFIERS.has(parts[productStart])) productStart++;
+      // A replacement nominal keeps its qualifier on the Object.
+      // Only the product head supplies the Route, so it cannot discharge
+      // the whole coextensive argument when the method combines with it.
+      let productHead: Token | undefined;
+      const modifier = INSTRUCTION_NOMINAL_ARTICLES.has(parts[0]) ? 1 : 0;
+      if (!productStart && start > 0 && parts.length === tokens.length && parts.length === modifier + 2 &&
+          !DOSE_NUMBER_WORDS.has(parts[modifier]) && tokens[modifier].kind === LexKind.Word) {
+        const product = productRouteHint(parts[modifier + 1]);
+        if (product === RouteCode["Topical route"] || product === RouteCode["Transdermal route"]) {
+          const prior = context.tokens[start - 1];
+          const action = selectedActionValenceAt(context, prior.sourceStart, prior.sourceEnd);
+          const object = action?.frame.args[0];
+          if (action?.definition?.applicationVerb && action.frame.polarity !== AdvicePolarity.Negate &&
+              object?.role === AdviceArgumentRole.Object && !object.relation &&
+              (!hasAdviceArgumentFacts(object) || object.components?.some(component => component.role === "head")) &&
+              object.span?.start === tokens[0].sourceStart && object.span.end === tokens[modifier + 1].sourceEnd &&
+              getInstructionActionLocaleAdapter(inferMedicationLocale(object.text)).hasContrastiveNominal?.(object.text)) {
+            productStart = modifier + 1;
+            productHead = tokens[productStart];
+          }
+        }
+      }
       const productPhrase = productStart ? parts.slice(productStart).join(" ") : phrase;
       const route = productRouteHint(productPhrase);
       if (!route) {
@@ -1056,7 +1079,8 @@ export function productLexicalRule(cacheLookahead = false): HpsgLexicalRule<Hpsg
           tokens: method ? [previous, ...tokens] : tokens,
           synsem: {
             head: {
-              route: { code: route, text: ROUTE_TEXT[route], productFormKey: productPhrase },
+              route: { code: route, text: ROUTE_TEXT[route], productFormKey: productPhrase,
+                sourceRange: productHead && { start: productHead.sourceStart, end: productHead.sourceEnd } },
               method: method && previousVerb
                 ? {
                   verb: previousVerb,

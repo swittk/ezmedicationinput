@@ -2173,7 +2173,13 @@ function selectDeterminedAdviceObject(
   }
   if (qualifier.productReference) {
     if (!c.definition.applicationVerb || hasAdviceArgumentFacts(object)) return object;
-  } else if (productOnly) return object;
+  } else if (productOnly) {
+    // A replacement determiner may introduce a registered compound
+    // product. Keep its head and qualifier together under the article.
+    if (!c.definition.applicationVerb || qualifier.determiner !== "indefinite" ||
+        c.polarity === AdvicePolarity.Negate || !language.hasContrastiveNominal?.(object.text) ||
+        !PRODUCT_FORM_HINTS[key(parts[end - 1])]?.routeHint) return object;
+  }
   const definition = resolveMedicationInstructionConcept(qualifier.head, options);
   if (qualifier.productReference) {
     if (!definition) {

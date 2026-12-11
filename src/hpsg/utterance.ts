@@ -9677,6 +9677,14 @@ function postposedAdjunctHasLocalTiming(
   // elliptical. A preposed guard still scopes over the coordination.
   if ((prn?.enabled || predicate?.predicate || adjunct.synsem.cont.clinicalAdjunct?.condition) &&
       measuredRepeat(adjacent.synsem, context.options)) return true;
+  // An application with its own product and cadence can take a local
+  // indication even when its nominal supplies no numeric Amount.
+  const head = adjacent.synsem.head;
+  if ((localPrn || clinicalPredicate) && prior.synsem.head.dose && !prior.choice && !adjacent.choice &&
+      !head.dose && head.method?.headClass === "administration" && head.method.applicationVerb &&
+      head.route?.productFormKey && head.route.sourceRange && head.schedule &&
+      adjacent.synsem.valence.temporal?.recurrenceRanges?.some(range =>
+        head.route!.sourceRange!.end <= range.start && range.end <= sourceRange(adjunct).start)) return true;
   // In an alternative between two measured administrations the first
   // local indication or Time can close its own branch. Do not distribute
   // the second branch's independent complement back over that boundary.

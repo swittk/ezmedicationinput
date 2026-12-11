@@ -1906,6 +1906,16 @@ function realizeAction(
     return frame.args.map(argument => argument.text).join(" ");
   // An opaque nominal can keep its authored action, but a short action
   // surface cannot stand in for an independently supplied argument.
+  // When a wire view cannot replay source text, the same provider
+  // may prefer an opaque product with its verb in the source language.
+  // Compose from the selected predicate and its single Object only.
+  if (!frame.sourceText && !frame.modality && frame.polarity !== AdvicePolarity.Negate &&
+      frame.polaritySource !== "shared" && clause?.method && !clause.dose && frame.args.length === 1 &&
+      frame.args[0].role === AdviceArgumentRole.Object && !frame.args[0].relation &&
+      !frame.args[0].quantity && !hasRegisteredAdviceWording(locale) &&
+      !hasRegisteredInstructionActionWording(locale, false) &&
+      prefersAuthoredAction(frame, locale, clause.method))
+    locale = inferMedicationLocale(frame.args[0].text);
   let adjunctLocale = locale;
   const retainedObject = frame.predicate.semanticClass === "repeat" && !hasRegisteredAdviceWording(locale)
     ? elapsedRepeatObject(frame, locale) : undefined;
