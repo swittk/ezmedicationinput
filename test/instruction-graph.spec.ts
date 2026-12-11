@@ -8676,7 +8676,7 @@ describe("independent instruction sentence boundaries", () => {
 
   it.each([
     { source: "Take 1 tablet daily. Do not drive. Arrange a ride home.", tail: "Arrange a ride home" },
-    { source: "Take 1 tablet daily. Do not drive. Sit down.", tail: "Sit down" },
+    { source: "Take 1 tablet daily. Do not drive. Stay indoors.", tail: "Stay indoors" },
     { source: "Take 1 tablet daily; do not drive; arrange a ride home", tail: "arrange a ride home" }
   ])("keeps an independent opaque instruction out of the preceding action: $source", ({ source, tail }) => {
     const parsed = parsePublicSig(source);
@@ -8716,6 +8716,45 @@ describe("independent instruction sentence boundaries", () => {
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(parsedBefore);
+  });
+
+  // The historical title identifies this source. The seated instruction now has its own affirmative action.
+  it.each([
+    { source: "Take 1 tablet daily. Do not drive. Sit down.", tail: "Sit down" }
+  ])("keeps an independent opaque instruction out of the preceding action: $source", ({ source }) => {
+    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
+    const drive = { predicate: { lemma: "drive" }, polarity: AdvicePolarity.Negate,
+      span: { start: 21, end: 33 }, args: [], sourceText: "Do not drive" };
+    const seat = { predicate: { lemma: "sit-down", semanticClass: "position" },
+      span: { start: 35, end: 43 }, args: [], sourceText: "Sit down" };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input);
+      const graphs = graphsFrom(input);
+      expect(graphs).toHaveLength(1);
+      expect(graphs[0].sourceText).toBe(source);
+      expect(graphs[0].actions).toMatchObject([drive, seat]);
+      expect(graphs[0].actions[1].polarity).toBeUndefined();
+      expect(graphs[0].opaqueSpans ?? []).toEqual([]);
+      const projected = projectCanonicalCourse(importCanonicalCourse(input));
+      for (const rows of [projected.fhir, toFhirR5Dosages(projected.fhirNext)]) {
+        expect(rows).toHaveLength(1);
+        const row = rows[0];
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        expect(row.additionalInstruction?.map(item => item.text)).toEqual(["Do not drive", "Sit down"]);
+        expect(row.additionalInstruction?.[1].coding).toBeUndefined();
+        for (const [i, action] of [drive, seat].entries())
+          expect(parseInstructionGraphExtension(row.additionalInstruction![i].extension)?.actions).toMatchObject([action]);
+      }
+      expect(formatSig(input, "long", { locale: "en", instructionTextMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily. Do not drive; sit down.");
+      expect(formatSig(input, "long", { locale: "th", instructionTextMode: "normalized" }))
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง. ห้ามขับรถ; นั่งลง.");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 
   it("does not treat a terminal period after a full dose-unit word as an abbreviation", () => {

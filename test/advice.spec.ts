@@ -3601,9 +3601,13 @@ describe("FULL f2 complete adjunct ownership", () => {
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "you feel dizzy" } });
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["withhold-administration", "sit-down"]);
+      expect(graph.relations?.filter(link => link.kind === "if").map(link => link.toActionIndex)).toEqual([0, 1]);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-        expect(text).toContain("sit down"); expect(text).toContain("you feel dizzy");
+        expect(text).toContain(locale === "th" ? "นั่งลง" : "sit down");
+        expect(text).toContain("you feel dizzy");
       }
       expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
     }
