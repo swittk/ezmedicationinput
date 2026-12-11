@@ -182,6 +182,23 @@ function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boole
   return true;
 }
 
+/** An unowned Immediate event can compose with the following phrase
+ * first. In either grouping only its exact extent may intervene between
+ * the selected Amount and the start of the Repeat program. */
+function immediateRepeatBoundary(
+  left: HpsgSign, right: HpsgSign, repeat: AdviceFrame, guarded: boolean
+): TextRange | undefined {
+  const end = right.tokens[0].sourceStart;
+  if (left.synsem.head.schedule?.when?.[0] === EventTiming.Immediate)
+    return { start: left.tokens[left.tokens.length - 1].sourceEnd, end };
+  if (guarded || left.synsem.head.schedule?.when || end >= repeat.span.start) return;
+  const anchor = right.synsem.valence.temporal?.eventAnchors?.[0];
+  if (!anchor || anchor.owner || anchor.event !== EventTiming.Immediate || anchor.sourceRange.start !== end) return;
+  const next = right.tokens.findIndex(t => t.sourceEnd === anchor.sourceRange.end) + 1;
+  if (next && right.tokens[next]?.sourceStart === repeat.span.start)
+    return { start: anchor.sourceRange.end, end: repeat.span.start };
+}
+
 /** Adjacent completed procedural daughters close the grammar's implicit
  * sequence. The actual boundary Actions, rather than source text or a later
  * graph traversal, own the relation. */
@@ -195,22 +212,33 @@ export function completeImplicitProcedureSequence(
       synsem.valence.instructionCondition || synsem.cont.clinicalAdjunct?.condition)
     return synsem;
   // An immediate amount can precede a whole guarded Repeat without
-  // punctuation. The condition is the first daughter, so its left edge
-  // closes this sequence. Only a measured antecedent and the selected
-  // timed reference can license it, as for an overt delimiter.
+  // punctuation. The first daughter of the guarded program supplies
+  // the boundary. With a postposed predicate the Repeat itself begins
+  // that program. Its actual antecedent can be a headless Amount.
   const scope = right.synsem.cont.scopedAdministrations;
-  if (scope?.length === 1 && left.synsem.head.dose &&
-      (!synsem.valence.prn || left.synsem.valence.prn && !right.synsem.valence.prn) &&
-      left.synsem.head.schedule?.when?.indexOf(EventTiming.Immediate) === 0) {
-    const guard = scope[0].condition, repeat = timedRepeat(scope[0]);
-    if (repeat && !repeat.modality && guard.relation === AdviceRelation.If &&
-        guard.sourceStart === right.tokens[0]?.sourceStart && guard.sourceEnd <= repeat.span.start) {
+  const initial = left.synsem.head.dose;
+  if (initial && (!synsem.valence.prn || left.synsem.valence.prn && !right.synsem.valence.prn) &&
+      synsem.head.schedule?.when?.[0] === EventTiming.Immediate) {
+    const anonymous = !left.synsem.head.method && !initial.actionBinding &&
+      left.synsem.valence.temporal?.doseRanges?.length === 1;
+    const guarded = scope?.length === 1 ? scope[0] : undefined;
+    const guard = guarded?.condition, actions = synsem.valence.instructionActions;
+    const repeat = guarded ? timedRepeat(guarded) : !scope?.length && actions &&
+      (anonymous && actions.length === 1 || initial.actionBinding && actions.length === 2)
+      ? actions[actions.length - 1] : undefined;
+    const boundary = repeat && !repeat.modality && immediateRepeatBoundary(left, right, repeat, !!guard);
+    if (repeat && boundary && (guard
+        ? (guard.relation === AdviceRelation.If || guard.relation === AdviceRelation.When) &&
+          (guard.sourceStart === boundary.end && guard.sourceEnd <= repeat.span.start ||
+           anonymous && repeat.span.start === boundary.end && repeat.span.end <= guard.sourceStart)
+        : repeat.span.start === boundary.end && repeat.predicate.semanticClass === "repeat" &&
+          (anonymous && isMeasuredFollowUpAdministration(repeat) || repeat.force === AdviceForce.Sequence &&
+           repeat.polarity !== AdvicePolarity.Negate && repeat.args.length === 1 && isElapsedRepeatReference(repeat.args[0])))) {
       const from = endpoints(left).find(e => ownsAdministrationAmount(left, e));
-      const end = left.tokens[left.tokens.length - 1]?.sourceEnd;
-      if (from && end <= guard.sourceStart) {
+      if (from && boundary.start <= boundary.end) {
         const relation: HpsgInstructionRelation = { kind: AdviceRelation.Then, from,
           to: { action: repeat, sourceRange: selectedActionOrigin(repeat).span }, implicit: true,
-          sourceRange: { start: end, end: guard.sourceStart } };
+          sourceRange: boundary };
         const inherited = inheritedContent ?? mergeInstructionRelationContent(left.synsem, right.synsem);
         if (!inherited.instructionRelationMarkers?.length && permitted(relation, synsem)) {
           const relations = inherited.instructionRelations?.slice() ?? [];

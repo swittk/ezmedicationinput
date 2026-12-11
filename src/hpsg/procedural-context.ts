@@ -9,11 +9,12 @@ import {
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { inferMedicationLocale } from "../locale-detection";
-import { isFirstAdministrationReference } from "../instruction-concept-terminology";
+import { isFirstAdministrationReference, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import { ACTION_SEQUENCE_MARKERS, ACTION_SEQUENCE_RELATION_SURFACES, relationHasGrammarFeature, resolveActionRelationSurface } from "../relation-terminology";
 import { clinicalDurationAt, isPunctuation, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
+import { precedingMedicationAmountEnd } from "./quantity-lexicon";
 import { guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
 import { INSTRUCTION_LEADING_SEPARATORS, LIST_SEPARATORS, FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
@@ -252,6 +253,13 @@ export function preposedProcedureTime(context: HpsgClauseContext, start: number,
   const selected = selectedActionValenceAt(context, token.sourceStart, next.sourceEnd);
   if (!selected?.definition || selected.frame.span.start !== token.sourceStart ||
       intrinsicActionDirective(selected.frame)?.head.start !== next.sourceStart) return false;
+  // An elapsed Repeat can follow an independent immediate dose.
+  // Admit the separate Immediate event as well as the prefixed head.
+  // Their actual attachment is resolved at composition.
+  if (selected.frame.predicate.semanticClass === "repeat" && !selected.frame.modality &&
+      selected.frame.force === AdviceForce.Sequence && selected.frame.polarity !== AdvicePolarity.Negate &&
+      selected.frame.args.some(isElapsedRepeatReference) &&
+      precedingMedicationAmountEnd(context, start) === start) return false;
   if (selected.attachmentClass !== "procedure" ||
       selected.definition.administrationMethod || !selected.definition.procedural) {
     // An explicit coordinator can link a prepared Amount to its use.

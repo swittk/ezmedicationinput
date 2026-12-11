@@ -4876,7 +4876,12 @@ function buildActionFrame(
       if (tail.start !== temporalIndex || !(completeTimes || completeCompanion)) return undefined;
     }
   }
-  if (!parsed.ownsAmount) pushArgument(args, amount);
+  // A selected direct Amount occupies the Repeat's nominal slot,
+  // before its elapsed complement, just like the untyped Object.
+  if (!parsed.ownsAmount && amount?.span && definition.semanticClass === "repeat" &&
+      args.length === 1 && isElapsedRepeatReference(args[0]) && args[0].span &&
+      amount.span.end <= args[0].span.start) args.unshift(amount);
+  else if (!parsed.ownsAmount) pushArgument(args, amount);
   if (authoredBoundStart !== undefined && semanticEnd === authoredBoundStart) {
     // Keep the complete unresolved time reference. Its local number cannot
     // become a free-standing duration. Earlier typed daughters stay separate.
@@ -6578,6 +6583,7 @@ export function instructionActionLexicalCandidates(
     let governedNominal: ReturnType<typeof buildActionFrame>;
     let terminalMethodManner: AdviceArgument | undefined;
     let completedValence: ReturnType<typeof buildActionFrame>;
+    let measuredRepeat: ReturnType<typeof buildActionFrame>;
     let measuredReference: AdviceArgument | undefined;
     let referenceCadence: AdviceArgument | undefined;
     // An Action can itself supply a governed Activity nominal. A bare
@@ -7142,14 +7148,29 @@ export function instructionActionLexicalCandidates(
       if (definition.semanticClass === "repeat" && prefix?.polarity !== AdvicePolarity.Negate &&
           MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[index])) && index > argumentStart) {
         const limit = maximumConstituentAt({ tokens: parts, options, limit: end }, index);
-        if (limit?.kind === "occurrence" && limit.occurrenceScope === "medication") {
+        // A measured direct nominal licenses a second lexical
+        // reading before a generic count. Keep the original reading
+        // as well. Only the selected daughters can resolve the scope.
+        const measure = limit?.kind === "occurrence" && limit.occurrenceScope === "generic" &&
+          limit.headStart + limit.tokens.length === end &&
+          (definition.acceptsAmount || definition.acceptsAmount === undefined && !definition.definesDose)
+          ? medicationAmountAt({ tokens: parts, options, limit: index }, argumentStart) : undefined;
+        if (limit?.kind === "occurrence" && (limit.occurrenceScope === "medication" || measure?.unit)) {
           const stop = semanticArgumentBounds(parts, argumentStart, index).endExclusive;
           const complete = buildActionFrame(parts, start, stop, argumentStart, sourceText, 0, 0,
             options, prefix, undefined, undefined, elapsed, match);
           const args = complete?.frame.args, time = args?.[args.length - 1];
           if (args && time && isElapsedRepeatReference(time) && time.span?.end === parts[stop - 1].sourceEnd) {
-            end = stop;
-            break;
+            const nominal = args.length === 2 ? args[0] : undefined;
+            const exact = measure && nominal?.span?.start === parts[argumentStart].sourceStart &&
+              nominal.span.end === parts[measure.end - 1].sourceEnd;
+            if (exact && (nominal.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(nominal) ||
+                nominal.role === AdviceArgumentRole.Amount && nominal.quantity?.unit)) measuredRepeat = complete;
+            if (!measure) {
+              completedValence = complete;
+              end = stop;
+              break;
+            }
           }
         }
       }
@@ -7268,6 +7289,8 @@ export function instructionActionLexicalCandidates(
       directObjectCoordinations?: HpsgInstructionDirective["directObjectCoordinations"];
     }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
       ? [built, governedNominal] : [built];
+    if (measuredRepeat && measuredRepeat.frame.span.end < built.frame.span.end)
+      candidates.push(measuredRepeat);
     const opaqueObject = built.frame.args[0];
     // A measured head can close before a registered alternative marker
     // absorbed by an opaque Object. A typed relation (e.g. an Event lead)

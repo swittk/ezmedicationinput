@@ -11,7 +11,7 @@ import { generalEventOperandClosed } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { isElapsedRepeatReference } from "../instruction-concept-terminology";
+import { isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
@@ -328,8 +328,15 @@ function selectedElapsedRepeat(sign: HpsgSign): AdviceFrame | undefined {
       action.predicate.semanticClass !== "repeat" || !isElapsedRepeatReference(argument) ||
       argument.relation !== interval.relation || argument.span?.end !== interval.sourceRange.end ||
       argument.span.start < interval.sourceRange.start || action.span.start > interval.sourceRange.start ||
-      action.span.end !== interval.sourceRange.end || argument.quantity?.value !== delay.value ||
+      argument.quantity?.value !== delay.value ||
       argument.quantity?.unit !== delay.unit || argument.quantity?.range || argument.quantity?.comparator) return undefined;
+  // An independently selected count can end after the measured
+  // interval without supplying a second administration point.
+  if (action.span.end !== interval.sourceRange.end &&
+      !(selectsElapsedAmount(sign.synsem, action) && valence.temporal?.constraints?.some(limit => !limit.owner && limit.occurrenceScope === "generic" &&
+        (limit.value.countMax !== undefined || limit.value.occurrenceCap) &&
+        interval.sourceRange.end <= limit.sourceRange.start && limit.sourceRange.start < action.span.end &&
+        action.span.end <= limit.sourceRange.end))) return undefined;
   const closure = selectedDirectiveClosure(sign);
   return closure.closed && closure.heads.length === 1 &&
     selectedActionOrigin(closure.heads[0].frame) === selectedActionOrigin(action) ? action : undefined;
@@ -350,13 +357,15 @@ function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
 
 function selectsElapsedAmount({ head, valence }: HpsgSynsem, action: AdviceFrame): boolean {
   if (!head.dose || !valence.relativeInterval) return false;
-  // The separate Amount daughter discharges only a coextensive untyped
-  // direct object. A registered nominal retains independent meaning.
+  // The separate Amount daughter must match the whole direct nominal.
+  // A registered Object retains independent meaning.
   const object = action.args[0], range = valence.temporal?.doseRanges;
-  return action.args.length === 2 && !!head.dose.unit && !head.dose.defaulted && head.dose.value !== undefined &&
-    range?.length === 1 && object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) &&
-    object.span?.start === range[0].start && object.span.end === range[0].end &&
-    object.span.end <= valence.relativeInterval.sourceRange.start;
+  if (action.args.length !== 2 || !head.dose.unit || head.dose.defaulted || head.dose.value === undefined ||
+      !object.span || object.span.end > valence.relativeInterval.sourceRange.start) return false;
+  if (object.role === AdviceArgumentRole.Amount)
+    return head.dose.attachmentClass !== "procedure" && head.dose.actionBinding?.argument === object;
+  return range?.length === 1 && object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) &&
+    object.span.start === range[0].start && object.span.end === range[0].end;
 }
 
 /** After inheritance the selected directive still identifies the source
@@ -6729,8 +6738,24 @@ function composeUtteranceDaughters(
       // independent scheduled point. The latter requires a definite
       // predecessor and one unqualified interval, even for a stated dose.
       const successor = value.members[link.to], repeat = selectedRepeatPoint(successor);
-      if (!repeat) continue;
       const prior = value.members[link.from];
+      if (!repeat) {
+        // A lexical Dose and a local elapsed argument do not by
+        // themselves supply a separate scheduled point. Preserve
+        // independently timed courses and explicit coordination.
+        const target = successor.synsem;
+        if ((link.kind === "sequence" || link.implicit) && !prior.choice && !successor.choice &&
+            prior.synsem.head.dose?.unit && prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+            target.valence.instructionActions?.length === 1 && !hasScheduleKeys(target.head.schedule, COURSE) &&
+            !hasScheduleKeys(target.head.schedule, CADENCE)) {
+          const scopes = target.cont.scopedAdministrations;
+          const binding = target.head.dose?.actionBinding ??
+            (scopes?.length === 1 ? scopes[0].head.dose?.actionBinding : undefined);
+          if (binding && isDirectElapsedRepeat(binding.frame) &&
+              selectedActionOrigin(binding.frame) === selectedActionOrigin(target.valence.instructionActions[0])) return undefined;
+        }
+        continue;
+      }
       if (repeat.args.length === 1) {
         if (link.kind === "sequence" && !immediateRepeatSource(prior, value.members)) return undefined;
         continue;
@@ -6738,11 +6763,21 @@ function composeUtteranceDaughters(
       // A PRN fragment may inherit an Amount without having a Method.
       // It cannot then supply a definite time for another dose.
       if (prior.synsem.valence.prn?.enabled && !prior.synsem.valence.instructionActions?.length) return undefined;
-      // A separate procedure or an unbound Amount supplies no selecting
-      // administration Action for this direct dependency.
-      if (!measuredAdministrationOwner(prior.synsem) ||
-          prior.synsem.valence.instructionActions?.length !== 1) continue;
+      // A headless immediate Amount is a real antecedent. A quantity
+      // inside the Repeat's Object and a comparative bound following
+      // its interval are not independent administration heads.
+      const source = prior.synsem, object = repeat.args[0], target = successor.synsem;
+      const anonymous = !source.head.method && !source.head.dose?.actionBinding &&
+        !source.valence.instructionActions?.length && source.head.schedule?.when?.[0] === EventTiming.Immediate &&
+        source.valence.temporal?.doseRanges?.length === 1 && target.head.dose &&
+        target.valence.temporal?.doseRanges?.some(range =>
+          (object.role === AdviceArgumentRole.Object || object.role === AdviceArgumentRole.Amount) &&
+            object.span && object.span.start <= range.start && range.end <= object.span.end ||
+          target.head.dose?.comparator && range.start >= repeat.span.end);
+      if (!anonymous && (!measuredAdministrationOwner(source) ||
+          source.valence.instructionActions?.length !== 1)) continue;
       if (link.kind !== "sequence" || !selectsElapsedAmount(successor.synsem, repeat) ||
+          context.options?.instructionActionMap && frameActionDefinition(repeat, context.options)?.acceptsAmount === false ||
           !immediateRepeatSource(prior, value.members) || successor.synsem.head.schedule?.occurrenceCap ||
           !unboundedPoint(successor) && !unboundedPoint(successor, 1)) return undefined;
     }

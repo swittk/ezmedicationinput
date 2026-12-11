@@ -303,7 +303,11 @@ export function selectedActionAdjunctDaughters(
     // the administered dose. It cannot be a second Time on the procedure.
     if (owner.predicate.semanticClass === "repeat" && owner.polarity !== AdvicePolarity.Negate &&
         owner.args.length && constraints?.some(value => !value.owner &&
-          (value.value.countMax !== undefined && owner.args.length === 1 || value.occurrenceScope === "medication"))) {
+          (value.value.countMax !== undefined && owner.args.length === 1 || value.occurrenceScope === "medication" ||
+           value.occurrenceScope === "generic" && owner.args.length === 2 &&
+           owner.span.end <= value.sourceRange.start &&
+           (owner.args[0].role === AdviceArgumentRole.Amount && owner.args[0].quantity?.unit ||
+            owner.args[0].role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(owner.args[0]))))) {
       const time = owner.args[owner.args.length - 1];
       if (isElapsedRepeatReference(time) || isCadenceArgument(time)) return undefined;
     }

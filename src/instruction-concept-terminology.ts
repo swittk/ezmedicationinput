@@ -74,6 +74,14 @@ export function isMeasuredFollowUpAdministration(action: AdviceFrame): boolean {
   return amount && reference;
 }
 
+/** The Amount and the elapsed complement exhaust this Repeat's
+ * valence. A measured Object or another activity stays independent. */
+export function isDirectElapsedRepeat(action: AdviceFrame): boolean {
+  return action.predicate.semanticClass === "repeat" && !action.modality && action.args.length === 2 &&
+    action.args[0].role === AdviceArgumentRole.Amount && !!action.args[0].quantity?.unit &&
+    isElapsedRepeatReference(action.args[1]) && isMeasuredFollowUpAdministration(action);
+}
+
 /** A reference to use of a prepared dose must retain the registered
  * identity, including a caller's distinction between homonymous labels. */
 export function isPreparedProductUse(argument: AdviceArgument): boolean {
