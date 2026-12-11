@@ -13,7 +13,6 @@ import { administrationFromClause, courseFromAdministrations, courseFromParallel
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
 import { hasAmountRole } from "./canonical/course";
-import { cloneStructuredValue } from "./stable-structure";
 import { getDoseQuantityUnit } from "./maps";
 /** Replacement wording replays alone only while its clinical projection agrees.
  * Structured edits own current directions; explicitly replaced prose can be
@@ -175,7 +174,6 @@ import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingTe
 import { canonicalWithholdingOccurrence } from "./instruction-graph";
 import { preferredPreviewTimingCoding, preferredTimingCoding } from "./timing-summary";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
-import { shiftCanonicalSigClauses } from "./ir";
 import { resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
 import {
@@ -849,19 +847,15 @@ function finishParsedBatch(
   const hasParallel = canonicalParallel.kind === "resolved" ||
     canonicalParallel.kind === "unresolved" && Boolean(canonicalParallel.tracks);
   const rawResults: ParseResult[] = [];
-  const projectedBatches: ParseResult[][] = [];
 
   for (let index = 0; index < outputSegments.length; index += 1) {
     const projected = buildParseResults(outputStates[index], options, phaseSequences[index],
       !hasParallel, memberProjections[index]);
-    projectedBatches.push(projected);
     rawResults.push(...projected);
   }
 
   // Complete native clinical meaning before any course-level projection.
-  // Diagnostic spans are independently cloned/rebased below. In particular,
-  // do not serialize R6/R5 here and then serialize them a second time in the
-  // whole-course result builder.
+  // The whole-course result builder serializes the selected course.
   const nativeDefaultText = hasParallel &&
     !hasClauseFormatOverride(resolveSigLocalization(options?.locale, options?.i18n), "long");
   const parallel = canonicalParallel.kind === "resolved"
@@ -877,12 +871,7 @@ function finishParsedBatch(
       if (choice) administration.choice = choice;
     }
   }
-  for (let index = 0; index < projectedBatches.length; index += 1) {
-    const shiftedSpans = new WeakSet<object>();
-    for (const result of projectedBatches[index]) {
-      rebaseParseResult(result, input, 0, shiftedSpans);
-    }
-  }
+  for (const result of rawResults) completeLookupSources(result, input);
 
   const results = rawResults;
   const primary = resolvePrimaryParseResult(results, input, options);
@@ -939,9 +928,8 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
     });
     const projected = buildParseResults(state, options, phaseSequences[index], true,
       memberProjections[index]);
-    const shiftedSpans = new WeakSet<object>();
     for (const result of projected) {
-      rebaseParseResult(result, input, 0, shiftedSpans);
+      completeLookupSources(result, input);
       const issues = [...recognizedIssues];
       issues.push(
         ...buildSemanticLintIssues(result, input, {
@@ -1937,53 +1925,17 @@ function buildParseResults(
     buildParseResult(state, options, projection, sequence, compileStandaloneAdministration));
 }
 
-function rebaseParseResult(
-  result: ParseResult, fullInput: string, offset: number,
-  shiftedSpans: WeakSet<object>
-): void {
-  const rebaseRequest = <T extends { inputText: string; sourceText?: string; range?: TextRange }>(
-    request: T
-  ) => {
-    if (shiftedSpans.has(request)) return;
-    shiftedSpans.add(request);
-    request.inputText = fullInput;
-    if (request.range) {
-      request.range = shiftRange(request.range, offset);
-      if (request.range) {
-        request.sourceText = fullInput.slice(request.range.start, request.range.end);
-      }
-    }
-  };
-
-  if (result.meta.siteLookups) {
-    for (const lookup of result.meta.siteLookups) {
-      rebaseRequest(lookup.request);
-    }
-  }
-  if (result.meta.prnReasonLookups) {
-    for (const lookup of result.meta.prnReasonLookups) {
-      rebaseRequest(lookup.request);
-    }
-  }
-  if (offset !== 0) {
-    // Public diagnostic ranges are document-relative; the canonical source
-    // grammar remains segment-local. Clone the diagnostic view, not the
-    // semantic course or serialized FHIR, so repeated exports remain stable.
-    result.meta.canonical.clauses = cloneStructuredValue(result.meta.canonical.clauses);
-    if (result.meta.normalized.instructionGraph)
-      result.meta.normalized.instructionGraph = result.meta.canonical.clauses[0]?.instructionGraph;
-  }
-  shiftCanonicalSigClauses(result.meta.canonical.clauses, offset, shiftedSpans);
+/** Native signs and their projected evidence already use document coordinates.
+ * A terminology request also exposes the complete document and exact source. */
+function completeLookupSources(result: ParseResult, input: string): void {
+  const sites = result.meta.siteLookups, reasons = result.meta.prnReasonLookups;
+  if (sites) for (const lookup of sites) completeRequestSource(lookup.request, input);
+  if (reasons) for (const lookup of reasons) completeRequestSource(lookup.request, input);
 }
 
-function shiftRange(range: TextRange | undefined, offset: number): TextRange | undefined {
-  if (!range) {
-    return undefined;
-  }
-  return {
-    start: range.start + offset,
-    end: range.end + offset
-  };
+function completeRequestSource(request: { inputText: string; sourceText?: string; range?: TextRange }, input: string): void {
+  request.inputText = input;
+  if (request.range) request.sourceText = input.slice(request.range.start, request.range.end);
 }
 
 function resolvePrimaryParseResult(
