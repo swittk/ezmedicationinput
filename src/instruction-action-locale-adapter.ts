@@ -2188,3 +2188,15 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
 for (const adapter of [EN_ADAPTER, TH_ADAPTER]) {
   registerNativeInstructionActionLocaleAdapter(adapter);
 }
+
+/** Retain the available wording of a label-only supplied instruction. */
+export function retainedInstructionWording(instruction: CanonicalAdditionalInstructionExpr): string | undefined {
+  const labels = instruction.i18n;
+  if (labels && !instruction.text?.trim() && !instruction.coding && !instruction.frames?.length) {
+    for (const locale of Object.keys(labels)) {
+      const text = labels[locale]?.trim();
+      if (text) return text;
+    }
+  }
+  return undefined;
+}

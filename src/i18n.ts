@@ -28,7 +28,7 @@ import {
   frequencyDisplay, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "./advice";
-import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, registerNativeInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
+import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, retainedInstructionWording, registerNativeInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { normalizeUnit } from "./unit-lexicon";
@@ -298,7 +298,9 @@ export function selectedDoseUnitLabels(locale: string): SigLocalization["doseUni
   const exact = REGISTERED_LOCALIZATIONS.get(key)?.localization;
   const parent = separator < 0 ? undefined : REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.localization;
   const owner = exact?.formatDose || exact?.formatShort ? exact : parent;
-  if (owner?.formatDose || owner?.formatShort) return owner.doseUnitLabels ?? parent?.doseUnitLabels;
+  // An independent amount renderer does not inherit another renderer’s vocabulary.
+  if (owner?.formatDose) return owner.doseUnitLabels;
+  if (owner?.formatShort) return owner.doseUnitLabels ?? parent?.doseUnitLabels;
   // A long-only override leaves the registered native short renderer in charge.
   return registeredNativeClauseRendering(exact ?? parent)?.doseUnitLabels;
 }
@@ -1325,6 +1327,15 @@ const TH_FREQUENCY_CODE_TEXT: Readonly<Record<string, string>> = {
   QOD: "วันเว้นวัน", WK: "สัปดาห์ละครั้ง", MO: "เดือนละครั้ง"
 };
 
+/** Only complete lexical matches establish stock coverage. A registered
+ * clause callback or a translated Coding is not an alias declaration. */
+export function stockFrequencyLabel(code: string, text: string): boolean | undefined {
+  const english = EN_FREQUENCY_CODE_TEXT[code], thai = TH_FREQUENCY_CODE_TEXT[code];
+  if (!english && !thai) return undefined;
+  const label = text.trim();
+  return label.toUpperCase() === code || label.toLowerCase() === english || label === thai;
+}
+
 /** Stock wording is used only to distinguish independent display text. */
 export function stockActionFrequencyText(code: string, locale: "en" | "th"): string | undefined {
   return locale === "th" ? TH_FREQUENCY_CODE_TEXT[code] : EN_FREQUENCY_CODE_TEXT[code];
@@ -2248,7 +2259,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : schedule.timingText === undefined ? codeText : independentTimingText(schedule.timingText, schedule);
   if (timing) {
-    parts.push(timing);
+    if (frequencyBesideTimingLabel(schedule, timing, timingText, true)) parts.push(timing);
   } else if (previewCode && !codeText && timingCodeMatchesRecurrence(schedule)) {
     parts.push(previewCode);
   } else if (schedule.period && schedule.periodUnit &&
@@ -2540,7 +2551,8 @@ function formatLongThai(
     schedule,
     methodLocaleConfig?.administrationDurationPrefix,
     false,
-    words
+    words,
+    conditionLocale
   );
   const durationPart = describeDurationThai(schedule, words);
   const occurrenceCapPart = describeOccurrenceCapThai(schedule);
@@ -2884,6 +2896,7 @@ function formatAdditionalInstructionThai(
       ? getMedicationInstructionConcept(instruction.coding.code, instruction.coding.system) : undefined;
     text = concept?.i18n?.th ?? definition?.i18n?.th ?? text;
   }
+  text ??= retainedInstructionWording(instruction);
   const trimmed = text?.trim();
   return trimmed ? /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.` : undefined;
 }

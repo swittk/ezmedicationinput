@@ -18,7 +18,7 @@ import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resol
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
-import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, localizedTemporalInstruction } from "../../instruction-action-locale-adapter";
+import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, retainedInstructionWording, localizedTemporalInstruction } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
@@ -1490,14 +1490,14 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
           ? singleOccurrence
           : `for ${stripTrailingZero(schedule.count)} doses`
         : undefined;
-    const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING);
+    const wordingLocale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? locale;
+    const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING,
+      undefined, wordingLocale);
     const durationPart = describeDuration(schedule, words, ENGLISH_DURATION_WORDING);
     const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
     const hasOnset = clause.prn?.reasons?.length
       ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
       : clause.prn?.reason?.triggerPhase === "onset";
-    // Keep regional wording separate from the base renderer's language.
-    const wordingLocale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? locale;
     const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, wordingLocale, undefined,
       (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
           item, text, wordingLocale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
@@ -1687,6 +1687,7 @@ function formatAdditionalInstruction(instruction: CanonicalAdditionalInstruction
       ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code)?.text : undefined
   );
   text ??= instruction.frames?.length ? realizeAdviceFramesText(instruction.frames, "en") : undefined;
+  text ??= retainedInstructionWording(instruction);
   const trimmed = text?.trim();
   if (!trimmed) return undefined;
   const sentence = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);

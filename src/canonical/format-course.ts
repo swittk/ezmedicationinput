@@ -35,7 +35,7 @@ import {
   resolveSigLocalization,
   resolveNativeClauseRendering,
   resolveSigDoseFormatter,
-  stockActionFrequencyText,
+  stockFrequencyLabel,
   hasClauseFormatOverride,
   resolveCourseLanguage,
   appendClinicalConditionText,
@@ -366,10 +366,25 @@ export function boundaryContextCoding(boundary: CanonicalBoundary | undefined): 
   return fallback;
 }
 
-/** Supplied whole-boundary wording remains a fallback after typed positions. */
+/** Select whole-boundary wording independently of its executable position. */
 function boundaryDescriptionText(boundary: CanonicalBoundary | undefined, locale?: string): string | undefined {
   return getPrimitiveTranslation(boundary?.provenance?._text as FhirR6PrimitiveElement | undefined, locale) ??
     boundary?.description;
+}
+
+/** Keep independent wording after the complete calendar window. External
+ * events already combine their label and displacement in boundaryEventText. */
+function memberBoundaryNote(
+  boundary: CanonicalBoundary | undefined, point: string | undefined, timing: string, locale?: string
+): string | undefined {
+  if (!boundary || !point || boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start" &&
+      !isPreviousPhaseAnchor(boundary.anchor)) return undefined;
+  const note = boundaryDescriptionText(boundary, locale)?.trim().replace(/[.。]$/u, "");
+  if (!note) return undefined;
+  const label = note.toLowerCase(), position = point.toLowerCase();
+  // The window supplies its own prepositions. Only a complete point with
+  // that exact surrounding wording can account for the boundary label.
+  return label === position || label.endsWith(position) && timing.toLowerCase().includes(label) ? undefined : note;
 }
 
 /** Show a known external event and displacement without inventing its date. */
@@ -1119,26 +1134,30 @@ interface AuthoredDirectionsState {
 /** Wording beside a daily code is independent of the executable cadence.
  * Retain an otherwise untranslated qualification even on a stock scalar. */
 export function independentTimingDisplay(
-  coding: FhirCoding | undefined, locale: string, concept?: FhirR6PrimitiveElement
-): { text: string; retained?: boolean } | undefined {
-  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept) ||
+  coding: FhirCoding | undefined, locale: string, concept: { text?: string; _text?: FhirR6PrimitiveElement }
+): { text: string; retained?: boolean; scalarDisplay?: boolean } | undefined {
+  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text) ||
       !isPreviewTimingCoding(coding)) return undefined;
   const code = coding.code.toUpperCase();
+  // Authored concept wording takes precedence. Repeating just the code
+  // cannot cover a separate clinical qualification on its Coding.
+  const text = concept.text?.trim();
+  if (text && text.toUpperCase() !== code) return undefined;
   // The interval and event formatters own their own lexical expansions.
-  const frequency = stockActionFrequencyText(code, "en");
-  if (!frequency) return undefined;
-  const independent = (label: string) => label.toUpperCase() !== code &&
-    label.toLowerCase() !== frequency && label !== stockActionFrequencyText(code, "th");
-  if (concept?.extension?.length) {
-    const translated = getPrimitiveTranslation(concept, locale);
-    if (translated) return independent(translated) ? { text: translated } : undefined;
-    const source = firstTranslationContent(concept, independent);
-    if (source) return { text: source, retained: true };
+  const independent = (label: string) => stockFrequencyLabel(code, label) === false;
+  if (concept._text?.extension?.length) {
+    const translated = getPrimitiveTranslation(concept._text, locale);
+    if (translated) {
+      if (independent(translated)) return { text: translated };
+    } else {
+      const source = firstTranslationContent(concept._text, independent);
+      if (source) return { text: source, retained: true };
+    }
   }
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
   if (selected) return independent(selected) ? { text: selected } : undefined;
   const label = coding.display?.trim();
-  if (label && independent(label)) return { text: label };
+  if (label && independent(label)) return { text: label, scalarDisplay: true };
   const source = firstTranslationContent(coding._display, independent);
   return source ? { text: source, retained: true } : undefined;
 }
@@ -1247,10 +1266,11 @@ function formatCanonicalBaseNative(
       condition: undefined, excludedDates: undefined, excludedWeekdays: undefined
     }) })
     : clause;
-  if (displayClause.schedule && a.schedule?.code?.coding?.length && !a.schedule.code.text?.trim()) {
-    const coding = preferredTimingCoding(a.schedule) as FhirCoding | undefined;
-    const concept = a.schedule.code as { _text?: FhirR6PrimitiveElement };
-    const label = independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", concept._text);
+  // An offset display copy omits the Coding to suppress its unrestricted
+  // cadence. Only the original component can supply its independent wording.
+  if (displayClause.schedule && source.schedule?.code?.coding?.length) {
+    const coding = preferredTimingCoding(source.schedule) as FhirCoding | undefined;
+    const label = independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", source.schedule.code);
     if (label)
       displayClause = { ...displayClause, schedule: { ...displayClause.schedule, timingText: label.text, timingTextIsLiteral: true } };
   }
@@ -1496,10 +1516,11 @@ function formatStageScope(
         ? words.dayRange(startDays + 1, endDays)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : endDays !== undefined ? words.throughDay(endDays) : "";
-      if (displayEnd) {
-        const note = boundaryDescriptionText(displayEnd, environment.locale ?? environment.localization?.locale)?.trim();
-        if (note) timing += "; " + note.replace(/[.。]$/u, "");
-      }
+      const locale = environment.locale ?? environment.localization?.locale;
+      const opening = boundaryDescriptionText(step.start, locale)?.trim().replace(/[.。]$/u, "");
+      const closing = boundaryDescriptionText(displayEnd, locale)?.trim().replace(/[.。]$/u, "");
+      if (opening && opening !== timing) timing += "; " + opening;
+      if (closing) timing += "; " + closing;
       if (index > 0 && !step.start && startDays === undefined)
         timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
     } else if (startDays !== undefined || endDays !== undefined) {
@@ -2006,7 +2027,8 @@ export function formatCanonicalCourse(
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);
           let memberTiming = component.phasePredecessors?.length && !component.phaseStart && !origin
             ? words.afterPreviousPhase : undefined;
-          let memberStartPoint: string | undefined;
+          let memberStartPoint: string | undefined, memberEndPoint: string | undefined;
+          const boundaryLocale = environment.locale ?? environment.localization?.locale;
           if (component.phaseStart) {
             const boundary = component.phaseStart;
             const quantity = treatmentStepOffsetQuantity(boundary);
@@ -2022,7 +2044,8 @@ export function formatCanonicalCourse(
               (!boundary.displacement && !boundary.displacementRange ? originText : undefined);
             memberTiming = knownOrigin && memberStartPoint
               ? component.phaseEnd || step.end || index + 1 < oneOrCourse.stages.length ? memberStartPoint
-                : days !== undefined ? words.fromDay(days + 1) : words.calendarWindow(memberStartPoint)
+                : days !== undefined ? words.fromDay(days + 1)
+                : words.calendarWindow(memberStartPoint)
               : words.reviewTiming(point ?? boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale) ?? (knownOrigin ? originText : undefined));
           }
           if (!memberTiming && origin && origin.value !== undefined && origin.value !== 0) {
@@ -2047,10 +2070,17 @@ export function formatCanonicalCourse(
             const boundary = component.phaseEnd;
             const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
               courseBoundaryPoint(treatmentStepOffsetQuantity(boundary), boundary.anchor, words, cycleStart) ??
-              boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
+              boundaryEventText(boundary, words, cycleStart, boundaryLocale);
+            memberEndPoint = point;
             const endTiming = point ? words.calendarWindow(undefined, point) : words.reviewTiming(boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale), "end");
             memberTiming = memberStartPoint && point ? words.calendarWindow(memberStartPoint, point)
               : memberTiming ? memberTiming + "; " + endTiming : endTiming;
+          }
+          if (memberTiming) {
+            const opening = memberBoundaryNote(component.phaseStart, memberStartPoint, memberTiming, boundaryLocale);
+            const closing = memberBoundaryNote(component.phaseEnd, memberEndPoint, memberTiming, boundaryLocale);
+            if (opening) memberTiming += " (" + opening + ")";
+            if (closing && closing !== opening) memberTiming += " (" + closing + ")";
           }
           return memberTiming ? memberTiming + ": " + body : body;
         };

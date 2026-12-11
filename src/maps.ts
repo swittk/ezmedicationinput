@@ -33,7 +33,7 @@ import {
 } from "./symptom-terminology";
 import { objectEntries, objectFromEntries } from "./utils/object";
 import { normalizeLoosePhraseKey } from "./utils/text";
-import { getPrimitiveTranslation } from "./fhir-translations";
+import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import { localizedValue } from "./localization";
 import type { FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
@@ -97,6 +97,24 @@ export function routeCodingForDisplay(
   return codings?.find(item => item.display) ?? codings?.find(item => item._display);
 }
 
+/** Preserve a supplied nonstock technique when no selected translation covers it. */
+export function retainedRouteQualification(
+  codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, route: RouteCode | undefined, locale: string
+): string | undefined {
+  if (!codings?.length) return undefined;
+  for (const coding of codings) {
+    if (!coding._display?.extension?.length || routeCodingTranslation(coding, locale) !== undefined) continue;
+    const phrase = firstTranslationContent(coding._display, content => {
+      if (!route) return true;
+      const candidate = normalizeLoosePhraseKey(content), alias = DEFAULT_ROUTE_SYNONYMS[candidate];
+      return !(alias?.code === route && alias.text === ROUTE_TEXT[route] ||
+        candidate === ROUTE_TEXT[route]?.toLowerCase() || candidate === ROUTE_SNOMED[route].display.toLowerCase());
+    });
+    if (phrase) return phrase;
+  }
+  return undefined;
+}
+
 /** Resolve whole-concept wording separately from the selected coded-route label. */
 export function routeDisplayForFormat(
   route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
@@ -116,10 +134,11 @@ export function routeDisplayForFormat(
     const label = coding?.display;
     const key = label?.trim().replace(/\s+/gu, " ").toLowerCase();
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
+    const retained = retainedRouteQualification(route.coding, code, locale);
     return label && key && key !== ROUTE_TEXT[code]?.toLowerCase() &&
       key !== ROUTE_SNOMED[code].display.toLowerCase() &&
       !(registered && registered.code === code && registered.text === ROUTE_TEXT[code])
-      ? { codingDisplay: label } : undefined;
+      ? { codingDisplay: label } : retained ? { codingDisplay: retained } : undefined;
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
     : routeCodingTranslation(coding, locale) ?? route.text ?? coding?.display;
