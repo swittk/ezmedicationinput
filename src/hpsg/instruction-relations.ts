@@ -3,7 +3,7 @@ import { isRepeatTime } from "./cadence-argument";
 import { isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { LexKind } from "../lexer/token-types";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
-import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
+import { getUniqueAdviceRelationByGrammarFeature, relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOrigin, orderedActionOrigins, originPosition } from "./action-binding";
 import type {
   HpsgInstructionRelation, HpsgInstructionRelationEndpoint,
@@ -719,6 +719,18 @@ export function composeInstructionRelations(
       to: materializeNativeEndpoint(action), sourceRange });
   }
   const selected = relations.filter(relation => permitted(relation, synsem));
+  // An open temporal complement cannot reach across an overt sequencer to
+  // reuse its successor. Only markers discharged here share both endpoint
+  // records from the two daughter lists. A completed dependency stays local.
+  if (inherited.instructionRelationMarkers && inherited.instructionRelationMarkers.length > 1)
+    for (const sequence of selected) {
+      if (sequence.implicit || sequence.kind !== AdviceRelation.Then) continue;
+      for (const link of selected)
+        if (link.from === sequence.from && link.to === sequence.to && !link.implicit &&
+            link.sourceRange.end <= sequence.sourceRange.start &&
+            relationHasSemanticClass(link.kind, "temporal") && relationHasGrammarFeature(link.kind, "timeComplement"))
+          return undefined;
+    }
   return Object.assign({}, synsem, { cont: Object.assign({}, synsem.cont, {
     instructionRelations: selected.length ? selected : undefined,
     instructionRelationMarkers: remaining.length ? remaining : undefined
