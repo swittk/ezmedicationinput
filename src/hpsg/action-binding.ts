@@ -3572,7 +3572,10 @@ export function bindSelectedActionEvents(
       const origin = selectedActionOrigin(owner);
       for (let r = 0, length = rows.length; r < length; r++) {
         const row = rows[r];
-        if (row.attachment === "independent" && !row.coding && row.frames?.length === 1 &&
+        // The code on the literal warning belongs to the same selected
+        // Action. Its Activity completes that row with the original code.
+        if (row.attachment === "independent" && row.frames?.length === 1 &&
+            (!row.coding || activity && row.frames[0] === owner && row.text === owner.sourceText) &&
             (measuredTime || incorporated ? !row.i18n && row.frames[0] === owner && row.text === owner.sourceText :
               selectedActionOrigin(row.frames[0]) === origin &&
               row.frames[0].span.start === owner.span.start && row.frames[0].span.end === owner.span.end)) {
