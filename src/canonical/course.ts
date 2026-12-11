@@ -80,13 +80,14 @@ export function hasAmountRole(role: CanonicalConcept | undefined): boolean {
   if (role.coding) for (const coding of role.coding) if (coding.code || coding.display?.trim()) return true;
   return false;
 }
-/** A single ordered amount is the prescribed administration amount. Multiple
- * amounts and other roles retain their independent labelled presentation. */
+/** Keep an incomplete ordered quantity in the labelled presentation.
+ * A supplied zero is still a numeric primary dose. */
 export function primaryAdministrationAmount(administration: CanonicalAdministration): CanonicalAmount | undefined {
   if (administration.amounts?.length !== 1) return undefined;
   const amount = administration.amounts[0], role = amount.role;
-  return !hasAmountRole(role) || role?.coding?.some(coding => standardAmountRoleCode(coding) === "ordered")
-    ? amount : undefined;
+  if (!hasAmountRole(role)) return amount;
+  if (amount.quantity && amount.quantity.value === undefined) return undefined;
+  return role?.coding?.some(coding => standardAmountRoleCode(coding) === "ordered") ? amount : undefined;
 }
 /** One clinical quantity limit retains its scope, independent value choice,
  * period and source identity. Unlike R5's three maximum fields, this list can

@@ -1234,7 +1234,8 @@ function formatCanonicalBaseNative(
     // One untyped or ordered dose appears in the primary clause. Multiple
     // entries and other roles remain complete, labelled native amounts.
     if (labelled && amount.quantity) {
-      const unit = amount.quantity.unit ?? getDoseQuantityUnit(amount.quantity);
+      const unit = (amount.quantity.value === undefined ? measureUnitTranslation(amount.quantity, env.locale) : undefined)
+        ?? amount.quantity.unit ?? getDoseQuantityUnit(amount.quantity);
       const fallback = (amount.quantity.value === undefined ? words.unspecified
         : (getQuantityComparator(amount.quantity) ?? "") + amount.quantity.value) + (unit ? " " + unit : "");
       const dose = amount.quantity.value !== undefined
