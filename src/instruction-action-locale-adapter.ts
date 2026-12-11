@@ -310,6 +310,20 @@ export function getInstructionActionLocaleAdapter(locale: string): InstructionAc
   return ADAPTERS.get(key)??ADAPTERS.get("en")!;
 }
 
+/** Recognize a complete native label, without replaying a registered
+ * renderer or probing language detectors to join two known words. */
+export function matchesNativeNegatedGuard(
+  input: InstructionActionRealizationInput, kind: AdviceRelation, body: string, wording: string
+): boolean {
+  const native = NATIVE_ADAPTERS.get(baseLanguageTag(input.locale) ?? input.locale.toLowerCase());
+  const lead = localizeAdviceRelation(kind, input.locale);
+  if (!native || !lead || !body) return false;
+  const guard = native.joinConditionLead(lead, body);
+  if (!wording.endsWith(guard)) return false;
+  const action = native.renderNegated(native.selectLexicalRealization?.(input) ?? input, undefined);
+  return wording === action + guard || wording === action + " " + guard;
+}
+
 /** The selected object can retain its source article while its lexical
  * translation names the bare head. Test only the built-in lexical witness,
  * without invoking a recognition callback again during formatting. */

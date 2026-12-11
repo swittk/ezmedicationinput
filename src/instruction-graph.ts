@@ -34,6 +34,7 @@ import { hasRegisteredLocaleDetectors, inferMedicationLocale, shouldJoinAdjacent
 import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
+  matchesNativeNegatedGuard,
   hasRegisteredInstructionActionCallbacks,
   hasRegisteredInstructionActionWording,
   hasSelectedActionWording,
@@ -2469,6 +2470,37 @@ export function canonicalWithholdingOccurrence(
   return undefined;
 }
 
+/** An imported translation of this exact withholding occurrence can be
+ * covered by the same guard. Preserve any additional or supplied wording. */
+function sameWithholdingTranslation(
+  frame: AdviceFrame, binding: InstructionAdviceBinding,
+  guards: CanonicalInstructionRelation[], locale: string, wording: string
+): boolean {
+  const row = binding.instruction, selected = row.frames?.[0];
+  if (!binding.completeRow || binding.actionIndices.length !== 1 || row.coding?.code ||
+      !selected || row.frames?.length !== 1 || !frame.authoredOccurrenceId ||
+      selected.authoredOccurrenceId !== frame.authoredOccurrenceId ||
+      !selectedAdviceFrameMatchesGraph(selected, frame) ||
+      frame.args.length || frame.polarity !== AdvicePolarity.Negate || guards.length !== 1) return false;
+  const guard = guards[0], condition = guard.condition;
+  if (!guard.targetBindingComplete || !guard.span || guard.span.start < frame.span.end ||
+      guard.restrictive || guard.conditionTiming || guard.alternativeCue ||
+      !condition || "operator" in condition || condition.measurement || condition.quantity || condition.aspect ||
+      !condition.span || condition.span.end !== guard.span.end || condition.span.start <= guard.span.start ||
+      guard.text?.slice(condition.span.start - guard.span.start) !== condition.text) return false;
+  const label = localizedValue(condition.i18n, locale);
+  if (label ? label !== localizedValue(codedInstructionConditionDefinition(condition)?.conditionI18n, locale)
+      : condition.coding?.code || condition.codings?.length || condition.normalized) return false;
+  const definition = instructionActionDefinitionForRealization(frame);
+  if (!definition || hasSelectedActionWording(frame, locale) ||
+      (frame.predicate.realizer ?? definition.realizer ?? "default") !== "default") return false;
+  return matchesNativeNegatedGuard({
+    frame, locale, definition, label: actionLabel(frame, locale, definition),
+    translateArgumentConcept: argument => translatedArgumentConcept(argument, locale),
+    translateQuantity: quantity => translatedQuantity(quantity, locale)
+  }, guard.kind, label ?? condition.text, wording);
+}
+
 /** The selected mother retains the source it actually owns. Imported partial
  * predicates without that evidence cannot subsume independent relation wording. */
 function selectedConditionCoversBody(
@@ -4149,13 +4181,18 @@ function realizeInstructionGraphInternal(
           withholdingRanges = [sourceFrame.span];
           for (const relation of withholding) if (relation.span) withholdingRanges.push(relation.span);
         }
-        const wording = localizedValue(binding.instruction.i18n, locale) ?? binding.instruction.text;
+        const translation = localizedValue(binding.instruction.i18n, locale);
+        const wording = translation ?? binding.instruction.text;
         // Complete action evidence does not prove that the row contains only
-        // this guard. Omit its wording only when that exact source occurrence
-        // is covered by the selected withholding action and its conditions.
+        // this guard. Require the selected withholding action and conditions
+        // to cover its actual wording, including any independent qualifier.
+        const source = binding.range && normalizedInstructionSurface(
+          graph.sourceText.slice(binding.range.start, binding.range.end));
         const covered = binding.range && wording &&
-          normalizedInstructionSurface(wording) === normalizedInstructionSurface(
-            graph.sourceText.slice(binding.range.start, binding.range.end)) &&
+          (normalizedInstructionSurface(wording) === source ||
+           translation && binding.instruction.text &&
+           normalizedInstructionSurface(binding.instruction.text) === source &&
+           sameWithholdingTranslation(sourceFrame, binding, withholding, locale, translation)) &&
           uncoveredSourceRanges(binding.range, withholdingRanges)
             .every(part => !trimOpaqueSpan(graph.sourceText, part.start, part.end));
         if (!covered) (independentWithholdingRows ??= new Set()).add(binding.rowIndex);
