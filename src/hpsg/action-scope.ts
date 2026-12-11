@@ -1505,6 +1505,23 @@ export function measuredRepeat(s: HpsgSynsem, options?: ParseOptions): AdviceFra
   return owner;
 }
 
+/** An overt intervening guard closes its own recipient. Follow the
+ * selected occurrences so a predecessor inside that guard still counts.
+ * A PRN interpretation without an actual scope remains available. */
+export function independentlyGuardedConjunct(
+  scopes: NonNullable<HpsgSynsem["cont"]["scopedAdministrations"]>,
+  occurrences: ReturnType<typeof selectedActionOccurrences>,
+  range: TextRange, left: AdviceFrame, right: AdviceFrame
+): boolean {
+  if (left.span.end > range.start) return false;
+  for (const { condition } of scopes) {
+    if (range.end <= condition.sourceStart && condition.sourceEnd <= right.span.start &&
+        condition.frames.some(frame => occurrences.current(frame) === right) &&
+        !condition.frames.some(frame => occurrences.current(frame) === left)) return true;
+  }
+  return false;
+}
+
 export function selectedInstructionCondition(
   conditionSign: HpsgSign, targetSign: HpsgSign,
   sourceText?: (start: number, end: number) => string
@@ -1657,12 +1674,8 @@ export function selectedInstructionCondition(
       for (const edge of coordinations) {
         if (edge.implicit) continue;
         const left = occurrences.current(edge.left), right = occurrences.current(edge.right);
-        if (!left || !right || left.span.end > edge.sourceRange.start) continue;
-        for (const { condition } of nested) {
-          if (edge.sourceRange.end <= condition.sourceStart && condition.sourceEnd <= right.span.start &&
-              condition.frames.some(frame => occurrences.current(frame) === right) &&
-              !condition.frames.some(frame => occurrences.current(frame) === left)) return undefined;
-        }
+        if (left && right && independentlyGuardedConjunct(nested, occurrences, edge.sourceRange, left, right))
+          return undefined;
       }
     }
     for (const scope of nested) owned.push(

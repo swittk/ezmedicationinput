@@ -3,10 +3,11 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { getMedicationInstructionAction } from "../instruction-action-terminology";
 import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-parser";
+import { independentlyGuardedConjunct } from "./action-scope";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation } from "./instruction-relations";
-import { doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOrigin } from "./action-binding";
+import { doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -1109,6 +1110,79 @@ function sharedEventArgument(head: HpsgSign, limit: number,
   return false;
 }
 
+/** The imperative and its Site may be separate lexical daughters. Verify
+ * the exact object of the frame, including the selected coding. */
+function procedureSite(context: HpsgClauseContext, head: HpsgSign, object: HpsgSign): boolean {
+  const actions = head.synsem.valence.instructionActions, site = object.synsem.valence.site;
+  if (head.type !== "instruction-sign" || actions?.length !== 1 || object.type !== "site-sign" ||
+      !site?.coding?.code || site.coordination || site.restrictions?.length ||
+      head.warnings?.length || object.warnings?.length || head.synsem.nonlocal?.scopeRequirements?.length ||
+      object.synsem.nonlocal?.scopeRequirements?.length) return false;
+  const frame = actions[0], arg = frame.args[0];
+  return frame.force === AdviceForce.Sequence && !frame.modality && !frame.polarity &&
+    frame.span.start === head.tokens[0].sourceStart && frame.span.end === object.tokens[object.tokens.length - 1].sourceEnd &&
+    frame.args.length === 1 && arg.role === AdviceArgumentRole.Site && arg.span?.start === object.tokens[0].sourceStart &&
+    arg.span.end === frame.span.end && arg.coding?.code === site.coding.code &&
+    arg.coding.system === site.coding.system && !!frameActionDefinition(frame, context.options)?.procedural;
+}
+
+function procedureStart(context: HpsgClauseContext, head: HpsgSign, starting: LexicalLookup): boolean {
+  return closedProcedure(context, head) || head.type === "instruction-sign" &&
+    !!starting(head.span.end)?.some(({ sign }) => sign && procedureSite(context, head, sign));
+}
+
+/** The same actual lexical directive can also have a Method selecting
+ * an uncoded Object. That Object is still authored and stays uncoded.
+ * Only the reentrant, completed pair establishes an independent governor. */
+function selectedObjectGovernor(entries: ReturnType<LexicalLookup>): boolean {
+  let object: AdviceFrame | undefined, method = false, instruction = false;
+  for (const { sign } of entries ?? []) {
+    if (!sign) continue;
+    const { head, valence, nonlocal } = sign.synsem, actions = valence.instructionActions;
+    if (!actions?.length) continue;
+    const frame = actions[0], argument = frame.args[0];
+    if (actions.length !== 1 || object && frame !== object || frame.force !== AdviceForce.Sequence ||
+        frame.modality || frame.polarity || head.dose || head.schedule || valence.instructionCondition ||
+        nonlocal?.scopeRequirements?.length || sign.warnings?.length || hasOpenInstructionDirective(sign.synsem) ||
+        frame.args.length !== 1 || argument.role !== AdviceArgumentRole.Object || argument.quantity ||
+        !argument.span || argument.span.end !== frame.span.end ||
+        frame.span.start !== sign.tokens[0].sourceStart ||
+        frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+    object = frame;
+    if (sign.type === "instruction-sign") instruction = true;
+    if (head.method?.headClass === "procedure" && head.method.sourceRange?.start === frame.span.start &&
+        head.method.sourceRange.end <= argument.span.start &&
+        valence.instructionDirectives?.some(d => d.frame === frame)) method = true;
+  }
+  return method && instruction;
+}
+
+/** A coordinator can continue a nominal. A separate guard with its own
+ * consequent can also start here. Require the entire guard and its
+ * independently selected procedure, including any intervening delimiter. */
+function followingGuard(context: HpsgClauseContext, link: HpsgSign, end: number, starting: LexicalLookup): boolean {
+  const marker = link.synsem.cont.coordinationMarker;
+  if (!marker || marker.implicit) return false;
+  for (const { sign } of starting(link.span.end) ?? []) {
+    const guard = sign?.synsem.valence.instructionCondition;
+    if (!sign || !guard?.predicate || guard.alternative || guard.antecedent ||
+        guard.sourceStart !== sign.tokens[0].sourceStart || guard.sourceEnd < sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        guard.sourceEnd > (context.tokens[sign.span.end]?.sourceStart ?? guard.sourceEnd) ||
+        end !== link.span.start && end !== sign.span.end) continue;
+    for (const entry of starting(sign.span.end) ?? []) {
+      const separator = entry.sign, links = separator?.synsem.cont.instructionRelationMarkers;
+      if (!separator) continue;
+      if (separator.type !== "connector-sign") {
+        if (procedureStart(context, separator, starting)) return true;
+      } else if (links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit) {
+        for (const { sign: head } of starting(separator.span.end) ?? [])
+          if (head && procedureStart(context, head, starting)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   ...lexicalSubstanceClosure,
   resolve(context, starts, ends, offer) {
@@ -1167,26 +1241,46 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         }
         continue;
       }
-      if (!procedure(ending(start))) continue;
+      const governor = procedure(ending(start));
+      if (!governor && !selectedObjectGovernor(ending(start)) && !ending(start)?.some(({ sign: object }) => object?.type === "site-sign" &&
+          ending(object.span.start)?.some(({ sign }) => sign && procedureSite(context, sign, object)))) continue;
       const candidate = procedure(starting(head.span.end));
       if (!candidate || candidate.span.end > end) continue;
-      // A coordination may extend the object. Leave the fallback available
-      // unless another complete procedure independently starts the conjunct.
-      if (candidate.span.end === end && end < context.limit && !starting(end)?.some(({ sign }) =>
-          sign?.type === "connector-sign" && sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
-          procedure(starting(sign.span.end)))) continue;
-      if (candidate.span.end < end) {
-        let closed = false;
-        for (const entry of starting(candidate.span.end) ?? []) {
-          const next = entry.sign;
-          if (!next || next.span.end !== end) continue;
-          if (context.clinicalCache.boundTemporalFragments?.has(next)) closed = true;
+      // The free workflow can extend over a coordination or a following
+      // predicate. Account for its whole source before discharging it.
+      let closed = candidate.span.end === end && end === context.limit;
+      let independent = closed;
+      if (!closed) {
+        const following = starting(candidate.span.end);
+        for (const { sign: next } of following ?? []) {
+          if (!next) continue;
+          if (next.type === "connector-sign" && followingGuard(context, next, end, starting)) closed = true;
           const markers = next.synsem.cont.instructionRelationMarkers;
+          if (candidate.span.end === end) {
+            if (next.type !== "connector-sign") continue;
+            if (next.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+                procedure(starting(next.span.end))) independent = closed = true;
+            if (next.span.end === context.limit && next === soleSequenceLink(following) && markers?.[0].implicit)
+              closed = true;
+            continue;
+          }
+          if (next.span.end !== end) continue;
+          if (context.clinicalCache.boundTemporalFragments?.has(next)) independent = closed = true;
+          // A selected Activity and a separate source-complete Time
+          // account for the workflow. The Time can still take either scope.
+          const times = next.synsem.cont.eventSelections, time = times?.[0];
+          if (times?.length === 1 && time?.timing && !time.owner && time.daughters.length === 1 &&
+              !time.daughters[0].quantity && time.daughters[0].nominal.argument?.coding &&
+              time.source.start === next.tokens[0].sourceStart &&
+              time.source.end === next.tokens[next.tokens.length - 1].sourceEnd &&
+              !next.warnings?.length && !next.synsem.nonlocal?.scopeRequirements?.length &&
+              (end === context.limit || starting(end)?.some(({ sign }) =>
+                sign?.type === "connector-sign" && followingGuard(context, sign, end, starting)))) closed = true;
           if (next.type === "connector-sign" && markers?.length === 1 && !markers[0].implicit &&
               markers[0].kind === AdviceRelation.Then && starting(end)?.some(({ sign }) =>
                 sign?.synsem.head.method?.headClass === "administration" &&
                 sign.synsem.valence.instructionActions?.length === 1 &&
-                !hasOpenInstructionDirective(sign.synsem))) closed = true;
+                !hasOpenInstructionDirective(sign.synsem))) independent = closed = true;
         }
         if (!closed) continue;
       }
@@ -1198,6 +1292,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (daughters?.length === 1 && daughters[0].nominal.kind === "activity" &&
           daughters[0].nominal.actionSynsem === candidate.synsem) {
         (context.clinicalCache.boundTemporalFragments ??= new Set()).add(fallback);
+        // A free Time can extend an Action outside its shorter guard.
+        // Covering workflow text alone cannot discharge this reading.
+        if (!governor || !independent) continue;
         const events = candidate.synsem.cont.eventSelections;
         if (!events?.length) continue;
         (context.clinicalCache.activityComplements ??= new Map()).set(head, candidate);
@@ -1400,6 +1497,75 @@ function independentHeadBeyond(sign: HpsgSign, required: number): boolean {
   return false;
 }
 
+/** A leading condition is obligatory only where no other lexical
+ * cover reaches the first constituent boundary. A longer guard does
+ * not end there and is unaffected by this obligation. */
+function frontedGuardEnd(starts: LexicalBoundaries): number {
+  const first = starts[0];
+  if (!first?.some(({ sign }) => sign?.synsem.valence.instructionCondition)) return 0;
+  let end = Infinity;
+  for (const { sign } of first) if (sign && sign.span.end < end) end = sign.span.end;
+  if (!Number.isFinite(end)) return 0;
+  for (const { sign } of first) {
+    if (!sign || sign.span.end !== end) continue;
+    const d = sign.synsem.valence.instructionCondition;
+    if (!d?.predicate || d.alternative || d.antecedent || sign.synsem.head.dose ||
+        sign.synsem.valence.instructionActions?.length || sign.synsem.cont.condition ||
+        sign.synsem.nonlocal?.scopeRequirements?.length || sign.warnings?.length) return 0;
+  }
+  return end;
+}
+
+/** A delimiter can attach to either side of the same guard. Require
+ * agreement of all lexical alternatives on its extent and function. */
+function guardDelimiterEnd(starts: LexicalBoundaries, end: number): number {
+  const entries = starts[end];
+  if (!entries?.length) return end;
+  let next = end, delimiter = false;
+  for (const { sign } of entries) {
+    if (!sign) continue;
+    if (next !== end && next !== sign.span.end) return end;
+    next = sign.span.end;
+    if (sign.type === "event-coordinator-sign") continue;
+    const links = sign.synsem.cont.instructionRelationMarkers;
+    if (sign.type !== "connector-sign" || !sign.synsem.cont.coordinationMarker?.implicit ||
+        links?.length !== 1 || !links[0].implicit || links[0].kind !== AdviceRelation.Then) return end;
+    delimiter = true;
+  }
+  return delimiter ? next : end;
+}
+
+/** A separately guarded procedure is a sibling of the preposed
+ * condition's target. Preserve a PRN-only reading without a closed
+ * guard, even when it covers the same text. */
+function independentGuardedTarget(left: HpsgSign, right: HpsgSign): boolean {
+  const a = left.synsem, b = right.synsem, scopes = b.cont.scopedAdministrations;
+  const after = b.valence.instructionActions;
+  if (!scopes?.length || !after?.length || a.head.dose || b.head.dose || a.valence.instructionCondition ||
+      b.valence.instructionCondition || a.valence.instructionWithholding || b.valence.instructionWithholding ||
+      a.valence.opaqueInstruction || b.valence.opaqueInstruction ||
+      left.consumedTokenIndices.length !== left.span.end - left.span.start ||
+      right.consumedTokenIndices.length !== right.span.end - right.span.start)
+    return false;
+  const occurrences = selectedActionOccurrences(after);
+  // A completed coordination inside the proposed target already
+  // entails the very same exclusion as a newly joined sibling.
+  for (const edge of b.valence.instructionCoordinations ?? []) {
+    if (edge.implicit) continue;
+    const from = occurrences.current(edge.left), to = occurrences.current(edge.right);
+    if (from && to && independentlyGuardedConjunct(scopes, occurrences, edge.sourceRange, from, to)) return true;
+  }
+  const marker = a.cont.coordinationMarker ?? b.cont.coordinationMarker;
+  const before = a.valence.instructionActions;
+  if (!before?.length || !marker || marker.implicit || !marker.sourceRange ||
+      a.cont.coordinationMarker && b.cont.coordinationMarker) return false;
+  const from = before[before.length - 1], to = after[0];
+  if (from.modality || from.polarity || to.modality || to.polarity ||
+      !a.valence.instructionDirectives?.some(d => d.frame === from) ||
+      !b.valence.instructionDirectives?.some(d => d.frame === to)) return false;
+  return independentlyGuardedConjunct(scopes, occurrences, marker.sourceRange, from, to);
+}
+
 const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.unify-adjacent",
   outside(context, byStart) {
@@ -1420,9 +1586,21 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
         break;
       }
     }
+    const guard = frontedGuardEnd(byStart);
+    const delimiter = guard && guardDelimiterEnd(byStart, guard);
+    // A later measured administration may still license the larger
+    // condition target. Keep the unrestricted order up to its boundary.
+    let lastDose = 0;
+    if (guard) for (const entries of byStart) {
+      if (!entries) continue;
+      for (const { sign } of entries) if (sign?.synsem.head.dose && sign.span.end > lastDose)
+        lastDose = sign.span.end;
+    }
     for (let i = 1; i < context.limit; i++) {
-      if (ends[i] !== undefined && suffix[i] && ends[i] <= context.tokens[i].sourceStart) continue;
+      if (!guard && ends[i] !== undefined && suffix[i] && ends[i] <= context.tokens[i].sourceStart) continue;
       return (left, right) => {
+        if (guard && (left.span.start === guard || left.span.start === delimiter) && right.span.end >= lastDose &&
+            independentGuardedTarget(left, right)) return false;
         const extent = ends[left.span.start];
         if (extent === undefined || !suffix[right.span.end]) return false;
         return extent <= left.tokens[0].sourceStart ||
