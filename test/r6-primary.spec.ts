@@ -6635,10 +6635,19 @@ describe("current display ownership beside independent FHIR metadata", () => {
       const text = formatSig(value, "long", { locale, realizationMode: "normalized" });
       expect(text).toContain("08:00"); expect(text).toContain("20:00");
       expect(text).toContain(locale === "en" ? "only between" : "เฉพาะช่วงเวลา");
-      expect(text.match(locale === "en" ? /Do not crush/gu : /ห้ามบด/gu)).toHaveLength(1);
+      // An uncoded note retains its supplied wording. The graph carries the
+      // clinical predicate and negation needed for a translated warning.
+      const translated = channel === "graph" && locale === "th";
+      const expected = translated ? "ห้ามบด" : "Do not crush";
+      expect(text.split(expected)).toHaveLength(2);
+      expect(text).not.toContain(translated ? "Do not crush" : "ห้ามบด");
+      if (locale === "th") expect(text).toContain("เฉพาะช่วงเวลา");
+      if (channel === "advice")
+        expect(importCanonicalCourse(value).stages[0].administrations[0].additionalInstructions?.[0].text)
+          .toBe("Do not crush");
       const adviceOnly: FhirR6DosageInstruction = { step: [{ component: [advice] }] };
       expect(formatSig(adviceOnly, "long", { locale, realizationMode: "normalized" }))
-        .toBe(locale === "en" ? "Do not crush." : "ห้ามบด.");
+        .toBe(expected + ".");
     }
     expect(toDosageDetails(rows).step[0].component[0].timing?.repeat).toEqual(repeat);
     expect(JSON.stringify(input)).toBe(before);
