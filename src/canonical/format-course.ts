@@ -2,6 +2,7 @@
  * and the existing grammar renderer, never FHIR rows or persistence markers.
  * Display stays separate from executable interpretation: unknown expressions
  * and boundaries remain visible without inventing values or event dates. */
+import { AdviceRelation } from "../types";
 import type { FormatBatchOptions, FormatOptions, FhirCoding, FhirR6PrimitiveElement, MedicationCondition, FhirDayOfWeek, CanonicalSigClause, CanonicalDoseExpr, CanonicalScheduleExpr } from "../types";
 import type {
   CanonicalCourse,
@@ -215,19 +216,8 @@ function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLan
   const comparison = inequality ? comparator : bound;
   return comparison ? relativeTimeLimit(point, comparison, words) : point;
 }
-/** Clinical validity is determined here. The language realizes either a
- * known repetition or an uninterpreted source-qualified interval. */
-function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage): string {
-  const cycle = course.cycleInterval;
-  const unresolved = course.cycleCountUnresolved ? words.unresolvedCycleTiming("") + "." : "";
-  if (!cycle) return course.cycleCount !== undefined ? words.repeatCount(course.cycleCount) : unresolved;
-  const unit = getQuantityDurationUnit(cycle);
-  const exact =
-    !getQuantityComparator(cycle) &&
-    cycle.value !== undefined &&
-    Number.isFinite(cycle.value) &&
-    cycle.value > 0 &&
-    Boolean(unit);
+function cyclePauseDays(course: CanonicalCourse): number | undefined {
+  if (!course.cycleInterval || course.cycleCountUnresolved) return undefined;
   // A single ordinary active interval followed by the next cycle has a
   // medication-free tail. Keep uncertain/dated/member-relative starts in
   // their existing window renderer instead of inventing a nominal pause.
@@ -235,7 +225,7 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
   const member = stage?.administrations.length === 1 ? stage.administrations[0] : undefined;
   const recurrence = member?.schedule?.recurrence;
   const active = recurrence?.courseLength;
-  const cycleDays = exact && !course.cycleCountUnresolved ? exactCourseDays(cycle) : undefined;
+  const cycleDays = exactCourseDays(course.cycleInterval);
   const activeDays = active ? exactCourseDays(active) : undefined;
   const occurrenceUnit = recurrence?.occurrenceDurationUnit;
   const occurrenceScale = occurrenceUnit === "s" ? 1 / 86400 : occurrenceUnit === "min" ? 1 / 1440 :
@@ -245,7 +235,7 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
   // Daily starts use the execution caller's clock, not the cycle origin.
   // An occurrence with elapsed duration cannot prove a medication-free tail
   // from start-count bounds alone.
-  const pause = cycleDays !== undefined && activeDays !== undefined &&
+  return cycleDays !== undefined && activeDays !== undefined &&
     occurrenceDays === 0 &&
     !recurrence?.occurrenceDurationComparator &&
     recurrence?.occurrenceDurationMax === undefined && !recurrence?.occurrenceDurationRange &&
@@ -257,7 +247,23 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
     !administrationHasDatedStart(member) && !administrationHasDatedSelectedStart(member) &&
     !recurrence?.calendarWindow && !recurrence?.courseLengthRange &&
     !recurrence?.startOffset && !recurrence?.endOffset
-    ? formatCourseTimeQuantity({ value: cycleDays - activeDays, unit: "d" }, words) : undefined;
+    ? cycleDays - activeDays : undefined;
+}
+
+/** Clinical validity is determined here. The language realizes either a
+ * known repetition or an uninterpreted source-qualified interval. */
+function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage, pauseDays: number | undefined): string {
+  const cycle = course.cycleInterval;
+  const unresolved = course.cycleCountUnresolved ? words.unresolvedCycleTiming("") + "." : "";
+  if (!cycle) return course.cycleCount !== undefined ? words.repeatCount(course.cycleCount) : unresolved;
+  const unit = getQuantityDurationUnit(cycle);
+  const exact =
+    !getQuantityComparator(cycle) &&
+    cycle.value !== undefined &&
+    Number.isFinite(cycle.value) &&
+    cycle.value > 0 &&
+    Boolean(unit);
+  const pause = pauseDays === undefined ? undefined : formatCourseTimeQuantity({ value: pauseDays, unit: "d" }, words);
   const repetition = words.repeatCycle(formatCourseTimeQuantity(cycle, words),
     exact && !course.cycleCountUnresolved, course.cycleCount, pause);
   return unresolved ? repetition + " " + unresolved : repetition;
@@ -1558,6 +1564,7 @@ export function formatCanonicalCourse(
   const words = environment.words;
   const memberTranslation = (member: CanonicalAdministration) =>
     componentTranslation(member, environment.locale);
+  const pauseDays = cyclePauseDays(oneOrCourse);
   const tracks = independentTrackCourses(oneOrCourse);
   if (tracks) {
     const policies: string[] = [];
@@ -1572,7 +1579,7 @@ export function formatCanonicalCourse(
       for (const track of tracks) for (const stage of track.stages) delete stage.safety;
     }
     const trackText = tracks.map(track => formatCanonicalCourse(track, style, options, compiled)).join(options?.separator ?? words.allSeparator);
-    const repetition = formatCourseRepetition(oneOrCourse, words);
+    const repetition = formatCourseRepetition(oneOrCourse, words, pauseDays);
     const rendered = [trackText, ...policies, repetition].filter(Boolean).join(" ");
     const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, style, environment, "course", safetyActionText(oneOrCourse.safety, oneOrCourse.provenance?.data.safety, environment.locale), customFormatter);
     const headerDirections = headerInstruction && courseNeedsAuthoredHeader(oneOrCourse, headerInstruction, memberTranslation) ? headerInstruction : undefined;
@@ -1581,7 +1588,7 @@ export function formatCanonicalCourse(
   }
   const cycleStart = oneOrCourse.cycleInterval ? words.cycleStart : undefined;
   if (oneOrCourse.stages.length === 0) {
-    const repetition = formatCourseRepetition(oneOrCourse, words);
+    const repetition = formatCourseRepetition(oneOrCourse, words, pauseDays);
     // With no administrations, source may be the only dose/manner directions,
     // but can also contain an older cap. Label it beside current structured
     // facts using the same source/current distinction as timing-only members.
@@ -1733,13 +1740,19 @@ export function formatCanonicalCourse(
     options?.separator === undefined && oneOrCourse.stages.length > 1 &&
     !hasTimedStages && !groups.size && !oneOrCourse.cycleInterval &&
     oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved);
+  // A separate instruction following the administration follows its complete
+  // active/rest cycle. The native renderer keeps attached directions and
+  // explicit sequences local. Do not merge a graph argument with the pause.
+  const deferAdvice = style === "long" && !customFormatter && options?.separator === undefined;
+  const graph = pauseDays !== undefined && deferAdvice ? administration?.syntax?.instructionGraph : undefined;
+  const cycleInstructions = graph?.relations?.some(link => link.administrationSource && link.implicit &&
+    link.kind === AdviceRelation.Then && graph.actions[link.toActionIndex]) ? [] as string[] : undefined;
   for (let index = 0; index < oneOrCourse.stages.length; index++) {
     const step = oneOrCourse.stages[index];
     // Ordinary concurrent primaries precede their independent post-advice.
     // Choices and custom whole-clause renderers retain complete member views.
-    const postInstructions = style === "long" && !customFormatter && options?.separator === undefined &&
-      step.administrations.length > 1 && !step.administrations.some(member => member.choice)
-      ? [] as string[] : undefined;
+    const postInstructions = deferAdvice && step.administrations.length > 1 &&
+      !step.administrations.some(member => member.choice) ? [] as string[] : cycleInstructions;
     let generatedPrimary = step.administrations.length === 1 && step.count === undefined && !step.countUnresolved;
     const stageSharedLabels = stageRepeatsSharedAllowance(step) ? undefined : sharedLabels;
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
@@ -2037,7 +2050,7 @@ export function formatCanonicalCourse(
         return Boolean(patient?.trim() && text.endsWith(patient.trim()));
       } : undefined
     );
-    if (postInstructions?.length) rendered = [rendered, ...postInstructions].filter(Boolean).join(" ");
+    if (!cycleInstructions && postInstructions?.length) rendered = [rendered, ...postInstructions].filter(Boolean).join(" ");
     const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
       cycleStart, customFormatter, contextualSequence);
     if (scoped) stages.push(contextualSequence && stages.length
@@ -2066,8 +2079,9 @@ export function formatCanonicalCourse(
       }
     }
   }
-  const repetition = formatCourseRepetition(oneOrCourse, words);
+  const repetition = formatCourseRepetition(oneOrCourse, words, pauseDays);
   if (repetition) stages.push(repetition);
+  if (cycleInstructions?.length) stages.push(...cycleInstructions);
   const rendered = [...sharedPreambles, stages.join(contextualSequence ? "" : options?.separator ??
     (hasTimedStages || oneOrCourse.cycleInterval || oneOrCourse.cycleCount !== undefined || oneOrCourse.cycleCountUnresolved
       ? " " : words.stageSeparator))].join(" ");
