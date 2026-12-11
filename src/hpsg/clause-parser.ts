@@ -992,14 +992,62 @@ function procedureInteriors(context: HpsgClauseContext, starts: LexicalBoundarie
     }
     return false;
   }
+  /** A suffix can project its first implicit link only to the unique
+   * preceding Action. Require both native attachments of the predecessor
+   * and the coextensive unmarked suffix with the same right daughter.
+   * An independent Time, warning or different owner must still have its
+   * own complete witness. No exposed head is selected by token length. */
+  function coveredIncoming(prior: ClosedStep, step: ClosedStep, next: ClosedStep,
+    left: HpsgSign, right: HpsgSign): boolean {
+    const table = context.clinicalCache.procedureSpans;
+    if (!table?.shareQualifiedEdges || left.span.start !== step.incoming.span.start ||
+        left.span.end !== next.incoming.span.end && left.span.end !== step.action.span.end ||
+        right.span.start !== left.span.end ||
+        left.synsem.valence.instructionActions![0] !== step.action.synsem.valence.instructionActions![0] ||
+        right.synsem.valence.instructionActions![0] !== next.action.synsem.valence.instructionActions![0])
+      return false;
+    const offset = step.action.span.start * (context.limit + 1);
+    const suffixes = table.admitted.get(offset + right.span.end);
+    if (!suffixes) return false;
+    const l = procedureRun(table, left), r = procedureRun(table, right);
+    if (!l || !r || l.tail || !!l.lastMarker === !!r.firstMarker || l.measured || r.measured ||
+        l.firstMarker !== step.incoming.synsem.cont.instructionRelationMarkers![0] ||
+        (l.lastMarker ?? r.firstMarker) !== next.incoming.synsem.cont.instructionRelationMarkers![0]) return false;
+    const incoming = procedureRun(table, step.incoming);
+    if (!incoming || !admitted(prior, step)) return false;
+    if (!l.lastMarker) {
+      const body = procedureRun(table, step.action);
+      if (!body || !hasProcedureSpan(incoming, body, l)) return false;
+      for (const suffix of suffixes) if (hasProcedureSpan(body, r, suffix)) return true;
+      return false;
+    }
+    const marked = table.admitted.get(offset + left.span.end);
+    if (marked) for (const body of marked) {
+      if (body.firstMarker || body.lastMarker !== l.lastMarker || !hasProcedureSpan(incoming, body, l)) continue;
+      for (const suffix of suffixes) if (hasProcedureSpan(body, r, suffix)) return true;
+    }
+    return false;
+  }
   return (left: HpsgSign, right: HpsgSign) => {
     if (stranded && (stranded.has(left) || stranded.has(right))) return false;
     const a = left.synsem.valence.instructionActions, b = right.synsem.valence.instructionActions;
+    if (!a?.length && b && b.length > 1) {
+      const prior = steps.get(left.span.start), step = prior?.next;
+      if (prior && step?.next && step.incoming === left && step.action.span.start === right.span.start &&
+          b[0] === step.action.synsem.valence.instructionActions![0] &&
+          b[1] === step.next.action.synsem.valence.instructionActions![0]) {
+        const table = context.clinicalCache.procedureSpans;
+        const body = table && procedureRun(table, right);
+        if (body && !body.firstMarker && !body.measured && admitted(prior, step)) return false;
+      }
+    }
     if (!a?.length || !b?.length) return true;
     const first = a[0], last = b[b.length - 1];
     const start = left.span.start + Number(first.span.start > left.tokens[0].sourceStart);
     const end = right.span.end - Number(last.span.end < right.tokens[right.tokens.length - 1].sourceEnd);
     const prior = steps.get(start - 1), tail = steps.get(end);
+    if (a.length === 1 && prior?.next?.next &&
+        coveredIncoming(prior, prior.next, prior.next.next, left, right)) return false;
     if (!prior?.next || !tail?.next || prior.first !== tail.first ||
         tail.index - prior.index !== a.length + b.length) return true;
     const table = context.clinicalCache.procedureSpans;
