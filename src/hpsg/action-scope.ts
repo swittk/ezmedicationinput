@@ -1613,10 +1613,18 @@ export function selectedInstructionCondition(
   }
   const gapStart = daughter.sourceEnd <= first.sourceStart ? daughter.sourceEnd : last.sourceEnd;
   const gapEnd = daughter.sourceEnd <= first.sourceStart ? first.sourceStart : daughter.sourceStart;
-  // A sentence boundary separates the selected predicate and its target in
-  // either order; a following command cannot capture a postfix condition.
-  if ([...conditionSign.tokens, ...targetSign.tokens].some(token => /^[;.!?]$/u.test(token.original) &&
-      gapStart <= token.sourceStart && token.sourceEnd <= gapEnd)) return undefined;
+  // A fronted measurement may end in a period before its consequent.
+  // Require a measured administration or a single selected directive.
+  // A closed command's postfix condition cannot cross to the next sentence.
+  let measurementPeriod = false;
+  for (const token of conditionSign.tokens.concat(targetSign.tokens)) {
+    if (token.sourceStart < gapStart || token.sourceEnd > gapEnd || !/^[;.!?]$/u.test(token.original)) continue;
+    if (measurementPeriod || token.original !== "." || daughter.alternative || !daughter.clinicalGuard ||
+        daughter.clinicalCondition?.kind !== "measurement" || daughter.sourceEnd > first.sourceStart ||
+        conditionSign.span.start !== 0 ||
+        conditionSign.tokens[conditionSign.tokens.length - 1] !== token) return undefined;
+    measurementPeriod = true;
+  }
   // A complete separate sentence cannot become this condition's target merely
   // because it was composed with the adjacent instruction earlier in the chart.
   if (targetSign.tokens.some(token => /^[;.!?]$/u.test(token.original) &&
@@ -1803,6 +1811,8 @@ export function selectedInstructionCondition(
   const prn = targetSign.synsem.valence.prn;
   if (!administration && prn?.sourceRange && !prn.conditional && frames.length &&
       frames.every(frame => prn.sourceRange!.end <= frame.span.start)) return undefined;
+  if (measurementPeriod && !(administration && targetSign.synsem.head.dose ||
+      !administration && !opaqueTarget && frames.length === 1 && directives?.length)) return undefined;
   if (administration && !daughter.clinicalGuard && !daughter.prnReading) return undefined;
   // A PRN nominal reading closes only an administration target. The complete
   // procedural predicate daughter retains an instruction condition's own
@@ -1813,7 +1823,7 @@ export function selectedInstructionCondition(
   // when the same lexical head also offers a medication PRN interpretation.
   if (!administration && daughter.prnReading && !daughter.clinicalGuard && !closedPredicateConcept) return undefined;
   const delimiter = daughter.sourceEnd <= first.sourceStart
-    ? [...conditionSign.tokens, ...targetSign.tokens].filter(token => /^[,:]$/u.test(token.original) &&
+    ? [...conditionSign.tokens, ...targetSign.tokens].filter(token => (/^[,:]$/u.test(token.original) || measurementPeriod && token.original === ".") &&
       daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart)
       .reduce((end, token) => Math.max(end, token.sourceEnd), daughter.sourceEnd)
     : daughter.sourceEnd;

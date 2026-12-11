@@ -2116,7 +2116,7 @@ function conditionRelationContent(
       ? marker.sourceRange.start === predicate.sourceEnd && marker.sourceRange.end === condition.sourceEnd
       : marker.sourceRange.start === paired!.sourceRange!.start &&
         marker.sourceRange.end === paired!.sourceRange!.end) && conditionSign.tokens.some(token =>
-      token.kind === LexKind.Separator && token.original === "," &&
+      token.kind === LexKind.Separator && (token.original === "," || fronted && token.original === ".") &&
       token.sourceStart === marker.sourceRange.start && token.sourceEnd === marker.sourceRange.end &&
       conditionSign.consumedTokenIndices.indexOf(token.index) >= 0));
   const consequent = fronted ? mother.valence.instructionConditionAntecedents?.find(daughter =>

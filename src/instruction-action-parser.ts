@@ -6909,16 +6909,33 @@ export function instructionActionLexicalCandidates(
     }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
       ? [built, governedNominal] : [built];
     const opaqueObject = built.frame.args[0];
-    // The actual nominal constructor retains configured meaning, including an
-    // implicit medication word that the early whole-nominal lookup can omit.
-    // Only an opaque Object licenses these additional registered-boundary
-    // candidates; its complete reading remains available to the same chart.
-    if (negativeAlternativeStarts && opaqueObject?.role === AdviceArgumentRole.Object &&
-        !hasAdviceArgumentFacts(opaqueObject)) {
-      for (const boundary of negativeAlternativeStarts) {
-        // A negative administration can stand alone. When the registered
-        // marker immediately follows its head, the shorter reading has no
-        // Object. The complete nominal reading remains available above.
+    // A measured head can close before a registered alternative marker
+    // absorbed by an opaque Object. A typed relation (e.g. an Event lead)
+    // remains on the shorter daughter. Never split a known nominal.
+    const positive = primaryAmount && prefix?.polarity !== AdvicePolarity.Negate &&
+      primaryAmount.end < end && definitionCanRepresentPrimaryAdministration(definition);
+    if ((negativeAlternativeStarts || positive) && opaqueObject?.role === AdviceArgumentRole.Object &&
+        !hasAdviceArgumentFacts(positive && opaqueObject.relation
+          ? { ...opaqueObject, relation: undefined } : opaqueObject)) {
+      let alternatives = negativeAlternativeStarts;
+      if (positive) {
+        const cue = medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(sourceText))
+          .boundaries.alternative;
+        // Search only this actual argument, starting after its complete Amount.
+        // The complete reading remains available to the chart as well.
+        const from = parts[primaryAmount.end - 1].sourceEnd;
+        const match = cue.exec(sourceText.slice(from, parts[end - 1].sourceEnd));
+        if (match) {
+          const start = from + match.index;
+          for (let cursor = primaryAmount.end; cursor < end; cursor++) {
+            const token = parts[cursor];
+            if (token.sourceStart < start) continue;
+            if (token.sourceEnd <= start + match[0].length) alternatives = [cursor];
+            break;
+          }
+        }
+      }
+      for (const boundary of alternatives ?? []) {
         if (boundary >= end) continue;
         const alternative = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
           options, prefix, undefined, undefined, elapsed, match);
