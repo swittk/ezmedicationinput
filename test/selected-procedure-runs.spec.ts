@@ -137,3 +137,33 @@ it("keeps a registered material on the second rinse without changing the first r
   }
   expect(synsem.head.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
 }, 30000);
+
+it.each(["", " as needed"])("keeps twice-daily use separate from a once-daily wound application%s", qualifier => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse the eye; use twice daily; " +
+    "apply to the wound once daily" + qualifier + ".";
+  const result = parseSig(source, { locale: "en" });
+  expect(result.fhir).toHaveLength(2);
+  expect(result.fhir[0].site).toBeUndefined();
+  expect(result.fhir[0].doseAndRate?.[0].doseRange).toMatchObject({
+    low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" }
+  });
+  expect(result.fhir[1].site?.text).toBe("wound");
+  expect(result.fhir[1].doseAndRate).toBeUndefined();
+  for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+    JSON.parse(JSON.stringify(result.fhirNext))]) {
+    const members = [];
+    for (const stage of importCanonicalCourse(input).stages) members.push(...stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members[0].asNeeded).toBeUndefined();
+    expect(members[1].asNeeded).toBe(qualifier ? true : undefined);
+    expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(members[1].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    const graph = members[0].syntax!.instructionGraph!;
+    expect(graph.primaryOwnership?.dose).toMatchObject({ actionIndex: 1, preparation: "amount" });
+    expect(graph.actions[1].args.find(arg => arg.role === "destination")?.text).toBe("the palm");
+    const last = graph.actions[graph.actions.length - 1];
+    expect(last.predicate.lemma).toBe("rinse");
+    expect(last.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text).toBe("the eye");
+  }
+}, 30000);
