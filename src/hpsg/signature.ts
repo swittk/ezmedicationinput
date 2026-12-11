@@ -194,8 +194,9 @@ export interface HpsgTemporalValence {
   independentCadence?: true;
   /** Uncounted cadence daughters that admit a preceding cardinal frequency. */
   countCadences?: TextRange[];
-  /** Actual conjunctions discharged by the selected temporal-daughter construction. */
-  coordinationRanges?: TextRange[];
+  /** A discharged temporal marker retains its connective and whether
+   * punctuation alone supplied the link. */
+  coordinationRanges?: Array<TextRange & Pick<HpsgCoordinationMarkerFeature, "coordination" | "implicit">>;
   /** Exact event values selected by lexical or phrase daughters, with their source owner. */
   eventAnchors?: Array<{
     event: EventTiming;

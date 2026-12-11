@@ -418,7 +418,8 @@ function temporalDaughtersFeature(synsem: HpsgSynsem): HpsgFeatureNode {
       temporal.countCadences.map(sourceRange => ({ sourceRange, value: true }))
     ) } : {}),
     ...(temporal.coordinationRanges?.length ? { COORDINATIONS: temporalSourceDaughtersFeature(
-      temporal.coordinationRanges.map(sourceRange => ({ sourceRange, value: "conjunction" }))
+      temporal.coordinationRanges.map(sourceRange => ({ sourceRange,
+        value: sourceRange.implicit ? { coordination: sourceRange.coordination, implicit: true } : sourceRange.coordination }))
     ) } : {})
   });
 }

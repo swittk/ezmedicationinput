@@ -1513,11 +1513,11 @@ function appendUniqueStructured<T>(left: T[] | undefined, right: T[] | undefined
 
 /** TextRange has exactly two numeric bounds. Preserve the ordered union's
  * original range objects without hashing their already typed fields. */
-function appendSourceRanges(left: TextRange[] | undefined, right: TextRange[] | undefined): TextRange[] | undefined {
+function appendSourceRanges<T extends TextRange>(left: T[] | undefined, right: T[] | undefined): T[] | undefined {
   const leftLength = left?.length ?? 0, rightLength = right?.length ?? 0;
   if (!leftLength && !rightLength) return undefined;
   if (leftLength + rightLength > 8) {
-    const result: TextRange[] = [];
+    const result: T[] = [];
     const endsByStart = new Map<number, number | Set<number>>();
     for (const ranges of [left, right]) for (const range of ranges ?? []) {
       const ends = endsByStart.get(range.start);
@@ -4015,7 +4015,7 @@ interface UnifiedAdjunctState {
   instructions: HpsgSynsem["valence"]["instructions"];
   coordinationMarker: HpsgSynsem["cont"]["coordinationMarker"];
   closedTemporalDelimiter: TextRange | undefined;
-  closedTemporalCoordination: TextRange | undefined;
+  closedTemporalCoordination: HpsgSynsem["cont"]["coordinationMarker"];
   siteRelativeMarker: HpsgSynsem["cont"]["siteRelativeMarker"];
   sitePredicate: HpsgSynsem["cont"]["sitePredicate"];
   siteRestriction: HpsgSynsem["cont"]["siteRestriction"];
@@ -4165,10 +4165,10 @@ function unifyClinicalAdjunctsAndCoordination(
       coordinationMarker = undefined;
     }
   }
-  let closedTemporalCoordination: TextRange | undefined;
+  let closedTemporalCoordination: HpsgSynsem["cont"]["coordinationMarker"];
   if (coordinationMarker && closesSelectedTemporalCoordination(
       left, right, coordinationMarker, clocks, eventAnchors, eventSelections, instructionActions)) {
-    closedTemporalCoordination = coordinationMarker.sourceRange;
+    closedTemporalCoordination = coordinationMarker;
     coordinationMarker = undefined;
   }
   let closedTemporalDelimiter: TextRange | undefined;
@@ -4311,6 +4311,44 @@ function bindPrnRepeatCadence(left: HpsgSynsem, right: HpsgSynsem, result: HpsgS
     cont: { ...result.cont, scopedAdministrations: [selected] } };
 }
 
+/** Bare daily cadences repeat the selected positions. A stated count
+ * owns its cardinality. An implicit delimiter does not introduce a
+ * separate position, nor does a clock qualifying one Event. */
+function selectedDailyCadence(
+  schedule: HpsgScheduleFeature, temporal: NonNullable<HpsgSynsem["valence"]["temporal"]>,
+  selections: HpsgSynsem["cont"]["eventSelections"]
+): HpsgScheduleFeature {
+  if (schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
+      !(temporal.dailyFrequencyDefault || temporal.countCadences?.length && !schedule.timingCode) ||
+      schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
+      schedule.eventAlternatives?.length || schedule.activityTiming?.length || schedule.clockWindow ||
+      schedule.eventWindow || schedule.offset !== undefined || schedule.offsetMin !== undefined ||
+      schedule.offsetMax !== undefined) return schedule;
+  const events = schedule.when!, clocks = schedule.timeOfDay!;
+  const count = events.length + clocks.length;
+  for (const link of temporal.coordinationRanges ?? []) {
+    if (link.implicit || link.coordination !== "conjunction") continue;
+    for (const anchor of temporal.eventAnchors ?? []) {
+      if (anchor.selectedScope === "procedure" || events.indexOf(anchor.event) < 0) continue;
+      for (const clock of temporal.clocks ?? []) {
+        if (clock.selectedScope === "procedure" || !clock.values.some(value => clocks.indexOf(value) >= 0)) continue;
+        const a = anchor.sourceRange, b = clock.sourceRange;
+        if (a.end <= link.start && link.end <= b.start || b.end <= link.start && link.end <= a.start)
+          return dividedFrequency(schedule, count);
+      }
+    }
+  }
+  // In a coordinated Event list, a precise clock can realize one
+  // of its positions. That qualified anchor is absent from WHEN.
+  for (const event of selections ?? []) {
+    const anchors = event.timing?.anchors;
+    if (event.coordination === "conjunction" && event.representation === "schedule" &&
+        anchors?.length === count && anchors.some(a => events.indexOf(a.event) < 0) &&
+        events.every(code => anchors.some(a => a.event === code))) return dividedFrequency(schedule, count);
+  }
+  return schedule;
+}
+
 function buildUnifiedSynsem(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -4333,8 +4371,13 @@ function buildUnifiedSynsem(
   adjunct: UnifiedAdjunctState | undefined
 ): HpsgSynsem {
   const prn = adjunct?.prn;
-  if (adjunct?.closedTemporalCoordination && temporal) temporal = { ...temporal,
-    coordinationRanges: appendSourceRanges(temporal.coordinationRanges, [adjunct.closedTemporalCoordination]) };
+  const marker = adjunct?.closedTemporalCoordination;
+  if (marker?.sourceRange && temporal) {
+    const link = { ...marker.sourceRange, coordination: marker.coordination, ...(marker.implicit ? { implicit: true as const } : {}) };
+    temporal = { ...temporal, coordinationRanges: appendSourceRanges(temporal.coordinationRanges, [link]) };
+  }
+  if (schedule?.frequency === 1 && temporal && schedule.timeOfDay?.length && schedule.when?.length)
+    schedule = selectedDailyCadence(schedule, temporal, eventSelections);
   const instructionSupports = adjunct?.instructionSupports;
   const instructionDirectives = mergeInstructionDirectives(left.valence.instructionDirectives, right.valence.instructionDirectives);
   const instructionCoordinations = mergeInstructionCoordinations(left.valence.instructionCoordinations, right.valence.instructionCoordinations);

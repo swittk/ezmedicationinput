@@ -1035,7 +1035,7 @@ function equalTemporalValence(a: HpsgTemporalValence | undefined, b: HpsgTempora
       a.singleDayDefault !== b.singleDayDefault ||
       a.independentPhaseOrigin !== b.independentPhaseOrigin) return false;
   if (!equalRangeList(a.countCadences, b.countCadences) ||
-      !equalRangeList(a.coordinationRanges, b.coordinationRanges) ||
+      !equalStructuredValues(a.coordinationRanges, b.coordinationRanges) ||
       !equalRangeList(a.doseRanges, b.doseRanges) ||
       !equalRangeList(a.recurrenceRanges, b.recurrenceRanges)) return false;
   if (a.weekHeader !== b.weekHeader &&
@@ -2143,7 +2143,7 @@ export class NativeRelationAdmissionHash {
     if (t.dailyFrequencyDefault !== undefined) { hash = (hash + Math.imul(K_DAILY_FREQ_DEFAULT ^ hashBool(t.dailyFrequencyDefault), 0x01000193)) >>> 0; count++; }
     if (t.independentCadence !== undefined) { hash = (hash + Math.imul(K_INDEP_CADENCE ^ hashBool(t.independentCadence), 0x01000193)) >>> 0; count++; }
     if (t.countCadences !== undefined) { hash = (hash + Math.imul(K_COUNT_CAD ^ hashRangeList(t.countCadences), 0x01000193)) >>> 0; count++; }
-    if (t.coordinationRanges !== undefined) { hash = (hash + Math.imul(K_TEMPORAL_COORD ^ hashRangeList(t.coordinationRanges), 0x01000193)) >>> 0; count++; }
+    if (t.coordinationRanges !== undefined) { hash = (hash + Math.imul(K_TEMPORAL_COORD ^ hashStructuredValue(t.coordinationRanges, this.values), 0x01000193)) >>> 0; count++; }
     if (t.eventAnchors !== undefined) { hash = (hash + Math.imul(K_EVENT_ANCHORS ^ this.hashEventAnchorList(t.eventAnchors), 0x01000193)) >>> 0; count++; }
     if (t.weekHeader) {
       const h = t.weekHeader;

@@ -97,7 +97,7 @@ import {
   matchesDailyCodeCadence,
   dailyCodeFitsRecurrenceRange,
   isExactTreatmentDayCadence,
-  canQualifyDailyClock, isSpecificMealTimingEvent,
+  canQualifyDailyClock, singleDailyEventClock, isSpecificMealTimingEvent,
   FHIR_GTS_TIMING_SYSTEM as GTS_TIMING_SYSTEM,
   FHIR_GTS_TIMING_CODES as GTS_TIMING_CODES,
   SIG_TIMING_SHORTHAND_SYSTEM,
@@ -1048,12 +1048,17 @@ function expandTiming(
   }
   return normalized;
 }
+function timingAnchorOrigin(code: string): DueDoseOrigin {
+  const event = SPECIFIC_BEFORE_MEALS[code] ?? SPECIFIC_AFTER_MEALS[code];
+  return event ? { kind: "anchor", code, event } : { kind: "anchor", code };
+}
+
 /** Consolidates TimingEvent arrays into a deduplicated/sorted clock list. */
 function expandWhenCodes(
   whenCodes: string[],
   config: NextDueDoseConfig,
   repeat: CanonicalRecurrence,
-  allowFallback = false, capture = false
+  allowFallback = false, capture = false, requirePositions = false
 ): ExpandedTime[] {
   const entries: ExpandedTime[] = [];
   const seen = new Set<string>();
@@ -1064,12 +1069,16 @@ function expandWhenCodes(
     }
     let expansions = expandTiming(code, config, repeat, capture);
     if (!expansions.length && allowFallback) expansions = inferWhenFallbackEntries(code, repeat, capture);
+    // A coincident position has a resolved time and will merge below.
+    // An unresolved independent position cannot give a definite supply.
+    if (!expansions.length && requirePositions)
+      throw new MedicationQuantityCalculationError("timing-required",
+        "An independent dosing event has no resolved time for supply calculation.");
     for (const expansion of expansions) {
       const key = expansion.eventTime === undefined ? `${expansion.dayShift}|${expansion.time}`
         : `${expansion.dayShift}|${expansion.time}|${expansion.eventTime}|${expansion.elapsedOffsetMinutes}`;
       if (capture && !expansion.origins) {
-        const event = SPECIFIC_BEFORE_MEALS[code] ?? SPECIFIC_AFTER_MEALS[code];
-        expansion.origins = [event ? { kind: "anchor", code, event } : { kind: "anchor", code }];
+        expansion.origins = [timingAnchorOrigin(code)];
       }
       if (seen.has(key)) {
         const selected = representatives?.get(key);
@@ -7651,7 +7660,8 @@ function nextDueDosesSingle(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter, requiresCompleteSupplyTiming(options), !!detail, clockOrigins?.derived);
+    const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter,
+      requiresCompleteSupplyTiming(options) ? "supply" : "query", !!detail, clockOrigins?.derived);
     const includesImmediate = arrayIncludes(whenCodes, TimingEvent.Immediate);
     if (includesImmediate) {
       const immediateOrder = orderedAt ? effectiveOrderedAt : null;
@@ -8944,7 +8954,7 @@ function countScheduleEvents(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter);
+    const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter, "supply");
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       const immediateSource = orderedAt ?? from;
       if (!orderedAt || orderedAt >= from) {
@@ -11551,18 +11561,20 @@ function selectDailyMealClockEntries(repeat: CanonicalRecurrence, entries: Expan
   }
   return entries;
 }
-/** One exact daily position can have both a coarse daypart and a precise clock.
- * Retain the anchor as evidence without scheduling its configured default again.
- * Meals, fixed noon, offsets and independent position lists keep their own expansion. */
+/** One daily dose can carry both an exact clock and a named meal or
+ * bedtime. Preserve both origins at the precise time. Coarse dayparts
+ * still require explicit qualification, and other daily counts keep
+ * their own positions. */
 function expandRecurrenceClocks(
   repeat: CanonicalRecurrence, config: NextDueDoseConfig, allowFallback: boolean,
-  capture: boolean, derived?: ClockOrigins
+  capture: boolean, derived?: ClockOrigins, requirePositions = false
 ): ExpandedTime[] {
   const when = repeat.anchors ?? [], clocks = repeat.clocks ?? [];
-  if (repeat.clockQualifier && !derived && when.length === 1 &&
-      repeat.clockQualifier === when[0] && canQualifyDailyClock(repeat, when[0])) {
+  if (!derived && when.length === 1 && (repeat.clockQualifier
+      ? repeat.clockQualifier === when[0] && canQualifyDailyClock(repeat, when[0])
+      : singleDailyEventClock(repeat, when[0]))) {
     const entry = clockEntry(clocks[0], capture);
-    entry.origins?.unshift({ kind: "anchor", code: when[0] });
+    entry.origins?.unshift(timingAnchorOrigin(when[0]));
     return [entry];
   }
   // A named meal coordinated with a fixed time retains its own position.
@@ -11573,8 +11585,11 @@ function expandRecurrenceClocks(
     when.length > 0 && when.every(isSpecificMealTimingEvent) &&
     (repeat.frequency === undefined || repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
       repeat.frequency >= when.length + clocks.length);
+  const independent = requirePositions && !derived && !repeat.clockQualifier && clocks.length > 0 &&
+    repeat.period === 1 && repeat.periodUnit === DurationUnit.Day && repeat.frequency !== undefined &&
+    repeat.frequency >= when.length + clocks.length;
   const entries = selectDailyMealClockEntries(repeat,
-    expandWhenCodes(when, config, repeat, allowFallback || independentMeals, capture));
+    expandWhenCodes(when, config, repeat, allowFallback || independentMeals, capture, independent));
   for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
   return entries;
 }
@@ -11583,18 +11598,18 @@ function resolveExplicitClockEntries(
   repeat: CanonicalRecurrence,
   config: NextDueDoseConfig,
   dayFiltered: boolean,
-  requireComplete = true,
+  purpose: "query" | "history" | "supply" = "history",
   capture = false, derived?: ClockOrigins
 ): ClockEntry[] {
   const when = repeat.anchors ?? [],
     clocks = repeat.clocks ?? [];
   if (when.some(code => code !== TimingEvent.Immediate) && resolvedEventOffsetMinutes(repeat) === null &&
-      (requireComplete || !clocks.length)) unresolvedEventOffset();
+      (purpose !== "query" || !clocks.length)) unresolvedEventOffset();
   // A named meal or measured event offset retains its existing event clock.
   // Coarse dayparts without an offset keep the ordinary frequency-round policy.
   const allowFallback = !clocks.length && (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
-  const entries = expandRecurrenceClocks(repeat, config, allowFallback, capture, derived);
+  const entries = expandRecurrenceClocks(repeat, config, allowFallback, capture, derived, purpose === "supply");
   if (clocks.length) entries.sort((a, b) => a.dayShift - b.dayShift || a.time.localeCompare(b.time));
   if (capture && clocks.length) {
     const byClock = new Map<string, DueDoseOrigin[]>();

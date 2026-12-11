@@ -1,6 +1,7 @@
 import { CanonicalScheduleExpr, EventTiming, FhirPeriodUnit } from "./types";
 import {
   getMealTimingGroup,
+  singleDailyEventClock,
   inferDailyOccurrenceCount,
   type MealTimingGroup,
   type TimingSummaryOptions
@@ -178,14 +179,15 @@ function isBedtimeOnlyWhen(
   return filtered.length === 1 && filtered[0] === EventTiming["Before Sleep"];
 }
 
-/** Attach a precise clock only to its declared qualifier. Independent clock
- * and event positions still use the locale's ordinary list grammar. */
+/** Keep a qualified clock in the same phrase as its event. Independent
+ * clock and event positions use the locale's ordinary list grammar. */
 export function addLocalizedClock(
   schedule: CanonicalScheduleExpr, parts: string[], clock: string, grammar: LocalizedTimingGrammar
 ): void {
-  const code = schedule.clockQualifier;
-  if (code && schedule.when?.length === 1 && schedule.when[0] === code && schedule.timeOfDay?.length === 1 &&
-      parts.length && parts[0] === grammar.whenText[code]) parts[0] += " " + clock;
+  const code = schedule.when?.length === 1 ? schedule.when[0] : undefined;
+  if (code && schedule.timeOfDay?.length === 1 && parts.length && parts[0] === grammar.whenText[code] &&
+      (schedule.clockQualifier ? schedule.clockQualifier === code :
+        singleDailyEventClock(schedule, code, schedule.timeOfDay))) parts[0] += " " + clock;
   else parts.push(clock);
 }
 

@@ -6,7 +6,8 @@ import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYS
   hasStandardTimingSystem, isStandardTimingCoding, type TimingCodingIdentity } from "./timing-coding";
 export { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYSTEM,
   hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
-import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA } from "./hpsg/lexical-classes";
+import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA,
+  DOSE_TARGET_DAYPART_CLOCK_RANGES, clockHourInRange } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
 /** Resolve authored event-relative offsets without changing their stored sign. */
@@ -287,14 +288,37 @@ const INFERABLE_DAILY_EVENT_TIMINGS = new Set<EventTiming>([
   EventTiming["After Sleep"]
 ]);
 
-/** Only a single coarse anchor and one precise clock can name the same daily position.
- * This is compatibility, not ownership. An independent additional clock remains independent. */
-export function canQualifyDailyClock(repeat: CanonicalRecurrence, code: EventTiming): boolean {
-  return repeat.clocks?.length === 1 && repeat.frequency === 1 &&
+/** Only one unshifted position can be governed by a single daily count. */
+function hasSingleDailyClock(repeat: CanonicalRecurrence, clocks = repeat.clocks): boolean {
+  return clocks?.length === 1 && repeat.frequency === 1 &&
     repeat.period === 1 && repeat.periodUnit === FhirPeriodUnit.Day &&
     !repeat.frequencyUnresolved && repeat.frequencyMax === undefined && repeat.periodMax === undefined &&
     repeat.offset === undefined && repeat.offsetMin === undefined && repeat.offsetMax === undefined &&
-    !repeat.eventWindow && !repeat.clockWindow && !repeat.activityTiming?.length &&
+    !repeat.eventWindow && !repeat.clockWindow && !repeat.activityTiming?.length;
+}
+
+/** The single clock specifies one named meal or bedtime in the
+ * corresponding daypart. Measured shifts remain independent. */
+export function singleDailyEventClock(
+  repeat: CanonicalRecurrence, code: EventTiming, clocks = repeat.clocks
+): boolean {
+  if (!clocks || !hasSingleDailyClock(repeat, clocks)) return false;
+  let position: EventTiming;
+  if (code === EventTiming["Before Sleep"]) position = EventTiming.Night;
+  else switch (MEAL_TIMING_DETAILS[code]?.meal) {
+    case "breakfast": position = EventTiming.Morning; break;
+    case "lunch": position = EventTiming.Afternoon; break;
+    case "dinner": position = EventTiming.Evening; break;
+    default: return false;
+  }
+  const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(position);
+  return !!range && clockHourInRange(Number(clocks[0].split(":")[0]), range);
+}
+
+/** Only a single coarse anchor and one precise clock can name the same daily position.
+ * This is compatibility, not ownership. An independent additional clock remains independent. */
+export function canQualifyDailyClock(repeat: CanonicalRecurrence, code: EventTiming): boolean {
+  return hasSingleDailyClock(repeat) &&
     INFERABLE_DAILY_EVENT_TIMINGS.has(code) && code !== EventTiming.Noon && !isSpecificMealTimingEvent(code);
 }
 
