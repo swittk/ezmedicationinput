@@ -464,11 +464,14 @@ export function primaryNominalCoveredBySelectedSource(
 ): boolean {
   if ((arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) ||
       arg.conceptId || arg.coding?.code || arg.codings?.length || arg.quantity || !arg.span ||
-      arg.relation && !relationHasSemanticClass(arg.relation, "locative")) return false;
+      arg.components?.length || arg.i18n || arg.sourceExtensions?.length || arg.sourceRelationCoding) return false;
+  const reason = arg.relation === AdviceRelation.For && clause.prn?.enabled &&
+    clause.prn.reason?.text === arg.text;
+  if (arg.relation && !reason && !relationHasSemanticClass(arg.relation, "locative")) return false;
   const { start, end } = arg.span;
   if (frame.sourceText.slice(start - frame.span.start, end - frame.span.start) !== arg.text) return false;
   const covered: TextRange[] = [];
-  let siteOwnsGovernor = arg.relation === undefined;
+  let governorCovered = arg.relation === undefined;
   const add = (span: CanonicalSourceSpan): boolean => {
     if (span.end <= start || end <= span.start ||
         span.start < frame.span.start || span.end > frame.span.end ||
@@ -476,16 +479,28 @@ export function primaryNominalCoveredBySelectedSource(
     covered.push(span);
     return true;
   };
+  // A broad Object before an Activity may include the already bound
+  // Amount and Route. Only the selected dose on this same Action can
+  // cover its measured span. An unowned qualifier keeps the nominal.
+  for (const amount of frame.args) {
+    if (amount.role === AdviceArgumentRole.Amount && amount.span &&
+        quantityCoveredByDose(amount, clause.dose)) add({ ...amount.span, text: amount.text });
+  }
   for (const evidence of clause.evidence) {
     const siteOwner = clause.site && evidence.lexicalCategory === "site";
-    if (!siteOwner && evidence.lexicalCategory !== "connector") continue;
+    const routeOwner = clause.route && evidence.lexicalCategory === "route";
+    if (!siteOwner && !routeOwner && evidence.lexicalCategory !== "connector") continue;
     for (const span of evidence.spans) {
-      if (add(span) && siteOwner && span.start < start && start < span.end) siteOwnsGovernor = true;
+      if (add(span) && siteOwner && span.start < start && start < span.end) governorCovered = true;
     }
   }
   for (const evidence of clause.schedule?.evidence ?? [])
     for (const span of evidence.spans) add(span);
-  return siteOwnsGovernor && covered.length > 0 && sourceRangeCoveredByOwners(frame, start, end, covered);
+  if (clause.prn?.enabled) for (const evidence of clause.prn.evidence ?? [])
+    for (const span of evidence.spans) {
+      if (add(span) && reason && span.start < start && end === span.end) governorCovered = true;
+    }
+  return governorCovered && covered.length > 0 && sourceRangeCoveredByOwners(frame, start, end, covered);
 }
 
 function argumentCoveredByCanonicalText(

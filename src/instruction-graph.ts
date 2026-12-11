@@ -280,6 +280,18 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
       selectedActionOrigin(frame) !== selectedActionOrigin(primaryAction)) return false;
   const definition = frameActionDefinition(frame, options);
   if (!definitionCanRepresentPrimaryAdministration(definition)) return false;
+  // A governed activity is part of this administration, even when its
+  // method and coded manner are already represented by the canonical clause.
+  if (frame.args.some(argument => argument.role === AdviceArgumentRole.Activity)) {
+    const args = frame.args.filter(argument => !primaryNominalCoveredBySelectedSource(argument, frame, clause));
+    if (args.length !== frame.args.length) {
+      const removedGovernor = frame.relation && frame.args.some(argument =>
+        argument.relation === frame.relation && args.indexOf(argument) < 0);
+      frame.args = args;
+      if (removedGovernor && !args.some(argument => argument.relation === frame.relation)) delete frame.relation;
+    }
+    return true;
+  }
   if (frame.modality !== undefined || actionAddsPrimaryObjectMeaning(frame, options)) return true;
   // A selected adjunct row may already own a nominal complement of this
   // authored head. Keep extra head meaning only when no selected row carries
@@ -296,18 +308,6 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
         selectedActionOrigin(owner) === selectedActionOrigin(frame) && owner.args.some(candidate =>
           candidate.span?.start === argument.span?.start && candidate.span?.end === argument.span?.end &&
           preservesAdviceArgumentFacts(argument, candidate)))))) return true;
-  // A governed activity is part of this administration, even when its
-  // method and coded manner are already represented by the canonical clause.
-  if (frame.args.some(argument => argument.role === AdviceArgumentRole.Activity)) {
-    const args = frame.args.filter(argument => !primaryNominalCoveredBySelectedSource(argument, frame, clause));
-    if (args.length !== frame.args.length) {
-      const removedGovernor = frame.relation && frame.args.some(argument =>
-        argument.relation === frame.relation && args.indexOf(argument) < 0);
-      frame.args = args;
-      if (removedGovernor && !args.some(argument => argument.relation === frame.relation)) delete frame.relation;
-    }
-    return true;
-  }
   if (!frame.args.some((arg) => arg.role === AdviceArgumentRole.Manner)) return false;
   const owner = codedAdviceOwningManner(frame, clause);
   if (!owner) return true;
