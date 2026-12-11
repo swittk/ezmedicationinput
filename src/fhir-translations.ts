@@ -225,6 +225,19 @@ export function getTranslationParts(
   return { locale, content };
 }
 
+/** Retain a complete authored label only after locale selection has failed.
+ * A stock alias or empty annotation cannot mask a later qualification. */
+export function firstTranslationContent(
+  element: FhirR6PrimitiveElement | undefined, include?: (text: string) => boolean
+): string | undefined {
+  if (element?.extension) for (const extension of element.extension) {
+    if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
+    const { locale, content } = getTranslationParts(extension);
+    if (locale && content && (!include || include(content))) return content;
+  }
+  return undefined;
+}
+
 export function getPrimitiveTranslation(
   element: FhirR6PrimitiveElement | undefined,
   locale: string | undefined

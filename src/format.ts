@@ -1,4 +1,6 @@
-import { getPrimitiveTranslation } from "./fhir-translations";
+import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
+import type { CanonicalMeasure } from "./canonical/course";
+import type { FhirR6PrimitiveElement } from "./types";
 import { WORD_FREQUENCIES } from "./maps";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 
@@ -359,16 +361,23 @@ export function describeDuration(
   return `${text.coursePrefix} ${lowerBound}${lower} ${label(schedule.duration)}`.trim();
 }
 
+export function measureUnitTranslation(measure: CanonicalMeasure | undefined, locale?: string): string | undefined {
+  const element = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
+  if (!element?.extension?.length) return undefined;
+  const wording = getPrimitiveTranslation(element, locale);
+  return wording?.trim() ? wording : undefined;
+}
+
 export function describeAdministrationDuration(
   schedule: CanonicalScheduleExpr | undefined, short: boolean, words: CourseLanguage,
-  text: DurationWording, prefix = text.administrationPrefix
+  text: DurationWording, prefix = text.administrationPrefix, locale = text.locale
 ): string | undefined {
   const range = schedule?.administrationDurationRange;
   if (range) {
     const endpoint = (quantity: NonNullable<typeof range.low>): string => {
       const unit = quantity.code ?? quantity.unit ?? "";
       const recognizedUnit = short ? undefined : getQuantityDurationUnit(quantity);
-      const label = short ? quantity.unit ?? unit :
+      const label = short ? measureUnitTranslation(quantity, locale) ?? quantity.unit ?? unit :
         (recognizedUnit && words.timeUnit(recognizedUnit, quantity.value)) || quantity.unit || unit;
       return (short ? quantity.comparator ?? "" : quantityComparatorText(quantity.comparator, text.locale)) +
         (quantity.value === undefined ? "" : stripTrailingZero(quantity.value)) + (short ? "" : " ") + label;
@@ -413,6 +422,18 @@ type TimingPreviewRecurrence = Pick<CanonicalScheduleExpr,
 };
 
 /** Preserve free labels and independently selected cadence beside a range. */
+export function frequencyBesideTimingLabel(
+  schedule: CanonicalScheduleExpr, frequency: string | undefined, label: string | undefined, joinsWords = false
+): string | undefined {
+  if (!frequency || !schedule.timingTextIsLiteral || !label) return frequency;
+  // A qualified label can already start with the complete generated cadence.
+  // Never elide a differing frequency, range or unrelated instruction.
+  const prefix = label.slice(0, frequency.length);
+  return prefix.toLowerCase() === frequency.toLowerCase() &&
+    (label.length === frequency.length || /[\s,;(]/u.test(label[frequency.length]) ||
+      joinsWords) ? undefined : frequency;
+}
+
 export function independentTimingText(
   code: string | undefined,
   recurrence?: TimingPreviewRecurrence
@@ -828,7 +849,7 @@ export function selectedCycleDayOneWording(
   const definition = event?.code && getMedicationInstructionConcept(event.code, event.system);
   const translated = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale) ??
     (definition ? localizedValue(definition.i18n, locale) : undefined);
-  const label = translated ?? (definition ? definition.display : event?.display?.trim());
+  const label = translated ?? (definition ? definition.display : event?.display?.trim() || firstTranslationContent(event?._display));
   const sourceText = cycle.dayOneSourceText?.trim();
   const definitionText = label && words.cycleDayOneDefinition?.(label);
   return { text: definitionText || sourceText, sourceText,

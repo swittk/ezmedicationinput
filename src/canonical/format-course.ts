@@ -26,10 +26,10 @@ import { authoredWarningOccurrence } from "../instruction-occurrence";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
-import { getPrimitiveTranslation } from "../fhir-translations";
+import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
 import { getQuantityDurationUnit } from "../unit-lexicon";
-import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
+import { measureUnitTranslation, doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import {
   resolveSigLocalization,
@@ -459,13 +459,6 @@ function formatCalendarStepWindow(
   return words.calendarWindow(
     courseBoundaryPoint(start, startAnchor, words, cycleStart), courseBoundaryPoint(end, endAnchor, words, cycleStart)
   );
-}
-
-function measureUnitTranslation(measure: CanonicalMeasure | undefined, locale?: string): string | undefined {
-  const element = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
-  if (!element?.extension?.length) return undefined;
-  const wording = getPrimitiveTranslation(element, locale);
-  return wording?.trim() ? wording : undefined;
 }
 
 /** Source-less native dose/rate ranges retain both independently authored
@@ -1123,17 +1116,31 @@ interface AuthoredDirectionsState {
   displayText?: string;
 }
 
-/** A standard code supplies cadence but may have a more specific display. */
-export function independentTimingDisplay(coding: FhirCoding | undefined): string | undefined {
-  const label = coding?.display?.trim();
-  if (!label || !coding?.code || !isPreviewTimingCoding(coding)) return undefined;
+/** Wording beside a daily code is independent of the executable cadence.
+ * Retain an otherwise untranslated qualification even on a stock scalar. */
+export function independentTimingDisplay(
+  coding: FhirCoding | undefined, locale: string, concept?: FhirR6PrimitiveElement
+): { text: string; retained?: boolean } | undefined {
+  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept) ||
+      !isPreviewTimingCoding(coding)) return undefined;
   const code = coding.code.toUpperCase();
   // The interval and event formatters own their own lexical expansions.
-  // Only compare an authored label against a registered frequency nominal.
   const frequency = stockActionFrequencyText(code, "en");
-  if (!frequency || label.toUpperCase() === code || label.toLowerCase() === frequency ||
-      label === stockActionFrequencyText(code, "th")) return undefined;
-  return label;
+  if (!frequency) return undefined;
+  const independent = (label: string) => label.toUpperCase() !== code &&
+    label.toLowerCase() !== frequency && label !== stockActionFrequencyText(code, "th");
+  if (concept?.extension?.length) {
+    const translated = getPrimitiveTranslation(concept, locale);
+    if (translated) return independent(translated) ? { text: translated } : undefined;
+    const source = firstTranslationContent(concept, independent);
+    if (source) return { text: source, retained: true };
+  }
+  const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
+  if (selected) return independent(selected) ? { text: selected } : undefined;
+  const label = coding.display?.trim();
+  if (label && independent(label)) return { text: label };
+  const source = firstTranslationContent(coding._display, independent);
+  return source ? { text: source, retained: true } : undefined;
 }
 
 /** Common clause preview; whole-course composition adds rich rates/expressions
@@ -1242,11 +1249,10 @@ function formatCanonicalBaseNative(
     : clause;
   if (displayClause.schedule && a.schedule?.code?.coding?.length && !a.schedule.code.text?.trim()) {
     const coding = preferredTimingCoding(a.schedule) as FhirCoding | undefined;
-    const label = independentTimingDisplay(coding);
-    if (label && coding) {
-      const timingText = getPrimitiveTranslation(coding._display, env.locale) ?? localizedValue(coding.i18n, env.locale) ?? label;
-      displayClause = { ...displayClause, schedule: { ...displayClause.schedule, timingText, timingTextIsLiteral: true } };
-    }
+    const concept = a.schedule.code as { _text?: FhirR6PrimitiveElement };
+    const label = independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", concept._text);
+    if (label)
+      displayClause = { ...displayClause, schedule: { ...displayClause.schedule, timingText: label.text, timingTextIsLiteral: true } };
   }
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? selectedText : undefined;
@@ -1490,6 +1496,10 @@ function formatStageScope(
         ? words.dayRange(startDays + 1, endDays)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : endDays !== undefined ? words.throughDay(endDays) : "";
+      if (displayEnd) {
+        const note = boundaryDescriptionText(displayEnd, environment.locale ?? environment.localization?.locale)?.trim();
+        if (note) timing += "; " + note.replace(/[.。]$/u, "");
+      }
       if (index > 0 && !step.start && startDays === undefined)
         timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
     } else if (startDays !== undefined || endDays !== undefined) {

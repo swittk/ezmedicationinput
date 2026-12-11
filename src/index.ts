@@ -1057,7 +1057,9 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // The compact R5 preview cannot carry an independently qualified
   // frequency label. Share the native display check with R6.
   if (dosage.timing?.code?.coding?.length && !dosage.timing.code.text?.trim() &&
-      independentTimingDisplay(preferredPreviewTimingCoding(dosage.timing))) return true;
+      independentTimingDisplay(preferredPreviewTimingCoding(dosage.timing),
+        options?.i18n?.locale ?? options?.locale ?? resolveSigLocalization(undefined, options?.i18n)?.locale ?? "en",
+        dosage.timing.code._text)) return true;
   const timingLabel = dosage.timing?.code?.text;
   if (timingLabel && independentTimingText(timingLabel, dosage.timing?.repeat) &&
       !preferredTimingCoding(dosage.timing!)?.code) return true;
