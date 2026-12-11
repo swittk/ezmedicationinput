@@ -8,7 +8,8 @@ export { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYS
   hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
 import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA,
   DOSE_TARGET_DAYPART_CLOCK_RANGES, clockHourInRange } from "./hpsg/lexical-classes";
-import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
+import { normalizeClock } from "./execution/calendar";
+import { timingCodeForDailyFrequency, mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
 /** Resolve authored event-relative offsets without changing their stored sign. */
 export function signedTimingEventOffset(code: string, offset: number): number {
@@ -80,6 +81,59 @@ export function preferredPreviewTimingCoding<T extends { system?: string; code?:
 export const TIMING_CODE_DAILY_FREQUENCIES: Readonly<Record<string, number>> = {
   QD: 1, QOD: 0.5, AM: 1, PM: 1, BID: 2, TID: 3, QID: 4
 };
+
+type DailyClockCadence = Pick<CanonicalRecurrence, "frequency" | "frequencyMax" | "period" | "periodMax" |
+  "periodUnit" | "dayOfWeek" | "weekdayOrdinal" | "activityTiming" | "clockWindow" | "eventWindow" |
+  "offset" | "offsetMin" | "offsetMax">;
+
+/** Numeric comparison only. A daily default can also apply to every clock,
+ * so the positions by themselves do not prove a conflict. */
+function excessDailyClockPositions(
+  repeat: DailyClockCadence, clocks: readonly string[] | undefined,
+  events: readonly EventTiming[] | undefined, monthDays: readonly number[] | undefined
+): boolean {
+  const count = repeat.frequency;
+  if (!clocks || count === undefined || clocks.length <= count ||
+      repeat.period !== 1 || repeat.periodUnit !== FhirPeriodUnit.Day ||
+      repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
+      events?.length || monthDays?.length || repeat.dayOfWeek?.length || repeat.weekdayOrdinal !== undefined ||
+      repeat.activityTiming?.length || repeat.clockWindow || repeat.eventWindow ||
+      repeat.offset !== undefined || repeat.offsetMin !== undefined || repeat.offsetMax !== undefined) return false;
+  const positions = new Set<string>();
+  for (const clock of clocks) {
+    // Retain the existing invalid-clock diagnostic in execution. Formatting
+    // must still be possible when an imported position is incomplete.
+    try {
+      positions.add(normalizeClock(clock));
+    } catch {
+      return false;
+    }
+  }
+  return positions.size > count;
+}
+
+/** Only a separately stated exact cadence can conflict with its required
+ * clock positions. Opaque codes and configured defaults cannot certify it. */
+export function dailyClockCountConflict(
+  repeat: DailyClockCadence, code: string | undefined, clocks: readonly string[] | undefined,
+  events: readonly EventTiming[] | undefined, monthDays: readonly number[] | undefined
+): boolean {
+  return !!code && repeat.frequency !== undefined && timingCodeForDailyFrequency(repeat.frequency) === code.toUpperCase() &&
+    excessDailyClockPositions(repeat, clocks, events, monthDays);
+}
+
+/** On a newly assembled display clause, a text-only label alongside
+ * multiple daily positions remains wording, never evidence of a count.
+ * Apply this to the completed schedule, including any event qualifiers. */
+export function preserveUncodedClockLabel(
+  schedule: CanonicalScheduleExpr | undefined, label: string | undefined
+): void {
+  if (label === undefined || schedule?.frequency !== 1 || schedule.calendarEvents?.length ||
+      !excessDailyClockPositions(schedule, schedule.timeOfDay, schedule.when, schedule.dayOfMonth)) return;
+  schedule.timingCode = undefined;
+  schedule.timingText = label;
+  schedule.timingTextIsLiteral = true;
+}
 
 /** Exact standard elapsed intervals, separate from daily clock codes and
  * language-specific SIG abbreviation recognition. */

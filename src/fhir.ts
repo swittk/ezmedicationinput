@@ -103,7 +103,7 @@ import {
 import { objectValues } from "./utils/object";
 import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
-import { canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
+import { preserveUncodedClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
 /** Known modifier: an independent cadence is restricted by unresolved cycle days. */
 export const CYCLE_DAY_ELIGIBILITY_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility";
@@ -2750,6 +2750,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
         if (!events) clause.schedule.when = [qualifier];
       }
     }
+    if (!timingCoding) preserveUncodedClockLabel(clause.schedule, dosage.timing?.code?.text);
     if (sharedCount) clause.schedule.sharedCount = sharedCount;
     clause.warnings = appendWarning(clause.warnings, timingBounds.warning);
   }
@@ -2895,6 +2896,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
   }
   state.occurrenceCap = getTimingOccurrenceCap(dosage.timing?.repeat);
   const sharedCount = getTimingSharedCount(dosage.timing?.repeat);
+  if (!timingCoding) preserveUncodedClockLabel(state.primaryClause.schedule, dosage.timing?.code?.text);
   if (sharedCount) (state.primaryClause.schedule ??= {}).sharedCount = sharedCount;
   const administrationOffsetMinutes = getAdministrationOffsetMinutes(dosage);
   if (administrationOffsetMinutes !== undefined) {

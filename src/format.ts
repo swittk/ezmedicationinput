@@ -23,7 +23,7 @@ import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCo
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
-import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
+import { dailyClockCountConflict, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { usesExplicitPairedSiteWording } from "./body-site-target";
@@ -108,6 +108,10 @@ export function hasDailyRecurrenceAcrossClocks(schedule: CanonicalScheduleExpr |
     (schedule.periodUnit === undefined || schedule.periodUnit === FhirPeriodUnit.Day);
   const clocks = schedule.timeOfDay;
   if (!daily || !clocks || clocks.length < 2) return false;
+  // A separately stated once-daily count must remain visible alongside
+  // conflicting positions. A generic daily period still distributes normally.
+  if (!schedule.calendarEvents?.length && !schedule.eventAlternatives?.length &&
+      dailyClockCountConflict(schedule, schedule.timingCode, clocks, schedule.when, schedule.dayOfMonth)) return false;
   const first = clocks[0].length === 5 ? clocks[0] + ":00" : clocks[0];
   return clocks.some(clock => (clock.length === 5 ? clock + ":00" : clock) !== first);
 }

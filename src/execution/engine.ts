@@ -95,7 +95,7 @@ import {
   TIMING_CODE_DAILY_FREQUENCIES,
   TIMING_CODE_HOURLY_PERIODS,
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
-  matchesDailyCodeCadence,
+  dailyClockCountConflict, matchesDailyCodeCadence,
   dailyCodeFitsRecurrenceRange,
   isExactTreatmentDayCadence,
   canQualifyDailyClock, singleDailyEventClock, isSpecificMealTimingEvent,
@@ -1718,6 +1718,11 @@ function requireConsistentTimingCode(timing: CanonicalTiming | undefined): void 
   let cadence: number | undefined;
   for (const coding of codings) {
     if (!coding.code) continue;
+    if (repeat?.clocks && !timing?.explicitEvents?.length &&
+        (isStandardTimingCoding(coding) || coding.system === SIG_TIMING_SHORTHAND_SYSTEM) &&
+        dailyClockCountConflict(repeat, coding.code, repeat.clocks, repeat.anchors, repeat.monthDays))
+      throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
+        "The explicit clock times exceed the stated daily dose count. Resolve the conflicting schedule before scheduling or calculating supply.");
     const daily = standardTimingCodeFrequency(coding, true);
     if (daily === undefined) continue;
     if (cadence !== undefined && cadence !== daily)

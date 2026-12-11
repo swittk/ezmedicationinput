@@ -1,3 +1,5 @@
+import { timingCodeForDailyFrequency } from "./timing-lexicon";
+import { dailyClockCountConflict } from "../timing-summary";
 import { getAdviceRelationRealizations } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
@@ -789,6 +791,20 @@ export function projectHpsgSignToState(
     state.primaryClause.provisionalSchedule = provisional.primaryClause.schedule;
   } else if (schedule && schedule.attachmentClass !== "procedure") {
     applySchedule(state, schedule, deps);
+    const temporal = sign.synsem.valence.temporal;
+    if (schedule.timeOfDay && temporal?.independentFrequency && !temporal.dailyFrequencyDefault &&
+        !schedule.calendarEvents?.length && !schedule.eventAlternatives?.length) {
+      // A counted word can carry its frequency directly, without a shorthand.
+      // A bare count-selecting cadence or a weekday default cannot furnish it.
+      const code = schedule.timingCode ?? (temporal.independentCadence && schedule.frequency !== undefined &&
+        temporal.recurrenceRanges?.length === 1 && !temporal.weeklySelectorFrequency && !temporal.countCadences?.length &&
+        temporal.clocks?.every(clock => !clock.relation && clock.selectedScope === "administration")
+        ? timingCodeForDailyFrequency(schedule.frequency) : undefined);
+      if (dailyClockCountConflict(schedule, code, schedule.timeOfDay, schedule.when, schedule.dayOfMonth)) {
+        if (!schedule.timingCode) state.timingCode = code;
+        state.warnings.push("frequency-clock-count-conflict: more distinct clock times than the stated daily dose count.");
+      }
+    }
     if (schedule.eventAlternatives) {
       let source: ParserState["eventAlternativeSource"], ambiguous = false;
       for (const event of sign.synsem.cont.eventSelections ?? []) {
