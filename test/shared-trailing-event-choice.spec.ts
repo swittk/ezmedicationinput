@@ -359,6 +359,17 @@ function expectBothEarlyMeals(option: string, locale: "en" | "th") {
     : /ก่อนอาหารเช้า\s*(?:(?<![\d.])30\s*นาที\s*และ\s*ก่อนอาหารเย็น|และ\s*อาหารเย็น)\s*30\s*นาที\.?$/u);
 }
 
+function expectMealDose(text: string, options: readonly string[], locale: "en" | "th") {
+  const prefix = text.split(locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ")[0];
+  for (const option of options) {
+    const dose = (prefix + " " + option).trim();
+    expect(dose).toMatch(locale === "en"
+      ? /^take\s+1\s+tablet\b/iu : /^รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด/u);
+    expect(dose).not.toMatch(locale === "en"
+      ? /\b(?:not|no|omit|skip|hold|except|without|avoid|never|withhold)\b|n['’]t\b/iu : /ไม่|งด|ห้าม|เว้น|อย่า/u);
+  }
+}
+
 describe("FULL6203855486 shared unmeasured and measured meal alternatives", () => {
   it.each(["native", "r5", "r6"] as const)("keeps breakfast and dinner together in each branch in %s", view => {
     const source = "Take 1 tablet with or 30 minutes before breakfast and dinner";
@@ -390,6 +401,7 @@ describe("FULL6203855486 shared unmeasured and measured meal alternatives", () =
       expect(text).toContain(locale === "en" ? "dinner" : "อาหารเย็น");
       const alternatives = q622901Alternatives(text, locale);
       expect(alternatives).toHaveLength(2);
+      expectMealDose(text, alternatives, locale);
       expectBothEarlyMeals(alternatives[1], locale);
     }
     expect(course.instruction).toBe(source);
@@ -422,6 +434,15 @@ describe("FULL621167 nested shared allowance", () => {
       ] }] } as FhirR6DosageInstruction;
       const input = view === "native" ? importCanonicalCourse(wire)
         : view === "r5" ? fresh(toFhirR5Dosages(wire)) : fresh(wire);
+      const relative = (value: number) => ({
+        contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] },
+        offsetDuration: { value, code: "d", unit: "d" }
+      });
+      const repeated = { step: [{ ...wire.step![0], count: 2, start: relative(0), end: relative(3) }] };
+      const repeatInput = view === "native" ? importCanonicalCourse(repeated)
+        : view === "r5" ? fresh(toFhirR5Dosages(repeated)) : fresh(repeated);
+      const repeatBefore = JSON.stringify(repeatInput);
+      expect(importCanonicalCourse(repeatInput).stages[0].count).toBe(2);
       const saved = JSON.stringify(input), members = importCanonicalCourse(input).stages[0].administrations;
       expect(members[0].schedule?.recurrence?.sharedCount).toEqual({ groupId: "shared-three", count: 3 });
       expect(members[1].schedule?.recurrence?.count).toBe(1);
@@ -445,6 +466,12 @@ describe("FULL621167 nested shared allowance", () => {
         expect(th).toContain("(1) " + thPrefix + "ก่อนนอน");
         expect(th).toContain("(1) " + thPrefix + "หลังอาหารเช้า");
         expect(th).not.toContain("(1) " + thPrefix + "ก่อนอาหารเช้า");
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(repeatInput, style, { locale, realizationMode: "normalized" });
+          expect(text.match(locale === "th" ? /ให้ยา 3 ครั้งรวมทั้งชุด/g : /a total of 3 administrations/g)).toHaveLength(1);
+          expect(text.match(/\(1\)/g)).toHaveLength(3);
+          expect(text).toContain(style === "short" ? "x1" : locale === "th" ? "ครั้งเดียว" : "once only");
+        }
       }
       for (const branch of ["one", "shared"]) {
         const options = {
@@ -457,7 +484,12 @@ describe("FULL621167 nested shared allowance", () => {
           : ["2027-01-01T08:00:00+00:00", "2027-01-01T22:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
           .toMatchObject({ totalUnits: branch === "one" ? 4 : 3, unit: "tab" });
+        if (branch === "shared") {
+          expect(calculateTotalUnits({ dosage: repeatInput, ...options, durationValue: 6, durationUnit: "d" }))
+            .toMatchObject({ totalUnits: 6, unit: "tab" });
+        }
       }
+      expect(JSON.stringify(repeatInput)).toBe(repeatBefore);
       expect(JSON.stringify(input)).toBe(saved);
     });
 });
@@ -815,6 +847,7 @@ describe("FULL622901 complete timing and successor owners", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         const alternatives = q622901Alternatives(text, locale);
         expect(alternatives).toHaveLength(2);
+        expectMealDose(text, alternatives, locale);
         for (const option of alternatives) {
           expect(option).toContain(locale === "en" ? "breakfast" : "อาหารเช้า");
           expect(option).toContain(locale === "en" ? "dinner" : "อาหารเย็น");
@@ -1111,5 +1144,104 @@ describe("FULL6288888445 restricted event and advice ownership", () => {
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(saved);
+  });
+});
+
+describe("Guarded action choices and bounded treatment courses", () => {
+  function orders(source: string) {
+    const parsed = parseSig(source);
+    return [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
+  }
+
+  it("retains guarded withholding alternatives in either order without imposing a hold", () => {
+    for (const reversed of [false, true]) for (const separator of [" or ", ", or ", " and "]) {
+      const choice = separator !== " and ";
+      const actions = ["skip this dose", "call the clinic"];
+      if (reversed) actions.reverse();
+      for (const input of orders("Take 1 tablet daily. If dizzy, " + actions.join(separator) + ".")) {
+        const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        const dose = course.stages[0].administrations[0];
+        expect(dose.amounts[0].quantity?.value).toBe(1);
+        const graph = dose.syntax!.instructionGraph!;
+        expect(graph.actions.map(action => action.sourceText)).toEqual(actions);
+        if (choice) expect(dose.predicate).toBeUndefined();
+        else expect(dose.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+        expect(graph.relations!.filter(edge => edge.kind === "if").map(edge => edge.toActionIndex)).toEqual([0, 1]);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        if (choice) {
+          expect(en).toMatch(reversed ? /if dizzy, call the clinic or (?:skip|withhold) this dose/i
+            : /if dizzy, (?:skip|withhold) this dose or call the clinic/i);
+          expect(en.match(/dizz/gi)).toHaveLength(1);
+          const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+          expect(th).toContain("หรือ");
+          expect(th.match(/เวียนศีรษะ/g)).toHaveLength(1);
+          expect(th).not.toContain("เว้นแต่");
+        } else expect(en).toMatch(/unless dizziness.*if dizzy, call the clinic/i);
+        expect(JSON.stringify(input)).toBe(saved);
+      }
+    }
+  });
+
+  it("counts the surviving breakfast after an after-dinner dose increase", () => {
+    const source = "Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast and dinner for 7 days, " +
+      "then increase only the after-dinner dose to 2 tablets for 7 days";
+    for (const input of orders(source)) {
+      const saved = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const next = course.stages[1].administrations;
+      expect(next.map(m => [m.schedule?.recurrence?.anchors, m.schedule?.recurrence?.frequency,
+        m.amounts[0].quantity?.value])).toEqual([[["ACM", "ACV"], 2, 1], [["PCM"], 1, 1], [["PCV"], 1, 2]]);
+      for (const branch of course.stages[0].administrations) {
+        const choice = branch.choice!, after = branch.schedule?.recurrence?.anchors?.[0] === "PCM";
+        const options = { ...query, eventClock: { CM: "08:00", CV: "18:00" },
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(input, { ...options, from: "2027-01-08T00:00:00Z" })
+          .map(dose => [dose.time, dose.administration.amounts[0].quantity?.value])).toEqual([
+          ["2027-01-08T" + (after ? "09:00" : "07:30") + ":00+00:00", 1],
+          ["2027-01-08T" + (after ? "19:00" : "17:30") + ":00+00:00", after ? 2 : 1]
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: "d" }).totalUnits)
+          .toBe(after ? 35 : 28);
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it("separates a prospective course from the observation duration without inventing a scalar condition", () => {
+    for (const suffix of [" for the next 2 days", ""]) {
+      const source = "Give 5 mL every 6 hours if temperature is over 38 C for 24 hours" + suffix;
+      for (const input of orders(source)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0], repeat = member.schedule?.recurrence;
+        expect(member.amounts[0].quantity).toMatchObject({ value: 5 });
+        expect(member.predicate).toMatchObject({ kind: "text", text: "temperature is over 38 C for 24 hours" });
+        expect(repeat).toMatchObject({ period: 6, periodUnit: "h" });
+        expect(repeat?.anchors).toBeUndefined();
+        if (suffix) expect(repeat?.courseLength).toMatchObject({ value: 2 });
+        else expect(repeat?.courseLength).toBeUndefined();
+      }
+    }
+  });
+
+  it("preserves the opposite relative clock limits of an elapsed rinse", () => {
+    for (const link of [", or", " or", ", and"]) {
+      const limits = "before 08:00" + link + " after 20:00";
+      for (const input of orders("Rinse 10 mL for 30 seconds twice daily " + limits)) {
+        const dose = importCanonicalCourse(input).stages[0].administrations[0];
+        const args = dose.syntax!.instructionGraph!.actions[0].args;
+        expect(args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity?.value).toBe(30);
+        const times = args.filter(arg => arg.role === AdviceArgumentRole.Time);
+        if (link === ", and") expect(times.map(arg => arg.relation)).toEqual(["before", "after"]);
+        else {
+          expect(times.map(arg => arg.text)).toEqual([limits]);
+          expect(times[0].relation).toBeUndefined();
+          expect(dose.schedule?.recurrence?.clocks?.length ?? 0).toBe(0);
+          const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          expect(text).toContain(limits);
+          expect(text).not.toContain("at " + limits);
+        }
+      }
+    }
   });
 });

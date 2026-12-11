@@ -833,6 +833,8 @@ describe("FULL6254296665 cadence before complete Until endpoints", () => {
         role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" }
       }));
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english).toMatch(/\b(?:daily|every day)\b/iu);
+      expect(english).not.toMatch(/\b(?:twice|thrice|not|every other|\d+\s+times)\s+daily\b/iu);
       const until = english.match(/\buntil\b([\s\S]*)$/iu);
       expect(until).not.toBeNull();
       if (fixture.endpoint === "morning") expect(until![1]).toMatch(/\bmorning\b/iu);

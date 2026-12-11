@@ -858,6 +858,14 @@ function withholdingAdjunct(
     selectedFrames.push(frame);
   }
   if (!targets.length) return undefined;
+  // A choice of actions does not license a mandatory hold. Keep the full
+  // conditional program for the instruction graph, before refining any verb.
+  for (let i = 1; i < scope.frames.length; i++) {
+    const left = scope.frames[i - 1], right = scope.frames[i];
+    if ((selectedFrames.indexOf(left) >= 0 || selectedFrames.indexOf(right) >= 0) &&
+        coordinationConnectorKind(context.state.input.slice(left.span.end, right.span.start)) === "disjunction")
+      return undefined;
+  }
   // All selected targets share this already closed conditional daughter.
   const guard = applicable && (range.end >= applicable.end ||
       !context.state.input.slice(range.end, applicable.end).trim()) ? applicable

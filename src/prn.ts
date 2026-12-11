@@ -5,7 +5,7 @@ import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
-import { DEFAULT_SYMPTOM_ENTRIES, defaultSymptomTextTranslations, findSymptomDefinitionByCoding, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
+import { DEFAULT_SYMPTOM_ENTRIES, defaultSymptomTextTranslations, defaultSymptomDefinitionByCoding, findSymptomDefinitionByCoding, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
@@ -375,7 +375,11 @@ export function resolveMedicationConditionFinding(
     return system === undefined ? undefined : findSymptomDefinitionByCoding(system, coding.code);
   }
   const registered = resolveWholePrnSymptom(text);
-  if (!registered?.coding?.code || registered.coding.code !== coding.code ||
+  if (!registered) {
+    const system = codingSystemWithSnomedDefault(coding);
+    return system === undefined ? undefined : defaultSymptomDefinitionByCoding(system, coding.code, text);
+  }
+  if (!registered.coding?.code || registered.coding.code !== coding.code ||
       codingSystemWithSnomedDefault(registered.coding) !== codingSystemWithSnomedDefault(coding)) return undefined;
   return registered;
 }

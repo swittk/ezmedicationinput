@@ -1238,7 +1238,8 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // visible without promoting arbitrary prose into the compact lexical code.
   const timingLabel = dosage.timing?.code?.text;
   if (!timingLabel?.trim() && dosage.timing?.code?.coding?.length &&
-      independentTimingDisplay(preferredTimingCoding(dosage.timing, true))) return true;
+      independentTimingDisplay(preferredTimingCoding(dosage.timing, true),
+        resolveSigWordingLocale(options?.locale, options?.i18n), dosage.timing.code._text)) return true;
   if (timingLabel && independentTimingText(timingLabel, dosage.timing?.repeat) &&
       !preferredTimingCoding(dosage.timing!)?.code) return true;
   // Native quantities retain opaque duration units and independent endpoints.

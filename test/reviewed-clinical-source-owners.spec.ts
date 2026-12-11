@@ -132,9 +132,16 @@ describe("complete clinical owners after measured and selected nominals", () => 
           if ((index ? 60 : 30) === held) {
             expect(option).toMatch(dizziness);
             expect(option).toMatch(locale === "en" ? /\b(?:unless|hold|omit|skip)\b|only if\s+not/iu : /เว้นแต่|งด|ห้าม|เฉพาะเมื่อไม่/u);
-            expect(option).toMatch(locale === "en"
-              ? /\b(?:(?:hold|omit|skip)\b[^.;\n]*\b(?:if|when)\b|(?:take|use)\b[^.;\n]*(?:\bunless\b|only if\s+not))[^.;\n]*\bdizz(?:y|iness)\b/iu
-              : /(?:(?:งด|ห้าม|อย่า|ไม่)รับประทาน[^.;\n]*(?:ถ้า|หาก|เมื่อ)|รับประทาน[^.;\n]*(?:เว้นแต่|เฉพาะเมื่อไม่))[^.;\n]*เวียนศีรษะ/u);
+            if (locale === "en") {
+              const holdIfDizzy = /(?:^|[.;])\s*(?:hold|omit|skip)\b[^.;\n]*\b(?:if|when)\s+(?:you\s+(?:are|feel|have)\s+)?dizz(?:y|iness)\s*(?=[.;]|$)/iu;
+              const takeUnlessDizzy = /(?:^|[.;])\s*(?:take|use)\s+1\s+tablet\b[^.;\n]*\b(?:unless|only if\s+not)\s+dizz(?:y|iness)\s*(?=[.;]|$)/iu;
+              expect("Hold the dose 1 hour before breakfast if dizzy.").toMatch(holdIfDizzy);
+              expect("Hold the dose 1 hour before breakfast if not dizzy.").not.toMatch(holdIfDizzy);
+              expect("Do not take 1 tablet unless dizzy.").not.toMatch(takeUnlessDizzy);
+              expect(holdIfDizzy.test(option) || takeUnlessDizzy.test(option)).toBe(true);
+              expect(option).not.toMatch(/\b(?:hold|omit|skip)\b[^.;\n]*\b(?:if|when)\s+not\s+dizz(?:y|iness)\b/iu);
+            } else expect(option).toMatch(
+              /(?:(?:งด|ห้าม|อย่า|ไม่)รับประทาน[^.;\n]*(?:ถ้า|หาก|เมื่อ)|รับประทาน[^.;\n]*(?:เว้นแต่|เฉพาะเมื่อไม่))[^.;\n]*เวียนศีรษะ/u);
             expect(option).not.toMatch(locale === "en"
               ? /\b(?:hold|omit|skip)\b[^.;\n]*\bunless\b[^.;\n]*\bdizz(?:y|iness)\b/iu
               : /(?:งด|ห้าม|อย่า|ไม่)รับประทาน[^.;\n]*เว้นแต่[^.;\n]*เวียนศีรษะ/u);
@@ -741,8 +748,8 @@ describe("FULL6271593562 elapsed indication and alternative consequent", () => {
         expect(Boolean(positiveCall)).toBe(!alternative);
         if (alternative) {
           expect(member.asNeeded).toBe(true);
-          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
-            .toContain("otherwise");
+          const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          expect(english).toMatch(/\botherwise\s*[,;:]?\s*(?:please\s+)?call\s+your\s+doctor\b/iu);
         } else expect(member.asNeeded).not.toBe(true);
         expect(input).toStrictEqual(before);
       }

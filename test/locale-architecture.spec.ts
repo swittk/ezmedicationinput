@@ -1621,11 +1621,24 @@ describe("FULL621954 complete locale wording and audit", () => {
       ] }] }]
   });
 
+  // Compact defaults state the dose without a verb. Long defaults must direct its use.
+  function expectAffirmativeDose(text: string, locale: "en" | "th", style: "short" | "long") {
+    if (locale === "en") {
+      expect(text).toMatch(style === "long" ? /^(?:use|take)\s+1\s+tablet\b/iu : /^1\s+tab\b/iu);
+      expect(text).not.toMatch(/\b(?:no|not|hold|omit|skip|avoid|unless|never|withhold)\b|n['’]t\b/iu);
+    } else {
+      expect(text).toMatch(style === "long" ? /^(?:ใช้|รับประทาน)(?:ครั้งละ)?\s*1\s*เม็ด/u : /^1\s*เม็ด/u);
+      expect(text).not.toMatch(/ไม่|งด|ห้าม|เว้นแต่|อย่า/u);
+    }
+  }
+
   it.each(["en", "th"] as const)("provides complete weekday and cap defaults inside a long callback in %s", locale => {
     for (const input of wireViews(weekdayRow())) {
       const before = structuredClone(input);
       const plainShort = formatSig(input, "short", { locale, realizationMode: "roundtrip" });
       const plainLong = formatSig(input, "long", { locale, realizationMode: "roundtrip" });
+      expectAffirmativeDose(plainShort, locale, "short");
+      expectAffirmativeDose(plainLong, locale, "long");
       let calls = 0, selected: Parameters<NonNullable<NonNullable<FormatOptions["i18n"]>["formatLong"]>>[0] | undefined;
       const actual = formatSig(input, "long", { locale, realizationMode: "roundtrip",
         i18n: { formatLong(context) {
@@ -1668,7 +1681,9 @@ describe("FULL621954 complete locale wording and audit", () => {
       const result = formatSig(input, "long", { locale, realizationMode: "roundtrip",
         i18n: { formatLong(context) {
           calls++;
-          for (const text of [context.defaultText, context.formatDefault("long"), context.formatDefault("short")]) {
+          const defaults = [context.defaultText, context.formatDefault("long"), context.formatDefault("short")];
+          for (const [index, text] of defaults.entries()) {
+            expectAffirmativeDose(text, locale, index === 2 ? "short" : "long");
             expect(text).toMatch(guard);
             expect(text).toMatch(locale === "en"
               ? /maximum per administration:\s*2\s+(?:tab|tablets?)(?:\s|[.;]|$)/iu
@@ -1817,8 +1832,11 @@ describe("FULL621954 retained duration primitive metadata", () => {
       const savedSource = structuredClone(source);
       for (const input of [importCanonicalCourse(fresh(source)), fresh(toFhirR5Dosages(source)), fresh(source)]) {
         const before = structuredClone(input);
-        expect(formatSig(input, "short", { locale: targetLocale })).toContain("30" + unit + "-60" + unit);
-        expect(hasUntranslatedText(input, targetLocale)).toBe(true);
+        // Check the label actually selected for each reader. The source
+        // language uses the original units, the target uses the whole translation.
+        expect(formatSig(input, "short", { locale: sourceLocale })).toContain("30" + unit + "-60" + unit);
+        expect(formatSig(input, "short", { locale: targetLocale })).toContain("30" + translation + "-60" + translation);
+        expect(hasUntranslatedText(input, targetLocale)).toBe(false);
         expect(hasUntranslatedText(input, sourceLocale)).toBe(false);
         const course = importCanonicalCourse(input);
         const range = course.stages[0].administrations[0].schedule!.recurrence!.occurrenceDurationRange!;
@@ -2198,12 +2216,12 @@ describe("FULL623425 complete locale and preview owners", () => {
         const rate = member.amounts?.[0];
         if (fixture.id === "hr-compound") {
           expect(rate?.rate).toMatchObject({ value: 100, unit: "mL/hr", code: "mL/h" });
-          for (const text of Object.values(texts)) expect(text).toContain("100 mL/hr");
+          for (const text of Object.values(texts)) expect(text).toMatch(/:\s*100 mL\/hr\b/u);
         } else {
           const source = fixture.r5[0].doseAndRate[0].rateRatio;
           expect(rate?.rateRatio).toMatchObject(source);
           for (const text of Object.values(texts))
-            expect(text).toContain("100 mL / " + source.denominator.value + " " + source.denominator.unit);
+            expect(text).toContain(": 100 mL / " + source.denominator.value + " " + source.denominator.unit);
         }
       } else if (fixture.finding === "B08") {
         expect(member.amounts?.[0]?.role).toMatchObject(fixture.r5[0].doseAndRate[0].type);
@@ -12333,6 +12351,48 @@ describe("FULL6290763737 independent actions and condition fields", () => {
     return [fresh<FhirDosage[]>([row]), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })];
   }
 
+  it("retains the complete point or event when a supplied time covers only part of the direction", () => {
+    for (const [relation, source, complete, short] of [
+      ["after", "15 minutes after checking blood pressure", "15 นาทีหลังตรวจความดันโลหิต", "15 นาที"],
+      ["before", "15 minutes before 08:00 on dialysis days", "15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต", "ก่อน 08:00"]
+    ]) for (const label of [short, complete]) {
+      const time = group("argument", code("role", "time"), code("relation", relation), str("text", source),
+        ...(relation === "before" ? [str("normalized", "08:00")] : []),
+        group("quantity", { url: "value", valueDecimal: 15 }, str("unit", "min")), thaiLabel(label));
+      for (const input of thaiCallViews(time)) {
+        const before = structuredClone(input);
+        const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(text.split(label === complete ? complete : source)).toHaveLength(2);
+        expect(text.match(/15/g)).toHaveLength(1);
+        expect(hasUntranslatedText(input, "th")).toBe(label === short);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("renders a qualified systolic comparison once before punctuation", () => {
+    const text = "SBP < 90 mmHg, measured while standing";
+    graphViews([call(), guard(str("text", "If " + text), group("condition", code("role", "condition"), str("text", text),
+      group("measurement", str("name", "sbp"), code("operation", "lt"), { url: "value", valueDecimal: 90 },
+        str("unit", "mmHg"), str("text", "SBP < 90 mmHg"))))], (preview, graph) => {
+      expect(graph.relations?.[0].condition).toMatchObject({ measurement: { value: 90, unit: "mmHg" } });
+      expect(preview).toContain("measured while standing");
+      expect(preview.match(/90\s*mmHg/g)).toHaveLength(1);
+    });
+  });
+
+  it("translates a stock condition display without erasing a more specific name", () => {
+    for (const name of ["Itching of skin", "Itching of skin around the dressing"]) {
+      const order = importCanonicalCourse(fresh<FhirDosage[]>([dose()]));
+      order.stages[0].administrations[0].predicate = { kind: "state", name, expected: true,
+        finding: { system: "http://snomed.info/sct", code: "418363000", display: "Itching of skin" } };
+      const before = structuredClone(order);
+      const text = formatSig(order, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain(name === "Itching of skin" ? "คัน" : name);
+      expect(order).toStrictEqual(before);
+    }
+  });
+
   it("INC6291747763 I02 audits the dialysis-day restriction retained beside a bare Thai clock", () => {
     const source = "15 minutes before 08:00 on dialysis days";
     const complete = "15 นาทีก่อน 08:00 เฉพาะวันที่ฟอกไต";
@@ -12436,14 +12496,37 @@ describe("FULL6290763737 independent actions and condition fields", () => {
       group("urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic", group("predicate", ...fields))
     ] }]
   }] }] });
-  function compare(left: FhirR6DosageInstruction, right: FhirR6DosageInstruction, agree: boolean) {
+  function compare(left: FhirR6DosageInstruction, right: FhirR6DosageInstruction,
+    expected: "equivalent" | "different" | "indeterminate") {
     const before = structuredClone([left, right]);
+    for (const input of [left, right])
+      expect(importCanonicalCourse(input).stages[0].administrations[0].predicate).toBeDefined();
     for (const [a, b] of [[left, right], [right, left]]) {
-      expect(release626347.compareDosages(a, b).status === "equivalent").toBe(agree);
-      expect(release626347.areDosagesEquivalent(a, b)).toBe(agree);
+      const comparison = release626347.compareDosages(a, b);
+      expect(comparison.differences.some(difference => difference.reason === "input")).toBe(false);
+      expect(comparison.status).toBe(expected);
+      expect(release626347.areDosagesEquivalent(a, b)).toBe(expected === "equivalent");
     }
     expect([left, right]).toStrictEqual(before);
   }
+
+  it("compares the sided finding even when the condition uses repeated Coding fields", () => {
+    const eye = (id: string, url = "argumentCoding", second?: string) => {
+      const finding = (value: string): Field => ({ url, valueCoding: { system: "urn:clinic:eye-pain", code: value } });
+      return independent([code("kind", "state"), str("name", "eye pain"), str("text", "eye pain"),
+        { url: "expected", valueBoolean: true }, group("wording", code("role", "condition"), str("text", "eye pain"),
+          finding(id), ...(second ? [finding(second)] : []))]);
+    };
+    for (const [a, b, equal] of [
+      [eye("left"), eye("right"), false], [eye("left"), eye("left", "coding"), true],
+      [eye("left"), eye("left", "argumentCoding", "right"), false]
+    ] as const) {
+      const before = structuredClone([a, b]);
+      expect(release626347.areDosagesEquivalent(a, b)).toBe(equal);
+      expect(release626347.areDosagesEquivalent(b, a)).toBe(equal);
+      expect([a, b]).toStrictEqual(before);
+    }
+  });
 
   it("B05 compares singleton measurement fields by name without certifying a changed cutoff or annotation", () => {
     function measured(reordered: boolean, threshold = 90, annotated = false) {
@@ -12454,17 +12537,17 @@ describe("FULL6290763737 independent actions and condition fields", () => {
           group("measurement", str("name", "sbp"), code("operation", "lt"),
             reordered ? unit : value, str("text", label), reordered ? value : unit))]);
     }
-    compare(measured(false), measured(false, 95), false);
-    compare(measured(false), measured(true, 90, true), false);
-    compare(measured(false), measured(true), true);
+    compare(measured(false), measured(false, 95), "different");
+    compare(measured(false), measured(true, 90, true), "indeterminate");
+    compare(measured(false), measured(true), "equivalent");
   });
 
   it("B06 matches a singleton operator independently of the ordered compound operands", async () => {
     const operand = (name: string) => group("conditions", code("kind", "state"), str("name", name),
       str("text", name), { url: "expected", valueBoolean: true });
     const a = operand("dizziness"), b = operand("nausea");
-    compare(independent([code("kind", "all"), a, b]), independent([a, b, code("kind", "all")]), true);
-    compare(independent([code("kind", "all"), a, b]), independent([a, b, code("kind", "any")]), false);
+    compare(independent([code("kind", "all"), a, b]), independent([a, b, code("kind", "all")]), "equivalent");
+    compare(independent([code("kind", "all"), a, b]), independent([a, b, code("kind", "any")]), "different");
     const { isModeledConditionExtension, parseConditionExtension } = await import("../src/instruction-graph-fhir");
     const leaf = (name: string) => group("condition", code("role", "condition"), str("text", name));
     const all = code("operator", "all"), left = leaf("dizziness"), right = leaf("nausea");

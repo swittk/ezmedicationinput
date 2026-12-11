@@ -29,7 +29,7 @@ import { bodySiteTextWithInheritedLaterality, bodySiteTargetScope, bodySiteWordi
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -1253,7 +1253,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   } else if (schedule.count !== undefined) {
     parts.push(`x${stripTrailingZero(schedule.count)}`);
   }
-  const administrationDuration = describeAdministrationDuration(schedule, true, words, ENGLISH_DURATION_WORDING);
+  const administrationDuration = describeAdministrationDuration(schedule, true, words, ENGLISH_DURATION_WORDING, undefined, locale);
   if (administrationDuration) parts.push(administrationDuration);
   const durationShort = formatDurationShort(schedule);
   if (durationShort) {
@@ -1385,7 +1385,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const alternateEventCadence = options?.realizationMode !== "roundtrip"
       ? describeAlternateEventCadenceEnglish(schedule)
       : undefined;
-    const frequencyPart =
+    const cadence =
       alternateEventCadence ??
       describeFrequency(schedule, words) ??
       standaloneOccurrenceCount ??
@@ -1394,6 +1394,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       timingEventPreviewSchedule(schedule), EN_TIMING_GRAMMAR, options, temporalQualifiers);
     timingText = schedule.timingTextIsLiteral ? schedule.timingText
       : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
+    const frequencyPart = frequencyBesideTimingLabel(schedule, cadence, timingText);
     const eventWindowPart = describeEventWindowEnglish(schedule, words);
     let clockPart: string | undefined;
     if (schedule.timeOfDay?.length) {

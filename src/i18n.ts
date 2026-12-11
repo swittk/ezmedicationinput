@@ -13,7 +13,7 @@ export type { CourseLanguage } from "./localization";
 import { localizedValue, quantityComparatorText } from "./localization";
 import {
   timingCodeMatchesRecurrence, timingPreviewCadenceCode,
-  timingEventPreviewSchedule, independentTimingText, doseUnitUsesTargetScope,
+  timingEventPreviewSchedule, frequencyBesideTimingLabel, independentTimingText, doseUnitUsesTargetScope,
   formatDurationShort as formatDurationShortThai, alternateDayEvent, standaloneOccurrenceCount,
   describeDuration, describeAdministrationDuration, type DurationWording,
   appendLongAdministrationTiming,
@@ -2065,9 +2065,10 @@ function describeAdministrationDurationThai(
   schedule: CanonicalScheduleExpr | undefined,
   prefix = "โดยให้ยานาน",
   short = false,
-  words: CourseLanguage = THAI_COURSE
+  words: CourseLanguage = THAI_COURSE,
+  locale = "th"
 ): string | undefined {
-  return describeAdministrationDuration(schedule, short, words, THAI_DURATION_WORDING, prefix);
+  return describeAdministrationDuration(schedule, short, words, THAI_DURATION_WORDING, prefix, locale);
 }
 
 function findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
@@ -2328,7 +2329,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   } else if (schedule.count !== undefined) {
     parts.push(`x${stripTrailingZero(schedule.count)}`);
   }
-  const administrationDuration = describeAdministrationDurationThai(schedule, undefined, true, words);
+  const administrationDuration = describeAdministrationDurationThai(schedule, undefined, true, words, requestedLocale);
   if (administrationDuration) parts.push(administrationDuration);
   const durationShort = formatDurationShortThai(schedule);
   if (durationShort) {
@@ -2479,7 +2480,7 @@ function formatLongThai(
   const alternateEventCadence = options?.realizationMode !== "roundtrip"
     ? describeAlternateEventCadenceThai(schedule)
     : undefined;
-  const frequencyPart =
+  const cadence =
     alternateEventCadence ??
     describeFrequencyThai(schedule, words) ??
     standaloneOccurrenceCount ??
@@ -2488,6 +2489,7 @@ function formatLongThai(
     timingEventPreviewSchedule(schedule), TH_TIMING_GRAMMAR, options, temporalQualifiers);
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
+  const frequencyPart = frequencyBesideTimingLabel(schedule, cadence, timingText, true);
   const eventWindowPart = describeEventWindowThai(schedule, words);
   let clockPart: string | undefined;
   if (schedule.timeOfDay?.length) {

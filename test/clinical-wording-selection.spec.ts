@@ -887,6 +887,10 @@ describe("FULL6274849664 Release selected role safety boundary and locale", () =
       } else if (fixture.kind === "temporal-label") {
         expect(projected.fhirNext.step![0].component[0].additionalInstruction)
           .toStrictEqual(fixture.r6!.step![0].component[0].additionalInstruction);
+        if (fixture.id === "B08-different-qualifier")
+          expect(Release627484.hasUntranslatedText(input, "th")).toBe(true);
+        if (fixture.id === "B08-whole-translation")
+          expect(Release627484.hasUntranslatedText(input, "th")).toBe(false);
       } else if (fixture.kind === "condition-locale") {
         if (fixture.id === "B09-independent-advice") {
           expect(texts.long).toContain("clinic-selected light-headedness");

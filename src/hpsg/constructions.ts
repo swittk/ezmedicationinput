@@ -920,7 +920,7 @@ function measurementObservationDuration(
     const head = medicationConditionAtomLexeme(headText, context.lexicon).expression;
     if (head?.kind !== "predicate" || head.value.kind !== "measurement") continue;
     return { expression: { kind: "predicate",
-      value: { kind: "text", text: context.source.slice(start, end) } }, licensesBareIf: true };
+      value: { kind: "text", text: context.source.slice(start, end) } }, observationDuration: true, licensesBareIf: true };
   }
   return undefined;
 }
@@ -1760,7 +1760,8 @@ function parseMedicationGuardAt(
       // A complete prospective course can follow a closed measurement. Bare
       // durations and opaque observation histories keep their original scope.
       if (maximum ? !isIndependentMaximum(lexicalContext, index, maximum, predicateScope) :
-          predicateScope !== "measurement") continue;
+          predicateScope !== "measurement" && !(header?.prospective &&
+            predicate?.synsem.cont.guard?.observationDuration)) continue;
       end = boundary;
       scopedGuard = guard;
       break;

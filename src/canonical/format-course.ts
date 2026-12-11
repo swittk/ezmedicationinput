@@ -27,10 +27,10 @@ import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
-import { getPrimitiveTranslation } from "../fhir-translations";
+import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
 import { getQuantityDurationUnit } from "../unit-lexicon";
-import { doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
+import { measureUnitTranslation, doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import {
   resolveSigLocalization,
@@ -459,13 +459,6 @@ function formatCalendarStepWindow(
   );
 }
 
-function measureUnitTranslation(measure: CanonicalMeasure | undefined, locale?: string): string | undefined {
-  const element = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
-  if (!element?.extension?.length) return undefined;
-  const wording = getPrimitiveTranslation(element, locale);
-  return wording?.trim() ? wording : undefined;
-}
-
 /** Source-less native dose/rate ranges retain both independently authored
  * endpoints and their unit/operators, never a guessed shared unit or value. */
 export function rateRangePreview(range: CanonicalRange, locale?: string): string | undefined {
@@ -660,13 +653,20 @@ function previewSourceAllowanceMatches(group: PreviewSharedGroup, member: Canoni
   return group.sourceOrigin !== undefined && equalStructuredValues(group.sourceOrigin, member.phaseOrigin) &&
     group.shared.count === repeat?.count && group.shared.countMax === repeat?.countMax;
 }
-function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewSharedGroups): PreviewChoiceGroups {
+function previewChoiceGroups(
+  course: CanonicalCourse, courseShared?: PreviewSharedGroups, repeatedShared?: Map<number, PreviewSharedGroups>
+): PreviewChoiceGroups {
   const groups: PreviewChoiceGroups = new Map();
   for (let index = 0; index < course.stages.length; index++) {
     const stage = course.stages[index];
+    let sharedGroups = courseShared;
+    if (repeatedShared && stageRepeatsSharedAllowance(stage)) {
+      sharedGroups = new Map();
+      repeatedShared.set(index, sharedGroups);
+    }
     for (const member of stage.administrations) {
       const repeat = member.schedule?.recurrence, shared = repeat?.sharedCount, choice = member.choice;
-      if (sharedGroups && !stageRepeatsSharedAllowance(stage)) {
+      if (sharedGroups) {
         const count = repeat?.countMax ?? repeat?.count;
         const sourceId = !shared && member.phaseOrigin && count !== undefined && Number.isFinite(count) && count > 0
           ? member.sourceMember : undefined;
@@ -1172,17 +1172,31 @@ interface AuthoredDirectionsState {
   displayText?: string;
 }
 
-/** A standard code supplies cadence but may have a more specific display. */
-export function independentTimingDisplay(coding: FhirCoding | undefined): string | undefined {
-  const label = coding?.display?.trim();
-  if (!label || !coding?.code || !isPreviewTimingCoding(coding)) return undefined;
+/** Wording beside a daily code is independent of the executable cadence.
+ * Retain an otherwise untranslated qualification even on a stock scalar. */
+export function independentTimingDisplay(
+  coding: FhirCoding | undefined, locale: string, concept?: FhirR6PrimitiveElement
+): { text: string; retained?: boolean } | undefined {
+  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept) ||
+      !isPreviewTimingCoding(coding)) return undefined;
   const code = coding.code.toUpperCase();
   // The interval and event formatters own their own lexical expansions.
-  // Only compare an authored label against a registered frequency nominal.
   const frequency = stockActionFrequencyText(code, "en");
-  if (!frequency || label.toUpperCase() === code || label.toLowerCase() === frequency ||
-      label === stockActionFrequencyText(code, "th")) return undefined;
-  return label;
+  if (!frequency) return undefined;
+  const independent = (label: string) => label.toUpperCase() !== code &&
+    label.toLowerCase() !== frequency && label !== stockActionFrequencyText(code, "th");
+  if (concept?.extension?.length) {
+    const translated = getPrimitiveTranslation(concept, locale);
+    if (translated) return independent(translated) ? { text: translated } : undefined;
+    const source = firstTranslationContent(concept, independent);
+    if (source) return { text: source, retained: true };
+  }
+  const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
+  if (selected) return independent(selected) ? { text: selected } : undefined;
+  const label = coding.display?.trim();
+  if (label && independent(label)) return { text: label };
+  const source = firstTranslationContent(coding._display, independent);
+  return source ? { text: source, retained: true } : undefined;
 }
 
 /** Common clause preview; whole-course composition adds rich rates/expressions
@@ -1286,11 +1300,10 @@ function formatCanonicalBaseNative(
     : clause;
   if (displayClause.schedule && a.schedule?.code?.coding?.length && !a.schedule.code.text?.trim()) {
     const coding = preferredTimingCoding(a.schedule) as FhirCoding | undefined;
-    const label = independentTimingDisplay(coding);
-    if (label && coding) {
-      const timingText = getPrimitiveTranslation(coding._display, env.locale) ?? localizedValue(coding.i18n, env.locale) ?? label;
-      displayClause = { ...displayClause, schedule: { ...displayClause.schedule, timingText, timingTextIsLiteral: true } };
-    }
+    const concept = a.schedule.code as { _text?: FhirR6PrimitiveElement };
+    const label = independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", concept._text);
+    if (label)
+      displayClause = { ...displayClause, schedule: { ...displayClause.schedule, timingText: label.text, timingTextIsLiteral: true } };
   }
   if (sharedInstructions?.alreadyRendered)
     displayClause = { ...displayClause, instructionGraph: undefined, additionalInstructions: undefined };
@@ -1562,6 +1575,10 @@ function formatStageScope(
         ? nextDayWindow ? words.dayRange(startDays + 1, finiteEnd, "next-day") : words.dayRange(startDays + 1, finiteEnd)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : finiteEnd !== undefined ? words.throughDay(finiteEnd) : "";
+      if (displayEnd) {
+        const note = boundaryDescriptionText(displayEnd, environment.locale ?? environment.localization?.locale)?.trim();
+        if (note) timing += "; " + note.replace(/[.。]$/u, "");
+      }
       if (index > 0 && !step.start && startDays === undefined)
         timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
     } else if (startDays !== undefined || endDays !== undefined) {
@@ -1730,7 +1747,9 @@ export function formatCanonicalCourse(
   // Rendering needs each component's projection, not a persisted copy of
   // the whole course plus edit markers on every component.
   const sharedGroups: PreviewSharedGroups | undefined = !customFormatter ? new Map() : undefined;
-  const groups = previewChoiceGroups(oneOrCourse, sharedGroups);
+  const repeatedShared = sharedGroups && oneOrCourse.stages.some(stageRepeatsSharedAllowance)
+    ? new Map<number, PreviewSharedGroups>() : undefined;
+  const groups = previewChoiceGroups(oneOrCourse, sharedGroups, repeatedShared);
   const labels = new Map<string, Map<string, string>>();
   const stages: string[] = [];
   let labelIndex = 1;
@@ -1781,55 +1800,60 @@ export function formatCanonicalCourse(
       if (joint) stages.push(words.choicePrefix + joint.join(words.anySeparator) + ".");
     }
   }
-  let sharedLabels: Map<string | number, string> | undefined;
-  const sharedPreambles: string[] = [];
-  for (const [groupId, group] of sharedGroups ?? []) {
-    // A mixed choice cannot enclose members outside its own choice scope.
-    // This also applies inside an outer branch: a nested arm and its sibling
-    // administration may share one allowance without sharing every choice.
-    let needsLabel = group.acrossStages;
-    if (!needsLabel) for (const [choice, members] of group.choiceGroups ?? []) {
-      if (members < group.members! && groups.get(choice)?.mixedSharedGroups) {
-        needsLabel = true;
-        break;
-      }
-    }
-    if (!needsLabel && (group.choiceGroups?.size ?? 0) > 1) {
-      // Two independent choices can spend the same allowance in one branch.
-      // Mutually exclusive branches and ancestor-only memberships stay local.
-      const stageMembers = oneOrCourse.stages[group.firstStage].administrations;
-      for (let leftIndex = 0; leftIndex < stageMembers.length && !needsLabel; leftIndex++) {
-        const left = stageMembers[leftIndex];
-        if (left.schedule?.recurrence?.sharedCount?.groupId !== groupId || !left.choice) continue;
-        for (let rightIndex = leftIndex + 1; rightIndex < stageMembers.length && !needsLabel; rightIndex++) {
-          const right = stageMembers[rightIndex];
-          if (right.schedule?.recurrence?.sharedCount?.groupId !== groupId || !right.choice) continue;
-          let compatible = true, leftIndependent = false, rightIndependent = false;
-          for (let selected: CanonicalAdministration["choice"] = left.choice; selected; selected = selected.nested) {
-            let matched = false;
-            for (let other: CanonicalAdministration["choice"] = right.choice; other; other = other.nested) if (other.groupId === selected.groupId) {
-              matched = true;
-              if (other.branchId !== selected.branchId) compatible = false;
-            }
-            if (!matched) leftIndependent = true;
-          }
-          for (let selected: CanonicalAdministration["choice"] = right.choice; selected; selected = selected.nested) {
-            let matched = false;
-            for (let other: CanonicalAdministration["choice"] = left.choice; other; other = other.nested)
-              if (other.groupId === selected.groupId) matched = true;
-            if (!matched) rightIndependent = true;
-          }
-          needsLabel = compatible && leftIndependent && rightIndependent;
+  const allowanceLabels = (allowanceGroups: PreviewSharedGroups | undefined) => {
+    let sharedLabels: Map<string | number, string> | undefined;
+    const sharedPreambles: string[] = [];
+    for (const [groupId, group] of allowanceGroups ?? []) {
+      // A mixed choice cannot enclose members outside its own choice scope.
+      // This also applies inside an outer branch: a nested arm and its sibling
+      // administration may share one allowance without sharing every choice.
+      let needsLabel = group.acrossStages;
+      if (!needsLabel) for (const [choice, members] of group.choiceGroups ?? []) {
+        if (members < group.members! && groups.get(choice)?.mixedSharedGroups) {
+          needsLabel = true;
+          break;
         }
       }
+      if (!needsLabel && (group.choiceGroups?.size ?? 0) > 1) {
+        // Two independent choices can spend the same allowance in one branch.
+        // Mutually exclusive branches and ancestor-only memberships stay local.
+        const stageMembers = oneOrCourse.stages[group.firstStage].administrations;
+        for (let leftIndex = 0; leftIndex < stageMembers.length && !needsLabel; leftIndex++) {
+          const left = stageMembers[leftIndex];
+          if (left.schedule?.recurrence?.sharedCount?.groupId !== groupId || !left.choice) continue;
+          for (let rightIndex = leftIndex + 1; rightIndex < stageMembers.length && !needsLabel; rightIndex++) {
+            const right = stageMembers[rightIndex];
+            if (right.schedule?.recurrence?.sharedCount?.groupId !== groupId || !right.choice) continue;
+            let compatible = true, leftIndependent = false, rightIndependent = false;
+            for (let selected: CanonicalAdministration["choice"] = left.choice; selected; selected = selected.nested) {
+              let matched = false;
+              for (let other: CanonicalAdministration["choice"] = right.choice; other; other = other.nested) if (other.groupId === selected.groupId) {
+                matched = true;
+                if (other.branchId !== selected.branchId) compatible = false;
+              }
+              if (!matched) leftIndependent = true;
+            }
+            for (let selected: CanonicalAdministration["choice"] = right.choice; selected; selected = selected.nested) {
+              let matched = false;
+              for (let other: CanonicalAdministration["choice"] = left.choice; other; other = other.nested)
+                if (other.groupId === selected.groupId) matched = true;
+              if (!matched) rightIndependent = true;
+            }
+            needsLabel = compatible && leftIndependent && rightIndependent;
+          }
+        }
+      }
+      if (!needsLabel) continue;
+      const label = String(labelIndex++);
+      (sharedLabels ??= new Map()).set(groupId, label);
+      sharedPreambles.push(formatSharedAdministration("(" + label + ")", group.shared, environment.localization) + ".");
     }
-    if (!needsLabel) continue;
-    const label = String(labelIndex++);
-    (sharedLabels ??= new Map()).set(groupId, label);
-    sharedPreambles.push(formatSharedAdministration("(" + label + ")", group.shared, environment.localization) + ".");
-  }
-  // Each standalone/default callback view stays complete. The ordinary course
-  // display shares only the same selected warning occurrence across its members.
+    // Each standalone/default callback view stays complete. The ordinary course
+    // display shares only the same selected warning occurrence across its members.
+    return { sharedLabels, sharedPreambles };
+  };
+  const { sharedLabels, sharedPreambles } = allowanceLabels(sharedGroups);
+
   const sharedInstructions = style === "long" && !customFormatter && oneOrCourse.instruction &&
     (oneOrCourse.stages.length > 1 || oneOrCourse.stages.some(stage => stage.administrations.length > 1)) &&
     !oneOrCourse.stages.some(stage => stage.administrations.some(member => member.choice))
@@ -1844,14 +1868,16 @@ export function formatCanonicalCourse(
   for (let index = 0; index < oneOrCourse.stages.length; index++) {
     const step = oneOrCourse.stages[index];
     let generatedPrimary = step.administrations.length === 1 && step.count === undefined && !step.countUnresolved;
-    const stageSharedLabels = stageRepeatsSharedAllowance(step) ? undefined : sharedLabels;
+    const localGroups = repeatedShared?.get(index);
+    const localAllowance = localGroups && allowanceLabels(localGroups);
+    const stageSharedLabels = localAllowance ? localAllowance.sharedLabels : sharedLabels;
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
     const displayEnd = datedEnd ? undefined : step.end;
     let rendered = formatCourseChoices(
       step.administrations,
       (component, sharedCountAlreadyDisplayed) => {
         const groupId = component.schedule?.recurrence?.sharedCount?.groupId ?? component.sourceMember;
-        const sharedGroup = groupId === undefined ? undefined : sharedGroups?.get(groupId);
+        const sharedGroup = groupId === undefined ? undefined : (localGroups ?? sharedGroups)?.get(groupId);
         const sourceAllowance = typeof groupId === "number" && sharedGroup !== undefined &&
           previewSourceAllowanceMatches(sharedGroup, component);
         const sharedLabel = groupId === undefined || typeof groupId === "number" && !sourceAllowance
@@ -2137,6 +2163,8 @@ export function formatCanonicalCourse(
       customFormatter,
       environment.localization
     );
+    if (localAllowance?.sharedPreambles.length)
+      rendered = localAllowance.sharedPreambles.join(" ") + " " + rendered;
     const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
       cycleStart, customFormatter, contextualSequence);
     if (scoped) stages.push(contextualSequence && stages.length

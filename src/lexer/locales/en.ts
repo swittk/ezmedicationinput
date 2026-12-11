@@ -60,6 +60,15 @@ export function englishRelationPhraseAt(
     if (token.canonical || !EVENT_PREPOSITIONS.has(token.lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(token.lower)) return undefined;
     return { token: { ...token, eventAdjunctParticle: true }, length: 1 };
   }
+  if (phrase.parts.length === 1) {
+    // An external pack can supply a different analysis of the same source word.
+    const { sourceStart, sourceEnd, surfaceIndices } = token;
+    const sourceText = input.slice(sourceStart, sourceEnd);
+    return { token: {
+      original: sourceText, lower: sourceText.toLowerCase(), canonical: phrase.canonical,
+      index: -1, kind: LexKind.Word, sourceStart, sourceEnd, surfaceIndices, sourceText, derived: true
+    }, length: 1 };
+  }
   return {
     token: mergeLexicalSourceSpan(tokens, cursor, cursor + phrase.parts.length - 1, input, phrase.canonical),
     length: phrase.parts.length

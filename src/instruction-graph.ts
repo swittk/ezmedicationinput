@@ -3164,12 +3164,13 @@ function primaryConditionOwnsSource(
     (!selected || samePrimaryConditionOccurrence(condition, selected, negative !== negated, true));
 }
 
-function sameCountedInstructionConditionScope(
-  left: CanonicalInstructionRelation | undefined, right: CanonicalInstructionRelation | undefined
+function sameInstructionConditionScope(
+  left: CanonicalInstructionRelation | undefined, right: CanonicalInstructionRelation | undefined,
+  alternative = false
 ): boolean {
   return Boolean(left?.condition && right?.condition &&
-    !("operator" in left.condition) && left.condition.quantity &&
-    !("operator" in right.condition) && right.condition.quantity && left.span && right.span &&
+    (alternative || !("operator" in left.condition) && left.condition.quantity &&
+      !("operator" in right.condition) && right.condition.quantity) && left.span && right.span &&
     left.kind === right.kind && left.span.start === right.span.start && left.span.end === right.span.end &&
     equalStructuredValues(left.condition, right.condition) &&
     equalStructuredValues(left.conditionTiming, right.conditionTiming));
@@ -5159,10 +5160,16 @@ function realizeInstructionGraphInternal(
     const nextNode = nodes[nodeIndex + 1];
     if (node.conditionTargetActionIndex !== undefined && nextNode?.actionIndex === node.conditionTargetActionIndex &&
         previous?.understood && previous.actionIndex !== undefined &&
-        sameCountedInstructionConditionScope(previous.emittedGuard, node.conditionRelation)) {
+        previous.emittedGuard && node.conditionRelation) {
       const edge = graph.relations?.find(relation => relation.fromActionIndex === previous!.actionIndex &&
         relation.toActionIndex === node.conditionTargetActionIndex);
-      if (!edge || edge.kind === AdviceRelation.Then) {
+      const left = graph.actions[previous.actionIndex], right = graph.actions[node.conditionTargetActionIndex];
+      const alternative = !edge && node.conditionTargetActionIndex === previous.actionIndex + 1 &&
+        previous.emittedGuard.span !== undefined && previous.emittedGuard.span.end <= left.span.start &&
+        (selectedCoordinationBetween(graph, left.span.end, right.span.start) ??
+          coordinationConnectorKind(graph.sourceText.slice(left.span.end, right.span.start))) === "disjunction";
+      if ((!edge || edge.kind === AdviceRelation.Then) &&
+          sameInstructionConditionScope(previous.emittedGuard, node.conditionRelation, alternative)) {
         nextNode.sharedGuardContinuation = true;
         nextNode.emittedGuard = node.conditionRelation;
         continue;
@@ -5238,7 +5245,7 @@ function realizeInstructionGraphInternal(
             localeAdapter.continuationText(node.text, true);
         } else if (node.sharedGuardContinuation && previous.emittedGuard &&
             !relationHasSemanticClass(explicitRelation?.kind, "sequence")) {
-          const moreSiblings = sameCountedInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
+          const moreSiblings = sameInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
           output += localeAdapter.coordinatedAdviceSeparator?.(moreSiblings) ?? "; ";
           output += localeAdapter.continuationText(node.text, true);
         } else if (previous.understood && node.understood && node.warning &&

@@ -311,7 +311,8 @@ export function proceduralInstructionProgram(
       !next.args.some(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Site) &&
       !frameActionDefinition(next, context.options)?.adviceClauseHead;
     if (/[.!?;]/u.test(gap) || hasConditionalAdviceBoundary(context, previous.span.end, next.span.start) ||
-        !sharesProhibition && !localSibling && !instructionActionsAreSequenced(context, previous.span.end, next.span.start)) break;
+        !sharesProhibition && !localSibling && !instructionActionsAreSequenced(context, previous.span.end, next.span.start) &&
+        coordinationConnectorKind(gap) !== "disjunction") break;
     result.push(next);
     previous = next;
   }

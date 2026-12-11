@@ -625,6 +625,9 @@ describe("inherited event choices retain local finite allowances", () => {
           days.map(day => "2027-01-" + String(day).padStart(2, "0") + "T" + clock + ":00+00:00"));
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 5, durationUnit: "d" }))
           .toMatchObject({ totalUnits: 7, unit: "tab" });
+        // January 6 and 7 contribute only to the daily continuation.
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: count === 3 ? 7 : 11, unit: "tab" });
       }
       expect(JSON.stringify(input)).toBe(before);
     }

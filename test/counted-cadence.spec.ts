@@ -162,7 +162,9 @@ describe("counted cadence composition", () => {
   it("shares neither the interval nor the daypart with the other eye", () => {
     const parsed = parseSig("Instill 1 drop OD once every four hours and 2 drops OS once every night");
     for (const input of views(parsed)) {
-      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages[0].administrations;
       expect(members).toHaveLength(2);
       expect(members.map(member => [member.target?.coding?.[0]?.code, member.amounts?.[0]?.quantity]))
         .toMatchObject([["1290032005", { value: 1, unit: "drop" }], ["1290031003", { value: 2, unit: "drop" }]]);

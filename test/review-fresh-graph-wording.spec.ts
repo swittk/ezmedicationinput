@@ -5503,7 +5503,7 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
         expect(member.schedule!.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
         expect(member.schedule!.recurrence!.courseLength).toBeUndefined();
         expect(text("en")).toMatch(/\bGargle\b[^.;]*(?<![\d.,])30\s+seconds\b/iu);
-        expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?<![\d.,])30\s*วินาที/u);
+        expect(text("th")).toMatch(/^กลั้วคอ\s*10\s*มิลลิลิตร[^.;]*(?<![\d.,])30\s*วินาที/u);
         if (fixture.lead === "unless") {
           expect(text("en")).toMatch(/\bGargle\b[^.;]*(?<![\d.,])30\s+seconds\b[^.;]*\bunless\b[^.;]*\bpain\b/iu);
           expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?<![\d.,])30\s*วินาที[^.;]*เว้นแต่[^.;]*pain/iu);

@@ -721,10 +721,27 @@ function suppliedTimeDurationMatches(
 }
 
 /** Retained source wording is shared by measured-Time realization and audit. */
+function completeAuthoredTime(
+  selected: AdviceArgument, requested: string | undefined, locale: string
+): string | undefined {
+  const durationOnly = (wording: string) => {
+    const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? locale);
+    const duration = clinicalDurationAt(context, 0, true);
+    return duration && duration.end === context.limit && selected.quantity &&
+      suppliedTimeDurationMatches(duration, selected.quantity);
+  };
+  if (requested && !durationOnly(requested)) return requested;
+  return durationOnly(selected.text) ? undefined : selected.text;
+}
+
 export function retainedTimeArgumentWording(
   selected: AdviceArgument, locale: string, time: string, relation: AdviceArgument["relation"],
   requested: string | undefined
 ): string | undefined {
+  if (!selected.normalized && isAuthoredMeasuredTime(selected)) {
+    const chosen = completeAuthoredTime(selected, requested, locale);
+    return chosen !== requested ? chosen : undefined;
+  }
   if (!selected.quantity || !selected.normalized ||
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
       !getQuantityDurationUnit(selected.quantity) ||
@@ -813,9 +830,14 @@ function selectedTimeAnchorEnd(
 function qualifiedMeasuredSource(selected: AdviceArgument, supplied: string, locale: string): string | undefined {
   if (!selected.quantity || !selected.normalized || !supplied || !selected.text || selected.text === supplied ||
       (selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After)) return undefined;
-  const point = suppliedTimeContext(supplied, locale);
-  if (!point.limit || selectedTimeAnchorEnd(point, supplied, 0, selected, locale, false) !== point.limit)
-    return undefined;
+  if (CLOCK_ARGUMENT.test(selected.normalized)) {
+    if (suppliedTimeAnchor(supplied, selected.normalized, locale, undefined, selected.relation) === undefined)
+      return undefined;
+  } else {
+    const point = suppliedTimeContext(supplied, locale);
+    if (!point.limit || selectedTimeAnchorEnd(point, supplied, 0, selected, locale, false) !== point.limit)
+      return undefined;
+  }
   const source = selected.text.trim();
   const sourceLocale = inferMedicationLocale(source) ?? locale;
   const context = suppliedTimeContext(source, sourceLocale);
@@ -969,14 +991,8 @@ export function stockProhibitionWording(locale: string): boolean {
 /** Consume the selected typed Time once; locale adapters own direct wording. */
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
-    const wording = localizedValue(c.selectedTime.i18n, c.locale) ?? c.selectedTime.text;
-    const context = suppliedTimeContext(wording,
-      inferMedicationLocale(wording) ?? c.locale);
-    const duration = clinicalDurationAt(context, 0, true);
-    // A duration daughter does not itself express the selected After relation.
-    // Complete authored Time wording retains its existing source authority.
-    if (!duration || duration.end !== context.limit || !c.selectedTime.quantity ||
-        !suppliedTimeDurationMatches(duration, c.selectedTime.quantity)) {
+    const wording = completeAuthoredTime(c.selectedTime, localizedValue(c.selectedTime.i18n, c.locale), c.locale);
+    if (wording) {
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
       return wording;
     }
@@ -1280,6 +1296,11 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
   if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
     const anchor = localizedValue(selected.i18n, locale);
     return anchor ? time + " " + anchor : selected.text || time;
+  }
+  if (!relation && selected && !selected.normalized && time === selected.text) {
+    const boundary = time.search(/\s/u);
+    const governor = boundary > 0 ? resolveActionRelationSurface(time.slice(0, boundary).toLowerCase()) : undefined;
+    if (governor === AdviceRelation.Before || governor === AdviceRelation.After) return time;
   }
   const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "en") : undefined;

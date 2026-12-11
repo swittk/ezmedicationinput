@@ -2510,6 +2510,8 @@ describe("FULL623865 root scheduling boundaries and full output", () => {
         expect(nextDueDoses(input, options)).toEqual(expected.map(item => item.time));
         expect(calculateTotalUnits({ dosage: input, ...options, ...query.supply }))
           .toMatchObject({ totalUnits: 7, unit: "tab" });
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 7, unit: "tab" });
         expect(options).toStrictEqual(before);
       }
     } else if (fixture.id.startsWith("B15 ")) {
@@ -5436,6 +5438,135 @@ describe("FULL6288888445 course directions and branch scope", () => {
           .toEqual(hours.map((hour, index) => ["2027-01-0" + (index + 1) + "T" + hour + ":00:00+00:00", 1]));
       }
       expect(input).toStrictEqual(before);
+    }
+  });
+});
+
+describe("FULL6292439675 known doses across a clipped transition", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const start = "2027-01-02T00:00:00Z";
+  const noon = "2027-01-02T12:00:00Z";
+  const jan4 = "2027-01-04T00:00:00Z";
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const tablets = (value: number) => [{ quantity: { value, unit: "tab" } }];
+  const induction = (shared = false): Member => ({
+    kind: "administration", amounts: tablets(1), schedule: { recurrence: {
+      ...daily, clocks: ["08:00:00"], courseLength: { value: 1, unit: "d", comparator: "~" },
+      ...(shared ? { sharedCount: { groupId: "induction", count: 2 } } : {})
+    } }
+  });
+  const later = (): Member => ({ kind: "administration", amounts: tablets(3),
+    schedule: { recurrence: { ...daily, clocks: ["20:00:00"], count: 1 } } });
+  const parallel = (member: Member): CanonicalCourse => ({ kind: "course", stages: [
+    { administrations: [induction(true), member] },
+    { start: { anchor: "previous-phase-next-day" }, administrations: [later()] }
+  ] });
+  function views(course: CanonicalCourse) {
+    const projection = Q901.projectCanonicalCourse(course);
+    return [course, fresh(projection.fhir), fresh(projection.fhirNext)];
+  }
+  type Input = ReturnType<typeof views>[number];
+  const utc = { timeZone: "UTC", orderedAt: start, limit: 8 };
+  function due(input: Input, from: string, expected: [string, number][]) {
+    const options = { ...utc, from };
+    const before = structuredClone(options);
+    expect(nextDueDoses(input, options)).toEqual(expected.map(([time]) => time));
+    expect(nextDueDosesDetailed(input, options).map(item => [
+      item.time, item.administration.amounts?.[0].quantity?.value, item.administration.amounts?.[0].quantity?.unit
+    ])).toEqual(expected.map(([time, amount]) => [time, amount, "tab"]));
+    expect(options).toStrictEqual(before);
+  }
+  function supply(input: Input, from: string, durationValue = 24, frequencyDefaults?: typeof query.frequencyDefaults) {
+    const options = { ...utc, from, durationValue, durationUnit: FhirPeriodUnit.Hour, frequencyDefaults };
+    const before = structuredClone(options);
+    try {
+      return calculateTotalUnits({ dosage: input, ...options });
+    } finally {
+      expect(options).toStrictEqual(before);
+    }
+  }
+  const unresolved = expect.objectContaining({ code: "course-duration-unresolved" });
+
+  it("I05 keeps the February visit and January uncertainty in either event order", () => {
+    const exact = "2027-02-04T09:00:00Z", feb4 = "2027-02-04T00:00:00Z";
+    for (const events of [["2027-01", exact], [exact, "2027-01"]]) {
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [induction()] },
+        { administrations: [{ kind: "administration", amounts: tablets(2), schedule: { explicitEvents: events } }] }
+      ] };
+      for (const input of views(course)) {
+        const saved = structuredClone(input);
+        expect(importCanonicalCourse(input).stages[1].administrations[0].schedule?.explicitEvents).toEqual(events);
+        due(input, feb4, [["2027-02-04T09:00:00+00:00", 2]]);
+        expect(supply(input, feb4)).toMatchObject({ totalUnits: 2, unit: "tab" });
+        expect(() => supply(input, jan4)).toThrowError(expect.objectContaining({ code: "timing-required" }));
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("I06 requires a real predecessor for an appointment's relative end", () => {
+    const visit: Member = { kind: "administration", amounts: tablets(2),
+      schedule: { explicitEvents: ["2027-01-04T09:00:00Z"] } };
+    const bounded: Member = { ...visit, phaseEnd: {
+      anchor: "previous-phase-end", displacement: { value: 1, unit: "d" }
+    } };
+    for (const group of [[bounded, later()], [later(), bounded], [bounded]]) {
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [induction()] }, { administrations: group }
+      ] };
+      for (const input of views(course)) {
+        const saved = structuredClone(input);
+        due(input, start, [["2027-01-02T08:00:00+00:00", 1]]);
+        expect(supply(input, start, 72)).toMatchObject({ totalUnits: 1, unit: "tab" });
+        expect(() => supply(input, jan4)).toThrowError(unresolved);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+    for (const proved of [true, false]) {
+      const first = induction();
+      if (proved) first.schedule!.recurrence!.courseLength = { value: 2, unit: "d" };
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [first] }, { administrations: proved ? [bounded] : [visit, later()] }
+      ] };
+      for (const input of views(course)) {
+        const saved = structuredClone(input);
+        due(input, jan4, [["2027-01-04T09:00:00+00:00", 2]]);
+        expect(supply(input, jan4)).toMatchObject({ totalUnits: 2, unit: "tab" });
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("I07 counts available PRN tablets before rejecting empty timed supply", () => {
+    const course = parallel({ kind: "administration", amounts: tablets(2), asNeeded: true,
+      schedule: { recurrence: { occurrenceCap: { max: 1, period: 1, periodUnit: FhirPeriodUnit.Day },
+        courseLength: { value: 1, unit: "d" } } } });
+    for (const input of views(course)) {
+      const saved = structuredClone(input);
+      due(input, start, [["2027-01-02T08:00:00+00:00", 1]]);
+      const known = supply(input, noon);
+      expect(known).toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "maximum" });
+      expect(known.explanation?.match(/Later stages were not counted/g)).toHaveLength(1);
+      expect(() => supply(input, "2027-01-03T00:00:00Z")).toThrowError(unresolved);
+      expect(input).toStrictEqual(saved);
+    }
+  });
+
+  it("I08 compares the authored 14:00 visit with an empty upper clock plan", () => {
+    const frequencyDefaults = { byFrequency: { "freq:2/d": ["08:00", "10:00"] } };
+    const course = parallel({ kind: "administration", amounts: tablets(2),
+      schedule: { recurrence: { ...daily, frequencyMax: 2, clocks: ["14:00:00"],
+        courseLength: { value: 1, unit: "d" } } } });
+    for (const input of views(course)) {
+      const saved = structuredClone(input);
+      due(input, noon, [["2027-01-02T14:00:00+00:00", 2]]);
+      const known = supply(input, noon, 24, frequencyDefaults);
+      expect(known).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(known.explanation?.match(/Later stages were not counted/g)).toHaveLength(1);
+      expect(() => supply(input, "2027-01-02T15:00:00Z", 24, frequencyDefaults)).toThrowError(unresolved);
+      expect(supply(input, start, 24, frequencyDefaults)).toMatchObject({ totalUnits: 5, unit: "tab" });
+      expect(input).toStrictEqual(saved);
     }
   });
 });

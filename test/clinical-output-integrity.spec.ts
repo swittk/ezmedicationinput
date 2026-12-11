@@ -162,14 +162,15 @@ describe("clinical output meaning and wording", () => {
         for (const locale of ["en", "th"]) {
           const ratePreview = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(ratePreview).toContain(unit);
+          // Anchor the whole numerator at the start of the rate value, including any sign or grouping.
           if (kind === "rateQuantity")
-            expect(ratePreview).toMatch(unit === "mL" ? /(?<![\d.,])100\s*mL\b/u : /(?<![\d.,])100\s*milliliters\b/u);
+            expect(ratePreview).toMatch(unit === "mL" ? /:\s*100\s*mL\b/u : /:\s*100\s*milliliters\b/u);
           if (kind === "rateRatio")
-            expect.soft(formatSig(input, "long", { locale, realizationMode: "normalized" }))
-              .toMatch(new RegExp("(?<![\\d.])100\\s+" + unit + "\\s*/\\s*1\\s*(?:h(?:ours?)?|ชั่วโมง)(?![A-Za-z])", "u"));
+            expect.soft(ratePreview)
+              .toMatch(new RegExp(":\\s*100\\s+" + unit + "\\s*/\\s*1\\s*(?:h(?:ours?)?|ชั่วโมง)(?![A-Za-z])", "u"));
           if (kind === "rateRange")
             expect(ratePreview).toMatch(unit === "mL"
-              ? /(?<![\d.,])100–150 mL\b/u : /(?<![\d.,])100–150 milliliters\b/u);
+              ? /:\s*100–150 mL\b/u : /:\s*100–150 milliliters\b/u);
           expect(hasUntranslatedText(input, locale)).toBe(locale === "th" && unit === "milliliters");
         }
         expect(JSON.stringify(input)).toBe(saved);

@@ -11,7 +11,7 @@ import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { inheritedFrameTimeRelation } from "./instruction-graph-ownership";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
-import { FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage, getPrimitiveTranslation, getTranslationParts } from "./fhir-translations";
+import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
@@ -82,13 +82,19 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   } else if (kind === "route") {
     if (!text && missingCompanionWording(value._text, locale)) return true;
     const label = text ?? coding?.display?.trim();
-    // An untranslated display companion may qualify even a known route.
-    if (!label && missingCompanionWording(coding?._display, locale) &&
-        !localizedValue(coding?.i18n, locale)) return true;
     const key = label?.trim().replace(/\s+/gu, " ").toLowerCase();
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
     const codedRoute = routeCodeFromCodings(value.coding);
     const route = codedRoute ?? registered?.code;
+    // Check the complete selected route wording before the native-code exit.
+    if (!text && coding?._display?.extension?.length && !localizedValue(coding.i18n, locale) &&
+        !getPrimitiveTranslation(coding._display, locale) &&
+        firstTranslationContent(coding._display, content => {
+          if (!route) return true;
+          const candidate = normalizeLoosePhraseKey(content), alias = DEFAULT_ROUTE_SYNONYMS[candidate];
+          return !(alias?.code === route && alias.text === ROUTE_TEXT[route] ||
+            candidate === ROUTE_TEXT[route]?.toLowerCase() || candidate === ROUTE_SNOMED[route].display.toLowerCase());
+        })) return true;
     complete = Boolean(route && (!label ||
       registered && registered.text === ROUTE_TEXT[registered.code] ||
       key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase()));
@@ -200,7 +206,7 @@ function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
   return !text.includes("/") || text.split("/").some(factor => untranslatedVerbatimUnitLabel(factor.trim(), locale));
 }
 
-/** Short occurrence-duration ranges retain their endpoint labels verbatim. */
+/** Audit the verbatim endpoint after checking its whole-unit translation. */
 function untranslatedDurationEndpoint(measure: CanonicalMeasure | undefined, locale: string): boolean {
   const label = measure?.unit ?? measure?.code;
   if (!label) return false;
@@ -393,13 +399,8 @@ function missingCompanionWording(
   element: FhirR6PrimitiveElement | undefined, locale: string, stockRole?: FhirCoding
 ): string | undefined {
   if (!element?.extension?.length || getPrimitiveTranslation(element, locale)) return undefined;
-  for (const extension of element.extension) {
-    if (extension.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
-    const parts = getTranslationParts(extension);
-    if (parts.locale && parts.content &&
-        (!stockRole || independentAmountRoleText(undefined, stockRole, parts.content))) return parts.content;
-  }
-  return undefined;
+  return firstTranslationContent(element, stockRole
+    ? content => Boolean(independentAmountRoleText(undefined, stockRole, content)) : undefined);
 }
 
 function untranslatedSafety(safety: CanonicalSafety | undefined, raw: unknown, locale: string): boolean {
@@ -551,14 +552,16 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (timing) {
     const coding = (preferredPreviewTimingCoding({ code: timing }) ??
       timing.coding?.find(item => item.display?.trim())) as FhirCoding | undefined;
-    const stock = coding && isPreviewTimingCoding(coding) && !independentTimingDisplay(coding) &&
+    const selected = independentTimingDisplay(coding, locale, !timing.text?.trim() ? timing._text : undefined);
+    if (selected?.retained) return true;
+    const stock = coding && isPreviewTimingCoding(coding) && !selected &&
       (!timing.text?.trim() || timing.text === coding.code || timing.text === coding.display);
     if (!stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
         locale, "concept", undefined, sourceLocale)) return true;
   }
   const occurrenceDuration = a.schedule?.recurrence?.occurrenceDurationRange;
-  if (untranslatedDurationEndpoint(occurrenceDuration?.low, locale) ||
-      untranslatedDurationEndpoint(occurrenceDuration?.high, locale)) return true;
+  if (untranslatedVerbatimMeasure(occurrenceDuration?.low, locale) ||
+      untranslatedVerbatimMeasure(occurrenceDuration?.high, locale)) return true;
   for (const placement of a.schedule?.recurrence?.activityTiming ?? []) {
     const activity = placement.activity;
     if (untranslatedWording({ text: activity.text, coding: activity.coding ? [activity.coding] : undefined },

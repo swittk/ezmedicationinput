@@ -427,8 +427,21 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         if (a.name !== b.name && (!a.finding || !b.finding)) return false;
         // Selected condition wording already carries the underlying typed finding.
         // Keep explicit finding authority without requiring duplicate storage.
-        const first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : undefined);
-        const second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : undefined);
+        const first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : a.wording?.codings?.find(entry => entry.code));
+        const second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : b.wording?.codings?.find(entry => entry.code));
+        if (a.wording?.codings?.length || b.wording?.codings?.length) {
+          const findings = (value: typeof a) => {
+            const codes: string[] = [];
+            if (value.finding?.code) codes.push(codedIdentity(value.finding));
+            if (value.wording?.coding?.code) codes.push(codedIdentity(value.wording.coding));
+            for (const entry of value.wording?.codings ?? []) if (entry.code) codes.push(codedIdentity(entry));
+            return codes;
+          };
+          const before = findings(a), after = findings(b);
+          if (!sameSet(before, after)) return uncertain(state, path, a, b, "uncompared-modifier");
+          if (!a.finding && !b.finding && before.length)
+            return sameSelectedStateWording(a, b, state, path);
+        }
         if (!a.finding && !b.finding && (!first || !second)) return sameSelectedStateWording(a, b, state, path);
         const findingsAgree = first || second
           ? equivalent(first, second, (leftCode, rightCode) => codedIdentity(leftCode) === codedIdentity(rightCode))

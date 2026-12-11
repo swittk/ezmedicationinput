@@ -236,6 +236,7 @@ export interface HpsgGuardFeature {
   operator?: "all" | "any" | "not";
   marker?: "if" | "only-if" | "unless";
   intervalEligibility?: true;
+  observationDuration?: true;
   licensesBareIf?: true;
 }
 

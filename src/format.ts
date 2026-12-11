@@ -1,4 +1,6 @@
-import { getPrimitiveTranslation } from "./fhir-translations";
+import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
+import type { CanonicalMeasure } from "./canonical/course";
+import type { FhirR6PrimitiveElement } from "./types";
 import { WORD_FREQUENCIES } from "./maps";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 
@@ -359,16 +361,23 @@ export function describeDuration(
   return `${text.coursePrefix} ${lowerBound}${lower} ${label(schedule.duration)}`.trim();
 }
 
+export function measureUnitTranslation(measure: CanonicalMeasure | undefined, locale?: string): string | undefined {
+  const element = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
+  if (!element?.extension?.length) return undefined;
+  const wording = getPrimitiveTranslation(element, locale);
+  return wording?.trim() ? wording : undefined;
+}
+
 export function describeAdministrationDuration(
   schedule: CanonicalScheduleExpr | undefined, short: boolean, words: CourseLanguage,
-  text: DurationWording, prefix = text.administrationPrefix
+  text: DurationWording, prefix = text.administrationPrefix, locale = text.locale
 ): string | undefined {
   const range = schedule?.administrationDurationRange;
   if (range) {
     const endpoint = (quantity: NonNullable<typeof range.low>): string => {
       const unit = quantity.code ?? quantity.unit ?? "";
       const recognizedUnit = short ? undefined : getQuantityDurationUnit(quantity);
-      const label = short ? quantity.unit ?? unit :
+      const label = short ? measureUnitTranslation(quantity, locale) ?? quantity.unit ?? unit :
         (recognizedUnit && words.timeUnit(recognizedUnit, quantity.value)) || quantity.unit || unit;
       return (short ? quantity.comparator ?? "" : quantityComparatorText(quantity.comparator, text.locale)) +
         (quantity.value === undefined ? "" : stripTrailingZero(quantity.value)) + (short ? "" : " ") + label;
@@ -413,6 +422,18 @@ type TimingPreviewRecurrence = Pick<CanonicalScheduleExpr,
 };
 
 /** Preserve free labels and independently selected cadence beside a range. */
+export function frequencyBesideTimingLabel(
+  schedule: CanonicalScheduleExpr, frequency: string | undefined, label: string | undefined, joinsWords = false
+): string | undefined {
+  if (!frequency || !schedule.timingTextIsLiteral || !label) return frequency;
+  // A qualified label can already start with the complete generated cadence.
+  // Never elide a differing frequency, range or unrelated instruction.
+  const prefix = label.slice(0, frequency.length);
+  return prefix.toLowerCase() === frequency.toLowerCase() &&
+    (label.length === frequency.length || /[\s,;(]/u.test(label[frequency.length]) ||
+      joinsWords) ? undefined : frequency;
+}
+
 export function independentTimingText(
   code: string | undefined,
   recurrence?: TimingPreviewRecurrence
@@ -761,7 +782,8 @@ export function selectedCycleDayOneWording(
   const suppliedTranslation = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale);
   const displayDefinition = instructionConceptDefinitionForWording(event?.display?.trim(), event);
   const translated = suppliedTranslation ?? (displayDefinition ? localizedValue(displayDefinition.i18n, locale) : undefined);
-  const label = translated ?? (displayDefinition ? displayDefinition.display : event?.display?.trim());
+  const label = translated ?? (displayDefinition ? displayDefinition.display :
+    event?.display?.trim() || firstTranslationContent(event?._display));
   const sourceText = cycle.dayOneSourceText?.trim();
   const definitionText = label && words.cycleDayOneDefinition?.(label);
   if (sourceText && definitionText) {
@@ -785,18 +807,18 @@ export function selectedCycleDayOneWording(
     retainedText: definitionText ? translated === undefined ? label : undefined : sourceText };
 }
 
-/** A cycle source can combine an ordinal, a cap and the separately rendered
- * day-one definition. Require complete coverage by the same typed facts.
- * In particular, a matched prefix cannot license dropping a trailing condition. */
-function coveredNamedCycleSource(
+/** Retain any source not covered by the typed ordinal, cap and separately
+ * rendered day-one definition. A complete leading definition has already
+ * been accounted for even when followed by an independent instruction. */
+function uncoveredNamedCycleSource(
   cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>,
   locale: string, named: NonNullable<ReturnType<typeof getMedicationInstructionConcept>>,
   source: string, rendered: string
-): boolean {
+): string | undefined {
   let rest = source.replace(/[.。]$/u, "").trim();
-  if (rest === rendered.replace(/[.。]$/u, "").trim()) return true;
+  if (rest === rendered.replace(/[.。]$/u, "").trim()) return undefined;
   const lexicon = medicationConditionLexicalFeatures(locale).calendar.cycle;
-  if (!hasStockNamedCycleFrames(lexicon)) return false;
+  if (!hasStockNamedCycleFrames(lexicon)) return source;
   const definition = cycle.dayOneSourceText?.trim();
   let ordinal = false, cap = false, dayOne = false;
   while (rest) {
@@ -822,19 +844,20 @@ function coveredNamedCycleSource(
       const match = new RegExp("^(?:" + lexicon.frame + ")", "iu").exec(rest);
       const selected = match && lexicon.identifyNamedCycle?.(match[0]);
       if (!match || !selected || resolveMedicationInstructionConcept(selected.conceptId) !== named ||
-          match[3] !== undefined && Number(match[3]) !== cycle.periodDays) return false;
+          match[3] !== undefined && Number(match[3]) !== cycle.periodDays) return source;
       const days: number[] = [];
       if (appendCycleDays(days, match[2], lexicon.dayPart && new RegExp(lexicon.dayPart, "giu")) ||
-          !days.length) return false;
+          !days.length) return source;
       if (selected.startsOnDay && days.length === 1 ? days[0] !== cycle.startDay :
-          days.length !== cycle.days.length || days.some((day, i) => day !== cycle.days[i])) return false;
+          days.length !== cycle.days.length || days.some((day, i) => day !== cycle.days[i])) return source;
       consumed = match[0].length;
       ordinal = true;
     }
-    if (!consumed || consumed < rest.length && !/\s/u.test(rest[consumed])) return false;
+    if (!consumed || consumed < rest.length && !/\s/u.test(rest[consumed])) return source;
+    if (dayOne && !ordinal && !cap) source = source.slice(consumed).trim();
     rest = rest.slice(consumed).trim();
   }
-  return true;
+  return undefined;
 }
 
 /** Keep the complete source qualifier separate from the translated day-one
@@ -864,8 +887,8 @@ export function selectedCycleQualifierWording(
       // This source is a field on the live cycle modifier, independent of
       // whether a retained instruction header is eligible for replay.
       const source = cycle.sourceText.trim();
-      if (qualifier && source && !coveredNamedCycleSource(cycle, locale, named, source, qualifier))
-        return { text: qualifier + "; " + source, retainedText: source };
+      const retainedText = qualifier && source && uncoveredNamedCycleSource(cycle, locale, named, source, qualifier);
+      if (retainedText) return { text: qualifier + "; " + retainedText, retainedText };
     }
     if (!qualifier && !sourceQualifier)
       qualifier = words.unresolvedCycleTiming(days, cycle.periodDays, cycle.cycles, cycle.anchor);

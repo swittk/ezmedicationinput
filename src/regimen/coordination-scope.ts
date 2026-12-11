@@ -179,8 +179,9 @@ export function eventAlternativeScheduleProjections(
   }
   // Prove the daily partition while all original positions are still present.
   // Empty or shortened continuations alone cannot establish the old total.
-  const shares = independent
-    ? partitionCoordinatedDailyMealCadence(schedule, projections.map(item => item.schedule), 1)
+  const alternativeStart = independent ? 1 : 0;
+  const shares = independent || replacement?.events
+    ? partitionCoordinatedDailyMealCadence(schedule, projections.map(item => item.schedule), alternativeStart)
     : undefined;
   if (replacement) {
     if (replacement.events) {
@@ -189,7 +190,7 @@ export function eventAlternativeScheduleProjections(
         const event = replacement.events[alternativeIndex];
         if (event === undefined) continue;
         selected.when = selected.when?.filter(value => value !== event);
-        if (shares) shares[alternativeIndex + 1] = selected.when?.length ?? 0;
+        if (shares) shares[alternativeIndex + alternativeStart] = selected.when?.length ?? 0;
       }
     } else if (!shares) {
       // Independent positions retain the unprojected schedule when no
@@ -201,7 +202,7 @@ export function eventAlternativeScheduleProjections(
         for (const state of replacement.projected) {
           const target = state.primaryClause.schedule;
           const index = state.eventAlternativeProjection?.alternativeIndex;
-          if (target) inheritReplacementShare(target, false, index === undefined ? undefined : shares[index + 1]);
+          if (target) inheritReplacementShare(target, false, index === undefined ? undefined : shares[index + alternativeStart]);
         }
       } else inheritReplacementShare(replacement.target, !replacement.events && !!replacement.target.timeOfDay?.length);
     }

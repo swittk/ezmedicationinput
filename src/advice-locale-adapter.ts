@@ -250,7 +250,7 @@ const MEASUREMENT_HEAD = `^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})`;
 const MEASUREMENT = new RegExp(`${MEASUREMENT_HEAD}\\s*(${MEASUREMENT_UNIT})?$`, "iu");
 // The optional unit is greedy and must end at a complete token. The condition
 // owner checks the selected tuple without testing each shorter source prefix.
-const LEADING_MEASUREMENT = new RegExp(`${MEASUREMENT_HEAD}(?:\\s*(${MEASUREMENT_UNIT}))?(?=\\s|$)`, "iu");
+const LEADING_MEASUREMENT = new RegExp(`${MEASUREMENT_HEAD}(?:\\s*(${MEASUREMENT_UNIT}))?(?=\\s|[,;:!?.](?!\\d)|$)`, "iu");
 const HEADLESS_MEASUREMENT = new RegExp(`^(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
 // A change observation and its lookback duration are one conditional
 // constituent, not an administration amount followed by a treatment course.

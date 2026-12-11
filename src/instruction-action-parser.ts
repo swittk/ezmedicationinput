@@ -4916,8 +4916,7 @@ function referenceClocksAt(
     });
     // A connector belongs to the list only after the next complete clock
     // has been read. A following action remains available to coordination.
-    if (relativeLimits && coordinationConnectorKind(key(parts[end])) === "disjunction" ||
-        !isClockListSeparator(key(parts[end])) &&
+    if (!isClockListSeparator(key(parts[end])) &&
           coordinationConnectorKind(key(parts[end])) !== "disjunction") break;
     next = end + 1;
     if (parts[end]?.original === "," && coordinationConnectorKind(key(parts[next])) !== "unknown") next++;
@@ -4925,6 +4924,13 @@ function referenceClocksAt(
   if (args && (alternative || args.length > 1 && extent === governedTimeEnd)) {
     // Preserve the original connector on a governed Time or an alternative.
     // Other referenced Activities still receive individual conjunctive clocks.
+    // Alternative limits may have opposite governors. Preserve the whole
+    // choice as authored Time wording without assigning either relation to both.
+    if (relativeLimits && alternative) {
+      const span = rangeFor(parts, start, extent, offset);
+      return { args: [{ role: AdviceArgumentRole.Time, span,
+        text: input.slice(parts[start].sourceStart, parts[extent - 1].sourceEnd) }], end, extent };
+    }
     const complete = argumentFromParts(parts, firstClockStart, extent, input, AdviceArgumentRole.Time, options);
     if (!complete) return undefined;
     args = [{ ...complete, role: AdviceArgumentRole.Time, relation: args[0].relation,

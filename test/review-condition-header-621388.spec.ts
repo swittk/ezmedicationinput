@@ -657,6 +657,7 @@ describe("FULL6252731992 Thai selected pain polarity", () => {
         const affirmative = /(?:^|\s)ใช้เมื่อปวด(?=[.;]|$)/u;
         expect("ไม่ใช้เมื่อปวด.").not.toMatch(affirmative);
         expect(th).toMatch(affirmative);
+        expect(th).toMatch(/^(?:ปัจจุบัน:\s*)?กลั้วคอ\s*10\s*มิลลิลิตร[^.;\n]*ใช้เมื่อปวด(?=[.;]|$)/u);
         expect(th).not.toMatch(/เว้นแต่[^.;]*(?:ปวด|pain)/u);
       } else {
         expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" } });
