@@ -2,7 +2,7 @@
  * and the existing grammar renderer, never FHIR rows or persistence markers.
  * Display stays separate from executable interpretation: unknown expressions
  * and boundaries remain visible without inventing values or event dates. */
-import { AdviceRelation } from "../types";
+import { AdviceForce, AdviceRelation } from "../types";
 import type { FormatBatchOptions, FormatOptions, FhirCoding, FhirR6PrimitiveElement, MedicationCondition, FhirDayOfWeek, CanonicalSigClause, CanonicalDoseExpr, CanonicalScheduleExpr } from "../types";
 import type {
   CanonicalCourse,
@@ -1907,8 +1907,15 @@ export function formatCanonicalCourse(
           }
           // Rich rates and expressions belong to the current member. Append
           // its separate original directions after those current facts.
+          // A following action linked to this primary must stay with it,
+          // even when another administration shares the same stage.
+          const sequence = clause.instructionGraph;
+          const primary = sequence?.primaryOwnership?.administrationActionIndex;
+          const linked = postInstructions && primary !== undefined && sequence?.relations?.some(link =>
+            link.fromActionIndex === primary && link.kind === AdviceRelation.Then &&
+            sequence.actions[link.toActionIndex]?.force === AdviceForce.Sequence);
           let deferredDirections: { text?: string; current?: string; postInstructions?: string[] } | undefined =
-            postInstructions ? { postInstructions } : component.text ? {} : undefined;
+            postInstructions && !linked ? { postInstructions } : component.text ? {} : undefined;
           const expressions: string[] = [];
           if (hasOffsets && repeat) {
             const period = formatRecurrencePeriod(repeat, words);
