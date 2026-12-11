@@ -104,12 +104,12 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
   }
   for (let i = 0; i < limit; i++) if (ports[i] && !temporal[ports[i]!.end] && !ports[i]!.quantity) ports[i] = undefined;
   const firstGuard = sourceGroundedGuard(context, starts, 0, ports);
-  if (!firstGuard) return;
-  const left = ports[firstGuard.end]!;
+  const left = ports[firstGuard?.end ?? 0];
+  if (!left) return;
   let right: Port | undefined, rightGuard: Guard | undefined, seam = 0, seamEnd = 0;
   let coordination: "conjunction" | "disjunction" | undefined;
   for (let i = left.end + 1; i < limit; i++) {
-    const guard = sourceGroundedGuard(context, starts, i, ports);
+    const guard = firstGuard && sourceGroundedGuard(context, starts, i, ports);
     if (guard) {
       if (right && right.start !== guard.end) return;
       right = ports[guard.end];
@@ -119,6 +119,19 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     for (const { sign } of starts[i] ?? []) {
       if (sign?.type !== "connector-sign" || sign.span.end >= limit) continue;
       const marker = sign.synsem.cont.coordinationMarker;
+      const links = sign.synsem.cont.instructionRelationMarkers;
+      // A typed terminal sequence can expose an unguarded port. It is
+      // not an arbitrary string split: validate the selected relation
+      // and both registered head/temporal ports in the native result.
+      if (!firstGuard && !marker && links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit &&
+          links[0].sourceRange.start === tokens[i].sourceStart &&
+          links[0].sourceRange.end === tokens[sign.span.end - 1].sourceEnd && ports[sign.span.end]) {
+        if (right && right.start !== sign.span.end) return;
+        right = ports[sign.span.end];
+        seam = i;
+        seamEnd = sign.span.end;
+        continue;
+      }
       if (!marker || (marker.coordination !== "conjunction" && marker.coordination !== "disjunction") ||
           marker.implicit || !marker.sourceRange) continue;
       const g = sourceGroundedGuard(context, starts, sign.span.end, ports);
@@ -135,12 +148,23 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
   if (!right || !seam || seam <= left.end) return;
   const successor = right, rightLow = tokens[successor.start].sourceStart;
   const measuredPort = successor.quantity, cadence = schedules[0];
-  if (left.quantity || measured.length !== Number(!!measuredPort) || measuredPort && !rightGuard ||
+  if (left.quantity || measured.length !== Number(!!measuredPort) || measuredPort && (!firstGuard || !rightGuard) ||
       measuredPort && (schedules.length !== 1 || cadence.start !== successor.end ||
         measured[0].start <= successor.start || measured[0].end !== successor.end ||
         measuredPort.value !== measured[0].value || measuredPort.unit !== measured[0].unit) ||
       !measuredPort && schedules.length) return;
   const leftHigh = tokens[seam].sourceStart;
+  const localBoundary = new Uint8Array(limit + 1);
+  localBoundary[limit] = 1;
+  if (!firstGuard) for (let i = successor.end + 1; i < limit; i++) {
+    for (const { sign } of starts[i] ?? []) {
+      const links = sign?.synsem.cont.instructionRelationMarkers;
+      if (sign?.type === "connector-sign" && links?.length === 1 &&
+          links[0].kind === AdviceRelation.Then && !links[0].implicit && sign.span.end < limit &&
+          starts[sign.span.end]?.some(e => e.sign?.synsem.valence.instructionDirectives?.length))
+        localBoundary[i] = localBoundary[sign.span.end] = 1;
+    }
+  }
   function localDaughterClosed(sign: HpsgSign, port: Port): boolean {
     const { valence, cont, head } = sign.synsem;
     const frames = valence.instructionActions;
@@ -167,9 +191,23 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       // the typed guard/connector join. This filters duplicate outer
       // readings before they form a Cartesian product, not local valence.
       const middle = l.span.end;
-      if (l.span.start < seam && r.span.end === limit && (middle === seam || middle === seamEnd))
+      // For two independently owned, closed temporally localized Actions,
+      // this selected terminal Then is one relation, not two interpretations
+      // depending on which side transports its lexical sign. A right-head
+      // observer with outstanding valence keeps the ordinary local order.
+      if (!firstGuard && !coordination && middle === seam && seamEnd > seam && l.span.start === left.start &&
+          localBoundary[r.span.end] && r.synsem.cont.instructionRelationMarkers?.length === 1 &&
+          r.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+          r.synsem.cont.instructionRelationMarkers[0].implicit &&
+          r.synsem.cont.instructionRelationMarkers[0].sourceRange.start === tokens[seam].sourceStart &&
+          r.synsem.cont.instructionRelationMarkers[0].sourceRange.end === tokens[seamEnd - 1].sourceEnd &&
+          l.synsem.valence.instructionActions?.some(a => selectedActionOrigin(a) === left.origin) &&
+          r.synsem.valence.instructionActions?.some(a => selectedActionOrigin(a) === successor.origin) &&
+          !l.synsem.nonlocal?.scopeRequirements?.length && !r.synsem.nonlocal?.scopeRequirements?.length)
+        return false;
+      if (l.span.start < seam && localBoundary[r.span.end] && (middle === seam || middle === seamEnd))
         return localDaughterClosed(l, left) && localDaughterClosed(r, successor);
-      if (l.span.start === 0 && middle === left.start && r.span.end === limit &&
+      if (firstGuard && l.span.start === 0 && middle === left.start && r.span.end === limit &&
           l.synsem.valence.instructionCondition?.sourceEnd === firstGuard.high) {
         const frames = r.synsem.valence.instructionActions;
         return !frames || frames.length < 3 || localDaughterClosed(r, left) && localDaughterClosed(r, successor);
@@ -178,13 +216,13 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     },
     admits(start: number, end: number): boolean {
       if (end <= seamEnd || start >= seam) return true;
-      return (start === 0 || start === left.start) && end === limit;
+      return (start === 0 || start === left.start) && !!localBoundary[end];
     },
     owns(root: HpsgSign): boolean {
       const { valence: v, cont: c } = root.synsem;
       const members = v.instructionActions, guards = v.instructionConditionAntecedents;
-      if (!members || members.length < 2 || !guards?.length ||
-          !guards.some(g => matchesGuardExtent(g, firstGuard))) return false;
+      if (!members || members.length < 2 || firstGuard &&
+          !guards?.some(g => matchesGuardExtent(g, firstGuard))) return false;
       const a = members.find(f => selectedActionOrigin(f) === left.origin);
       const b = members.find(f => selectedActionOrigin(f) === successor.origin);
       if (!a || !b || a.span.end > leftHigh || b.span.start < rightLow ||
@@ -200,12 +238,15 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
             c.scopedAdministrations?.some(scope => scope.head.dose && scope.condition.frames.some(f =>
               selectedActionOrigin(f) === left.origin))) return false;
       }
-      if (rightGuard && (!guards.some(g => matchesGuardExtent(g, firstGuard) &&
+      if (firstGuard && rightGuard && (!guards?.some(g => matchesGuardExtent(g, firstGuard) &&
           g.frames.some(f => selectedActionOrigin(f) === left.origin) &&
           !g.frames.some(f => selectedActionOrigin(f) === successor.origin)) ||
-          !measuredPort && !guards.some(g => matchesGuardExtent(g, rightGuard!) &&
+          !measuredPort && !guards?.some(g => matchesGuardExtent(g, rightGuard!) &&
           g.frames.some(f => selectedActionOrigin(f) === successor.origin) &&
           !g.frames.some(f => selectedActionOrigin(f) === left.origin)))) return false;
+      if (!firstGuard && !coordination && !c.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
+          edge.from.action && edge.to.action && selectedActionOrigin(edge.from.action) === left.origin &&
+          selectedActionOrigin(edge.to.action) === successor.origin)) return false;
       if (coordination && !v.instructionCoordinations?.some(edge => !edge.implicit &&
           edge.coordination === coordination && edge.sourceRange.start === tokens[seam].sourceStart &&
           selectedActionOrigin(edge.left) === left.origin && selectedActionOrigin(edge.right) === successor.origin)) return false;

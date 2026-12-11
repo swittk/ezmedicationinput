@@ -1,5 +1,6 @@
 import { guardedDirectiveDomains } from "./guarded-directive-domains";
 import { directiveDomains } from "./directive-domains";
+import { conditionalDirectives } from "./conditional-directives";
 import type { PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
 import { admittedSelectedProcedure, recordSelectedProcedure, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
@@ -2426,14 +2427,80 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   independentMembers(context, starts) {
     if (starts[0]?.[0].sign?.type === "medication-guard-phrase" && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
-      return guardedMemberDomains(context, starts);
+      return guardedMemberDomains(context, starts) ?? conditionalDirectives(context, starts);
   },
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
         !nativeDependencyOptions(context)) return;
     return directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts);
   },
+  stagedDirectiveDomains(context) {
+    // closedCoverage already proved the selected native source membership.
+    const certificate = experimentalCoordinationCuts.get(context);
+    const membership = certificate?.membership;
+    if (!membership) return;
+    const body = new Int32Array(context.limit);
+    const boundaries = new Uint8Array(context.limit + 1);
+    const memberEnd = new Int32Array(membership.members.length);
+    boundaries[context.limit] = 1;
+    let part = 0;
+    for (let i = 0; i < context.limit; i++) {
+      const token = context.tokens[i], next = membership.members[part + 1];
+      if (next && token.sourceStart >= next.span.start) part++;
+      const anchor = membership.separators[part]?.sourceRange;
+      if (token.sourceEnd === membership.members[part].span.end) {
+        memberEnd[part] = i + 1;
+        boundaries[i + 1] = 1;
+      }
+      if (anchor && token.sourceEnd === anchor.end) boundaries[i + 1] = 1;
+      body[i] = part;
+    }
+    return {
+      admits(start, end) {
+        if (!start) return body[end - 1] < 1 || !!boundaries[end];
+        const a = body[start], b = body[end - 1];
+        if (a === b) return true;
+        // A pure separator at a boundary may join either side. A span that
+        // contains authored Action content on both sides is composed by
+        // the native prefix. For this closed uniform list there is no
+        // other external observer of the cross-member subprogram.
+        return b === a + 1 && start >= memberEnd[a] && end <= memberEnd[b];
+      },
+      owns(root) {
+        return !!lexicalClosure.completedNativeRoot?.(context)?.(root);
+      }
+    };
+  },
   ...lexicalSubstanceClosure,
+  completedNativeRoot(context) {
+    const cut = experimentalCoordinationCuts.get(context);
+    if (!cut?.membership) return;
+    return root => {
+    const { valence: v, cont: c } = root.synsem;
+    const edges = v.instructionCoordinations, actions = v.instructionActions;
+    if (!cut || !edges || edges.length !== cut.cuts[context.limit] || actions?.length !== edges.length + 1 ||
+        root.synsem.head.dose || root.synsem.head.schedule || v.instructionReferences?.length ||
+        c.guard || c.clinicalAdjunct || c.scopedAdministrations?.length || v.instructionConditionAntecedents?.length)
+      return false;
+    for (let i = 0; i < edges.length; i++) {
+      const edge = edges[i], left = actions[i], right = actions[i + 1];
+      const anchor = cut.membership!.separators[i], frame = cut.membership!.members[i];
+      const next = cut.membership!.members[i + 1];
+      if (edge.implicit || edge.coordination !== anchor.coordination ||
+          edge.sourceRange.start !== anchor.sourceRange!.start || edge.sourceRange.end !== anchor.sourceRange!.end ||
+          selectedActionOrigin(left) !== selectedActionOrigin(frame) ||
+          selectedActionOrigin(right) !== selectedActionOrigin(next) ||
+          left.span.start !== frame.span.start || left.span.end !== frame.span.end ||
+          right.span.start !== next.span.start || right.span.end !== next.span.end ||
+          selectedActionOrigin(edge.left) !== selectedActionOrigin(left) ||
+          selectedActionOrigin(edge.right) !== selectedActionOrigin(right) ||
+          left.polarity !== AdvicePolarity.Negate || right.polarity !== AdvicePolarity.Negate ||
+          left.span.end > edge.sourceRange.start || edge.sourceRange.end > right.span.start ||
+          !left.args.length || !right.args.length) return false;
+    }
+    return true;
+    };
+  },
   exclusiveDaughters(context, signs) {
     let first: number | undefined;
     for (const sign of signs) {
@@ -2462,12 +2529,13 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (context.clinicalCache.preparationDestinations && coverage.indexOf(0) >= 0)
       coordinatedObjectCoverage(context, starts, coverage);
     const cutGraph = lexicalCoordinationCuts(starts, context.limit);
-    if (cutGraph && closedSignedLexicalCoordination(context, starts, cutGraph)) {
+    const membership = cutGraph && closedSignedLexicalCoordination(context, starts, cutGraph);
+    if (cutGraph && membership) {
       // Each viable native guard can observe the complete selected
       // target, irrespective of its position. Keep the target entrance
       // for every obligation instead of selecting the shortest guard.
       const targets = conditionalCutTargets(context, starts, cutGraph.prefix, cutGraph.suffix);
-      experimentalCoordinationCuts.set(context, {cuts: cutGraph.cuts, targets});
+      experimentalCoordinationCuts.set(context, {cuts: cutGraph.cuts, targets, membership});
     }
     for (let start = 0; start < context.limit; start++) {
       if (coverage[start]) continue;
@@ -4962,10 +5030,15 @@ function lexicalCoordinationCuts(starts: LexicalBoundaries, limit: number): { cu
 /** The frontier is a proof about complete Action members, not every
  * occurrence of an AND/OR lexical sign. Calendar, dosage and other
  * nominal lists may share those signs and have different daughter demands. */
+interface SignedLexicalMembership {
+  members: AdviceFrame[];
+  separators: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>[];
+}
 function closedSignedLexicalCoordination(context: HpsgClauseContext, starts: LexicalBoundaries,
-  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }): boolean {
+  graph: { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array }): SignedLexicalMembership | undefined {
   const { limit, tokens } = context;
-  let memberStart = 0, members = 0;
+  let memberStart = 0;
+  const members: AdviceFrame[] = [], separators: SignedLexicalMembership["separators"] = [];
   let uniform: "conjunction" | "disjunction" | undefined;
   function certifiedMember(start: number, end: number, first: boolean) {
     let owner: AdviceFrame | undefined;
@@ -4980,10 +5053,10 @@ function closedSignedLexicalCoordination(context: HpsgClauseContext, starts: Lex
           (first ? !head.explicit || frame.polarity !== AdvicePolarity.Negate :
             head.explicit || frame.polarity)) continue;
       const next = selectedActionOrigin(frame);
-      if (owner && owner !== next) return false;
+      if (owner && owner !== next) return undefined;
       owner = next;
     }
-    return !!owner;
+    return owner;
   }
   for (let i = 0; i < limit; i++) {
     if (!graph.prefix[i]) continue;
@@ -4994,33 +5067,36 @@ function closedSignedLexicalCoordination(context: HpsgClauseContext, starts: Lex
       if (h.dose || h.schedule || v.instructionCondition || v.prn ||
           v.instructionReferences?.length || v.temporal?.independentCadence ||
           c.guard || c.clinicalAdjunct || nonlocal?.scopeRequirements?.length ||
-          sign.selectedScheduleDaughters?.length) return false;
+          sign.selectedScheduleDaughters?.length) return undefined;
       if (graph.cuts[i] !== graph.cuts[i+1] && sign.type === "connector-sign" &&
           c.coordinationMarker?.sourceRange && !c.coordinationMarker.implicit) {
         const op = c.coordinationMarker.coordination;
         if (op !== "conjunction" && op !== "disjunction" || uniform && uniform !== op ||
-            separator && separator.span.end !== sign.span.end) return false;
+            separator && separator.span.end !== sign.span.end) return undefined;
         uniform = op;
         separator = sign;
       }
     }
     if (separator) {
-      if (!certifiedMember(memberStart, i, members === 0)) return false;
-      members++;
+      const owner = certifiedMember(memberStart, i, members.length === 0);
+      if (!owner) return;
+      members.push(owner);
+      separators.push(separator.synsem.cont.coordinationMarker!);
       memberStart = separator.span.end;
     }
   }
-  if (members < 2 || members !== graph.cuts[limit]) return false;
-  if (certifiedMember(memberStart, limit, false)) return true;
+  if (members.length < 2 || members.length !== graph.cuts[limit]) return;
+  const final = certifiedMember(memberStart, limit, false);
+  if (final) return { members: members.concat(final), separators };
   // A complete final Action may precede exactly one native terminal Then
   // with no explicit semantic recurrence; it is not an interior separator.
   const close = limit - 1;
-  return close > memberStart && certifiedMember(memberStart, close, false) &&
-    !!starts[close]?.some(({ sign }) => {
+  const last = close > memberStart ? certifiedMember(memberStart, close, false) : undefined;
+  return last && starts[close]?.some(({ sign }) => {
       const links = sign?.synsem.cont.instructionRelationMarkers;
       return sign?.type === "connector-sign" && sign.span.end === limit &&
         links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit;
-    });
+    }) ? { members: members.concat(last), separators } : undefined;
 }
 
 function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -5066,7 +5142,32 @@ function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBounda
   return targets;
 }
 
-const experimentalCoordinationCuts = new WeakMap<HpsgClauseContext, {cuts: Int32Array; targets: Int32Array}>();
+const experimentalCoordinationCuts = new WeakMap<HpsgClauseContext, {cuts: Int32Array; targets: Int32Array; membership: SignedLexicalMembership}>();
+
+function redundantSignedRightTransport(left: HpsgSign, right: HpsgSign, proof: SignedLexicalMembership): boolean {
+  const l = left.synsem, r = right.synsem, leftActions = l.valence.instructionActions;
+  const rightActions = r.valence.instructionActions;
+  const marker = r.cont.coordinationMarker;
+  if (!marker?.sourceRange || marker.implicit || l.cont.coordinationMarker ||
+      !leftActions?.length || rightActions?.length !== 1 ||
+      l.head.dose || r.head.dose || l.head.schedule || r.head.schedule ||
+      l.nonlocal?.scopeRequirements?.length || r.nonlocal?.scopeRequirements?.length ||
+      l.valence.instructionCondition || r.valence.instructionCondition) return false;
+  const at = leftActions.length - 1, edge = proof.separators[at];
+  if (!edge?.sourceRange || edge.coordination !== marker.coordination ||
+      edge.sourceRange.start !== marker.sourceRange.start || edge.sourceRange.end !== marker.sourceRange.end ||
+      marker.sourceRange.start !== right.tokens[0]?.sourceStart) return false;
+  const a = leftActions[at], b = rightActions[0], x = proof.members[at], y = proof.members[at + 1];
+  if (!x || !y || selectedActionOrigin(a) !== selectedActionOrigin(x) || selectedActionOrigin(b) !== selectedActionOrigin(y) ||
+      a.span.end !== x.span.end || b.span.end !== y.span.end ||
+      a.polarity !== AdvicePolarity.Negate || b.polarity || b.modality ||
+      !selectedDirectiveClosure(left).closed || !selectedDirectiveClosure(right).closed) return false;
+  // The viable lexical proof has both same-numbered owner occurrences,
+  // the one explicit marker, and no path that substitutes another Action.
+  // It may instead travel on the selected prefix before adding its finite
+  // right head; the coordinate Action/edge graph is the same native object.
+  return true;
+}
 
 function closedUniformCoordinationTail(left: HpsgSign, right: HpsgSign): boolean {
   const l = left.synsem, r = right.synsem, marker = l.cont.coordinationMarker ?? r.cont.coordinationMarker;
@@ -5215,6 +5316,8 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
   combine(context, left, right, acceptMother) {
     const cutPlan = experimentalCoordinationCuts.get(context);
+    if (cutPlan && left.span.start === 0 && redundantSignedRightTransport(left, right, cutPlan.membership))
+      return undefined;
     if (cutPlan && left.span.start && cutPlan.targets[left.span.start] < right.span.end &&
         cutPlan.cuts[right.span.end] > cutPlan.cuts[left.span.start] + 1)
       return undefined;

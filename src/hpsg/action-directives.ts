@@ -1456,19 +1456,28 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     }
     actual = present;
   }
-  const edges = new Array<HpsgInstructionCoordination>(coordinations.length);
-  for (let i = 0; i < coordinations.length; i++) {
-    const edge = coordinations[i];
-    let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
-    const edgeStart = edge.sourceRange.start, edgeEnd = edge.sourceRange.end;
-    for (let j = 0; j < actual.length; j++) {
-      const fact = actual[j];
-      if (fact.head.end <= edgeStart && (!before || before.head.end < fact.head.end)) before = fact;
-      if (edgeEnd <= fact.head.start && (!after || fact.head.start < after.head.start)) after = fact;
+  // Aligned ordered head ports provide the same unique nearest owners
+  // even when their Action acquires shared polarity. Reuse the linear
+  // source-edge scan instead of resweeping every prior directive at each
+  // growing signed prefix. Open/crossing/duplicate heads keep full search.
+  let edges: HpsgInstructionCoordination[];
+  if (aligned && actual.length === directives.length) {
+    edges = orderedDirectiveEdges(leftDirectives!, rightDirectives!, coordinations);
+  } else {
+    edges = new Array<HpsgInstructionCoordination>(coordinations.length);
+    for (let i = 0; i < coordinations.length; i++) {
+      const edge = coordinations[i];
+      let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
+      const edgeStart = edge.sourceRange.start, edgeEnd = edge.sourceRange.end;
+      for (let j = 0; j < actual.length; j++) {
+        const fact = actual[j];
+        if (fact.head.end <= edgeStart && (!before || before.head.end < fact.head.end)) before = fact;
+        if (edgeEnd <= fact.head.start && (!after || fact.head.start < after.head.start)) after = fact;
+      }
+      edges[i] = before && after ? Object.assign({}, edge, { left: before.frame, right: after.frame }) : edge;
     }
-    edges[i] = before && after ? Object.assign({}, edge, { left: before.frame, right: after.frame }) : edge;
+    if (edges.length > 1) edges.sort((a, b) => a.sourceRange.start - b.sourceRange.start);
   }
-  if (edges.length > 1) edges.sort((a, b) => a.sourceRange.start - b.sourceRange.start);
   coordinations = edges;
   if (!facts) {
     if (hasNegativeReferenceInSynsem(owners, leftSynsem) ||

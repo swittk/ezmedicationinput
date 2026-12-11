@@ -38,6 +38,9 @@ interface LocalChartDomains {
 }
 
 export interface HpsgLexicalClosure<TContext> {
+  completedNativeRoot?(context: TContext): ((root: HpsgSign) => boolean) | undefined;
+  stagedDirectiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
+    { admits(start: number, end: number): boolean; owns(root: HpsgSign): boolean } | undefined;
   /** Best-only normal form over the admitted lexical daughters. */
   lexicalRoot?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): HpsgSign | undefined;
   /** Complete local readings of independently governed source members. */
@@ -1268,8 +1271,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     recordingOrder = false;
   }
   const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
-  const lexicalDomains = options.bestOnly && resolve && projectRootRanks
-    ? independent ?? lexicalClosure?.directiveDomains?.(context, byStart) : undefined;
+  const lexicalDomains = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size
+    ? resolve ? independent ?? lexicalClosure?.directiveDomains?.(context, byStart)
+      : lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
   const makeAcceptance = (): HpsgMotherAcceptance => {
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
       pendingAdmission = prepareEnqueue(type, start, end, synsem, consumed, score, evidence, relations);
@@ -1360,8 +1364,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
 
   // Adjacent mothers concatenate lexical paths, so both exterior
   // boundaries must connect even before the first feature equation.
-  // Keep every lexical entry live for selection and local binding.
-  if (recordingOrder && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size &&
+  // Keep every lexical entry live for selection and local binding. A
+  // connected independent-member chart must also validate its signed root.
+  if ((recordingOrder || independent) && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size &&
       lexicalClosure?.adjacentSpans?.(context, grammar) && signs.every(sign =>
         !sign.selectedScheduleDaughters?.length && Number.isInteger(sign.span.start) &&
         Number.isInteger(sign.span.end) && sign.span.start >= 0 && sign.span.start < sign.span.end &&
@@ -1386,20 +1391,20 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const hasPriorGaps = beforeUnparsed.size > 0;
   const hasFollowingGaps = nextAfterUnparsed.size > 0;
   let resolving = resolve;
-  while (agendaCursor < agenda.length || resolving || paths && resume) {
+  while (agendaCursor < agenda.length || resolving || (paths || domains) && resume) {
     if (agendaCursor === agenda.length) {
       const undo = resume, staged = paths, sections = domains;
       domains = undefined;
       paths = undefined;
       outside = undefined;
-      if (staged && !requestedDaughters.size) {
+      if (staged && (!sections || recordingOrder) && !requestedDaughters.size) {
         // A full closed root outranks every disconnected partial before
         // pair-dependent rank comparisons. It may require staged joins.
         const result = selectBest();
-        if (result.best && closedRoot(result.best, limit)) return result;
+        if (result.best && closedRoot(result.best, limit) && (!sections || sections.owns(result.best))) return result;
       }
       const winner = sections && undo && !requestedDaughters.size ? selectBest(sections).best : undefined;
-      if (undo && (staged || requestedDaughters.size || (sections
+      if (undo && (staged && !sections || requestedDaughters.size || (sections
           ? !winner || !closedRoot(winner, limit) || !sections.owns(winner)
           : !hasClosedRoot(byStart[0], limit)))) {
         // An early weaker derivation can license a daughter use before
@@ -1407,7 +1412,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         // Retain lexical closure and every agenda turn before this one.
         rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
           cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
-        if (staged) lastOrder = orders.get(agenda[agenda.length - 1].sign!)!.created;
+        if (recordingOrder) lastOrder = orders.get(agenda[agenda.length - 1].sign!)!.created;
         agendaCursor = undo.turn;
         resume = undefined;
         replaced = undefined;
@@ -1417,7 +1422,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         continue;
       }
       if (sections && winner && sections.owns(winner)) verifiedDomains = sections;
-      const complete = resolving!(context, byStart, byEnd, combineRule);
+      if (!resolving) break;
+      const complete = resolving(context, byStart, byEnd, combineRule);
       resolving = undefined;
       if (complete) break;
       continue;
@@ -1497,6 +1503,11 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     if (!stagedRules.size) {
       for (const sign of signs) if (prefer(sign, best)) best = sign;
       return { signs, best };
+    }
+    const closes = options.bestOnly && projectRootRanks ? lexicalClosure?.completedNativeRoot?.(context) : undefined;
+    if (closes) {
+      for (const sign of signs) if (prefer(sign, best)) best = sign;
+      if (best && closedRoot(best, limit) && closes(best)) return { signs, best };
     }
     return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks, prefer);
   }

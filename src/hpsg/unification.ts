@@ -4041,15 +4041,49 @@ function distinctScheduleValues<T>(left: readonly T[] | undefined, right: readon
   return false;
 }
 
+/** Two headless schedule fragments cannot change their Event ownership.
+ * No selected Action can move an anchor into procedural scope, and no
+ * measured head can refine a schedule. Any successful union must retain
+ * all distinct weekday and Event values and their extreme source starts.
+ * Test the same alternation constraint, including the phase exception. */
+function fixedWeekdayEventConflict(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  const x = left.valence.temporal, y = right.valence.temporal;
+  if (!x || !y || requiresConditionSelection(left, right) ||
+      !distinctScheduleValues(left.head.schedule!.when, right.head.schedule!.when)) return false;
+  for (const side of [left, right]) {
+    const { head, valence, cont } = side, s = head.schedule!, t = valence.temporal!;
+    if (head.method || head.dose || head.route || valence.site || valence.relativeInterval ||
+        valence.instructionActions?.length || valence.instructionAmounts?.length ||
+        valence.instructionDirectives?.length || valence.instructions?.length ||
+        cont.regimenAdjustment || cont.utterance || s.attachmentClass === "procedure" ||
+        s.eventAlternatives?.length || s.timeOfDay?.length || s.activityTiming?.length ||
+        t.clocks?.length || t.durations?.length || t.singleDayDefault || t.weekHeader ||
+        t.recurrenceRanges?.length) return false;
+    for (const day of t.constraints ?? [])
+      if (!day.value.dayOfWeek?.length || day.owner || day.selectedScope === "procedure") return false;
+    for (const a of t.eventAnchors ?? [])
+      if (a.owner || a.administration || a.selectedScope === "procedure") return false;
+    for (const e of cont.eventSelections ?? [])
+      if (e.representation !== "schedule" || e.owner || e.administration || e.condition ||
+          e.inheritedAdministration || e.immediateBase || !e.timing ||
+          e.timing.schedule.activityTiming?.length) return false;
+  }
+  const constraints = x.constraints && y.constraints ? x.constraints.concat(y.constraints) : x.constraints ?? y.constraints;
+  const eventAnchors = x.eventAnchors && y.eventAnchors ? x.eventAnchors.concat(y.eventAnchors)
+    : x.eventAnchors ?? y.eventAnchors;
+  return alternatingWeekdayPositions({ constraints, eventAnchors }, left, right, undefined);
+}
+
 /** Lift the weekday-position constraint onto two already selected operands.
  * With no Action, or one affirmative Method selecting its own Amount, every
  * ordinary clock and weekday below keeps administration scope. The schedule
  * union must then contain all distinct values. Temporal deduplication preserves
  * their extreme source starts. Keep the actual phase and Object exceptions. */
-function fixedWeekdayClockConflict(left: HpsgSynsem, right: HpsgSynsem): boolean {
+function fixedWeekdayPositionConflict(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const a = left.head.schedule, b = right.head.schedule;
-  if (!a || !b || !distinctScheduleValues(a.dayOfWeek, b.dayOfWeek) ||
-      !distinctScheduleValues(a.timeOfDay, b.timeOfDay)) return false;
+  if (!a || !b || !distinctScheduleValues(a.dayOfWeek, b.dayOfWeek)) return false;
+  if (!distinctScheduleValues(a.timeOfDay, b.timeOfDay))
+    return Boolean((a.when?.length || b.when?.length) && fixedWeekdayEventConflict(left, right));
   const x = left.valence.temporal, y = right.valence.temporal;
   if (!x || !y || hasConditionDaughters(left, right) || right.valence.instructionActions?.length ||
       right.head.dose || right.head.method) return false;
@@ -8465,7 +8499,7 @@ export function combineSigns(
       canPlanNativeUnification(context)) return undefined;
   if (requiredHead === "preparation-use" && ordinary && !prepared.hasPreparation &&
       lacksPreparedAdministration(prepared.selectedLeft, prepared.selectedRight)) return undefined;
-  if (ordinary && fixedWeekdayClockConflict(prepared.selectedLeft, prepared.selectedRight) &&
+  if (ordinary && fixedWeekdayPositionConflict(prepared.selectedLeft, prepared.selectedRight) &&
       canPlanNativeUnification(context)) return undefined;
   const rawSynsem = ordinary
     ? unifySynsem(prepared.selectedLeft, prepared.selectedRight, context)
