@@ -6117,6 +6117,46 @@ export function guardedWarningCoordination(
   }
 }
 
+// A closed Action owns its local procedure projection, not the same
+// method name in every independent conjunct. The authored Action list
+// keeps all occurrences; a later continuation only sees this head's port.
+// Preserve wholly unowned ranges, which can still represent open valence.
+function localCoordinatedFeature<T extends { sourceRange?: TextRange; sourceRanges?: readonly TextRange[] }>(
+  feature: T | undefined, actions: readonly AdviceFrame[]
+): T | undefined {
+  if (!feature?.sourceRange || !feature.sourceRanges?.length) return feature;
+  const primary = feature.sourceRange;
+  const owner = actions.find(action => action.span.start <= primary.start && primary.end <= action.span.end);
+  if (!owner) return feature;
+  let retained: TextRange[] | undefined;
+  for (let i = 0; i < feature.sourceRanges.length; i++) {
+    const range = feature.sourceRanges[i];
+    if ((range.start < owner.span.start || range.end > owner.span.end) &&
+        actions.some(action => action !== owner && action.span.start <= range.start && range.end <= action.span.end)) {
+      if (!retained) retained = feature.sourceRanges.slice(0, i);
+    } else if (retained) retained.push(range);
+  }
+  return retained ? { ...feature, sourceRanges: retained.length > 1 ? retained : undefined } : feature;
+}
+function closeCoordinatedProcedureFeatures(synsem: HpsgSynsem, context: HpsgUnificationContext): HpsgSynsem {
+  const { head, valence, cont, nonlocal } = synsem, actions = valence.instructionActions;
+  if (!actions || actions.length < 2 || head.dose || head.schedule ||
+      valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
+      cont.clinicalAdjunct || cont.guard || cont.scopedAdministrations?.length ||
+      (!head.method?.sourceRanges && !head.route?.sourceRanges) ||
+      !canPlanNativeUnification(context)) return synsem;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    if (action.polarity !== AdvicePolarity.Negate || i && actions[i-1].span.end > action.span.start) return synsem;
+  }
+  const method = head.method && !head.method.productFormKey && !head.method.doseReference &&
+    head.method.headClass === "procedure" ? localCoordinatedFeature(head.method, actions) : head.method;
+  const route = head.route?.attachmentClass === "procedure" && !head.route.productFormKey
+    ? localCoordinatedFeature(head.route, actions) : head.route;
+  return method === head.method && route === head.route ? synsem : { ...synsem, head: { ...head, method, route } };
+}
+
 function actionCoordinationSynsem(
   left: HpsgSign, right: HpsgSign, first: HpsgSynsem, second: HpsgSynsem, context: HpsgUnificationContext,
   pending = coordinatedConditionDependency(left, first, second),
@@ -6125,7 +6165,8 @@ function actionCoordinationSynsem(
   const complement = dischargeCoordinationMarker(second);
   const combined = unifySynsem(dischargeCoordinationMarker(first), complement, context,
     pending ? second.valence.instructionActions : undefined);
-  if (!combined || !pending) return combined;
+  if (!combined) return undefined;
+  if (!pending) return closeCoordinatedProcedureFeatures(combined, context);
   const { scope, antecedent, predicate } = pending;
   const instructionCoordinations = links
     ? mergeInstructionCoordinations(combined.valence.instructionCoordinations, links)
