@@ -5439,7 +5439,9 @@ function daypartEventAdjunctSynsem(
       (daypartSign.synsem.head.dose && eventSign.synsem.head.dose)) return undefined;
   const broad = daypart.when[0], specific = event.when[0];
   if (broad === specific ||
-      !(broad === EventTiming.Night && specific === EventTiming["Before Sleep"] ||
+      !(broad === EventTiming.Night && (specific === EventTiming["Before Sleep"] ||
+          specific === EventTiming.Dinner || specific === EventTiming["Before Dinner"] ||
+          specific === EventTiming["After Dinner"]) ||
         (DOSE_TARGET_EVENT_MEMBERS.get(broad)?.indexOf(specific) ?? -1) >= 0)) return undefined;
   const eventRange = (sign: HpsgSign) => {
     const indices = new Set<number>();

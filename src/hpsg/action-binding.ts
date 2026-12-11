@@ -3194,7 +3194,10 @@ function bindEvent(
       !argument.coding && !argument.quantity && !argument.components?.length && !argument.i18n &&
       argument.span && event.source.start <= argument.span.start &&
       event.daughters.some(daughter => daughter.nominal.kind === "event" && daughter.relation === argument.relation &&
-        (argument.span!.end > event.source.end || daughter.recurring === "calendar" && daughter.relation));
+        (argument.span!.end > event.source.end || daughter.recurring === "calendar" && daughter.relation ||
+          event.kind === "coordination" && daughter === event.daughters[0] && daughter.relation &&
+          argument.span!.end === event.source.end && event.timing?.arguments[0]?.span?.start === argument.span!.start &&
+          event.daughters.every(part => part.nominal.event)));
     if (registeredAdvice) {
       const source = argument.span;
       if (argument.role === AdviceArgumentRole.Time && source &&

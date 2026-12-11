@@ -22,7 +22,7 @@ for (const [daypart, members] of DOSE_TARGET_EVENT_MEMBERS) {
     if (member === daypart || member.startsWith(daypart + ".")) MEAL_ANCHOR_BY_DAYPART.set(member, meal);
 }
 export function mealAnchorForDaypart(timing: EventTiming): EventTiming | undefined {
-  return MEAL_ANCHOR_BY_DAYPART.get(timing);
+  return timing === EventTiming.Night ? EventTiming.Dinner : MEAL_ANCHOR_BY_DAYPART.get(timing);
 }
 
 export function mealTimingForRelation(

@@ -32,7 +32,7 @@ import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext, typ
 import { doseNumberValue, hasPrecedingMedicationAmount, quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentSpan, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
-  CALENDAR_EVENT_DETERMINERS, EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
+  RELATIONAL_MEAL_HEADS, CALENDAR_EVENT_DETERMINERS, EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
   ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
@@ -295,7 +295,16 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     result.push({ start, end: qualified.end, kind: "qualified-meal", lead,
       argument: { ...qualified.argument, text: source(context, start, qualified.end) },
       specificity: nominalSpecificity(context, start, qualified.end, 3) });
-  const event = resolveEventTimingExpression(eventExpressionPartsAt(context, start).parts);
+  const parts = eventExpressionPartsAt(context, start).parts;
+  let event = resolveEventTimingExpression(parts);
+  // A shared meal / dose noun needs a temporal governor for its meal reading.
+  // Bare dose slots retain their target interpretation in instructions and guards.
+  if (!event && start > 0 && parts.length > 1 && RELATIONAL_MEAL_HEADS.has(lead) &&
+      mealRelationFromToken(normalizeTokenLower(context.tokens[start - 1]))) {
+    const daypart = resolveEventTimingExpression(parts, 1);
+    const timing = daypart && mealAnchorForDaypart(daypart.timing);
+    if (timing && daypart) event = { timing, length: daypart.length + 1 };
+  }
   let localTime = false;
   if (event && available(context, start, start + event.length)) {
     const argument = nominalArgument(context, start, start + event.length);
@@ -1893,6 +1902,14 @@ function combineEventNonHeadNominal(
     if (l.kind === "phrase" && r.kind === "nominal" && r.nominal.event) {
       const governing = l.selection.daughters[l.selection.daughters.length - 1];
       const relation = governing.relation;
+      if (l.selection.daughters.length === 1 && relation && relation !== "without" &&
+          governing.nominal.event?.timing === EventTiming.Meal) {
+        const meal = mealAnchorForDaypart(r.nominal.event.timing);
+        if (meal) return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
+          selection: selection(context, left.span.start, right.span.end, [{
+            ...governing, end: right.span.end, timing: mealTimingForRelation(relation, meal)
+          }], "daypart-relation", "conjunction") });
+      }
       const nominalEllipsis = governing.nominal.event?.nominalEllipsis;
       const inheritedNominal = nominalEllipsis?.[r.nominal.event.timing];
       if (relation && relation !== "without" && governing.nominal.event &&
@@ -2006,7 +2023,8 @@ function combineEventTail(
       // Known Events inherit only a licensed relation or declared meal ellipsis.
       // Qualified meal nouns retain the shared head without inventing a timing.
       const relation = !daughter.relation && daughter.bare && inherited &&
-        (inherited === "with" || inherited === "without" || sharedActivity ||
+        (inherited === "with" && !(sharedTemporalNominal && governing.nominal.event && daughter.nominal.event) ||
+          inherited === "without" || sharedActivity ||
           sharedTemporalNominal && daughter.nominal.kind === "qualified-meal" ||
           mealEllipsis || daughter.nominal.event &&
           eventTimingForRelation(daughter.nominal.event, daughter.nominal.lead, inherited))
