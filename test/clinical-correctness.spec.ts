@@ -12387,3 +12387,65 @@ describe("directional bedtime withholding target ownership", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+describe("object and result state under a retention directive", () => {
+  it.each(["Do not ever", "Don’t ever", "Never ever", "Must not ever"])(
+    "keeps open inside the prohibition for %s", async prefix => {
+      const source = prefix + " leave the cap open";
+      const options: ParseOptions = { locale: "en" };
+      for (const parsed of [parseBatch(source, options), await parseBatchAsync(source, options)]) {
+        for (const value of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+          const input = JSON.parse(JSON.stringify(value)), before = JSON.stringify(input);
+          const member = importCanonicalCourse(input).stages[0].administrations[0];
+          const graph = member.syntax!.instructionGraph!;
+          expect(graph.sourceText).toBe(source);
+          expect(graph.actions).toMatchObject([{
+            predicate: { lemma: "leave" }, polarity: AdvicePolarity.Negate, force: "warning",
+            args: [{ role: AdviceArgumentRole.Object, text: "the cap" },
+              { role: AdviceArgumentRole.Result, text: "open", span: { start: source.length - 4, end: source.length } }]
+          }]);
+          const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          if (prefix === "Must not ever") expect(english).toMatch(/^Must not(?: ever)? leave the cap open[.]$/u);
+          else expect(english).toBe(source + ".");
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+            .toMatch(/^ห้าม[^;]*the capเปิดอยู่[.]$/u);
+          expect(member.amounts).toBeUndefined();
+          expect(member.schedule).toBeUndefined();
+          expect(nextDueDoses(input, { orderedAt: "2026-01-02T00:00:00Z", from: "2026-01-02T00:00:00Z",
+            timeZone: "UTC", limit: 2 })).toEqual([]);
+          expect(JSON.stringify(input)).toBe(before);
+        }
+      }
+    }
+  );
+
+  it("keeps the duration on the prohibited state", () => {
+    const source = "Do not leave the cap open for 10 minutes";
+    const parsed = parseBatch(source);
+    for (const value of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(value));
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax!.instructionGraph!.actions).toMatchObject([{
+        predicate: { lemma: "leave" }, polarity: AdvicePolarity.Negate,
+        args: [{ role: AdviceArgumentRole.Object, text: "the cap" }, { role: AdviceArgumentRole.Result, text: "open" },
+          { role: AdviceArgumentRole.Duration, quantity: { value: 10, unit: "min" } }]
+      }]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source + ".");
+    }
+  });
+
+  it("preserves a separate affirmative opening command", () => {
+    const parsed = parseBatch("Do not leave the cap open. Open the bottle.");
+    for (const value of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(value));
+      const actions = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["leave", "open"]);
+      expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+      expect(actions[0].args[1]).toMatchObject({ role: AdviceArgumentRole.Result, text: "open" });
+      expect(actions[1].polarity).toBeUndefined();
+      expect(actions[1].args[0]).toMatchObject({ role: AdviceArgumentRole.Container, text: "the bottle" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not leave the cap open; open the bottle.");
+    }
+  });
+});
