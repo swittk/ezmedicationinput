@@ -62,6 +62,12 @@ describe("original OCP pack restart and medication onset", () => {
       expect(th).toContain("เว้นยา");
       expect(th).toContain("7 วัน");
       expect(th).toContain("แม้ว่ายังมีประจำเดือนอยู่");
+      // The active course and its one pause precede independent restart advice.
+      expect(en).toBe("Take 1 tablet orally once daily for 21 days. Then stop for 7 days. " +
+        "Repeat this schedule every 28 days. Start a new pack after a medication break for 7 days " +
+        "even if menstrual bleeding continues.");
+      expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 21 วัน. จากนั้นเว้นยา 7 วัน แล้วทำซ้ำทุก 28 วัน. " +
+        "เริ่มแผงใหม่หลังเว้นยา 7 วันแม้ว่ายังมีประจำเดือนอยู่.");
     }
   });
 
