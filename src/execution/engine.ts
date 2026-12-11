@@ -3180,7 +3180,7 @@ interface TreatmentStepWindow {
  * predecessor endpoint; cadence, bounds and caps remain owned here. */
 function resolveAdministrationWindow(
   administration: CanonicalAdministration, stage: CanonicalStage, index: number,
-  anchor: Date, start: Date, previousEnd: Date, timeZone: string,
+  anchor: Date, start: Date, previousEnd: Date | undefined, timeZone: string,
   sourceClock: TreatmentWallClock | undefined, capClock: TreatmentWallClock | undefined,
   options: NextDueDoseOptions | undefined, predecessorPoint: Date | undefined,
   successorFloor: Date | undefined, deferFiniteCompletion: boolean,
@@ -3444,9 +3444,12 @@ function hasDeclaredAdministrationCompletion(a: CanonicalAdministration): boolea
     repeat?.sharedCount?.countMax !== undefined || finiteCompletionCount(repeat) !== undefined);
 }
 
+/** Only a linked calendar edge can use a date without a time. A partial
+ * date can prevent proof of a first instant. An isolated visit may still
+ * use an existing eligibility floor without establishing a phase start. */
 function firstExplicitOpening(
   events: readonly string[], zone: string, displacement: number, acceptDate: boolean,
-  allowLaterPartial = false
+  allowLaterPartial = false, visitFloor?: Date
 ): Date | null {
   let start: Date | null = null, earliestPartial: Date | null = null;
   for (const event of events) {
@@ -3463,20 +3466,30 @@ function firstExplicitOpening(
       zone, event.length === 10 ? 0 : displacement).start;
     start = earlierDate(start, opening);
   }
-  return earliestPartial && start && earliestPartial <= start ? null : start;
+  if (earliestPartial && start && earliestPartial <= start)
+    return visitFloor && start >= visitFloor ? visitFloor : null;
+  return start;
 }
 
 /** A dated member can supply its own opening only if it does not depend
  * on a predecessor or a distinct calendar qualification. Keep a negative
  * offset in the floor; the event reader owns any positive delay. */
-function independentAppointmentOpening(member: CanonicalAdministration, zone: string): Date | null {
+function independentAppointmentOpening(
+  member: CanonicalAdministration, zone: string, clippedAt?: Date
+): Date | null {
   const events = member.schedule?.explicitEvents;
-  if (!events?.length || member.calendarPredicate || member.phaseStart ||
+  if (!events?.length || member.calendarPredicate || member.phaseStart || isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
       member.phaseOrigin || member.phasePredecessors?.length || member.onsetReference) return null;
   const displacement = (getAdministrationOffsetMinutes(member) ?? 0) * 60000;
   const repeat = member.schedule?.recurrence;
+  // Only an isolated uncounted list can use a cutoff instead of a proved
+  // first event. The ordinary event reader keeps the complete list and
+  // decides whether a partial period affects this particular query.
+  const visitFloor = clippedAt && !member.anchoredLength && !repeat?.courseLength && !repeat?.courseLengthRange &&
+    !repeat?.countUnresolved && !repeat?.sharedCount && repeat?.count === undefined && repeat?.countMax === undefined &&
+    !getTimingOccurrenceCap(repeat) && !hasPeriodLimits(member) && !hasLifetimeLimit(member) ? clippedAt : undefined;
   return firstExplicitOpening(events, zone, Math.min(0, displacement), false,
-    !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length);
+    !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor);
 }
 
 /** A dated replacement owns its calendar opening and selected clock/weekday.
@@ -4021,7 +4034,7 @@ function* independentAppointments(
   const { window, nextStageIndex } = step;
   const next = course.stages[nextStageIndex];
   if (!next || next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1 ||
-      next.administrations.length < 2 || window.dependencies?.pending) return;
+      window.dependencies?.pending) return;
   let closed: Date | undefined, clipped = false;
   for (const prior of window.administrations) {
     if (!prior.endExclusive) return;
@@ -4031,10 +4044,11 @@ function* independentAppointments(
   if (!clipped || !closed) return;
   for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
     const member = next.administrations[sourceIndex];
-    if (deferFiniteCompletion && isPreviousPhaseAnchor(member.phaseEnd?.anchor)) continue;
-    const opening = independentAppointmentOpening(member, timeZone);
+    const opening = independentAppointmentOpening(member, timeZone, closed);
     if (!opening || opening < closed) continue;
-    const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, opening,
+    // An isolated visit can use the eligibility floor to read exact events.
+    // Neither the floor nor the visit proves a predecessor's endpoint.
+    const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, undefined,
       timeZone, sourceClock, window.capClock, options, undefined, undefined, deferFiniteCompletion,
       capContext, undefined, cycleEnd, undefined, detail);
     dated.sourceIndex = sourceIndex;
@@ -4446,8 +4460,9 @@ function needsClippedCompletion(
   window: TreatmentStepWindow, next: CanonicalStage, queryEnd: Date, zone: string
 ): boolean {
   const dependent = next.start ? isPreviousPhaseAnchor(next.start.anchor) :
-    next.administrations.some(member => member.phaseStart ? isPreviousPhaseAnchor(member.phaseStart.anchor) :
-      !member.phaseOrigin && !member.schedule?.recurrence?.calendarWindow?.start && !member.schedule?.explicitEvents?.length);
+    next.administrations.some(member => isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
+      (member.phaseStart ? isPreviousPhaseAnchor(member.phaseStart.anchor) :
+        !member.phaseOrigin && !member.schedule?.recurrence?.calendarWindow?.start && !member.schedule?.explicitEvents?.length));
   if (!dependent || !window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd))
     return false;
   // No earlier administration could trigger NEXT when every precise event
@@ -9574,7 +9589,7 @@ function weightResolvedSupplyCourse(
   return stages ? { ...course, stages } : course;
 }
 type SupplyUnitResult = { unit?: CanonicalMeasure };
-type SupplyEntry = { total: TotalUnitsResult; unit?: CanonicalMeasure };
+type SupplyEntry = { total: TotalUnitsResult; unit?: CanonicalMeasure; clipped?: ClippedSupplyTransition };
 function sumCourseUnits(
   entries: SupplyEntry[],
   options: CanonicalSupplyOptions,
@@ -10381,8 +10396,8 @@ function calculateChronologicalCourseUnits(
   course: CanonicalCourse, originalOf: Map<CanonicalAdministration, CanonicalAdministration>,
   options: CanonicalSupplyOptions, zone: string, queryStart: Date, queryEnd: Date,
   anchor: Date, lifetimeUsage?: LifetimeCycleUsage,
-  memberTotals?: Map<string, SupplyEntry>, unitResult?: SupplyUnitResult
-): TotalUnitsResult {
+  memberTotals?: Map<string, SupplyEntry>
+): SupplyEntry {
       const clippedSupply: ClippedSupplyTransition | undefined =
         course.stages.length > 1 && queryStart < queryEnd ? { unresolved: 0 } : undefined;
       const events=chronologicalRepeatedEvents(course,{
@@ -10437,12 +10452,11 @@ function calculateChronologicalCourseUnits(
         entries.push(entry);
         memberTotals?.set(key, entry);
       }
-      if (clippedSupply?.unresolved) requireKnownClippedSupply(entries);
-      const result = sumCourseUnits(entries, options, undefined, unitResult);
-      if (clippedSupply?.unresolved)
-        result.explanation = [result.explanation, clippedSupply.independentVisits
-          ? CLIPPED_APPOINTMENT_NOTE : CLIPPED_SUPPLY_NOTE].filter(Boolean).join(" ");
-      return result;
+      // Empty timed supply is a feasible candidate. Another clock plan or
+      // the same course's untimed allowance can still contribute.
+      const measured: SupplyUnitResult = {};
+      const total = sumCourseUnits(entries, options, undefined, measured);
+      return { total, unit: measured.unit, clipped: clippedSupply };
 }
 /** A single component shares its rolling quantity ceiling across active
  * cycles. If a feasible plan fills a cap-width partition of this query, no
@@ -10511,12 +10525,11 @@ function hasIndependentClockAlternatives(course: CanonicalCourse, zone: string, 
  * erase larger authored-clock quantities in a short query window. */
 function maximumChronologicalTimedCourseUnits(
   course: CanonicalCourse, options: CanonicalSupplyOptions, zone: string,
-  queryStart: Date, queryEnd: Date, anchor: Date, lifetimeUsage?: LifetimeCycleUsage,
-  unitResult?: SupplyUnitResult
-): TotalUnitsResult {
+  queryStart: Date, queryEnd: Date, anchor: Date, lifetimeUsage?: LifetimeCycleUsage
+): SupplyEntry {
   const maximum = maximumChronologicalSupplyCourse(course, options);
   if (!maximum.hasClockAlternative) return calculateChronologicalCourseUnits(
-    maximum.course, maximum.originalOf, options, zone, queryStart, queryEnd, anchor, lifetimeUsage, undefined, unitResult);
+    maximum.course, maximum.originalOf, options, zone, queryStart, queryEnd, anchor, lifetimeUsage);
   const independent = hasIndependentClockAlternatives(course, zone, anchor);
   const upperMembers = independent ? new Map<string, SupplyEntry>() : undefined;
   const upperUsage = lifetimeUsage ? new Map(lifetimeUsage) : undefined;
@@ -10524,29 +10537,24 @@ function maximumChronologicalTimedCourseUnits(
   const roundingLimits = (options as PhaseCountOptions).roundingLimits;
   const upperLimits = roundingLimits ? new Map(roundingLimits) : undefined;
   const upperOptions = upperLimits ? { ...options, roundingLimits: upperLimits } : options;
-  const upperUnit: SupplyUnitResult = {};
-  const upper = calculateChronologicalCourseUnits(maximum.course, maximum.originalOf,
-    upperOptions, zone, queryStart, queryEnd, anchor, upperUsage, upperMembers, upperUnit);
-  const upperEntry = { total: upper, unit: upperUnit.unit };
-  if (attainedChronologicalSupplyBound(maximum.course, upper, options, queryStart, queryEnd)) {
+  const upperEntry = calculateChronologicalCourseUnits(maximum.course, maximum.originalOf,
+    upperOptions, zone, queryStart, queryEnd, anchor, upperUsage, upperMembers);
+  if (attainedChronologicalSupplyBound(maximum.course, upperEntry.total, options, queryStart, queryEnd)) {
     if (lifetimeUsage && upperUsage) {
       lifetimeUsage.clear();
       for (const [key, value] of upperUsage) lifetimeUsage.set(key, value);
     }
     if (roundingLimits && upperLimits)
       for (const [key, limit] of upperLimits) roundingLimits.set(key, limit);
-    if (unitResult) unitResult.unit = upperUnit.unit;
-    return upper;
+    return upperEntry;
   }
   const authored = maximumChronologicalSupplyCourse(course, options, true);
   const authoredUsage = lifetimeUsage ? new Map(lifetimeUsage) : undefined;
   const authoredMembers = independent ? new Map<string, SupplyEntry>() : undefined;
   const authoredLimits = roundingLimits ? new Map(roundingLimits) : undefined;
   const authoredOptions = authoredLimits ? { ...options, roundingLimits: authoredLimits } : options;
-  const concreteUnit: SupplyUnitResult = {};
-  const concrete = calculateChronologicalCourseUnits(authored.course, authored.originalOf,
-    authoredOptions, zone, queryStart, queryEnd, anchor, authoredUsage, authoredMembers, concreteUnit);
-  const concreteEntry = { total: concrete, unit: concreteUnit.unit };
+  const concreteEntry = calculateChronologicalCourseUnits(authored.course, authored.originalOf,
+    authoredOptions, zone, queryStart, queryEnd, anchor, authoredUsage, authoredMembers);
   const selected = largerSupplyPlan(upperEntry, concreteEntry, options.context);
   const selectedLimits = selected === concreteEntry ? authoredLimits : upperLimits;
   if (upperMembers && authoredMembers) {
@@ -10580,8 +10588,7 @@ function maximumChronologicalTimedCourseUnits(
     const limits = result === selected ? selectedLimits : independentLimits;
     if (roundingLimits && limits)
       for (const [key, limit] of limits) roundingLimits.set(key, limit);
-    if (unitResult) unitResult.unit = result.unit;
-    return result.total;
+    return result;
   }
   const selectedUsage = selected === concreteEntry ? authoredUsage : upperUsage;
   if (lifetimeUsage && selectedUsage) {
@@ -10590,8 +10597,7 @@ function maximumChronologicalTimedCourseUnits(
   }
   if (roundingLimits && selectedLimits)
     for (const [key, limit] of selectedLimits) roundingLimits.set(key, limit);
-  if (unitResult) unitResult.unit = selected.unit;
-  return selected.total;
+  return selected;
 }
 /** Untimed use allowances have no event timestamps. Resolve their original
  * phase windows through the capacity planner alongside the timed ledger. */
@@ -10600,19 +10606,26 @@ function maximumChronologicalCourseUnits(
   queryStart: Date, queryEnd: Date, anchor: Date, lifetimeUsage?: LifetimeCycleUsage,
   unitResult?: SupplyUnitResult
 ): TotalUnitsResult {
-  const timedUnit: SupplyUnitResult = {};
   const timed = maximumChronologicalTimedCourseUnits(
-    course, { ...options, roundToMultiple: undefined }, zone, queryStart, queryEnd, anchor, lifetimeUsage, timedUnit);
-  for (const stage of course.stages) for (const member of stage.administrations) {
-    if (!hasUntimedSupplyCapacity(member)) continue;
+    course, { ...options, roundToMultiple: undefined }, zone, queryStart, queryEnd, anchor, lifetimeUsage);
+  let combined: SupplyEntry[] | undefined;
+  for (const stage of course.stages) {
+    if (!stage.administrations.some(hasUntimedSupplyCapacity)) continue;
     const capacityUnit: SupplyUnitResult = {};
     const capacity = calculateCourseTotalUnits(course, { ...options, roundToMultiple: undefined },
       undefined, undefined, undefined, undefined, lifetimeUsage, undefined, true, undefined, capacityUnit);
-    return sumCourseUnits([{ total: timed, unit: timedUnit.unit },
-      { total: capacity, unit: capacityUnit.unit }], options, undefined, unitResult);
+    combined = [timed, { total: capacity, unit: capacityUnit.unit }];
+    break;
   }
-  if (unitResult) unitResult.unit = timedUnit.unit;
-  return options.roundToMultiple ? sumCourseUnits([{ total: timed, unit: timedUnit.unit }], options) : timed;
+  // Only the winning plan and its independent capacity own this decision.
+  if (timed.clipped?.unresolved) {
+    requireKnownClippedSupply(combined ?? [timed]);
+    timed.total.explanation = [timed.total.explanation, timed.clipped.independentVisits
+      ? CLIPPED_APPOINTMENT_NOTE : CLIPPED_SUPPLY_NOTE].filter(Boolean).join(" ");
+  }
+  if (combined) return sumCourseUnits(combined, options, undefined, unitResult);
+  if (unitResult) unitResult.unit = timed.unit;
+  return options.roundToMultiple ? sumCourseUnits([timed], options) : timed.total;
 }
 interface UnscheduledWindowPlan {
   dosage: CanonicalAdministration;
@@ -11229,7 +11242,8 @@ function calculateCourseTotalUnits(
     assumptions.push(
       "A stage without a stated cutover was continued through the requested calculation horizon."
     );
-  if (unresolvedClippedTransition)
+  // The combined chronological plan explains the transition once.
+  if (unresolvedClippedTransition && !capacityOnly)
     assumptions.push(countedIndependentAppointment ? CLIPPED_APPOINTMENT_NOTE : CLIPPED_SUPPLY_NOTE);
   if (assumptions.length) result.explanation = [result.explanation, ...assumptions].filter(Boolean).join(" ");
   return qualifyCourseSupply(course, result);
