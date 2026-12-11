@@ -3493,6 +3493,19 @@ function completeInstructionAdviceWordingBinding(
       const { start, end } = action.span;
       const local = instructionSourceRange(graph, instruction.text, source.slice(start, end));
       if (local) range = { start: start + local.start, end: start + local.end };
+      else if (instruction.text) {
+        // A repeated directive may include its own external condition.
+        // Its bound Action and condition give the exact occurrence even
+        // when the complete row has no unique document-wide match.
+        for (const edge of graph.relations ?? []) {
+          if (edge.fromActionIndex !== undefined || edge.toActionIndex !== actionIndices[0] ||
+              !edge.span || !relationHasGrammarFeature(edge.kind, "conditionScope")) continue;
+          const left = Math.min(start, edge.span.start), right = Math.max(end, edge.span.end);
+          if (source.slice(left, right).trim() !== instruction.text.trim().toLocaleLowerCase("en")) continue;
+          range = { start: left, end: right };
+          break;
+        }
+      }
     }
   }
   if (range && actionIndices.length && !actionIndices.some(index =>
